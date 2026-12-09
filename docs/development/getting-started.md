@@ -66,4 +66,4 @@ Permission codes originate in `internal/infra/permissions/codes.go`; run permiss
 
 The [workspace contract](../workspace-tabs.md) governs retained navigation state. [Branding](../branding.md) identifies the shared logo. Keep credentials behind the existing consumers and record mutations through the shared audit recorder. GKE source appends 00020 to published baseline19; append 00021 for the next schema change, and do not edit published migrations. Use a new branch or worktree for code changes unless the operator explicitly instructs otherwise.
 
-Local agent setup is optional: `.codex/config.toml` contains project MCP configuration. Export the required `MEM0_API_KEY` and `CONTEXT7_API_KEY`, install `serena` on PATH and open the repository root. Keep credentials and local agent caches outside Git and container build contexts.
+Local agent setup is optional: `.codex/config.toml` (Codex) and `.mcp.json` plus `.claude/settings.json` (Claude Code) contain project MCP and plugin configuration. Export the required `MEM0_API_KEY` and `CONTEXT7_API_KEY`, then open the repository root. Keep credentials and local agent caches outside Git and container build contexts.
