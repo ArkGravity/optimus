@@ -9,12 +9,11 @@
 
 # Local tools and caches
 .cloudflare/
-.claude/
+.claude/*
+!.claude/settings.json
 .agents/
 .omo/
-.serena/
 .worktrees/
-.mcp.json
 .codex/*
 !.codex/config.toml
 .idea/

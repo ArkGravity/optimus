@@ -713,16 +713,25 @@ variables or log raw SDK payloads, SA JSON, JWTs or AK/SK.
   changes skip database and image work; manual dispatch and unknown history run
   full checks. See README for details and registry setup.
 
-## Codex Environment
+## Agent Environment
 
 `.codex/config.toml` configures mem0 over HTTP and enables the Context7,
 superpowers and build-web-apps plugins. The Context7 plugin is disabled in the
 global Codex configuration and enabled for this repository. Authenticate it
 through the plugin's OAuth flow, then start a new Codex thread; do not add a
-duplicate `[mcp_servers.context7]` entry. Export `MEM0_API_KEY` before starting
-Codex; install `serena` on PATH. Start Codex
-from the repository root so Serena selects it. Preserve the mem0 scope from
-First Read; before updating a memory by ID, verify its user and application
-scope. Keep metadata minimal and verify the saved text, scope and metadata after
-updates. Update this file and the current checkpoint after milestones.
-Local `.serena/`, `.omo/`, `.worktrees/` and agent caches are ignored.
+duplicate `[mcp_servers.context7]` entry.
+
+Claude Code uses project-scoped equivalents: `.mcp.json` defines mem0 over HTTP
+with `Authorization: Bearer ${MEM0_API_KEY}`, and `.claude/settings.json`
+approves that server, allows its tools and enables the Context7, superpowers and
+frontend-design plugins from `claude-plugins-official` (frontend-design replaces
+build-web-apps). Context7 comes only from the plugin; do not add it to
+`.mcp.json`. Keep personal overrides in the ignored
+`.claude/settings.local.json`.
+
+Export `MEM0_API_KEY` before starting either agent, and start it from the
+repository root. Preserve the mem0 scope from First Read; before updating a
+memory by ID, verify its user and application scope. Keep metadata minimal and
+verify the saved text, scope and metadata after updates. Update this file and
+the current checkpoint after milestones. Local `.omo/`, `.worktrees/` and agent
+caches are ignored.
