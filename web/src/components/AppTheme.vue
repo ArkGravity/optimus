@@ -17,9 +17,13 @@ watchEffect(() => {
     'color-bg-layout': token.value.colorBgLayout,
     'color-bg-container': token.value.colorBgContainer,
     'color-border': token.value.colorBorder,
+    'color-border-secondary': token.value.colorBorderSecondary,
+    'color-fill-tertiary': token.value.colorFillTertiary,
+    'color-fill-quaternary': token.value.colorFillQuaternary,
     'color-text': token.value.colorText,
     'color-text-secondary': token.value.colorTextSecondary,
     'color-text-tertiary': token.value.colorTextTertiary,
+    'color-text-disabled': token.value.colorTextDisabled,
     'color-error': token.value.colorError
   }
   for (const [name, value] of Object.entries(colors)) {

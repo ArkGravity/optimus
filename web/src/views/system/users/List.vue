@@ -27,10 +27,11 @@
       :data-source="table.items.value"
       :loading="table.loading.value"
       :pagination="false"
+      :scroll="{ x: 'max-content' }"
       row-key="id"
     >
       <template #bodyCell="{ column, record }">
-        <template v-if="column.key === 'status'">
+        <template v-if="column.key === 'status'">>
           <a-badge
             :status="record.status === 'enabled' ? 'success' : 'default'"
             :text="record.status === 'enabled' ? $t('system.users.status_enabled') : $t('system.users.status_disabled')"
@@ -127,11 +128,12 @@ const table = useTable<UserSummary, UserFilters>({
 const columns = computed(() => [
   { key: 'username',     title: t('system.users.col_username'),     dataIndex: 'username' },
   { key: 'email',        title: t('system.users.col_email'),        dataIndex: 'email' },
-  { key: 'display_name', title: t('system.users.col_display_name'), dataIndex: 'display_name' },
-  { key: 'status',       title: t('system.users.col_status') },
-  { key: 'last_login_at',title: t('system.users.col_last_login') },
-  { key: 'created_at',   title: t('system.users.col_created_at') },
-  { key: 'actions',      title: t('system.users.col_actions'), width: 360 }
+  { key: 'display_name', title: t('system.users.col_display_name'), dataIndex: 'display_name', className: 'u-nowrap' },
+  // Short status and timestamp values stay on one line; narrow viewports scroll horizontally.
+  { key: 'status',       title: t('system.users.col_status'), className: 'u-nowrap' },
+  { key: 'last_login_at',title: t('system.users.col_last_login'), className: 'u-nowrap' },
+  { key: 'created_at',   title: t('system.users.col_created_at'), className: 'u-nowrap' },
+  { key: 'actions',      title: t('system.users.col_actions'), className: 'u-nowrap' }
 ])
 
 const editOpen = ref(false)
@@ -219,7 +221,7 @@ usePageState({ searchInput, statusInput })
   align-items: center;
 }
 .a-disabled {
-  color: #ccc;
+  color: var(--ant-color-text-disabled);
   pointer-events: none;
 }
 </style>
