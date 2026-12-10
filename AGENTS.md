@@ -17,7 +17,20 @@ Cross-check checkpoints with Git status/history.
 
 ## Status
 
-Current delivery (2026-11-18): **v0.1.4 is published and independently verified**
+Current delivery (2026-12-10): **v0.1.5 is published and independently verified**
+as [GitHub Release `477134350`](https://github.com/ArkGravity/optimus/releases/tag/v0.1.5)
+at `2026-12-10T18:46:03Z`. Selected source is
+`46019609daad5dc31a5c6ac67bc2db37dbfab4ba`; immutable annotated tag object is
+`a909d26b562d8ba0233832bd78a5baf9cc77c3d5`. It is the console UI refresh
+(PR #15, #16; notes PR #17) with no backend or migration changes (head 00021).
+The operator authorized publication; Production acceptance has not been
+reported. Exact-source main CI `48616379474` passed all six jobs. Release
+workflow `48618106702` attempt 2 passed all four jobs after the known draft
+read-back failure; tested outputs were reused and nothing was replaced. Shared
+index: `sha256:744b6adca5a8f568a936053eace26ceb596690b426007ce63d6bbf0e44dc0d8f`.
+Full evidence: `docs/superpowers/plans/2026-12-10-v0.1.5-release.md`.
+
+Previous delivery (2026-11-18): **v0.1.4 is published and independently verified**
 as [GitHub Release `450662295`](https://github.com/ArkGravity/optimus/releases/tag/v0.1.4)
 at `2026-11-18T23:06:10Z`. Selected source is
 `9fabf263003c525668fe1f4b11da46026ce0f571`; immutable annotated tag object is
