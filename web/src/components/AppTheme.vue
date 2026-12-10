@@ -24,12 +24,16 @@ watchEffect(() => {
     'color-text-secondary': token.value.colorTextSecondary,
     'color-text-tertiary': token.value.colorTextTertiary,
     'color-text-disabled': token.value.colorTextDisabled,
-    'color-error': token.value.colorError
+    'color-error': token.value.colorError,
+    'color-primary': token.value.colorPrimary,
+    'color-primary-bg': token.value.colorPrimaryBg,
+    'color-primary-text': token.value.colorPrimaryText,
+    'color-success': token.value.colorSuccess
   }
   for (const [name, value] of Object.entries(colors)) {
     root.style.setProperty(`--ant-${name}`, value)
   }
-  root.style.colorScheme = app.theme
+  root.style.colorScheme = app.resolvedTheme
   root.lang = app.locale
 })
 </script>

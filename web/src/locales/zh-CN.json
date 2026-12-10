@@ -26,6 +26,7 @@
     "theme": "主题",
     "theme_light": "浅色",
     "theme_dark": "深色",
+    "theme_system": "跟随系统",
     "actions": "操作",
     "error": "错误",
     "created_at": "创建时间",
@@ -39,7 +40,13 @@
       "done": "完成",
       "installed": "安装成功",
       "upgraded": "升级成功"
-    }
+    },
+    "version": "服务端版本",
+    "docs": "文档",
+    "account_menu": "账户菜单",
+    "selected": "已选择",
+    "report_issue": "在 GitHub 上反馈问题",
+    "submit_issue": "提交 Issue"
   },
   "placeholder": {
     "coming_soon": "敬请期待",
@@ -1209,6 +1216,86 @@
       "mounts": "挂载",
       "env": "环境变量",
       "env_count": "{count} 个变量"
+    }
+  },
+  "dashboard": {
+    "greeting": {
+      "morning": "早上好，{name}",
+      "afternoon": "下午好，{name}",
+      "evening": "晚上好，{name}"
+    },
+    "unavailable": "无法获取",
+    "summary": {
+      "synced": "资产清单最近同步于{time}",
+      "failed": "最近一次资产同步失败（{time}）",
+      "running": "资产同步正在进行",
+      "never": "尚未执行过资产同步"
+    },
+    "map": {
+      "title": "基础设施地图",
+      "desc": "每一行把凭据和它能连接的资源串起来，虚线框是下一步要添加的内容。",
+      "waiting": "请先完成前一项",
+      "columns": {
+        "credentials": "凭据",
+        "connections": "连接",
+        "resources": "资源"
+      },
+      "lanes": {
+        "cloud": "云资产清单",
+        "kubernetes": "Kubernetes",
+        "docker": "Docker"
+      }
+    },
+    "nodes": {
+      "cloud_key": {
+        "label": "云密钥",
+        "action": "添加云密钥"
+      },
+      "cloud_account": {
+        "label": "云账号",
+        "action": "接入云账号"
+      },
+      "instance": {
+        "label": "实例",
+        "action": "执行同步以发现"
+      },
+      "database": {
+        "label": "数据库",
+        "action": "执行同步以发现"
+      },
+      "kubeconfig": {
+        "label": "Kubeconfig",
+        "action": "上传 kubeconfig"
+      },
+      "cluster": {
+        "label": "集群",
+        "action": "注册集群"
+      },
+      "application": {
+        "label": "应用",
+        "action": "部署应用"
+      },
+      "ssh_key": {
+        "label": "SSH 密钥",
+        "action": "添加 SSH 密钥"
+      },
+      "docker_host": {
+        "label": "Docker 主机",
+        "action": "接入 Docker 主机"
+      }
+    },
+    "feeds": {
+      "view_all": "查看全部",
+      "runs": {
+        "title": "最近同步",
+        "empty": "暂无同步记录，接入云账号后即可开始同步。"
+      },
+      "activity": {
+        "title": "最近操作",
+        "empty": "暂无操作记录",
+        "user": "用户 {id}",
+        "system": "系统"
+      }
     }
   }
 }

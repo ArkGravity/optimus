@@ -1,7 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { Button } from 'ant-design-vue'
 import { describe, expect, it } from 'vitest'
 import { useAuthStore } from '@/stores/auth'
 import { inventoryPermissions, inventorySections } from './sections'
@@ -20,35 +19,30 @@ async function setup(permissions: string[] = [...inventoryPermissions]) {
   await router.isReady()
   const wrapper = mount(Inventory, { global: {
     plugins: [pinia, router], mocks: { $t: (key: string) => key },
-    components: { AButton: Button },
     stubs: { Accounts: true, VPCs: true, Firewalls: true, Instances: true, Databases: true, SyncRuns: true, 'a-empty': true },
   } })
   return { wrapper, router, auth }
 }
 
-describe('inventory page navigation', () => {
-  it('shows six sections and opens the selected list', async () => {
+describe('inventory page sections', () => {
+  it('renders the routed section without its own navigation', async () => {
     const { wrapper, router } = await setup()
-    const buttons = wrapper.findAll('nav button')
-    expect(buttons).toHaveLength(6)
-    await buttons[2]!.trigger('click')
+    expect(wrapper.find('nav').exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'Accounts' }).exists()).toBe(true)
+    await router.push('/assets/inventory/firewalls')
     await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/assets/inventory/firewalls')
     expect(wrapper.findComponent({ name: 'Firewalls' }).exists()).toBe(true)
-    expect(wrapper.findAll('nav [aria-current="page"]')).toHaveLength(1)
     wrapper.unmount()
   })
 
   it('opens the first allowed section and drops a revoked section immediately', async () => {
     const { wrapper, router, auth } = await setup(['assets:sync:read'])
-    expect(wrapper.findAll('nav button')).toHaveLength(1)
     expect(wrapper.findComponent({ name: 'SyncRuns' }).exists()).toBe(true)
     await router.push('/assets/inventory/accounts')
     await flushPromises()
     expect(wrapper.findComponent({ name: 'Accounts' }).exists()).toBe(false)
     auth.setPermissions([])
     await flushPromises()
-    expect(wrapper.findAll('nav button')).toHaveLength(0)
     expect(wrapper.findComponent({ name: 'SyncRuns' }).exists()).toBe(false)
     wrapper.unmount()
   })

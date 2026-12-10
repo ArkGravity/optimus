@@ -1,16 +1,5 @@
 <template>
   <a-card>
-    <PageHeader :title="t('assets.account.title')">
-      <a-button
-        v-permission="'assets:account:write'"
-        data-testid="create-account"
-        type="primary"
-        @click="openCreate"
-      >
-        {{ t('assets.account.actions.create') }}
-      </a-button>
-    </PageHeader>
-
     <div class="filter-row u-mb-16">
       <a-input-search
         v-model:value="searchInput"
@@ -41,6 +30,14 @@
         @change="onEnabledChange"
       />
       <a-button data-testid="reset-filters" @click="resetFilters">{{ t('common.reset') }}</a-button>
+      <a-button
+        v-permission="'assets:account:write'"
+        data-testid="create-account"
+        type="primary"
+        @click="openCreate"
+      >
+        {{ t('assets.account.actions.create') }}
+      </a-button>
     </div>
 
     <a-table
@@ -112,7 +109,6 @@ import { usePageState } from '@/hooks/usePageState'
 import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import type { AssetsAccountApi, AssetsAccountListParams } from '@/api/assets/account'
-import PageHeader from '@/components/PageHeader.vue'
 import { useI18n } from '@/hooks/useI18n'
 import { useAssetsStore } from '@/stores/assets'
 import type { CloudAccountDetail, CloudAccountSummary, Provider } from '@/types/assets'

@@ -42,10 +42,11 @@ function setup(storage = false, permissions = ['k8s:config:read', 'k8s:secret:re
 }
 
 describe('resource lists with actual Ant Design controls', () => {
-  it('switches ConfigMap / Secrets at the top right and searches the current list', async () => {
+  it('switches ConfigMap / Secrets above the toolbar and searches the current list', async () => {
     const { wrapper, config, secret } = setup()
     await flushPromises()
-    expect(wrapper.find('.ant-card-extra .resource-kind').exists()).toBe(true)
+    expect(wrapper.find('.resource-kind + .resource-toolbar').exists()).toBe(true)
+    expect(wrapper.find('.ant-card-head').exists()).toBe(false)
     expect(wrapper.find('.ant-tabs-nav-wrap').exists()).toBe(false)
     expect(wrapper.text()).toContain('app-config')
     await selectKind(wrapper, 'secrets')

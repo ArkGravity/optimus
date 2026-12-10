@@ -10,9 +10,10 @@ it('updates custom surface and text colors with the component theme', async () =
   const pinia = createPinia()
   setActivePinia(pinia)
   const app = useAppStore()
+  app.setTheme('dark')
   const wrapper = mount(defineComponent({
     components: { ConfigProvider, AppTheme },
-    setup: () => ({ algorithm: computed(() => app.theme === 'dark' ? theme.darkAlgorithm : theme.defaultAlgorithm) }),
+    setup: () => ({ algorithm: computed(() => app.resolvedTheme === 'dark' ? theme.darkAlgorithm : theme.defaultAlgorithm) }),
     template: '<ConfigProvider :theme="{ algorithm }"><AppTheme><div /></AppTheme></ConfigProvider>',
   }), { global: { plugins: [pinia] } })
   const root = document.documentElement
@@ -27,5 +28,9 @@ it('updates custom surface and text colors with the component theme', async () =
   app.setTheme('dark')
   await nextTick()
   expect(root.style.getPropertyValue('--ant-color-bg-container')).toBe('#141414')
+  // Without an OS dark preference, "system" resolves to light.
+  app.setTheme('system')
+  await nextTick()
+  expect(root.style.colorScheme).toBe('light')
   wrapper.unmount()
 })

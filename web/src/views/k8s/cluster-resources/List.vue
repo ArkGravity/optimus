@@ -1,13 +1,10 @@
 <template>
   <div class="cluster-resources-page">
     <a-card class="resource-card">
-      <template #title>{{ $t(section === 'nodes' ? 'containers.nodes' : 'containers.namespaces') }}</template>
-      <template #extra>
-        <a-radio-group v-if="section !== 'nodes'" v-model:value="currentKind" class="resource-kind" :aria-label="$t('containers.resource_type')">
-          <a-radio-button value="namespaces">{{ $t('containers.namespaces') }}</a-radio-button>
-          <a-radio-button value="events">{{ $t('k8s.cluster_resource.event') }}</a-radio-button>
-        </a-radio-group>
-      </template>
+      <a-radio-group v-if="section !== 'nodes'" v-model:value="currentKind" class="resource-kind" :aria-label="$t('containers.resource_type')">
+        <a-radio-button value="namespaces">{{ $t('containers.namespaces') }}</a-radio-button>
+        <a-radio-button value="events">{{ $t('k8s.cluster_resource.event') }}</a-radio-button>
+      </a-radio-group>
       <a-space class="resource-toolbar" wrap>
         <ClusterPicker />
         <!-- Namespace selector is only meaningful on the Events tab; for

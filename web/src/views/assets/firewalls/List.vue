@@ -1,6 +1,5 @@
 <template>
   <a-card>
-    <PageHeader :title="t('assets.resource.firewall.title')" />
     <AssetFilters class="u-mb-16" :controller="controller" @change="reload" />
     <a-alert v-if="errorMessage" type="error" :message="errorMessage" show-icon class="u-mb-16" />
     <a-table :columns="columns" :data-source="items" :loading="controller.loading.value" :pagination="false" row-key="asset_key" :scroll="{ x: 'max-content' }">
@@ -24,7 +23,6 @@ import { computed, inject } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { AssetsResourceApi } from '@/api/assets/resource'
 import type { FirewallSummary } from '@/types/assets'
-import PageHeader from '@/components/PageHeader.vue'
 import { useI18n } from '@/hooks/useI18n'
 import AssetFilters from '../components/AssetFilters.vue'
 import { useResourceList, scalarFact, locationLabel, formatTags, booleanFact } from '../components/use-asset-list'

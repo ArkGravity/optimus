@@ -1,7 +1,5 @@
 <template>
   <a-card>
-    <PageHeader :title="t('assets.sync.title')" />
-
     <div class="filter-row u-mb-16">
       <a-select data-testid="provider" :value="controller.filters.value.provider" :options="providerOptions" allow-clear :placeholder="t('assets.filters.provider')" :aria-label="t('assets.filters.provider')" @change="onProviderChange" />
       <a-select v-if="controller.canReadAccounts.value" data-testid="account" :value="controller.filters.value.account_id" :options="controller.accountOptions.value" :loading="controller.loadingAccounts.value" allow-clear show-search option-filter-prop="label" :placeholder="t('assets.account.title')" :aria-label="t('assets.account.title')" @change="onAccountChange" />
@@ -62,7 +60,6 @@ import { computed, inject, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import type { AssetsSyncApi, SyncRunListParams } from '@/api/assets/sync'
 import type { AssetsAccountApi } from '@/api/assets/account'
-import PageHeader from '@/components/PageHeader.vue'
 import { useI18n } from '@/hooks/useI18n'
 import { usePermission } from '@/hooks/usePermission'
 import { useAssetFilters } from '@/hooks/use-asset-filters'

@@ -1,7 +1,5 @@
 <template>
   <a-card>
-    <PageHeader :title="$t('system.roles.title')" />
-
     <div class="filter-row u-mb-16">
       <a-button v-permission="'system:role:write'" type="primary" @click="openCreate">
         {{ $t('system.roles.create') }}
@@ -51,7 +49,6 @@ import { computed, inject, onMounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { useI18n } from '@/hooks/useI18n'
 import { isBizError } from '@/utils/http-error'
-import PageHeader from '@/components/PageHeader.vue'
 import RoleEditModal from './components/RoleEditModal.vue'
 import RolePermissionsModal from './components/RolePermissionsModal.vue'
 import type { RoleApi } from '@/api/role'

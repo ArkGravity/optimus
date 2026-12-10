@@ -1,77 +1,123 @@
 <template>
-  <div class="app-sidebar">
-    <div class="logo">
-      <img src="/optimus-logo.png" alt="Optimus" width="32" height="32" />
-      <span v-if="!collapsed">Optimus</span>
-    </div>
-    <a-menu
-      class="sidebar-menu"
-      :selected-keys="[currentKey]"
-      :open-keys="openKeys"
-      mode="inline"
-      :theme="app.theme === 'dark' ? 'light' : 'dark'"
-      :items="items"
-      @click="onClick"
-      @open-change="onOpenChange"
-    >
-      <template #expandIcon="{ isOpen }">
-        <DownOutlined v-if="isOpen" class="submenu-chevron" />
-        <RightOutlined v-else class="submenu-chevron" />
-      </template>
-    </a-menu>
-    <div class="sidebar-footer">
+  <div class="app-sidebar" :class="{ 'app-sidebar--collapsed': collapsed }">
+    <div class="brand">
+      <img src="/optimus-logo.svg" alt="Optimus" width="28" height="28" />
+      <span v-if="!collapsed" class="brand-name">Optimus</span>
       <button
+        v-if="!collapsed"
         type="button"
         class="sidebar-toggle"
-        :class="{ 'sidebar-toggle--collapsed': collapsed }"
-        :aria-label="collapsed ? $t('common.expand_sidebar') : $t('common.collapse_sidebar')"
-        :title="collapsed ? $t('common.expand_sidebar') : $t('common.collapse_sidebar')"
-        :aria-expanded="!collapsed"
+        :aria-label="$t('common.collapse_sidebar')"
+        :title="$t('common.collapse_sidebar')"
+        aria-expanded="true"
         @click="$emit('toggle')"
       >
-        <!-- Hamburger with inset triangle; mirrored when collapsed (matches reference). -->
-        <svg
-          class="sidebar-toggle-icon"
-          viewBox="0 0 16 16"
-          width="18"
-          height="18"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <!-- Top / bottom full bars -->
-          <path
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            d="M2 3.25H14M2 12.75H14"
-          />
-          <!-- Two short middle bars on the right -->
-          <path
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            d="M8 6.5H14M8 9.5H14"
-          />
-          <!-- Solid triangle pointing left (collapse); scaleX(-1) flips for expand -->
-          <path fill="currentColor" d="M2.25 8L6.75 5.4V10.6Z" />
-        </svg>
+        <MenuFoldOutlined />
       </button>
+    </div>
+    <a-config-provider :theme="menuTheme">
+      <a-menu
+        class="sidebar-menu"
+        :selected-keys="[currentKey]"
+        :open-keys="openKeys"
+        mode="inline"
+        theme="dark"
+        :items="items"
+        @click="onClick"
+        @open-change="onOpenChange"
+      >
+        <template #expandIcon="{ isOpen }">
+          <DownOutlined v-if="isOpen" class="submenu-chevron" />
+          <RightOutlined v-else class="submenu-chevron" />
+        </template>
+      </a-menu>
+    </a-config-provider>
+    <div class="sidebar-footer">
+      <button
+        v-if="collapsed"
+        type="button"
+        class="sidebar-toggle sidebar-toggle--expand"
+        :aria-label="$t('common.expand_sidebar')"
+        :title="$t('common.expand_sidebar')"
+        aria-expanded="false"
+        @click="$emit('toggle')"
+      >
+        <MenuUnfoldOutlined />
+      </button>
+      <!-- Opens beside the sidebar, bottom-aligned with the card, sliding in from the left edge. -->
+      <a-dropdown
+        :trigger="['click']"
+        placement="topLeft"
+        :align="accountMenuAlign"
+        transition-name="account-slide"
+        overlay-class-name="account-dropdown"
+      >
+        <button type="button" class="user-card" :title="userName" :aria-label="$t('common.account_menu')">
+          <a-avatar :size="32" :src="auth.user?.avatar_url || undefined" class="user-avatar">
+            {{ userInitial }}
+          </a-avatar>
+          <span v-if="!collapsed" class="user-meta">
+            <span class="user-name">{{ userName }}</span>
+            <span v-if="auth.user?.email" class="user-email">{{ auth.user.email }}</span>
+          </span>
+          <SettingOutlined v-if="!collapsed" class="user-settings" />
+        </button>
+        <template #overlay>
+          <a-menu class="account-menu" :selectable="false" @click="onUserMenuClick">
+            <a-menu-item key="profile">
+              <template #icon><UserOutlined /></template>
+              {{ $t('common.profile') }}
+            </a-menu-item>
+            <a-menu-divider />
+            <a-sub-menu key="theme" popup-class-name="account-submenu" :title="$t('common.theme')">
+              <template #icon><component :is="themeIcons[app.theme]" /></template>
+              <a-menu-item v-for="option in themeOptions" :key="`theme:${option}`">
+                <template #icon><component :is="themeIcons[option]" /></template>
+                <span class="choice">
+                  {{ $t(`common.theme_${option}`) }}
+                  <CheckOutlined v-if="app.theme === option" class="choice-check" :aria-label="$t('common.selected')" />
+                </span>
+              </a-menu-item>
+            </a-sub-menu>
+            <a-sub-menu key="language" popup-class-name="account-submenu" :title="$t('common.language')">
+              <template #icon><TranslationOutlined /></template>
+              <a-menu-item v-for="option in localeOptions" :key="`locale:${option.value}`">
+                <span class="choice" :lang="option.value">
+                  {{ option.label }}
+                  <CheckOutlined v-if="app.locale === option.value" class="choice-check" :aria-label="$t('common.selected')" />
+                </span>
+              </a-menu-item>
+            </a-sub-menu>
+            <a-menu-divider />
+            <a-menu-item key="logout">
+              <template #icon><LogoutOutlined /></template>
+              {{ $t('common.logout') }}
+            </a-menu-item>
+          </a-menu>
+        </template>
+      </a-dropdown>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { DownOutlined, RightOutlined } from '@ant-design/icons-vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, h, ref, watch } from 'vue'
+import {
+  CheckOutlined, DownOutlined, LogoutOutlined, MenuFoldOutlined, MenuUnfoldOutlined, RightOutlined, SettingOutlined,
+  TranslationOutlined, UserOutlined,
+} from '@ant-design/icons-vue'
+import { useRouter } from 'vue-router'
 import { useMenuStore } from '@/stores/menu'
-import { useAppStore } from '@/stores/app'
+import { useAppStore, type ThemePreference } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
-import { highlightsInventory, inventoryPermissions } from '@/views/assets/sections'
+import { inventoryPermissions } from '@/views/assets/sections'
 import { dockerPermissions, kubernetesPermissions } from '@/views/containers/sections'
 import { useI18n } from '@/hooks/useI18n'
+import { menuTrail, useActiveMenu } from '@/hooks/useActiveMenu'
+import { sidebarMenuTheme } from '@/theme/brand'
+import { menuIcon } from './layout/menuIcons'
+import { themeIcons } from './layout/themeIcons'
+import type { SupportedLocale } from '@/locales'
 import type { MeMenuNode } from '@/types/api'
 import type { ItemType } from 'ant-design-vue'
 
@@ -79,22 +125,25 @@ defineProps<{ collapsed: boolean }>()
 defineEmits<{ toggle: [] }>()
 const app = useAppStore()
 const auth = useAuthStore()
-// The light menu variant inherits the global dark algorithm's neutral tokens;
-// Ant Design's dark menu variant uses a separate, fixed navy palette.
 const menu = useMenuStore()
-const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
+const { currentKey } = useActiveMenu()
 
-function buildItems(nodes: MeMenuNode[]): ItemType[] {
+// The sidebar is always a dark surface; its menu colors come from a nested
+// theme so dropdown menus elsewhere keep regular surface colors.
+const menuTheme = computed(() => sidebarMenuTheme(app.resolvedTheme))
+
+function buildItems(nodes: MeMenuNode[], depth = 0): ItemType[] {
   return nodes.flatMap(n => {
     if (n.code === 'containers.kubernetes' && !kubernetesPermissions.some(permission => auth.permissions.includes(permission))) return []
     if (n.code === 'containers.docker' && !dockerPermissions.some(permission => auth.permissions.includes(permission))) return []
     if (n.code === 'assets.inventory' && !inventoryPermissions.some(permission => auth.permissions.includes(permission))) return []
     if (n.component && n.permission_code && !auth.permissions.includes(n.permission_code)) return []
-    const base = { key: n.code, label: t(n.name), title: t(n.name) }
+    const icon = depth === 0 ? menuIcon(n.icon) : undefined
+    const base = { key: n.code, label: t(n.name), title: t(n.name), ...(icon ? { icon: () => h(icon) } : {}) }
     if (n.children?.length) {
-      const children = buildItems(n.children)
+      const children = buildItems(n.children, depth + 1)
       if (!children.length && !n.component) return []
       return [{ ...base, children } as ItemType]
     }
@@ -104,35 +153,14 @@ function buildItems(nodes: MeMenuNode[]): ItemType[] {
 
 const items = computed(() => buildItems(menu.tree))
 
-const codeByPath = computed(() => {
-  const map = new Map<string, string>()
-  const walk = (ns: MeMenuNode[]) => {
-    for (const n of ns) {
-      if (n.path) map.set(n.path, n.code)
-      if (n.children?.length) walk(n.children)
-    }
-  }
-  walk(menu.tree)
-  return map
-})
-
-const currentKey = computed(() => {
-  if (highlightsInventory(route.path) && [...codeByPath.value.values()].includes('assets.inventory')) return 'assets.inventory'
-  return [...codeByPath.value.entries()]
-    .filter(([path]) => route.path === path || route.path.startsWith(`${path}/`))
-    .sort(([a], [b]) => b.length - a.length)[0]?.[1] ?? ''
-})
 const openKeys = ref<string[]>([])
 watch(currentKey, key => {
-  function ancestors(nodes: MeMenuNode[], parents: string[] = []): string[] | undefined {
-    for (const node of nodes) {
-      if (node.code === key) return parents
-      const found = node.children && ancestors(node.children, [...parents, node.code])
-      if (found) return found
-    }
-  }
-  openKeys.value = [...new Set([...openKeys.value, ...(ancestors(menu.tree) ?? [])])]
+  const ancestors = (menuTrail(menu.tree, key) ?? []).slice(0, -1).map(node => node.code)
+  openKeys.value = [...new Set([...openKeys.value, ...ancestors])]
 }, { immediate: true })
+
+const userName = computed(() => auth.user?.display_name || auth.user?.username || 'user')
+const userInitial = computed(() => userName.value.charAt(0).toUpperCase())
 
 function onClick({ key }: { key: string }) {
   const node = findNode(menu.tree, key)
@@ -141,6 +169,28 @@ function onClick({ key }: { key: string }) {
 
 function onOpenChange(keys: (string | number)[]) {
   openKeys.value = keys.map(k => String(k))
+}
+
+// Popup bottom-left meets the card's bottom-right, clear of the sidebar edge.
+const accountMenuAlign = { points: ['bl', 'br'], offset: [16, 0] }
+
+const themeOptions: ThemePreference[] = ['light', 'dark', 'system']
+// Languages are listed by their own names so they stay recognizable either way.
+const localeOptions: { value: SupportedLocale; label: string }[] = [
+  { value: 'en-US', label: 'English' },
+  { value: 'zh-CN', label: '简体中文' },
+]
+
+function onUserMenuClick({ key }: { key: string | number }) {
+  const [kind, value] = String(key).split(':')
+  if (kind === 'theme') app.setTheme(value as ThemePreference)
+  if (kind === 'locale') app.setLocale(value as SupportedLocale)
+  if (key === 'profile') router.push('/profile')
+  if (key === 'logout') {
+    auth.reset()
+    menu.reset()
+    router.push('/login')
+  }
 }
 
 function findNode(ns: MeMenuNode[], code: string): MeMenuNode | undefined {
@@ -163,21 +213,30 @@ function findNode(ns: MeMenuNode[], code: string): MeMenuNode | undefined {
   display: flex;
   flex-direction: column;
 }
-.logo {
+.brand {
   height: 56px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  justify-content: center;
-  color: inherit;
-  font-weight: 600;
-  letter-spacing: 1px;
   gap: 10px;
+  padding: 0 12px 0 20px;
+}
+.app-sidebar--collapsed .brand {
+  justify-content: center;
+  padding: 0;
+}
+.brand-name {
+  flex: 1;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: #fff;
 }
 .sidebar-menu {
   --scrollbar-thumb: rgba(255, 255, 255, 0.22);
   flex: 1;
   min-height: 0;
+  padding-block: 4px;
   overflow-y: auto;
   overflow-x: hidden;
   border-inline-end: 0;
@@ -206,41 +265,91 @@ function findNode(ns: MeMenuNode[], code: string): MeMenuNode | undefined {
 }
 .sidebar-footer {
   flex-shrink: 0;
-  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
   border-top: 1px solid var(--sidebar-border);
 }
 .sidebar-toggle {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: flex-start;
-  width: 100%;
-  height: 40px;
-  padding: 0 8px;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: inherit;
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 16px;
   cursor: pointer;
 
   &:hover {
     background: rgba(255, 255, 255, 0.08);
-  }
-  &:focus-visible {
-    outline: 2px solid currentColor;
-    outline-offset: -2px;
+    color: #fff;
   }
 }
-.sidebar-toggle-icon {
-  display: block;
-  flex-shrink: 0;
-  transition: transform 0.2s ease;
+.sidebar-toggle--expand {
+  width: 100%;
+  height: 36px;
 }
-.sidebar-toggle--collapsed {
-  justify-content: center;
-  padding: 0;
+.user-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
 
-  .sidebar-toggle-icon {
-    transform: scaleX(-1);
+  &:hover {
+    background: rgba(255, 255, 255, 0.06);
+  }
+}
+.app-sidebar--collapsed .user-card {
+  justify-content: center;
+}
+.user-avatar {
+  flex-shrink: 0;
+  background: var(--ant-color-primary);
+  color: #fff;
+  font-weight: 600;
+}
+.user-meta {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+.user-name {
+  color: #fff;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.user-email {
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.user-settings {
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.55);
+}
+.sidebar-toggle,
+.user-card {
+  &:focus-visible {
+    outline: 2px solid var(--ant-color-primary);
+    outline-offset: -2px;
   }
 }
 .submenu-chevron {
@@ -250,15 +359,60 @@ function findNode(ns: MeMenuNode[], code: string): MeMenuNode | undefined {
   transform: translateY(-50%);
   font-size: 12px;
 }
-:deep(.ant-menu-title-content) {
-  white-space: normal;
-  line-height: 1.5;
+// Long labels may wrap in the expanded sidebar; the collapsed (icon-only)
+// sidebar keeps Ant Design's fixed item height.
+.app-sidebar:not(.app-sidebar--collapsed) {
+  :deep(.ant-menu-title-content) {
+    white-space: normal;
+    line-height: 1.5;
+  }
+  :deep(.ant-menu-item),
+  :deep(.ant-menu-submenu-title) {
+    height: auto;
+    min-height: 40px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
 }
-:deep(.ant-menu-item),
-:deep(.ant-menu-submenu-title) {
-  height: auto;
-  min-height: 40px;
-  padding-top: 8px;
-  padding-bottom: 8px;
+</style>
+
+<style lang="scss">
+// The account menu and its flyouts are teleported to <body>.
+.account-menu,
+.account-submenu .ant-dropdown-menu,
+.account-submenu .ant-menu {
+  min-width: 200px;
+}
+.account-submenu .ant-menu {
+  min-width: 160px;
+}
+.account-menu .choice,
+.account-submenu .choice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+}
+.account-submenu .choice-check {
+  color: var(--ant-color-primary);
+}
+.account-slide-enter-start {
+  opacity: 0;
+  transform: translateX(-12px);
+}
+.account-slide-enter.account-slide-enter-active,
+.account-slide-leave {
+  transition: opacity 0.18s ease-out, transform 0.18s ease-out;
+}
+.account-slide-leave-active {
+  opacity: 0;
+  transform: translateX(-12px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .account-slide-enter.account-slide-enter-active,
+  .account-slide-leave {
+    transition: none;
+  }
 }
 </style>

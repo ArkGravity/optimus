@@ -1,7 +1,5 @@
 <template>
   <a-card>
-    <PageHeader :title="$t('system.audit_logs.title')" />
-
     <div class="filter-row u-mb-16">
       <a-input
         v-model:value="actionInput"
@@ -56,7 +54,6 @@ import { computed, h, inject, onMounted, ref } from 'vue'
 import type { Dayjs } from 'dayjs'
 import { useI18n } from '@/hooks/useI18n'
 import { useTable } from '@/hooks/useTable'
-import PageHeader from '@/components/PageHeader.vue'
 import type { AuditApi } from '@/api/audit'
 import type { AuditLogEntry, AuditListQuery } from '@/types/api'
 

@@ -1,43 +1,70 @@
 <template>
   <div class="app-header">
-    <div class="u-flex-1" />
-    <LangSwitch />
-    <ThemeToggle />
-    <a-dropdown>
-      <a-button type="text">
-        <UserOutlined />
-        {{ auth.user?.display_name || auth.user?.username || 'user' }}
-      </a-button>
-      <template #overlay>
-        <a-menu @click="onMenuClick">
-          <a-menu-item key="profile">{{ $t('common.profile') }}</a-menu-item>
-          <a-menu-divider />
-          <a-menu-item key="logout">{{ $t('common.logout') }}</a-menu-item>
-        </a-menu>
-      </template>
-    </a-dropdown>
+    <nav v-if="group && available.length" ref="tabsNav" class="section-tabs" :aria-label="t(group.label)">
+      <router-link
+        v-for="section in available"
+        :key="section.key"
+        :to="`${group.base}/${section.key}`"
+        class="section-tab"
+        :class="{ 'is-active': active === section.key }"
+        :aria-current="active === section.key ? 'page' : undefined"
+      >
+        {{ t(section.label) }}
+      </router-link>
+    </nav>
+    <div v-else-if="title" class="page-title">{{ title }}</div>
+    <div v-else />
+    <div class="header-tools">
+      <span v-if="version" class="version" :title="$t('common.version')">{{ version }}</span>
+      <a class="header-link" :href="DOCS_URL" target="_blank" rel="noopener noreferrer">
+        <ReadOutlined />
+        <span class="header-link-text">{{ $t('common.docs') }}</span>
+      </a>
+      <a
+        class="header-link"
+        :href="ISSUES_URL"
+        target="_blank"
+        rel="noopener noreferrer"
+        :title="$t('common.report_issue')"
+      >
+        <GithubOutlined />
+        <span class="header-link-text">{{ $t('common.submit_issue') }}</span>
+      </a>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { UserOutlined } from '@ant-design/icons-vue'
-import { useRouter } from 'vue-router'
-import { useAuthStore } from '@/stores/auth'
-import { useMenuStore } from '@/stores/menu'
-import LangSwitch from './LangSwitch.vue'
-import ThemeToggle from './ThemeToggle.vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { GithubOutlined, ReadOutlined } from '@ant-design/icons-vue'
+import { useRoute } from 'vue-router'
+import { useI18n } from '@/hooks/useI18n'
+import { useActiveMenu } from '@/hooks/useActiveMenu'
+import { useSectionNav } from '@/hooks/useSectionNav'
+import { useAppVersion } from '@/hooks/useAppVersion'
+import { DOCS_URL, ISSUES_URL } from '@/theme/brand'
 
-const auth = useAuthStore()
-const router = useRouter()
+const { t } = useI18n()
+const route = useRoute()
+const { trail } = useActiveMenu()
+const version = useAppVersion()
+const { group, available, active } = useSectionNav()
+const tabsNav = ref<HTMLElement>()
 
-function onMenuClick({ key }: { key: string }) {
-  if (key === 'profile') router.push('/profile')
-  if (key === 'logout') {
-    auth.reset()
-    useMenuStore().reset()
-    router.push('/login')
-  }
-}
+// On narrow screens the tab row scrolls; keep the active tab in view.
+watch([active, tabsNav], async () => {
+  await nextTick()
+  tabsNav.value?.querySelector<HTMLElement>('.is-active')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+}, { immediate: true })
+
+// Pages without sections show their menu entry's name; detail pages resolve
+// to the closest menu entry, and pages outside the menu use known titles.
+const title = computed(() => {
+  const current = trail.value[trail.value.length - 1]
+  if (current) return t(current.name)
+  if (route.path === '/profile') return t('common.profile')
+  return ''
+})
 </script>
 
 <style scoped lang="scss">
@@ -45,9 +72,114 @@ function onMenuClick({ key }: { key: string }) {
   height: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 16px;
 }
-.u-flex-1 {
-  flex: 1;
+.page-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ant-color-text);
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+// Underlined tabs fill the header height; the active underline sits on the
+// header's bottom border. Narrow screens scroll the row horizontally.
+.section-tabs {
+  display: flex;
+  align-self: stretch;
+  min-width: 0;
+  margin-bottom: -1px;
+  overflow-x: auto;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+.section-tab {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  padding: 0 14px;
+  color: var(--ant-color-text-secondary);
+  font-size: 14px;
+  white-space: nowrap;
+  transition: color 0.2s;
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset-inline: 14px;
+    bottom: 0;
+    height: 2px;
+    border-radius: 2px 2px 0 0;
+    background: transparent;
+    transition: background-color 0.2s;
+  }
+  &:hover {
+    color: var(--ant-color-text);
+  }
+  &.is-active {
+    color: var(--ant-color-primary);
+    font-weight: 600;
+
+    &::after {
+      background: var(--ant-color-primary);
+    }
+  }
+  &:focus-visible {
+    outline: 2px solid var(--ant-color-primary);
+    outline-offset: -4px;
+    border-radius: 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .section-tab,
+  .section-tab::after {
+    transition: none;
+  }
+}
+.header-tools {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+}
+.version {
+  margin-inline-end: 8px;
+  padding: 1px 8px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 10px;
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.header-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--ant-color-text-secondary);
+
+  &:hover {
+    background: var(--ant-color-fill-tertiary);
+    color: var(--ant-color-text);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--ant-color-primary);
+    outline-offset: 1px;
+  }
+}
+
+@media (max-width: 768px) {
+  .header-link-text,
+  .version {
+    display: none;
+  }
 }
 </style>

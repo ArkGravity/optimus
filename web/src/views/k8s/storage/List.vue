@@ -1,12 +1,10 @@
 <template>
-  <a-card class="resource-card" :title="$t('containers.storage')">
-    <template #extra>
-      <a-radio-group v-model:value="kind" class="resource-kind" :aria-label="$t('containers.resource_type')">
-        <a-radio-button value="persistentvolumes">PV</a-radio-button>
-        <a-radio-button value="persistentvolumeclaims">PVC</a-radio-button>
-        <a-radio-button value="storageclasses">StorageClass</a-radio-button>
-      </a-radio-group>
-    </template>
+  <a-card class="resource-card">
+    <a-radio-group v-model:value="kind" class="resource-kind" :aria-label="$t('containers.resource_type')">
+      <a-radio-button value="persistentvolumes">PV</a-radio-button>
+      <a-radio-button value="persistentvolumeclaims">PVC</a-radio-button>
+      <a-radio-button value="storageclasses">StorageClass</a-radio-button>
+    </a-radio-group>
     <a-space class="resource-toolbar" wrap>
       <ClusterPicker />
       <a-select v-if="kind === 'persistentvolumeclaims'" v-model:value="namespace" style="width: 220px" :placeholder="$t('k8s.cluster.namespace_all')" allow-clear>

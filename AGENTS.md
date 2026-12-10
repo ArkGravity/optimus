@@ -388,7 +388,8 @@ embedded UI on local host development and a remote Linux Compose stack. The
 workspace and menu tabs) is included in that Dev close.
 
 2026-09-27 Production: the published Compose stack was first deployed. The
-general `/dashboard` page remains a coming-soon placeholder.
+general `/dashboard` page was then a coming-soon placeholder; the 2026-12-10 UI
+refresh replaced it with the infrastructure map dashboard.
 
 2026-10-07 image delivery: CI is configured to build and publish both
 `linux/amd64` and `linux/arm64` under the same version tag in both registries.
@@ -405,7 +406,8 @@ two provenance records, and identical image indexes in both registries.
 The workflow is now `.github/workflows/ci.yml`.
 
 2026-10-08 first-visit preferences: new browser sessions without saved app
-preferences default to dark theme and English (`en-US`). Saved localStorage
+preferences defaulted to dark theme and English (`en-US`); since the 2026-12-10
+UI refresh the theme default is System (follows the OS), language stays English. Saved localStorage
 preferences continue to take precedence. Frontend lint, typecheck, locale
 parity, all 298 tests, and the production build passed locally.
 
@@ -561,9 +563,21 @@ Integration variants require Colima Docker and the `dbtest` build tag.
 - Locale files are `web/src/locales/zh-CN.json` and `web/src/locales/en-US.json`;
   `bun run i18n:check` enforces parity. The Vite alias `@/*` maps to `src/*` and
   the dev `/api/v1` proxy targets `http://localhost:8080`.
-- Custom surfaces use Ant Design theme tokens via `AppTheme`.
-  `web/public/optimus-logo.png` is shared by the sidebar, login and favicon
-  (see `docs/branding.md`). See `docs/workspace-tabs.md` before extending
+- Custom surfaces use Ant Design theme tokens via `AppTheme`. The jade brand
+  palette lives in `web/src/theme/brand.ts`; light mode pins hand-tuned primary
+  and info tints. Theme preference is light/dark/system (`app.resolvedTheme` is
+  the effective one); theme and language are switched from the sidebar account
+  menu, not the header.
+- The header shows section tabs from `useSectionNav` (Inventory, Kubernetes,
+  Docker) or the current menu name, plus version, Docs and Submit issue. Section
+  pages render no in-page navigation. List cards carry no page title; create
+  actions sit in the filter row and resource-type switches sit above the
+  toolbar. Only non-Clusters Kubernetes sections show `ClusterPicker`.
+  English menu group names are short (Assets, Containers, Applications, ...);
+  Chinese names are unchanged. Menu names are locale keys, so renames need no
+  reseed.
+  `web/public/optimus-logo.svg` is shared by the sidebar, login and favicon
+  with a PNG export for the README (see `docs/branding.md`). See `docs/workspace-tabs.md` before extending
   page state retention: only approved filter/pagination/scroll state
   is retained in memory; streams, polling and sensitive content are never cached.
 

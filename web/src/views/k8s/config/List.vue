@@ -1,13 +1,10 @@
 <template>
   <div class="config-page">
     <a-card class="resource-card">
-      <template #title>{{ $t('containers.configs') }}</template>
-      <template #extra>
-        <a-radio-group v-model:value="currentKind" class="resource-kind" :aria-label="$t('containers.resource_type')">
-          <a-radio-button v-if="has('k8s:config:read')" value="configmaps">ConfigMap</a-radio-button>
-          <a-radio-button v-if="has('k8s:secret:read')" value="secrets">Secrets</a-radio-button>
-        </a-radio-group>
-      </template>
+      <a-radio-group v-model:value="currentKind" class="resource-kind" :aria-label="$t('containers.resource_type')">
+        <a-radio-button v-if="has('k8s:config:read')" value="configmaps">ConfigMap</a-radio-button>
+        <a-radio-button v-if="has('k8s:secret:read')" value="secrets">Secrets</a-radio-button>
+      </a-radio-group>
       <a-space class="resource-toolbar" wrap>
         <ClusterPicker />
         <a-select

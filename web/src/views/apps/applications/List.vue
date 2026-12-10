@@ -1,15 +1,5 @@
 <template>
   <a-card>
-    <PageHeader :title="t('apps.application.list.title')">
-      <a-button
-        v-permission="'apps:application:write'"
-        type="primary"
-        @click="goInstall"
-      >
-        {{ t('apps.application.list.action.installNew') }}
-      </a-button>
-    </PageHeader>
-
     <div class="filter-row u-mb-16">
       <a-input-search
         v-model:value="searchInput"
@@ -38,6 +28,13 @@
         @press-enter="onNamespaceSubmit"
         @change="onNamespaceChange"
       />
+      <a-button
+        v-permission="'apps:application:write'"
+        type="primary"
+        @click="goInstall"
+      >
+        {{ t('apps.application.list.action.installNew') }}
+      </a-button>
     </div>
 
     <a-table
@@ -96,7 +93,6 @@ import { useI18n } from '@/hooks/useI18n'
 import { useTable } from '@/hooks/useTable'
 import { useAppsStore } from '@/stores/apps'
 import { isBizError } from '@/utils/http-error'
-import PageHeader from '@/components/PageHeader.vue'
 import type { AppsApplicationApi } from '@/api/apps/application'
 import type { AppsReleaseApi } from '@/api/apps/release'
 import type { ClusterApi } from '@/api/k8s/cluster'

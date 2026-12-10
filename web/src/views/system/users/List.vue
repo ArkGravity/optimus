@@ -1,7 +1,5 @@
 <template>
   <a-card>
-    <PageHeader :title="$t('system.users.title')" />
-
     <div class="filter-row u-mb-16">
       <a-input-search
         v-model:value="searchInput"
@@ -92,7 +90,6 @@ import { message } from 'ant-design-vue'
 import { useI18n } from '@/hooks/useI18n'
 import { useTable } from '@/hooks/useTable'
 import { isBizError } from '@/utils/http-error'
-import PageHeader from '@/components/PageHeader.vue'
 import UserEditModal from './components/UserEditModal.vue'
 import UserRolesModal from './components/UserRolesModal.vue'
 import UserResetPasswordModal from './components/UserResetPasswordModal.vue'
