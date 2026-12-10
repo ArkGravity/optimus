@@ -27,7 +27,6 @@
       :data-source="table.items.value"
       :loading="table.loading.value"
       :pagination="false"
-      :scroll="{ x: 'max-content' }"
       row-key="id"
     >
       <template #bodyCell="{ column, record }">
@@ -129,7 +128,8 @@ const columns = computed(() => [
   { key: 'username',     title: t('system.users.col_username'),     dataIndex: 'username' },
   { key: 'email',        title: t('system.users.col_email'),        dataIndex: 'email' },
   { key: 'display_name', title: t('system.users.col_display_name'), dataIndex: 'display_name', className: 'u-nowrap' },
-  // Short status and timestamp values stay on one line; narrow viewports scroll horizontally.
+  // Short status, timestamp and action cells stay on one line; username and
+  // email absorb any remaining width pressure.
   { key: 'status',       title: t('system.users.col_status'), className: 'u-nowrap' },
   { key: 'last_login_at',title: t('system.users.col_last_login'), className: 'u-nowrap' },
   { key: 'created_at',   title: t('system.users.col_created_at'), className: 'u-nowrap' },
