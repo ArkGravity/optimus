@@ -11,6 +11,7 @@ Optimus ships its Go API and Vue web UI as one binary with PostgreSQL 17. Start 
 - [v0.1.2 release notes](releases/v0.1.2.md) — published 2026-11-12; verified binary archives and dual-registry images
 - [v0.1.3 release notes](releases/v0.1.3.md) — published 2026-11-18; Inventory workspace, native GKE authentication, verified archives and images
 - [v0.1.4 release notes](releases/v0.1.4.md) — published 2026-11-18; Docker hosts/images/containers, Inventory UX polish, verified archives and images
+- [v0.1.5 release notes](releases/v0.1.5.md) — console UI refresh: jade brand, infrastructure-map dashboard, header section tabs; no migration
 - [Published releases](https://github.com/ArkGravity/optimus/releases)
 
 ## User guides

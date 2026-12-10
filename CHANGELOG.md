@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.5 — 2026-12-10
+
+Console UI refresh; no backend, API or migration changes.
+
+- Add the jade brand theme, a new logo and the infrastructure-map dashboard.
+- Move Inventory, Kubernetes and Docker sections into header tabs; switch theme
+  (Light / Dark / System, default System) and language from the account menu.
+- Tighten list pages and shorten English menu group names. See
+  [v0.1.5 notes](docs/releases/v0.1.5.md).
+
 ## v0.1.4 — 2026-11-18
 
 Published with verified Linux amd64/arm64 archives and images in both registries
