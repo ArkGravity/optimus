@@ -1,5 +1,10 @@
 # Versioned releases
 
+[v0.1.5](../releases/v0.1.5.md) is a console UI refresh with no backend or
+migration changes. Publication evidence is recorded in the
+[v0.1.5 release record](../superpowers/plans/2026-12-10-v0.1.5-release.md)
+after formal release.
+
 [v0.1.4](../releases/v0.1.4.md) was published on 2026-11-18 with Linux
 amd64/arm64 binary archives, a deployment archive and versioned images in both
 registries after Production acceptance. Exact-source main CI, native runtime
