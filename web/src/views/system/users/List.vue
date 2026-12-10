@@ -201,9 +201,13 @@ async function remove(r: UserSummary) {
 
 function onSaved() { table.reload() }
 
+// Minute precision keeps both timestamp columns compact enough for one line.
+const timeFormat: Intl.DateTimeFormatOptions = {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+}
 function formatTime(iso: string): string {
   try {
-    return new Date(iso).toLocaleString()
+    return new Date(iso).toLocaleString(undefined, timeFormat)
   } catch {
     return iso
   }
