@@ -1,12 +1,9 @@
 <template>
   <div class="workloads-page">
     <a-card class="resource-card">
-      <template #title>{{ $t('menu.k8s.workloads') }}</template>
-      <template #extra>
-        <a-radio-group v-model:value="currentKind" class="resource-kind" :aria-label="$t('containers.resource_type')">
-          <a-radio-button v-for="kind in KINDS" :key="kind" :value="kind">{{ $t(`k8s.workload.${KIND_SINGULAR[kind]}`) }}</a-radio-button>
-        </a-radio-group>
-      </template>
+      <a-radio-group v-model:value="currentKind" class="resource-kind" :aria-label="$t('containers.resource_type')">
+        <a-radio-button v-for="kind in KINDS" :key="kind" :value="kind">{{ $t(`k8s.workload.${KIND_SINGULAR[kind]}`) }}</a-radio-button>
+      </a-radio-group>
       <a-space class="resource-toolbar" wrap>
         <ClusterPicker />
         <a-select

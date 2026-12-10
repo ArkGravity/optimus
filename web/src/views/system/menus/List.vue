@@ -1,7 +1,5 @@
 <template>
   <a-card>
-    <PageHeader :title="$t('system.menus.title')" />
-
     <div class="filter-row u-mb-16">
       <a-button v-permission="'system:menu:write'" type="primary" @click="openCreateRoot">
         {{ $t('system.menus.create_root') }}
@@ -54,7 +52,6 @@ import { computed, inject, onMounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { useI18n } from '@/hooks/useI18n'
 import { isBizError } from '@/utils/http-error'
-import PageHeader from '@/components/PageHeader.vue'
 import MenuEditModal from './components/MenuEditModal.vue'
 import { computeDropTarget } from './computeDropTarget'
 import type { MenuApi } from '@/api/menu'

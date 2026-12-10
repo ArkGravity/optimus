@@ -1,7 +1,5 @@
 <template>
   <div class="profile-page">
-    <PageHeader :title="$t('profile.title')" />
-
     <a-card :title="$t('profile.title')" class="u-mb-16">
       <a-form :model="profile" layout="vertical" @finish="onSaveProfile">
         <a-form-item :label="$t('profile.display_name')" name="display_name">
@@ -45,7 +43,6 @@ import { useI18n } from '@/hooks/useI18n'
 import { useAuthStore } from '@/stores/auth'
 import { isBizError } from '@/utils/http-error'
 import { formDiff } from '@/utils/form-diff'
-import PageHeader from '@/components/PageHeader.vue'
 import { useUnsavedChanges } from '@/hooks/useUnsavedChanges'
 import type { MeApi } from '@/api/me'
 

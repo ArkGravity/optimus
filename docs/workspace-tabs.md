@@ -28,7 +28,10 @@ their menu name there. Asset detail pages keep their family tab highlighted.
   container lists are live Docker API reads; late responses are discarded after
   host or permission changes. Host passwords are write-only and never shown.
 
-Resource-type switches appear at the top right of each resource card. Storage
+List cards carry no page title (the header already names the page); create
+actions sit in the filter row. Resource-type switches sit above each resource
+toolbar. The Clusters section has no cluster picker; the other
+Kubernetes sections select the cluster. Storage
 offers PV, PVC and StorageClass with `k8s:storage:read`; only PVC uses a namespace
 filter. Configs offers ConfigMap and Secrets, each with its existing permission.
 Nodes and Namespaces keep `k8s:cluster_resource:read`; Events remain available

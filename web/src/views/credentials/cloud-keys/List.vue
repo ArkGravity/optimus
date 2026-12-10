@@ -1,7 +1,5 @@
 <template>
   <a-card>
-    <PageHeader :title="$t('credentials.cloud_keys.title')" />
-
     <div class="filter-row u-mb-16">
       <a-input-search
         v-model:value="searchInput"
@@ -82,7 +80,6 @@ import { message } from 'ant-design-vue'
 import { useI18n } from '@/hooks/useI18n'
 import { useTable } from '@/hooks/useTable'
 import { isBizError } from '@/utils/http-error'
-import PageHeader from '@/components/PageHeader.vue'
 import CloudKeyEditModal from './components/CloudKeyEditModal.vue'
 import type { CloudKeyApi } from '@/api/credentials/cloud-key'
 import type { CloudKeySummary, CloudKeyListQuery, CloudProvider } from '@/types/api'

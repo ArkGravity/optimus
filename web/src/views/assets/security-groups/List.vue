@@ -2,7 +2,6 @@
      browser compatibility route both resolve to assets/firewalls/List.vue. -->
 <template>
   <a-card>
-    <PageHeader :title="t('assets.resource.security_group.title')" />
     <div class="filter-row u-mb-16">
       <a-input-search v-model:value="searchInput" allow-clear :placeholder="t('assets.resource.security_group.group_name')" style="width: 220px" @search="onSearch" @change="onSearchInputChange" />
       <a-select v-if="canReadAccounts" v-model:value="accountID" data-testid="account" allow-clear show-search option-filter-prop="label" :placeholder="t('assets.account.title')" :options="accountOptions" :loading="loadingAccounts" style="width: 150px" @change="onAccountChange" />
@@ -58,7 +57,6 @@ import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import type { AssetsAccountApi } from '@/api/assets/account'
 import type { AssetsResourceApi, SecurityGroupListParams } from '@/api/assets/resource'
-import PageHeader from '@/components/PageHeader.vue'
 import { useI18n } from '@/hooks/useI18n'
 import { usePermission } from '@/hooks/usePermission'
 import { useTable } from '@/hooks/useTable'

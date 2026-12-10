@@ -1,5 +1,5 @@
 <template>
-  <a-card class="resource-card" :title="$t('docker.sections.hosts')">
+  <a-card class="resource-card">
     <a-space class="resource-toolbar" wrap>
       <a-input-search
         v-model:value="search"

@@ -28,10 +28,8 @@
 .page-session .ant-pagination { flex-wrap: wrap; }
 
 .resource-card {
-  > .ant-card-head > .ant-card-head-wrapper { flex-wrap: wrap; gap: 12px; padding-block: 12px; }
-  .ant-card-head-title { flex: 1 0 160px; }
-  .ant-card-extra { margin-inline-start: auto; max-width: 100%; }
-  .resource-kind { display: flex; flex-wrap: wrap; }
+  // The resource-type switch sits above the toolbar as a secondary switch.
+  .resource-kind { display: flex; flex-wrap: wrap; margin-bottom: 12px; }
   .resource-toolbar {
     display: flex;
     padding: 12px;

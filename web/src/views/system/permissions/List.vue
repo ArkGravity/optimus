@@ -1,7 +1,5 @@
 <template>
   <a-card>
-    <PageHeader :title="$t('system.permissions.title')" />
-
     <a-input
       v-model:value="filter"
       :placeholder="$t('system.permissions.filter_placeholder')"
@@ -35,7 +33,6 @@ import { computed, inject, onMounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { useI18n } from '@/hooks/useI18n'
 import { isBizError } from '@/utils/http-error'
-import PageHeader from '@/components/PageHeader.vue'
 import type { PermissionApi } from '@/api/permission'
 import type { Permission } from '@/types/api'
 import { comparePermissionCategories } from './order'
