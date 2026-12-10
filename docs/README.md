@@ -15,7 +15,7 @@ Optimus ships its Go API and Vue web UI as one binary with PostgreSQL 17. Start 
 
 ## User guides
 
-The installation guides cover first login and the first Cloud Key → Cloud Account → Sync workflow, plus kubeconfig/cluster setup. Supported inventory includes AWS, Aliyun and GCP, using read-only cloud access. Dashboard and Observability Center remain Coming Soon placeholders.
+The installation guides cover first login and the first Cloud Key → Cloud Account → Sync workflow, plus kubeconfig/cluster setup. Supported inventory includes AWS, Aliyun and GCP, using read-only cloud access. Observability remains a Coming Soon placeholder.
 
 - [AWS inventory checklist](../scripts/p4-smoke.md)
 - [Multi-cloud inventory checklist](../scripts/p4-multicloud-smoke.md)

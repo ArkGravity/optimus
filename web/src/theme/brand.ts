@@ -21,6 +21,11 @@ const LIGHT_PRIMARY_SCALE = {
   colorPrimaryActive: '#076B4E',
   colorPrimaryTextHover: '#14A078',
   colorPrimaryTextActive: '#076B4E',
+  // Info shares the brand seed, so info alerts need the same tints.
+  colorInfoBg: '#E8F6F0',
+  colorInfoBgHover: '#D0EDE0',
+  colorInfoBorder: '#A3DBC3',
+  colorInfoBorderHover: '#6FC6A2',
 }
 
 export const PROJECT_URL = 'https://github.com/ArkGravity/optimus'

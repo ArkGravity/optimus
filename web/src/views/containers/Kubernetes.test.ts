@@ -2,7 +2,6 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { describe, expect, it } from 'vitest'
-import { Button } from 'ant-design-vue'
 import { useAuthStore } from '@/stores/auth'
 import { kubernetesPermissions, kubernetesSections } from './sections'
 import Kubernetes from './Kubernetes.vue'
@@ -21,37 +20,32 @@ async function setup(permissions = kubernetesPermissions) {
   await router.isReady()
   const wrapper = mount(Kubernetes, { global: {
     plugins: [pinia, router], mocks: { $t: (key: string) => key },
-    components: { AButton: Button },
     stubs: { Clusters: true, ClusterResources: true, Workloads: true, Network: true, Storage: true, Configs: true, 'a-empty': true },
   } })
   return { wrapper, router, auth }
 }
 
 describe('Kubernetes page navigation', () => {
-  it('has seven functional buttons, with Nodes and Namespaces as distinct pages', async () => {
+  it('renders the routed section, with Nodes and Namespaces as distinct pages', async () => {
     const { wrapper, router } = await setup()
-    const buttons = wrapper.findAll('nav button')
-    expect(buttons).toHaveLength(7)
-    await buttons[1]!.trigger('click')
+    expect(wrapper.find('nav').exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'Clusters' }).exists()).toBe(true)
+    await router.push('/containers/kubernetes/nodes')
     await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/containers/kubernetes/nodes')
     expect(wrapper.findComponent({ name: 'ClusterResources' }).props('section')).toBe('nodes')
-    await buttons[2]!.trigger('click')
+    await router.push('/containers/kubernetes/namespaces')
     await flushPromises()
     expect(wrapper.findComponent({ name: 'ClusterResources' }).props('section')).toBe('namespaces')
-    expect(wrapper.findAll('nav [aria-current="page"]')).toHaveLength(1)
     wrapper.unmount()
   })
   it('supports a Secret-only role and removes revoked resources immediately', async () => {
     const { wrapper, router, auth } = await setup(['k8s:secret:read'])
-    expect(wrapper.findAll('nav button')).toHaveLength(1)
     expect(wrapper.findComponent({ name: 'Configs' }).exists()).toBe(true)
     await router.push('/containers/kubernetes/storage')
     await flushPromises()
     expect(wrapper.findComponent({ name: 'Storage' }).exists()).toBe(false)
     auth.setPermissions([])
     await flushPromises()
-    expect(wrapper.findAll('nav button')).toHaveLength(0)
     expect(wrapper.findComponent({ name: 'Configs' }).exists()).toBe(false)
     wrapper.unmount()
   })

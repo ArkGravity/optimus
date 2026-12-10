@@ -10,12 +10,14 @@ workspace. Pages fetch current data on each visit. API responses, form drafts,
 credentials, Secret data and active streams are never saved in page state.
 Installation, upgrade and profile forms retain their unsaved-change guards.
 
-Container Management / 容器管理 has two built-in sidebar children:
+Containers / 容器管理 has two built-in sidebar children. Pages with sections
+show them as tabs in the app header in place of a breadcrumb; other pages show
+their menu name there. Asset detail pages keep their family tab highlighted.
 
-- Kubernetes: `/containers/kubernetes`, with permission-filtered buttons for
+- Kubernetes: `/containers/kubernetes`, with permission-filtered header tabs for
   Clusters, Nodes, Namespaces, Workloads, Network, Storage and Configs. Each
   section has a direct URL under `/containers/kubernetes/<section>`.
-- Docker: `/containers/docker`, with buttons for Hosts, Images and Containers.
+- Docker: `/containers/docker`, with header tabs for Hosts, Images and Containers.
   Each section has a direct URL under `/containers/docker/<section>` and every
   section requires `docker:environment:read`. Mutation controls (host
   create/edit/delete, image delete/prune, container start/stop/restart/delete)
@@ -46,9 +48,9 @@ Legacy `/k8s/...` page URLs check their existing permission before forwarding to
 the corresponding new page; Kubernetes HTTP APIs remain under `/api/v1/k8s`.
 Docker HTTP APIs are under `/api/v1/docker`.
 
-Assets Management / 资产管理 has one built-in sidebar child:
+Assets / 资产管理 has one built-in sidebar child:
 
-- Inventory / 资产清单: `/assets/inventory`, with permission-filtered buttons for
+- Inventory / 资产清单: `/assets/inventory`, with permission-filtered header tabs for
   Cloud Accounts, VPCs, Firewalls, Instances, Databases and Sync Runs. Each
   section has a direct URL under `/assets/inventory/<section>`. Lists stay
   cross-account and keep the existing provider and account filters. The menu

@@ -1,0 +1,81 @@
+import { computed } from 'vue'
+import { useRoute, type RouteLocationNormalizedLoaded } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+import { highlightsInventory, inventorySections } from '@/views/assets/sections'
+import { dockerSections, kubernetesSections } from '@/views/containers/sections'
+
+export interface PageSection {
+  key: string
+  label: string
+  permissions: readonly string[]
+}
+
+export interface SectionGroup {
+  key: 'inventory' | 'kubernetes' | 'docker'
+  base: string
+  // Accessible name of the section navigation.
+  label: string
+  sections: readonly PageSection[]
+  owns: (path: string) => boolean
+  requested: (route: RouteLocationNormalizedLoaded) => string | undefined
+}
+
+const under = (base: string) => (path: string) => path === base || path.startsWith(`${base}/`)
+
+const assetDetail = /^\/assets\/(vpcs|instances|databases|firewalls)\//
+
+export const sectionGroups: Record<SectionGroup['key'], SectionGroup> = {
+  inventory: {
+    key: 'inventory',
+    base: '/assets/inventory',
+    label: 'menu.assets.inventory',
+    sections: inventorySections,
+    owns: highlightsInventory,
+    // Asset detail pages keep their family's section highlighted.
+    requested: route => (route.meta.assetsSection as string | undefined) ?? route.path.match(assetDetail)?.[1],
+  },
+  kubernetes: {
+    key: 'kubernetes',
+    base: '/containers/kubernetes',
+    label: 'containers.resources',
+    sections: kubernetesSections,
+    owns: under('/containers/kubernetes'),
+    requested: route => route.meta.kubernetesSection as string | undefined,
+  },
+  docker: {
+    key: 'docker',
+    base: '/containers/docker',
+    label: 'docker.resources',
+    sections: dockerSections,
+    owns: under('/containers/docker'),
+    requested: route => route.meta.dockerSection as string | undefined,
+  },
+}
+
+// Sections of the group that the user may read, and the one to show: the
+// requested section when readable, otherwise the first readable one.
+function resolveSections(group: () => SectionGroup | undefined) {
+  const auth = useAuthStore()
+  const route = useRoute()
+  const available = computed(() =>
+    group()?.sections.filter(section => section.permissions.some(permission => auth.permissions.includes(permission))) ?? [],
+  )
+  const active = computed(() => {
+    const current = group()
+    if (!current) return undefined
+    const requested = current.requested(route)
+    return requested ? available.value.find(section => section.key === requested)?.key : available.value[0]?.key
+  })
+  return { available, active }
+}
+
+export function useSections(group: SectionGroup) {
+  return resolveSections(() => group)
+}
+
+// The section group that owns the current route, if any.
+export function useSectionNav() {
+  const route = useRoute()
+  const group = computed(() => Object.values(sectionGroups).find(candidate => candidate.owns(route.path)))
+  return { group, ...resolveSections(() => group.value) }
+}

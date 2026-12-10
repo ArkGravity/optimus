@@ -1,11 +1,19 @@
 <template>
   <div class="app-header">
-    <nav class="trail" :aria-label="$t('common.breadcrumb')">
-      <template v-for="(item, index) in crumbs" :key="item">
-        <span v-if="index > 0" class="trail-sep" aria-hidden="true">/</span>
-        <span :class="index === crumbs.length - 1 ? 'trail-current' : 'trail-parent'">{{ item }}</span>
-      </template>
+    <nav v-if="group && available.length" ref="tabsNav" class="section-tabs" :aria-label="t(group.label)">
+      <router-link
+        v-for="section in available"
+        :key="section.key"
+        :to="`${group.base}/${section.key}`"
+        class="section-tab"
+        :class="{ 'is-active': active === section.key }"
+        :aria-current="active === section.key ? 'page' : undefined"
+      >
+        {{ t(section.label) }}
+      </router-link>
     </nav>
+    <div v-else-if="title" class="page-title">{{ title }}</div>
+    <div v-else />
     <div class="header-tools">
       <span v-if="version" class="version" :title="$t('common.version')">{{ version }}</span>
       <a class="header-link" :href="DOCS_URL" target="_blank" rel="noopener noreferrer">
@@ -27,11 +35,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { GithubOutlined, ReadOutlined } from '@ant-design/icons-vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from '@/hooks/useI18n'
 import { useActiveMenu } from '@/hooks/useActiveMenu'
+import { useSectionNav } from '@/hooks/useSectionNav'
 import { useAppVersion } from '@/hooks/useAppVersion'
 import { DOCS_URL, ISSUES_URL } from '@/theme/brand'
 
@@ -39,12 +48,22 @@ const { t } = useI18n()
 const route = useRoute()
 const { trail } = useActiveMenu()
 const version = useAppVersion()
+const { group, available, active } = useSectionNav()
+const tabsNav = ref<HTMLElement>()
 
-// Menu group and page names; pages outside the menu fall back to known titles.
-const crumbs = computed(() => {
-  if (trail.value.length) return trail.value.map(node => t(node.name))
-  if (route.path === '/profile') return [t('common.profile')]
-  return []
+// On narrow screens the tab row scrolls; keep the active tab in view.
+watch([active, tabsNav], async () => {
+  await nextTick()
+  tabsNav.value?.querySelector<HTMLElement>('.is-active')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+}, { immediate: true })
+
+// Pages without sections show their menu entry's name; detail pages resolve
+// to the closest menu entry, and pages outside the menu use known titles.
+const title = computed(() => {
+  const current = trail.value[trail.value.length - 1]
+  if (current) return t(current.name)
+  if (route.path === '/profile') return t('common.profile')
+  return ''
 })
 </script>
 
@@ -56,26 +75,72 @@ const crumbs = computed(() => {
   justify-content: space-between;
   gap: 16px;
 }
-.trail {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
+.page-title {
   min-width: 0;
   overflow: hidden;
-  white-space: nowrap;
-  font-size: 15px;
-}
-.trail-parent {
-  color: var(--ant-color-text-tertiary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.trail-sep {
-  color: var(--ant-color-text-disabled);
-}
-.trail-current {
   color: var(--ant-color-text);
+  font-size: 15px;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+// Underlined tabs fill the header height; the active underline sits on the
+// header's bottom border. Narrow screens scroll the row horizontally.
+.section-tabs {
+  display: flex;
+  align-self: stretch;
+  min-width: 0;
+  margin-bottom: -1px;
+  overflow-x: auto;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+.section-tab {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  padding: 0 14px;
+  color: var(--ant-color-text-secondary);
+  font-size: 14px;
+  white-space: nowrap;
+  transition: color 0.2s;
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset-inline: 14px;
+    bottom: 0;
+    height: 2px;
+    border-radius: 2px 2px 0 0;
+    background: transparent;
+    transition: background-color 0.2s;
+  }
+  &:hover {
+    color: var(--ant-color-text);
+  }
+  &.is-active {
+    color: var(--ant-color-primary);
+    font-weight: 600;
+
+    &::after {
+      background: var(--ant-color-primary);
+    }
+  }
+  &:focus-visible {
+    outline: 2px solid var(--ant-color-primary);
+    outline-offset: -4px;
+    border-radius: 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .section-tab,
+  .section-tab::after {
+    transition: none;
+  }
 }
 .header-tools {
   display: flex;
@@ -113,9 +178,7 @@ const crumbs = computed(() => {
 
 @media (max-width: 768px) {
   .header-link-text,
-  .version,
-  .trail-parent,
-  .trail-sep {
+  .version {
     display: none;
   }
 }

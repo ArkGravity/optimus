@@ -3,6 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useMenuStore } from '@/stores/menu'
+import { useAuthStore } from '@/stores/auth'
+import { inventoryPermissions } from '@/views/assets/sections'
 import { resetAppVersion } from '@/hooks/useAppVersion'
 import AppHeader from './AppHeader.vue'
 
@@ -13,7 +15,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('shows the active menu trail, server version and issue links', async () => {
+it('shows the page name, server version and issue links', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => ({ json: async () => ({ db: 'ok', version: '0.1.4' }) })))
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -25,8 +27,8 @@ it('shows the active menu trail, server version and issue links', async () => {
   await router.push('/system/users')
   const wrapper = mount(AppHeader, { global: { plugins: [pinia, router], mocks: { $t: (key: string) => key } } })
   await flushPromises()
-  expect(wrapper.get('.trail-parent').text()).toBe('menu.system_group')
-  expect(wrapper.get('.trail-current').text()).toBe('menu.system.users')
+  expect(wrapper.get('.page-title').text()).toBe('menu.system.users')
+  expect(wrapper.find('.section-tabs').exists()).toBe(false)
   expect(wrapper.get('.version').text()).toBe('v0.1.4')
   const links = wrapper.findAll('a.header-link').map(link => link.attributes('href'))
   expect(links).toEqual([
@@ -35,5 +37,55 @@ it('shows the active menu trail, server version and issue links', async () => {
   ])
   expect(wrapper.findAll('a.header-link')[1]!.text()).toBe('common.submit_issue')
   expect(wrapper.findAll('a.header-link').every(link => link.attributes('rel') === 'noopener noreferrer')).toBe(true)
+  wrapper.unmount()
+})
+
+async function mountAt(path: string, permissions: string[]) {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ json: async () => ({ db: 'ok', version: '' }) })))
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useAuthStore().setPermissions(permissions)
+  useMenuStore().setTree([{
+    id: 1, code: 'assets', name: 'menu.assets_group', path: '/assets', component: '', icon: '', sort_order: 0, hidden: false,
+    children: [{ id: 2, code: 'assets.inventory', name: 'menu.assets.inventory', path: '/assets/inventory', component: 'assets/Inventory', icon: '', sort_order: 0, hidden: false }],
+  }])
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/assets/inventory/:section', component: { template: '<div />' }, meta: {} },
+    { path: '/:pathMatch(.*)*', component: { template: '<div />' } },
+  ] })
+  router.beforeEach(to => { to.meta.assetsSection = to.params.section })
+  await router.push(path)
+  const wrapper = mount(AppHeader, { global: { plugins: [pinia, router], mocks: { $t: (key: string) => key } } })
+  await flushPromises()
+  return { wrapper, router }
+}
+
+it('replaces the page name with readable section tabs and navigates between them', async () => {
+  const { wrapper, router } = await mountAt('/assets/inventory', [...inventoryPermissions])
+  expect(wrapper.find('.page-title').exists()).toBe(false)
+  const tabs = wrapper.findAll('.section-tab')
+  expect(tabs.map(tab => tab.text())).toEqual([
+    'menu.assets.cloud_accounts', 'menu.assets.vpcs', 'menu.assets.firewalls',
+    'menu.assets.instances', 'menu.assets.databases', 'menu.assets.sync_runs',
+  ])
+  expect(wrapper.findAll('[aria-current="page"]').map(tab => tab.text())).toEqual(['menu.assets.cloud_accounts'])
+  await tabs[2]!.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.path).toBe('/assets/inventory/firewalls')
+  expect(wrapper.get('.is-active').text()).toBe('menu.assets.firewalls')
+  wrapper.unmount()
+})
+
+it('keeps the family tab active on asset detail pages and hides unreadable sections', async () => {
+  const { wrapper } = await mountAt('/assets/instances/i-123', ['assets:resource:read'])
+  expect(wrapper.findAll('.section-tab')).toHaveLength(4)
+  expect(wrapper.get('[aria-current="page"]').text()).toBe('menu.assets.instances')
+  wrapper.unmount()
+})
+
+it('falls back to the page name when no section is readable', async () => {
+  const { wrapper } = await mountAt('/assets/inventory', [])
+  expect(wrapper.find('.section-tabs').exists()).toBe(false)
+  expect(wrapper.get('.page-title').text()).toBe('menu.assets.inventory')
   wrapper.unmount()
 })

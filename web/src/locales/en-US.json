@@ -41,7 +41,6 @@
       "installed": "Install succeeded",
       "upgraded": "Upgrade succeeded"
     },
-    "breadcrumb": "Breadcrumb",
     "version": "Server version",
     "docs": "Docs",
     "account_menu": "Account menu",
@@ -127,8 +126,8 @@
   },
   "menu": {
     "dashboard": "Dashboard",
-    "system_group": "System Management",
-    "credentials_group": "Credential Management",
+    "system_group": "System",
+    "credentials_group": "Credentials",
     "system": {
       "users": "Users",
       "roles": "Roles",
@@ -148,12 +147,12 @@
       "config": "Config & Secrets",
       "cluster_resources": "Cluster Resources"
     },
-    "apps_group": "Application Management",
+    "apps_group": "Applications",
     "apps": {
-      "applications": "Applications",
+      "applications": "Apps",
       "chart_repos": "Chart repos"
     },
-    "assets_group": "Assets Management",
+    "assets_group": "Assets",
     "assets": {
       "inventory": "Inventory",
       "cloud_accounts": "Cloud Accounts",
@@ -164,11 +163,11 @@
       "security_groups": "Security Groups",
       "firewalls": "Firewalls"
     },
-    "observability_group": "Observability Center",
+    "observability_group": "Observability",
     "observability": {
       "overview": "Coming Soon"
     },
-    "containers_group": "Container Management",
+    "containers_group": "Containers",
     "containers": {
       "kubernetes": "Kubernetes",
       "docker": "Docker"
