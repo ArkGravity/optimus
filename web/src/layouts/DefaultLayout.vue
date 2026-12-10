@@ -3,8 +3,8 @@
     <a-layout-sider
       v-model:collapsed="collapsed"
       class="sidebar"
-      :class="{ 'sidebar-dark': app.theme === 'dark' }"
-      :width="app.locale === 'en-US' ? 248 : 208"
+      :style="{ '--sidebar-bg': sidebarBg }"
+      :width="app.locale === 'en-US' ? 264 : 216"
       :trigger="null"
       collapsible
     >
@@ -22,13 +22,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useAppStore } from '@/stores/app'
 import AppSidebar from '@/components/AppSidebar.vue'
 import AppHeader from '@/components/AppHeader.vue'
+import { sidebarBackground } from '@/theme/brand'
 
 const app = useAppStore()
 const collapsed = ref(app.sidebarCollapsed)
+const sidebarBg = computed(() => sidebarBackground(app.theme))
 watch(collapsed, v => {
   if (v !== app.sidebarCollapsed) app.toggleSidebar()
 })
@@ -46,23 +48,19 @@ watch(
   height: 100dvh;
   overflow: hidden;
 }
+// Forest ink in light mode, the container surface in dark mode (theme/brand).
 .sidebar {
-  --sidebar-bg: #001529;
   --sidebar-text: rgba(255, 255, 255, 0.85);
-  --sidebar-border: rgba(255, 255, 255, 0.16);
+  --sidebar-border: rgba(255, 255, 255, 0.1);
   background: var(--sidebar-bg);
-}
-.sidebar-dark {
-  --sidebar-bg: var(--ant-color-bg-container);
-  --sidebar-text: var(--ant-color-text);
-  --sidebar-border: var(--ant-color-border);
+  border-inline-end: 1px solid var(--sidebar-border);
 }
 .header {
   background: var(--ant-color-bg-container);
   height: 56px;
   line-height: normal;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--ant-color-border, #f0f0f0);
+  padding: 0 20px;
+  border-bottom: 1px solid var(--ant-color-border-secondary, #f0f0f0);
 }
 .main-layout {
   min-width: 0;

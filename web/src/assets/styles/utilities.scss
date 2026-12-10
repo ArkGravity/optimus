@@ -7,6 +7,14 @@
 .u-w-full { width: 100%; }
 .u-text-center { text-align: center; }
 .u-nowrap { white-space: nowrap; }
+.u-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
 
 // Compact workspace surfaces; nested cards and form controls retain their own spacing.
 .page-session > .ant-card,

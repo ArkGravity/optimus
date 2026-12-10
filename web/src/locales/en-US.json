@@ -39,7 +39,11 @@
       "done": "Done",
       "installed": "Install succeeded",
       "upgraded": "Upgrade succeeded"
-    }
+    },
+    "breadcrumb": "Breadcrumb",
+    "version": "Server version",
+    "docs": "Docs",
+    "account_menu": "Account menu"
   },
   "placeholder": {
     "coming_soon": "Coming soon",
@@ -1209,6 +1213,68 @@
       "mounts": "Mounts",
       "env": "Environment",
       "env_count": "{count} variables"
+    }
+  },
+  "dashboard": {
+    "hero": {
+      "tagline": "One console for your clouds, clusters and hosts",
+      "body": "Inventory AWS, Aliyun and GCP resources, browse Kubernetes clusters, manage Docker hosts over SSH and deploy Helm applications, with every credential kept in one encrypted vault.",
+      "docs": "View docs"
+    },
+    "estate": {
+      "title": "Connected resources",
+      "cloud_account": "Cloud accounts",
+      "cluster": "Kubernetes clusters",
+      "docker_host": "Docker hosts",
+      "application": "Applications"
+    },
+    "unavailable": "Unavailable",
+    "setup": {
+      "title": "Getting started",
+      "desc": "Connect your infrastructure in a few steps",
+      "progress": "{done}/{total} completed",
+      "all_done": "All set",
+      "step_done": "Done",
+      "step_todo": "Not done yet"
+    },
+    "groups": {
+      "inventory": "Cloud inventory",
+      "kubernetes": "Kubernetes and applications",
+      "docker": "Docker hosts"
+    },
+    "steps": {
+      "cloud_key": {
+        "title": "Add a cloud key",
+        "desc": "Store read-only AWS, Aliyun or GCP credentials in the vault"
+      },
+      "cloud_account": {
+        "title": "Connect a cloud account",
+        "desc": "Choose the account and regions to inventory with that key"
+      },
+      "first_sync": {
+        "title": "Run the first sync",
+        "desc": "Collect VPCs, firewalls, instances and databases"
+      },
+      "kubeconfig": {
+        "title": "Upload a kubeconfig",
+        "desc": "Credentials for the clusters you want to browse"
+      },
+      "cluster": {
+        "title": "Register a cluster",
+        "desc": "Browse nodes, workloads, network and storage read-only"
+      },
+      "application": {
+        "title": "Deploy an application",
+        "desc": "Install a Helm chart onto a registered cluster"
+      },
+      "ssh_key": {
+        "title": "Add an SSH key",
+        "desc": "Used to reach your Docker hosts"
+      },
+      "docker_host": {
+        "title": "Connect a Docker host",
+        "desc": "Manage images and containers over SSH"
+      }
     }
   }
 }

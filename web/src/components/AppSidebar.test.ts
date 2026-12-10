@@ -59,4 +59,28 @@ describe('container sidebar', () => {
     expect(wrapper.find('.ant-menu-submenu').exists()).toBe(false)
     wrapper.unmount()
   })
+
+  it('renders seeded icons on top-level entries only and ignores unknown icon names', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useAuthStore().setPermissions(['system:user:read'])
+    useMenuStore().setTree([
+      { id: 1, code: 'dashboard', name: 'menu.dashboard', path: '/dashboard', component: 'dashboard/Index', icon: 'dashboard', sort_order: 0, hidden: false },
+      {
+        id: 2, code: 'system', name: 'menu.system_group', path: '/system', component: '', icon: 'setting', sort_order: 1, hidden: false,
+        children: [
+          { id: 3, code: 'system.users', name: 'menu.system.users', path: '/system/users', component: 'system/users/List', permission_code: 'system:user:read', icon: 'setting', sort_order: 0, hidden: false },
+        ],
+      },
+      { id: 4, code: 'custom', name: 'Custom', path: '/custom', component: 'custom/Index', icon: 'no-such-icon', sort_order: 2, hidden: false },
+    ])
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }] })
+    await router.push('/system/users')
+    const wrapper = mount(AppSidebar, { props: { collapsed: false }, global: { plugins: [pinia, router], components: { AMenu: Menu }, mocks: { $t: (key: string) => key } } })
+    await flushPromises()
+    expect(wrapper.findAll('.sidebar-menu .anticon-dashboard')).toHaveLength(1)
+    expect(wrapper.findAll('.sidebar-menu .anticon-setting')).toHaveLength(1)
+    expect(wrapper.get('.ant-menu-item-selected').text()).toBe('menu.system.users')
+    wrapper.unmount()
+  })
 })

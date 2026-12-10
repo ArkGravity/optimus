@@ -15,3 +15,20 @@ fallback). Final prompt:
 > genuinely transparent background, strong contrast on both dark navy and white
 > surfaces. Must remain recognizable as a tiny browser favicon. Save the
 > generated asset for use in the project.
+
+## Interface palette (2026-12-10)
+
+The UI theme lives in `web/src/theme/brand.ts` and is applied through the root
+Ant Design `ConfigProvider`:
+
+| Role | Value | Use |
+| --- | --- | --- |
+| Jade (primary seed) | `#0B8763` | Buttons, links, selection, progress; white text keeps ~4.5:1 contrast |
+| Forest ink | `#0F241D` | Light-mode sidebar and dashboard banner base |
+| Mint | `#7BE0B6` | Selected sidebar entries and icons on dark surfaces |
+
+The sidebar is always a dark surface (forest ink in light mode, the container
+surface in dark mode). Its menu colors come from a nested `ConfigProvider` so
+dropdown menus elsewhere keep regular surface colors. Custom styles read Ant
+Design tokens through the `--ant-*` variables exported by `AppTheme.vue`; do not
+hard-code light-only colors. The blue/cyan mark is unchanged.
