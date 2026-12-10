@@ -31,7 +31,7 @@
       row-key="id"
     >
       <template #bodyCell="{ column, record }">
-        <template v-if="column.key === 'status'">>
+        <template v-if="column.key === 'status'">
           <a-badge
             :status="record.status === 'enabled' ? 'success' : 'default'"
             :text="record.status === 'enabled' ? $t('system.users.status_enabled') : $t('system.users.status_disabled')"
