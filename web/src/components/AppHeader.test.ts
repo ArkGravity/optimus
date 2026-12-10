@@ -13,7 +13,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('shows the active menu trail, server version and project links', async () => {
+it('shows the active menu trail, server version and issue links', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => ({ json: async () => ({ db: 'ok', version: '0.1.4' }) })))
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -31,7 +31,7 @@ it('shows the active menu trail, server version and project links', async () => 
   const links = wrapper.findAll('a.header-link').map(link => link.attributes('href'))
   expect(links).toEqual([
     'https://github.com/ArkGravity/optimus/blob/main/docs/README.md',
-    'https://github.com/ArkGravity/optimus',
+    'https://github.com/ArkGravity/optimus/issues',
   ])
   expect(wrapper.findAll('a.header-link').every(link => link.attributes('rel') === 'noopener noreferrer')).toBe(true)
   wrapper.unmount()

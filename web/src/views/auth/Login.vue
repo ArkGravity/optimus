@@ -1,6 +1,6 @@
 <template>
   <a-card class="login-card">
-    <img class="brand-mark" src="/optimus-logo.png" alt="Optimus" width="56" height="56" />
+    <img class="brand-mark" src="/optimus-logo.svg" alt="Optimus" width="56" height="56" />
     <h1 class="title">{{ $t('auth.login_title') }}</h1>
     <a-form :model="form" layout="vertical" @finish="onSubmit">
       <a-form-item :label="$t('auth.username')" name="username" :rules="[{ required: true }]">

@@ -33,7 +33,7 @@ watchEffect(() => {
   for (const [name, value] of Object.entries(colors)) {
     root.style.setProperty(`--ant-${name}`, value)
   }
-  root.style.colorScheme = app.theme
+  root.style.colorScheme = app.resolvedTheme
   root.lang = app.locale
 })
 </script>

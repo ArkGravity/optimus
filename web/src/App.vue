@@ -24,7 +24,7 @@ const route = useRoute()
 const { locale } = useI18n()
 
 const antd = computed(() => antdLocale(app.locale))
-const themeConfig = computed(() => appTheme(app.theme))
+const themeConfig = computed(() => appTheme(app.resolvedTheme))
 
 const layout = computed<Component>(() =>
   route.meta?.layout === 'blank' ? BlankLayout : DefaultLayout

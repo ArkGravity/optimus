@@ -12,13 +12,16 @@
         <ReadOutlined />
         <span class="header-link-text">{{ $t('common.docs') }}</span>
       </a>
-      <a class="header-link" :href="PROJECT_URL" target="_blank" rel="noopener noreferrer">
+      <a
+        class="header-link"
+        :href="ISSUES_URL"
+        target="_blank"
+        rel="noopener noreferrer"
+        :title="$t('common.report_issue')"
+      >
         <GithubOutlined />
         <span class="header-link-text">GitHub</span>
       </a>
-      <span class="tools-divider" aria-hidden="true" />
-      <LangSwitch />
-      <ThemeToggle />
     </div>
   </div>
 </template>
@@ -30,9 +33,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from '@/hooks/useI18n'
 import { useActiveMenu } from '@/hooks/useActiveMenu'
 import { useAppVersion } from '@/hooks/useAppVersion'
-import { DOCS_URL, PROJECT_URL } from '@/theme/brand'
-import LangSwitch from './LangSwitch.vue'
-import ThemeToggle from './ThemeToggle.vue'
+import { DOCS_URL, ISSUES_URL } from '@/theme/brand'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -108,12 +109,6 @@ const crumbs = computed(() => {
     outline: 2px solid var(--ant-color-primary);
     outline-offset: 1px;
   }
-}
-.tools-divider {
-  width: 1px;
-  height: 16px;
-  margin: 0 6px;
-  background: var(--ant-color-border-secondary);
 }
 
 @media (max-width: 768px) {

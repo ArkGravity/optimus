@@ -26,6 +26,7 @@
     "theme": "主题",
     "theme_light": "浅色",
     "theme_dark": "深色",
+    "theme_system": "跟随系统",
     "actions": "操作",
     "error": "错误",
     "created_at": "创建时间",
@@ -43,7 +44,9 @@
     "breadcrumb": "面包屑导航",
     "version": "服务端版本",
     "docs": "文档",
-    "account_menu": "账户菜单"
+    "account_menu": "账户菜单",
+    "selected": "已选择",
+    "report_issue": "在 GitHub 上反馈问题"
   },
   "placeholder": {
     "coming_soon": "敬请期待",
@@ -1216,64 +1219,82 @@
     }
   },
   "dashboard": {
-    "hero": {
-      "tagline": "一个控制台，统一管理云、集群与主机",
-      "body": "盘点 AWS、阿里云与 GCP 资源，浏览 Kubernetes 集群，通过 SSH 管理 Docker 主机并部署 Helm 应用，所有凭据集中加密保管。",
-      "docs": "查看文档"
-    },
-    "estate": {
-      "title": "已接入资源",
-      "cloud_account": "云账号",
-      "cluster": "Kubernetes 集群",
-      "docker_host": "Docker 主机",
-      "application": "应用"
+    "greeting": {
+      "morning": "早上好，{name}",
+      "afternoon": "下午好，{name}",
+      "evening": "晚上好，{name}"
     },
     "unavailable": "无法获取",
-    "setup": {
-      "title": "快速开始",
-      "desc": "几步接入你的基础设施",
-      "progress": "已完成 {done}/{total}",
-      "all_done": "已全部完成",
-      "step_done": "已完成",
-      "step_todo": "未完成"
+    "summary": {
+      "synced": "资产清单最近同步于{time}",
+      "failed": "最近一次资产同步失败（{time}）",
+      "running": "资产同步正在进行",
+      "never": "尚未执行过资产同步"
     },
-    "groups": {
-      "inventory": "云资源盘点",
-      "kubernetes": "Kubernetes 与应用",
-      "docker": "Docker 主机"
+    "map": {
+      "title": "基础设施地图",
+      "desc": "每一行把凭据和它能连接的资源串起来，虚线框是下一步要添加的内容。",
+      "waiting": "请先完成前一项",
+      "columns": {
+        "credentials": "凭据",
+        "connections": "连接",
+        "resources": "资源"
+      },
+      "lanes": {
+        "cloud": "云资产清单",
+        "kubernetes": "Kubernetes",
+        "docker": "Docker"
+      }
     },
-    "steps": {
+    "nodes": {
       "cloud_key": {
-        "title": "添加云密钥",
-        "desc": "将 AWS、阿里云或 GCP 只读凭据存入加密保险库"
+        "label": "云密钥",
+        "action": "添加云密钥"
       },
       "cloud_account": {
-        "title": "接入云账号",
-        "desc": "为密钥选择要盘点的账号与地域"
+        "label": "云账号",
+        "action": "接入云账号"
       },
-      "first_sync": {
-        "title": "完成首次同步",
-        "desc": "采集 VPC、防火墙、实例与数据库"
+      "instance": {
+        "label": "实例",
+        "action": "执行同步以发现"
+      },
+      "database": {
+        "label": "数据库",
+        "action": "执行同步以发现"
       },
       "kubeconfig": {
-        "title": "上传 kubeconfig",
-        "desc": "用于访问集群的凭据"
+        "label": "Kubeconfig",
+        "action": "上传 kubeconfig"
       },
       "cluster": {
-        "title": "注册集群",
-        "desc": "只读浏览节点、工作负载、网络与存储"
+        "label": "集群",
+        "action": "注册集群"
       },
       "application": {
-        "title": "部署应用",
-        "desc": "将 Helm Chart 安装到已注册的集群"
+        "label": "应用",
+        "action": "部署应用"
       },
       "ssh_key": {
-        "title": "添加 SSH 密钥",
-        "desc": "用于连接 Docker 主机"
+        "label": "SSH 密钥",
+        "action": "添加 SSH 密钥"
       },
       "docker_host": {
-        "title": "接入 Docker 主机",
-        "desc": "通过 SSH 管理镜像与容器"
+        "label": "Docker 主机",
+        "action": "接入 Docker 主机"
+      }
+    },
+    "feeds": {
+      "view_all": "查看全部",
+      "runs": {
+        "title": "最近同步",
+        "empty": "暂无同步记录，接入云账号后即可开始同步。"
+      },
+      "activity": {
+        "title": "最近操作",
+        "empty": "暂无操作记录",
+        "user": "用户 {id}",
+        "system": "系统"
       }
     }
   }

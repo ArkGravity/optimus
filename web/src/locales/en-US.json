@@ -26,6 +26,7 @@
     "theme": "Theme",
     "theme_light": "Light",
     "theme_dark": "Dark",
+    "theme_system": "System",
     "actions": "Actions",
     "error": "Error",
     "created_at": "Created",
@@ -43,7 +44,9 @@
     "breadcrumb": "Breadcrumb",
     "version": "Server version",
     "docs": "Docs",
-    "account_menu": "Account menu"
+    "account_menu": "Account menu",
+    "selected": "Selected",
+    "report_issue": "Report an issue on GitHub"
   },
   "placeholder": {
     "coming_soon": "Coming soon",
@@ -1216,64 +1219,82 @@
     }
   },
   "dashboard": {
-    "hero": {
-      "tagline": "One console for your clouds, clusters and hosts",
-      "body": "Inventory AWS, Aliyun and GCP resources, browse Kubernetes clusters, manage Docker hosts over SSH and deploy Helm applications, with every credential kept in one encrypted vault.",
-      "docs": "View docs"
-    },
-    "estate": {
-      "title": "Connected resources",
-      "cloud_account": "Cloud accounts",
-      "cluster": "Kubernetes clusters",
-      "docker_host": "Docker hosts",
-      "application": "Applications"
+    "greeting": {
+      "morning": "Good morning, {name}",
+      "afternoon": "Good afternoon, {name}",
+      "evening": "Good evening, {name}"
     },
     "unavailable": "Unavailable",
-    "setup": {
-      "title": "Getting started",
-      "desc": "Connect your infrastructure in a few steps",
-      "progress": "{done}/{total} completed",
-      "all_done": "All set",
-      "step_done": "Done",
-      "step_todo": "Not done yet"
+    "summary": {
+      "synced": "Inventory last synced {time}",
+      "failed": "The latest inventory sync failed {time}",
+      "running": "An inventory sync is running",
+      "never": "No inventory sync has run yet"
     },
-    "groups": {
-      "inventory": "Cloud inventory",
-      "kubernetes": "Kubernetes and applications",
-      "docker": "Docker hosts"
+    "map": {
+      "title": "Infrastructure map",
+      "desc": "Each row links credentials to what they unlock. Dashed boxes show what to add next.",
+      "waiting": "Add the previous item first",
+      "columns": {
+        "credentials": "Credentials",
+        "connections": "Connections",
+        "resources": "Resources"
+      },
+      "lanes": {
+        "cloud": "Cloud inventory",
+        "kubernetes": "Kubernetes",
+        "docker": "Docker"
+      }
     },
-    "steps": {
+    "nodes": {
       "cloud_key": {
-        "title": "Add a cloud key",
-        "desc": "Store read-only AWS, Aliyun or GCP credentials in the vault"
+        "label": "Cloud keys",
+        "action": "Add a cloud key"
       },
       "cloud_account": {
-        "title": "Connect a cloud account",
-        "desc": "Choose the account and regions to inventory with that key"
+        "label": "Cloud accounts",
+        "action": "Connect a cloud account"
       },
-      "first_sync": {
-        "title": "Run the first sync",
-        "desc": "Collect VPCs, firewalls, instances and databases"
+      "instance": {
+        "label": "Instances",
+        "action": "Run a sync to discover"
+      },
+      "database": {
+        "label": "Databases",
+        "action": "Run a sync to discover"
       },
       "kubeconfig": {
-        "title": "Upload a kubeconfig",
-        "desc": "Credentials for the clusters you want to browse"
+        "label": "Kubeconfigs",
+        "action": "Upload a kubeconfig"
       },
       "cluster": {
-        "title": "Register a cluster",
-        "desc": "Browse nodes, workloads, network and storage read-only"
+        "label": "Clusters",
+        "action": "Register a cluster"
       },
       "application": {
-        "title": "Deploy an application",
-        "desc": "Install a Helm chart onto a registered cluster"
+        "label": "Applications",
+        "action": "Deploy an application"
       },
       "ssh_key": {
-        "title": "Add an SSH key",
-        "desc": "Used to reach your Docker hosts"
+        "label": "SSH keys",
+        "action": "Add an SSH key"
       },
       "docker_host": {
-        "title": "Connect a Docker host",
-        "desc": "Manage images and containers over SSH"
+        "label": "Docker hosts",
+        "action": "Connect a Docker host"
+      }
+    },
+    "feeds": {
+      "view_all": "View all",
+      "runs": {
+        "title": "Recent sync runs",
+        "empty": "No sync runs yet. Connect a cloud account to start one."
+      },
+      "activity": {
+        "title": "Recent activity",
+        "empty": "No activity recorded yet",
+        "user": "User {id}",
+        "system": "System"
       }
     }
   }

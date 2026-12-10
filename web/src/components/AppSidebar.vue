@@ -1,7 +1,7 @@
 <template>
   <div class="app-sidebar" :class="{ 'app-sidebar--collapsed': collapsed }">
     <div class="brand">
-      <img src="/optimus-logo.png" alt="Optimus" width="28" height="28" />
+      <img src="/optimus-logo.svg" alt="Optimus" width="28" height="28" />
       <span v-if="!collapsed" class="brand-name">Optimus</span>
       <button
         v-if="!collapsed"
@@ -56,13 +56,35 @@
           <SettingOutlined v-if="!collapsed" class="user-settings" />
         </button>
         <template #overlay>
-          <a-menu @click="onUserMenuClick">
+          <a-menu class="account-menu" :selectable="false" @click="onUserMenuClick">
             <a-menu-item key="profile">
-              <UserOutlined /> {{ $t('common.profile') }}
+              <template #icon><UserOutlined /></template>
+              {{ $t('common.profile') }}
             </a-menu-item>
             <a-menu-divider />
+            <a-sub-menu key="theme" popup-class-name="account-submenu" :title="$t('common.theme')">
+              <template #icon><component :is="themeIcons[app.theme]" /></template>
+              <a-menu-item v-for="option in themeOptions" :key="`theme:${option}`">
+                <template #icon><component :is="themeIcons[option]" /></template>
+                <span class="choice">
+                  {{ $t(`common.theme_${option}`) }}
+                  <CheckOutlined v-if="app.theme === option" class="choice-check" :aria-label="$t('common.selected')" />
+                </span>
+              </a-menu-item>
+            </a-sub-menu>
+            <a-sub-menu key="language" popup-class-name="account-submenu" :title="$t('common.language')">
+              <template #icon><TranslationOutlined /></template>
+              <a-menu-item v-for="option in localeOptions" :key="`locale:${option.value}`">
+                <span class="choice" :lang="option.value">
+                  {{ option.label }}
+                  <CheckOutlined v-if="app.locale === option.value" class="choice-check" :aria-label="$t('common.selected')" />
+                </span>
+              </a-menu-item>
+            </a-sub-menu>
+            <a-menu-divider />
             <a-menu-item key="logout">
-              <LogoutOutlined /> {{ $t('common.logout') }}
+              <template #icon><LogoutOutlined /></template>
+              {{ $t('common.logout') }}
             </a-menu-item>
           </a-menu>
         </template>
@@ -74,11 +96,12 @@
 <script setup lang="ts">
 import { computed, h, ref, watch } from 'vue'
 import {
-  DownOutlined, LogoutOutlined, MenuFoldOutlined, MenuUnfoldOutlined, RightOutlined, SettingOutlined, UserOutlined,
+  CheckOutlined, DownOutlined, LogoutOutlined, MenuFoldOutlined, MenuUnfoldOutlined, RightOutlined, SettingOutlined,
+  TranslationOutlined, UserOutlined,
 } from '@ant-design/icons-vue'
 import { useRouter } from 'vue-router'
 import { useMenuStore } from '@/stores/menu'
-import { useAppStore } from '@/stores/app'
+import { useAppStore, type ThemePreference } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { inventoryPermissions } from '@/views/assets/sections'
 import { dockerPermissions, kubernetesPermissions } from '@/views/containers/sections'
@@ -86,6 +109,8 @@ import { useI18n } from '@/hooks/useI18n'
 import { menuTrail, useActiveMenu } from '@/hooks/useActiveMenu'
 import { sidebarMenuTheme } from '@/theme/brand'
 import { menuIcon } from './layout/menuIcons'
+import { themeIcons } from './layout/themeIcons'
+import type { SupportedLocale } from '@/locales'
 import type { MeMenuNode } from '@/types/api'
 import type { ItemType } from 'ant-design-vue'
 
@@ -100,7 +125,7 @@ const { currentKey } = useActiveMenu()
 
 // The sidebar is always a dark surface; its menu colors come from a nested
 // theme so dropdown menus elsewhere keep regular surface colors.
-const menuTheme = computed(() => sidebarMenuTheme(app.theme))
+const menuTheme = computed(() => sidebarMenuTheme(app.resolvedTheme))
 
 function buildItems(nodes: MeMenuNode[], depth = 0): ItemType[] {
   return nodes.flatMap(n => {
@@ -139,7 +164,17 @@ function onOpenChange(keys: (string | number)[]) {
   openKeys.value = keys.map(k => String(k))
 }
 
+const themeOptions: ThemePreference[] = ['light', 'dark', 'system']
+// Languages are listed by their own names so they stay recognizable either way.
+const localeOptions: { value: SupportedLocale; label: string }[] = [
+  { value: 'en-US', label: 'English' },
+  { value: 'zh-CN', label: '简体中文' },
+]
+
 function onUserMenuClick({ key }: { key: string | number }) {
+  const [kind, value] = String(key).split(':')
+  if (kind === 'theme') app.setTheme(value as ThemePreference)
+  if (kind === 'locale') app.setLocale(value as SupportedLocale)
   if (key === 'profile') router.push('/profile')
   if (key === 'logout') {
     auth.reset()
@@ -328,5 +363,28 @@ function findNode(ns: MeMenuNode[], code: string): MeMenuNode | undefined {
     padding-top: 8px;
     padding-bottom: 8px;
   }
+}
+</style>
+
+<style lang="scss">
+// The account menu and its flyouts are teleported to <body>.
+.account-menu,
+.account-submenu .ant-dropdown-menu,
+.account-submenu .ant-menu {
+  min-width: 200px;
+}
+.account-submenu .ant-menu {
+  min-width: 160px;
+}
+.account-menu .choice,
+.account-submenu .choice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+}
+.account-submenu .choice-check {
+  color: var(--ant-color-primary);
 }
 </style>

@@ -30,7 +30,7 @@ import { sidebarBackground } from '@/theme/brand'
 
 const app = useAppStore()
 const collapsed = ref(app.sidebarCollapsed)
-const sidebarBg = computed(() => sidebarBackground(app.theme))
+const sidebarBg = computed(() => sidebarBackground(app.resolvedTheme))
 watch(collapsed, v => {
   if (v !== app.sidebarCollapsed) app.toggleSidebar()
 })

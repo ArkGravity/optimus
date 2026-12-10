@@ -1,8 +1,9 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { Menu } from 'ant-design-vue'
+import { Dropdown, Menu } from 'ant-design-vue'
 import { describe, expect, it, vi } from 'vitest'
+import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { useMenuStore } from '@/stores/menu'
 import AppSidebar from './AppSidebar.vue'
@@ -81,6 +82,33 @@ describe('container sidebar', () => {
     expect(wrapper.findAll('.sidebar-menu .anticon-dashboard')).toHaveLength(1)
     expect(wrapper.findAll('.sidebar-menu .anticon-setting')).toHaveLength(1)
     expect(wrapper.get('.ant-menu-item-selected').text()).toBe('menu.system.users')
+    wrapper.unmount()
+  })
+
+  it('switches theme and language from the account menu flyouts', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useMenuStore().setTree([])
+    const app = useAppStore()
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }] })
+    await router.push('/dashboard')
+    const wrapper = mount(AppSidebar, {
+      props: { collapsed: false },
+      attachTo: document.body,
+      global: { plugins: [pinia, router], components: { AMenu: Menu, ADropdown: Dropdown, ASubMenu: Menu.SubMenu, AMenuItem: Menu.Item, AMenuDivider: Menu.Divider }, mocks: { $t: (key: string) => key } },
+    })
+    await wrapper.get('.user-card').trigger('click')
+    await flushPromises()
+    const accountMenu = wrapper.findAllComponents(Menu).find(menu => menu.classes().includes('account-menu'))
+    expect(accountMenu).toBeTruthy()
+    expect(document.body.textContent).toContain('common.theme')
+    expect(document.body.textContent).toContain('common.language')
+    accountMenu!.vm.$emit('click', { key: 'theme:dark' })
+    accountMenu!.vm.$emit('click', { key: 'locale:zh-CN' })
+    expect(app.theme).toBe('dark')
+    expect(app.locale).toBe('zh-CN')
+    accountMenu!.vm.$emit('click', { key: 'theme:system' })
+    expect(app.theme).toBe('system')
     wrapper.unmount()
   })
 })

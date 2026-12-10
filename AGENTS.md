@@ -562,8 +562,8 @@ Integration variants require Colima Docker and the `dbtest` build tag.
   `bun run i18n:check` enforces parity. The Vite alias `@/*` maps to `src/*` and
   the dev `/api/v1` proxy targets `http://localhost:8080`.
 - Custom surfaces use Ant Design theme tokens via `AppTheme`.
-  `web/public/optimus-logo.png` is shared by the sidebar, login and favicon
-  (see `docs/branding.md`). See `docs/workspace-tabs.md` before extending
+  `web/public/optimus-logo.svg` is shared by the sidebar, login and favicon
+  with a PNG export for the README (see `docs/branding.md`). See `docs/workspace-tabs.md` before extending
   page state retention: only approved filter/pagination/scroll state
   is retained in memory; streams, polling and sensitive content are never cached.
 
