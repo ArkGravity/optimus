@@ -20,7 +20,7 @@
         :title="$t('common.report_issue')"
       >
         <GithubOutlined />
-        <span class="header-link-text">GitHub</span>
+        <span class="header-link-text">{{ $t('common.submit_issue') }}</span>
       </a>
     </div>
   </div>

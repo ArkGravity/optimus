@@ -33,6 +33,7 @@ it('shows the active menu trail, server version and issue links', async () => {
     'https://github.com/ArkGravity/optimus/blob/main/docs/README.md',
     'https://github.com/ArkGravity/optimus/issues',
   ])
+  expect(wrapper.findAll('a.header-link')[1]!.text()).toBe('common.submit_issue')
   expect(wrapper.findAll('a.header-link').every(link => link.attributes('rel') === 'noopener noreferrer')).toBe(true)
   wrapper.unmount()
 })

@@ -46,7 +46,8 @@
     "docs": "文档",
     "account_menu": "账户菜单",
     "selected": "已选择",
-    "report_issue": "在 GitHub 上反馈问题"
+    "report_issue": "在 GitHub 上反馈问题",
+    "submit_issue": "提交 Issue"
   },
   "placeholder": {
     "coming_soon": "敬请期待",

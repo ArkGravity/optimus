@@ -46,7 +46,8 @@
     "docs": "Docs",
     "account_menu": "Account menu",
     "selected": "Selected",
-    "report_issue": "Report an issue on GitHub"
+    "report_issue": "Report an issue on GitHub",
+    "submit_issue": "Submit issue"
   },
   "placeholder": {
     "coming_soon": "Coming soon",

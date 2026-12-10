@@ -44,7 +44,14 @@
       >
         <MenuUnfoldOutlined />
       </button>
-      <a-dropdown :trigger="['click']" placement="topLeft">
+      <!-- Opens beside the sidebar, bottom-aligned with the card, sliding in from the left edge. -->
+      <a-dropdown
+        :trigger="['click']"
+        placement="topLeft"
+        :align="accountMenuAlign"
+        transition-name="account-slide"
+        overlay-class-name="account-dropdown"
+      >
         <button type="button" class="user-card" :title="userName" :aria-label="$t('common.account_menu')">
           <a-avatar :size="32" :src="auth.user?.avatar_url || undefined" class="user-avatar">
             {{ userInitial }}
@@ -163,6 +170,9 @@ function onClick({ key }: { key: string }) {
 function onOpenChange(keys: (string | number)[]) {
   openKeys.value = keys.map(k => String(k))
 }
+
+// Popup bottom-left meets the card's bottom-right, clear of the sidebar edge.
+const accountMenuAlign = { points: ['bl', 'br'], offset: [16, 0] }
 
 const themeOptions: ThemePreference[] = ['light', 'dark', 'system']
 // Languages are listed by their own names so they stay recognizable either way.
@@ -386,5 +396,23 @@ function findNode(ns: MeMenuNode[], code: string): MeMenuNode | undefined {
 }
 .account-submenu .choice-check {
   color: var(--ant-color-primary);
+}
+.account-slide-enter-start {
+  opacity: 0;
+  transform: translateX(-12px);
+}
+.account-slide-enter.account-slide-enter-active,
+.account-slide-leave {
+  transition: opacity 0.18s ease-out, transform 0.18s ease-out;
+}
+.account-slide-leave-active {
+  opacity: 0;
+  transform: translateX(-12px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .account-slide-enter.account-slide-enter-active,
+  .account-slide-leave {
+    transition: none;
+  }
 }
 </style>
