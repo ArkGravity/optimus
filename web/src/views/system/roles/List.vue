@@ -126,7 +126,7 @@ onMounted(reload)
   align-items: center;
 }
 .a-disabled {
-  color: #ccc;
+  color: var(--ant-color-text-disabled);
   pointer-events: none;
 }
 </style>

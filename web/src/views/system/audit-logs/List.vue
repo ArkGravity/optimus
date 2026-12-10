@@ -84,7 +84,7 @@ const table = useTable<AuditLogEntry, AuditFilters>({
 })
 
 const columns = computed(() => [
-  { key: 'created_at',  title: t('system.audit_logs.col_created_at'), width: 180 },
+  { key: 'created_at',  title: t('system.audit_logs.col_created_at'), className: 'u-nowrap' },
   { key: 'action',      title: t('system.audit_logs.col_action'),     dataIndex: 'action' },
   { key: 'user_id',     title: t('system.audit_logs.col_user_id'),    dataIndex: 'user_id', width: 100 },
   { key: 'target_type', title: t('system.audit_logs.col_target_type'),dataIndex: 'target_type', width: 140 },
@@ -96,8 +96,11 @@ function expandedRowRender({ record }: { record: AuditLogEntry }) {
   const payload = record.payload === null || record.payload === undefined
     ? ''
     : JSON.stringify(record.payload, null, 2)
+  // Theme variables keep the payload readable in both light and dark modes.
   return h('pre', {
-    style: 'margin: 0; font-family: monospace; max-height: 400px; overflow: auto; background: #fafafa; padding: 12px; border-radius: 4px;'
+    class: 'audit-payload',
+    style: 'margin: 0; font-family: monospace; max-height: 400px; overflow: auto; padding: 12px; border-radius: 6px; ' +
+      'color: var(--ant-color-text); background: var(--ant-color-fill-tertiary); border: 1px solid var(--ant-color-border-secondary);'
   }, payload)
 }
 

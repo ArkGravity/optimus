@@ -127,11 +127,13 @@ const table = useTable<UserSummary, UserFilters>({
 const columns = computed(() => [
   { key: 'username',     title: t('system.users.col_username'),     dataIndex: 'username' },
   { key: 'email',        title: t('system.users.col_email'),        dataIndex: 'email' },
-  { key: 'display_name', title: t('system.users.col_display_name'), dataIndex: 'display_name' },
-  { key: 'status',       title: t('system.users.col_status') },
-  { key: 'last_login_at',title: t('system.users.col_last_login') },
-  { key: 'created_at',   title: t('system.users.col_created_at') },
-  { key: 'actions',      title: t('system.users.col_actions'), width: 360 }
+  { key: 'display_name', title: t('system.users.col_display_name'), dataIndex: 'display_name', className: 'u-nowrap' },
+  // Short status, timestamp and action cells stay on one line; username and
+  // email absorb any remaining width pressure.
+  { key: 'status',       title: t('system.users.col_status'), className: 'u-nowrap' },
+  { key: 'last_login_at',title: t('system.users.col_last_login'), className: 'u-nowrap' },
+  { key: 'created_at',   title: t('system.users.col_created_at'), className: 'u-nowrap' },
+  { key: 'actions',      title: t('system.users.col_actions'), className: 'u-nowrap' }
 ])
 
 const editOpen = ref(false)
@@ -199,9 +201,13 @@ async function remove(r: UserSummary) {
 
 function onSaved() { table.reload() }
 
+// Minute precision keeps both timestamp columns compact enough for one line.
+const timeFormat: Intl.DateTimeFormatOptions = {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+}
 function formatTime(iso: string): string {
   try {
-    return new Date(iso).toLocaleString()
+    return new Date(iso).toLocaleString(undefined, timeFormat)
   } catch {
     return iso
   }
@@ -219,7 +225,7 @@ usePageState({ searchInput, statusInput })
   align-items: center;
 }
 .a-disabled {
-  color: #ccc;
+  color: var(--ant-color-text-disabled);
   pointer-events: none;
 }
 </style>
