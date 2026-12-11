@@ -56,6 +56,7 @@ import { useI18n } from '@/hooks/useI18n'
 import { useTable } from '@/hooks/useTable'
 import type { AuditApi } from '@/api/audit'
 import type { AuditLogEntry, AuditListQuery } from '@/types/api'
+import { formatDateTime } from '@/utils/date-time'
 
 const { t } = useI18n()
 const auditApi = inject<AuditApi>('auditApi')!
@@ -117,7 +118,7 @@ function resetFilters() {
 }
 
 function formatTime(iso: string): string {
-  try { return new Date(iso).toLocaleString() } catch { return iso }
+  return formatDateTime(iso)
 }
 
 onMounted(() => { table.reload() })

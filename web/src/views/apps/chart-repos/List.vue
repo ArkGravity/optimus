@@ -85,6 +85,7 @@ import type { AppsRepoApi } from '@/api/apps/repo'
 import type {
   ChartRepoSummary, ChartRepoListQuery,
 } from '@/types/apps'
+import { formatDateTime } from '@/utils/date-time'
 
 const { t } = useI18n()
 const repoApi = inject<AppsRepoApi>('appsRepoApi')!
@@ -162,11 +163,7 @@ function onSaved() {
 }
 
 function formatTime(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString()
-  } catch {
-    return iso
-  }
+  return formatDateTime(iso)
 }
 
 onMounted(() => {

@@ -114,6 +114,7 @@ import { useAssetsStore } from '@/stores/assets'
 import type { CloudAccountDetail, CloudAccountSummary, Provider } from '@/types/assets'
 import { isBizError } from '@/utils/http-error'
 import Form from './Form.vue'
+import { formatDateTime } from '@/utils/date-time'
 
 const accountApi = inject<AssetsAccountApi>('assetsAccountApi')!
 const { t } = useI18n()
@@ -251,7 +252,7 @@ async function remove(account: CloudAccountSummary) {
 function statusColor(status: string) {
   return ({ success: 'green', failed: 'red', running: 'blue', skipped: 'gold' } as Record<string, string>)[status] ?? 'default'
 }
-function formatTime(value: string) { return new Date(value).toLocaleString() }
+function formatTime(value: string) { return formatDateTime(value) }
 
 onMounted(reloadTable)
 onBeforeUnmount(() => { alive = false; editGeneration++; listGeneration++; table.loading.value = false })

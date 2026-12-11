@@ -78,6 +78,7 @@ import { isBizError } from '@/utils/http-error'
 import KubeconfigEditModal from './components/KubeconfigEditModal.vue'
 import type { KubeconfigApi } from '@/api/credentials/kubeconfig'
 import type { KubeconfigSummary, KubeconfigListQuery } from '@/types/api'
+import { formatDateTime } from '@/utils/date-time'
 
 const { t } = useI18n()
 const kubeconfigApi = inject<KubeconfigApi>('kubeconfigApi')!
@@ -146,11 +147,7 @@ async function remove(r: KubeconfigSummary) {
 function onSaved() { table.reload() }
 
 function formatTime(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString()
-  } catch {
-    return iso
-  }
+  return formatDateTime(iso)
 }
 
 onMounted(() => { table.reload() })

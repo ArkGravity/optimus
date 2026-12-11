@@ -75,6 +75,7 @@ import { isBizError } from '@/utils/http-error'
 import SshKeyEditModal from './components/SshKeyEditModal.vue'
 import type { SshKeyApi } from '@/api/credentials/ssh-key'
 import type { SshKeySummary, SshKeyListQuery } from '@/types/api'
+import { formatDateTime } from '@/utils/date-time'
 
 const { t } = useI18n()
 const sshKeyApi = inject<SshKeyApi>('sshKeyApi')!
@@ -142,11 +143,7 @@ async function remove(r: SshKeySummary) {
 function onSaved() { table.reload() }
 
 function formatTime(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString()
-  } catch {
-    return iso
-  }
+  return formatDateTime(iso)
 }
 
 onMounted(() => { table.reload() })

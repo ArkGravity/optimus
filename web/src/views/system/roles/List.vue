@@ -53,6 +53,7 @@ import RoleEditModal from './components/RoleEditModal.vue'
 import RolePermissionsModal from './components/RolePermissionsModal.vue'
 import type { RoleApi } from '@/api/role'
 import type { RoleSummary } from '@/types/api'
+import { formatDateTime } from '@/utils/date-time'
 
 const { t } = useI18n()
 const roleApi = inject<RoleApi>('roleApi')!
@@ -110,7 +111,7 @@ async function remove(r: RoleSummary) {
 }
 
 function formatTime(iso: string): string {
-  try { return new Date(iso).toLocaleString() } catch { return iso }
+  return formatDateTime(iso)
 }
 
 onMounted(reload)

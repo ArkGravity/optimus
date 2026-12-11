@@ -82,6 +82,7 @@ import HistoryTable from './components/HistoryTable.vue'
 import type { AppsApplicationApi } from '@/api/apps/application'
 import type { AppsReleaseApi } from '@/api/apps/release'
 import type { ApplicationDetail, ReleaseStatus, RevisionRow } from '@/types/apps'
+import { formatDateTime } from '@/utils/date-time'
 
 /**
  * Applications Detail — P3 §8.6.
@@ -175,11 +176,7 @@ function statusColor(s: string): string {
 
 function formatTime(iso: string): string {
   if (!iso) return '—'
-  try {
-    return new Date(iso).toLocaleString()
-  } catch {
-    return iso
-  }
+  return formatDateTime(iso)
 }
 
 onMounted(async () => {
