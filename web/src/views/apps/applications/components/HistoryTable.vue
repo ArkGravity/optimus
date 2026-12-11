@@ -35,6 +35,7 @@
 import { computed } from 'vue'
 import { useI18n } from '@/hooks/useI18n'
 import type { RevisionRow } from '@/types/apps'
+import { formatDateTime } from '@/utils/date-time'
 
 /**
  * HistoryTable — renders Helm revision history with a rollback action.
@@ -77,10 +78,6 @@ function statusColor(s: string): string {
 }
 
 function formatTime(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString()
-  } catch {
-    return iso
-  }
+  return formatDateTime(iso)
 }
 </script>

@@ -95,6 +95,7 @@ import UserRolesModal from './components/UserRolesModal.vue'
 import UserResetPasswordModal from './components/UserResetPasswordModal.vue'
 import type { UserApi } from '@/api/user'
 import type { UserSummary, UserDetail, UserListQuery } from '@/types/api'
+import { formatDateTime } from '@/utils/date-time'
 
 const { t } = useI18n()
 const userApi = inject<UserApi>('userApi')!
@@ -203,11 +204,7 @@ const timeFormat: Intl.DateTimeFormatOptions = {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
 }
 function formatTime(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString(undefined, timeFormat)
-  } catch {
-    return iso
-  }
+  return formatDateTime(iso, iso, timeFormat)
 }
 
 onMounted(() => { table.reload() })

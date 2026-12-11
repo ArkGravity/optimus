@@ -83,6 +83,7 @@ import { isBizError } from '@/utils/http-error'
 import CloudKeyEditModal from './components/CloudKeyEditModal.vue'
 import type { CloudKeyApi } from '@/api/credentials/cloud-key'
 import type { CloudKeySummary, CloudKeyListQuery, CloudProvider } from '@/types/api'
+import { formatDateTime } from '@/utils/date-time'
 
 const { t } = useI18n()
 const cloudKeyApi = inject<CloudKeyApi>('cloudKeyApi')!
@@ -157,11 +158,7 @@ async function remove(r: CloudKeySummary) {
 function onSaved() { table.reload() }
 
 function formatTime(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString()
-  } catch {
-    return iso
-  }
+  return formatDateTime(iso)
 }
 
 onMounted(() => { table.reload() })

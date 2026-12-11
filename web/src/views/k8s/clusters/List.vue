@@ -103,6 +103,7 @@ import { isBizError } from '@/utils/http-error'
 import ClusterForm from './components/ClusterForm.vue'
 import type { ClusterApi } from '@/api/k8s/cluster'
 import type { Cluster, ClusterListQuery } from '@/types/api'
+import { formatDateTime } from '@/utils/date-time'
 
 const { t } = useI18n()
 const clusterApi = inject<ClusterApi>('clusterApi')!
@@ -231,7 +232,7 @@ function healthTooltip(r: Cluster): string {
 }
 
 function formatTime(iso: string): string {
-  try { return new Date(iso).toLocaleString() } catch { return iso }
+  return formatDateTime(iso)
 }
 
 onMounted(() => { table.reload() })

@@ -122,6 +122,7 @@ import {
   columnLive, loadCounts, nodes, nodeState, visibleLanes,
   type Counts, type EstateApis, type LaneKey, type NodeKey,
 } from './estate'
+import { formatDateTime } from '@/utils/date-time'
 
 const FEED_SIZE = 6
 
@@ -194,8 +195,7 @@ function ago(iso: string): string {
   return relativeTime(iso, app.locale)
 }
 function absolute(iso: string): string {
-  const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(app.locale)
+  return formatDateTime(iso, iso, {}, app.locale)
 }
 
 async function loadRuns() {

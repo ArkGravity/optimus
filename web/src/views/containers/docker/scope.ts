@@ -2,6 +2,7 @@ import { onBeforeUnmount, watch } from 'vue'
 import { useDockerStore } from '@/stores/docker'
 import { useAuthStore } from '@/stores/auth'
 import { isBizError } from '@/utils/http-error'
+import { formatDateTime } from '@/utils/date-time'
 
 // Discard responses that arrive after the host, permissions or page changed.
 export function useHostScope() {
@@ -25,8 +26,7 @@ export function errorText(error: unknown, fallback: string): string {
 
 export function formatTime(iso?: string): string {
   if (!iso) return '-'
-  const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString()
+  return formatDateTime(iso)
 }
 
 export function formatBytes(bytes: number): string {

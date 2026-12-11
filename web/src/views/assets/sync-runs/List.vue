@@ -66,6 +66,7 @@ import { useAssetFilters } from '@/hooks/use-asset-filters'
 import { usePageState } from '@/hooks/usePageState'
 import type { LocationType, Provider, SyncRunResourceType, SyncRunStatus, SyncRunSummary } from '@/types/assets'
 import { useListData, locationLabel } from '../components/use-asset-list'
+import { formatDateTime } from '@/utils/date-time'
 
 const { t } = useI18n()
 const { has } = usePermission()
@@ -130,8 +131,7 @@ function onStartedAfterChange(value: { toDate?: () => Date } | null) {
 }
 
 function formatTime(value: string) {
-  const date = new Date(value)
-  return Number.isFinite(date.getTime()) ? date.toLocaleString() : '—'
+  return formatDateTime(value, '—')
 }
 function statusTagColor(value: SyncRunStatus) { return statusColor[value] }
 function formatDuration(run: SyncRunSummary) {
