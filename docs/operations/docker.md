@@ -24,7 +24,5 @@ Required Optimus permissions: `docker:environment:read` for lists and tests;
 start/stop/restart/delete. Selecting an SSH Key also needs
 `credentials:ssh_key:read`. Live SSH key references refuse credential deletion.
 
-## Upgrade
-
-Apply migration 00021, then run `optimus seed`. Existing head20 databases upgrade
-in place. Custom roles need an explicit write grant for mutations.
+Available since v0.1.4 (migration 00021). After upgrading, custom roles need
+explicit `docker:environment:*` grants; see [upgrade](recovery.md#upgrade-a-release).

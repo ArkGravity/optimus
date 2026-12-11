@@ -1,8 +1,8 @@
 # Native GKE connections
 
-Native GKE authentication ships in v0.1.3. Apply its additive 00020 migration
-to an existing head19 database. Preserve the database and vault key; no
-recreation, new environment secret or installed gcloud plugin is needed.
+Connect GKE clusters with a GCP Service Account Cloud Key instead of a
+kubeconfig. No gcloud plugin or extra server secret is needed. Available since
+v0.1.3 (migration 00020).
 
 ## Connect a cluster
 
@@ -59,13 +59,6 @@ Safe errors distinguish invalid configuration, authentication, denied access,
 missing cluster and connection failures. They do not expose Google response
 bodies, Service Account JSON or access tokens. Application JWT authentication
 and Optimus feature permissions remain independent of Google authorization.
-
-On 2026-11-13 the operator confirmed successful Prod verification of the native
-GKE feature branch at implementation commit `709db86`. Local fixture tests
-separately verify transport, refresh and client integration without real cloud
-credentials. Validate the selected identity and required resource permissions
-for each deployment; the operator's report does not replace those environment
-prerequisites.
 
 References: [API authentication](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/api-server-authentication),
 [cluster metadata API](https://docs.cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters/get),

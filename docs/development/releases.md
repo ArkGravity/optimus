@@ -1,48 +1,16 @@
 # Versioned releases
 
-[v0.1.5](../releases/v0.1.5.md) was published on 2026-12-10 as a console UI
-refresh with no backend or migration changes. Exact-source main CI, native
-runtime smoke, independent attachment checksums and registry digests are
-recorded in the
-[v0.1.5 release record](../superpowers/plans/2026-12-10-v0.1.5-release.md).
-
-[v0.1.4](../releases/v0.1.4.md) was published on 2026-11-18 with Linux
-amd64/arm64 binary archives, a deployment archive and versioned images in both
-registries after Production acceptance. Exact-source main CI, native runtime
-smoke, independent attachment and registry verification, and public
-post-publication checks passed. See the
-[release record](../superpowers/plans/2026-11-18-v0.1.4-release.md).
-
-[v0.1.3](../releases/v0.1.3.md) was published on 2026-11-18 with Linux
-amd64/arm64 binary archives, a deployment archive and versioned images in both
-registries. Exact-source main CI, native runtime smoke, independent attachment
-and registry verification, and public post-publication checks passed. See the
-[release record](../superpowers/plans/2026-11-18-v0.1.3-release.md).
-
-[v0.1.2](../releases/v0.1.2.md) was published on 2026-11-12 with Linux
-amd64/arm64 binary archives, a deployment archive and versioned images in both
-registries. Exact-source main CI, native runtime smoke, independent attachment
-and registry verification, and public post-publication checks passed. See the
-[release record](../superpowers/plans/2026-11-12-v0.1.2-release.md).
-
-[v0.1.1](../releases/v0.1.1.md) was published on 2026-11-12 as a source-only
-Release after operator acceptance and an explicit request to publish directly
-without waiting for or reviewing CI or release artifacts. It has no binary
-attachments and asserts no versioned-image availability. This one-off direct
-publication did not change the automated artifact release workflow or the
-standard sequence below.
-
-[v0.1.0 was published](https://github.com/ArkGravity/optimus/releases/tag/v0.1.0) on 2026-11-06 (UTC), after explicit operator approval of the verified draft. The [release notes](../releases/v0.1.0.md) track operator acceptance separately from completed [release artifact verification](https://github.com/ArkGravity/optimus/actions/runs/42292847315/attempts/2) and publication. The selected source is `7102a3f`; the trusted recovery workflow definition is `ac605a5`. See the [release plan](../superpowers/plans/2026-11-05-v0.1.0-release.md) for exact CI, digest and attachment evidence.
+Published versions are listed in the [changelog](../../CHANGELOG.md); per-release CI runs, checksums and image digests are recorded in the `*-release.md` [plans](../superpowers/plans/).
 
 ## Release contract
 
 Use an annotated `vX.Y.Z` tag on the reviewed main revision. Never overwrite a published version tag, image tag or release asset; publish a new version for corrections. A moving `latest` tag is not required.
 
-Artifact releases need no source checkout or Go/Bun installation. For v0.1.2 the exact six attachments are:
+Artifact releases need no source checkout or Go/Bun installation. Every release has exactly six attachments:
 
-- `optimus_v0.1.2_linux_amd64.tar.gz`
-- `optimus_v0.1.2_linux_arm64.tar.gz`
-- `optimus_v0.1.2_deploy.tar.gz`
+- `optimus_vX.Y.Z_linux_amd64.tar.gz`
+- `optimus_vX.Y.Z_linux_arm64.tar.gz`
+- `optimus_vX.Y.Z_deploy.tar.gz`
 - `INSTALL.md`
 - `IMAGES.txt`
 - `SHA256SUMS`
@@ -70,7 +38,7 @@ remote version tag to repair this. A workflow-definition repair can be reviewed
 and merged to main, then retried from main with an existing stable tag:
 
 ```bash
-gh workflow run release.yml --ref main -f version=v0.1.0
+gh workflow run release.yml --ref main -f version=vX.Y.Z
 ```
 
 Manual retries are main-only and must still resolve an annotated stable tag,
@@ -81,15 +49,12 @@ tagged source, not that newer workflow revision. A missing, lightweight, arbitra
 branch or invalid version is rejected. A defect requiring different product
 source needs a new version, not replacement of an existing tag or attachment.
 
-## Database and recovery requirements
+## Database compatibility
 
-The initial version uses fresh head19: 31 business tables and Goose history. Old 00022/00023/00028 databases require actual recreation, including migration history; this is not an in-place upgrade. Stop writers and retain database backups with their matching vault key, config and application revision. Fresh Down operations drop data and are not rollback. See [recovery](../operations/recovery.md).
-
-These released migrations are immutable. Native GKE appends 00020 and Docker
-hosts append 00021, each upgrading the prior head in place; the next schema
-change is 00022. Keep the API specification's version independent from the
-product release version; do not rewrite Swagger's API version solely to match a
-release tag.
+Published migrations are immutable; a release may only append new ones, and
+each release must upgrade the previous head in place (current head 00021, next
+00022). Keep the API specification's version independent from the product
+release version. See [upgrade and recovery](../operations/recovery.md).
 
 ## Verification record
 

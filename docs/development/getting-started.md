@@ -25,7 +25,7 @@ make run
 
 Run `make web-dev` in a second terminal: Vite serves `http://localhost:5173` and proxies `/api/v1` to the API on `:8080`. Seed prints the initial admin password once.
 
-The checked-in YAML and source Compose defaults are for local Dev only. They intentionally align database/JWT/vault values so host commands work without additional exports. Host YAML uses `localhost` for PostgreSQL; Compose uses `postgres`. A native process does not load Compose's `.env`; export `OPTIMUS_*` overrides or edit YAML when changing host settings. Use unique secrets for shared databases and keep each vault key stable. Read [database baseline and recovery](../operations/recovery.md) before reusing an old database.
+The checked-in YAML and source Compose defaults are for local Dev only. They intentionally align database/JWT/vault values so host commands work without additional exports. Host YAML uses `localhost` for PostgreSQL; Compose uses `postgres`. A native process does not load Compose's `.env`; export `OPTIMUS_*` overrides or edit YAML when changing host settings. Use unique secrets for shared databases and keep each vault key stable. Read [upgrade and recovery](../operations/recovery.md) before reusing an old database.
 
 For tools that ignore Docker contexts, set `DOCKER_HOST` from the socket reported by `colima status`; do not assume a socket path. Use the Colima Kubernetes context and a disposable namespace for smoke tests. Leave the shared cluster running. Linux/WSL2 without `/dev/kvm` may use slower QEMU emulation.
 
@@ -64,6 +64,6 @@ Trust no forwarded client IPs by default. For a TLS proxy, configure only its ac
 
 Permission codes originate in `internal/infra/permissions/codes.go`; run permission generation/checks after changes. Handler annotation/API changes require `make swag` and `make swagger-diff`. Keep both locales in parity and frontend paths lowercase/kebab-case. Update the reviewed [menu fixture](../../web/src/test/fixtures/menu-contract.json) with backend menu changes; it is not a runtime source.
 
-The [workspace contract](../workspace-tabs.md) governs retained navigation state. [Branding](../branding.md) identifies the shared logo. Keep credentials behind the existing consumers and record mutations through the shared audit recorder. GKE source appends 00020 to published baseline19; append 00021 for the next schema change, and do not edit published migrations. Use a new branch or worktree for code changes unless the operator explicitly instructs otherwise.
+The [workspace contract](../workspace-tabs.md) governs retained navigation state. [Branding](../branding.md) identifies the shared logo. Keep credentials behind the existing consumers and record mutations through the shared audit recorder. Published migrations end at 00021; append 00022 for the next schema change and never edit a published migration. Use a new branch or worktree for code changes unless the operator explicitly instructs otherwise.
 
 Local agent setup is optional: `.codex/config.toml` (Codex) and `.mcp.json` plus `.claude/settings.json` (Claude Code) contain project MCP and plugin configuration. Export the required `MEM0_API_KEY` and `CONTEXT7_API_KEY`, then open the repository root. Keep credentials and local agent caches outside Git and container build contexts.
