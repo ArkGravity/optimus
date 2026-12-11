@@ -1,0 +1,35 @@
+# Project history
+
+Background for reading older designs, plans and release notes. Current instructions live in the [guides](README.md).
+
+## Repository layout
+
+The original `logic3579/optimus` monorepo was split on 2026-09-14 into `optimus-be` and `optimus-fe`, then merged back into this repository on 2026-09-24 with both split histories preserved ([design](superpowers/specs/2026-09-24-monorepo-single-binary-design.md)). The split repositories and the original monorepo were deleted, so pre-split commit IDs do not resolve here.
+
+Read old paths and commands with this mapping:
+
+- `optimus-be/` is the repository root; `optimus-fe/` is `web/`.
+- `deploy/` and the split-era frontend `Dockerfile`/`nginx.conf` were replaced by the root `Dockerfile` and `docker-compose.yml`; the binary serves the UI.
+- `cmd/server`, `cmd/migrate`, `cmd/seed` and `cmd/vault-keygen` are now `optimus server|migrate|seed|vault-keygen`.
+- The Go module is `github.com/ArkGravity/optimus`, formerly `optimus-be`.
+
+## Migration numbering
+
+Before v0.1.0, development and the first Production deployment used migrations numbered up to 00022, 00023 and finally 00028. For v0.1.0 they were consolidated into a fresh 19-file baseline with the same 31 business tables and final constraints.
+
+| Release | Schema head | Change |
+| --- | --- | --- |
+| v0.1.0–v0.1.2 | 00019 | Fresh baseline |
+| v0.1.3 | 00020 | Native GKE credential bindings |
+| v0.1.4–v0.1.5 | 00021 | Docker hosts |
+
+Published migrations are immutable.
+
+## Acceptance records
+
+- 2026-10-28: Production rebuilt and accepted at `d0016d0` (historical schema 00022), covering P0–P4 with AWS-only inventory.
+- 2026-11-05: real AWS, Aliyun and GCP inventory accepted at `main-1bbb8fe`.
+- 2026-11-13: native GKE authentication verified in Production at `709db86`.
+- v0.1.4: published after Production acceptance of the Docker and Inventory UX revision.
+
+Per-release CI runs, artifact checksums and image digests are recorded in the `*-release.md` [plans](superpowers/plans/). Operator acceptance and automated artifact verification are recorded separately.
