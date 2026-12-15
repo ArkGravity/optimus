@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/go-git/go-billy/v5"
 	"github.com/go-git/go-billy/v5/memfs"
@@ -82,6 +83,8 @@ func LsRemote(ctx context.Context, url string, a Auth) (*Remote, map[string]stri
 type Tree struct {
 	FS  billy.Filesystem
 	SHA string
+	// Time is the commit's committer time; Pack stamps it on delivered files.
+	Time time.Time
 	// HostKeyFingerprint is the SSH host key the server presented; empty for
 	// HTTPS. Callers pin it (trust on first use) after a successful checkout.
 	HostKeyFingerprint string
@@ -143,13 +146,19 @@ func Checkout(ctx context.Context, url, branch, sha string, a Auth) (*Tree, erro
 		return nil, mapErr(err)
 	}
 	if sha == "" {
-		return &Tree{FS: fs, SHA: head.Hash().String(), HostKeyFingerprint: observed.get()}, nil
+		commit, err := repo.CommitObject(head.Hash())
+		if err != nil {
+			return nil, mapErr(err)
+		}
+		return &Tree{FS: fs, SHA: head.Hash().String(), Time: commit.Committer.When,
+			HostKeyFingerprint: observed.get()}, nil
 	}
 	if len(sha) != 40 || !plumbing.IsHash(sha) {
 		return nil, refNotFound()
 	}
 	h := plumbing.NewHash(sha)
-	if _, err := repo.CommitObject(h); err != nil {
+	commit, err := repo.CommitObject(h)
+	if err != nil {
 		return nil, refNotFound()
 	}
 	wt, err := repo.Worktree()
@@ -159,5 +168,6 @@ func Checkout(ctx context.Context, url, branch, sha string, a Auth) (*Tree, erro
 	if err := wt.Checkout(&git.CheckoutOptions{Hash: h, Force: true}); err != nil {
 		return nil, mapErr(err)
 	}
-	return &Tree{FS: fs, SHA: h.String(), HostKeyFingerprint: observed.get()}, nil
+	return &Tree{FS: fs, SHA: h.String(), Time: commit.Committer.When,
+		HostKeyFingerprint: observed.get()}, nil
 }

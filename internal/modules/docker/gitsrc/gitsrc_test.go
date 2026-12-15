@@ -38,9 +38,10 @@ func init() {
 }
 
 type fixture struct {
-	url       string
-	first, hd string
-	bareDir   string
+	url           string
+	first, hd     string
+	firstAt, hdAt time.Time
+	bareDir       string
 }
 
 // newRepo builds a bare repo with two commits on main and a dev branch.
@@ -61,15 +62,19 @@ func newRepo(t *testing.T) fixture {
 		_ = os.Chmod(p, mode)
 		_, _ = wt.Add(name)
 	}
-	sig := &object.Signature{Name: "t", Email: "t@example.com", When: time.Now()}
+	firstAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	hdAt := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	sig := func(at time.Time) *object.Signature {
+		return &object.Signature{Name: "t", Email: "t@example.com", When: at}
+	}
 	write("compose.yaml", "services: {}\n", 0o644)
-	h1, err := wt.Commit("one", &git.CommitOptions{Author: sig})
+	h1, err := wt.Commit("one", &git.CommitOptions{Author: sig(firstAt)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	write("app/docker-compose.yml", "services: {}\n", 0o644)
 	write("app/run.sh", "#!/bin/sh\n", 0o755)
-	h2, err := wt.Commit("two", &git.CommitOptions{Author: sig})
+	h2, err := wt.Commit("two", &git.CommitOptions{Author: sig(firstAt), Committer: sig(hdAt)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +90,8 @@ func newRepo(t *testing.T) fixture {
 		t.Fatal(err)
 	}
 	_ = br.Storer.SetReference(plumbing.NewHashReference("refs/heads/dev", h2))
-	return fixture{url: "file://" + bare, first: h1.String(), hd: h2.String(), bareDir: bare}
+	return fixture{url: "file://" + bare, first: h1.String(), hd: h2.String(),
+		firstAt: firstAt, hdAt: hdAt, bareDir: bare}
 }
 
 func TestLsRemote_ListsBranchesAndHead(t *testing.T) {
@@ -118,6 +124,10 @@ func TestCheckout_HeadAndOlderSHA(t *testing.T) {
 	if sha != f.hd {
 		t.Fatalf("sha = %s", sha)
 	}
+	// The committer time, not the author time, dates the checkout.
+	if !tree.Time.Equal(f.hdAt) {
+		t.Fatalf("time = %v, want %v", tree.Time, f.hdAt)
+	}
 	if _, err := fs.Stat("app/docker-compose.yml"); err != nil {
 		t.Fatal(err)
 	}
@@ -128,6 +138,9 @@ func TestCheckout_HeadAndOlderSHA(t *testing.T) {
 	fs, sha = tree.FS, tree.SHA
 	if sha != f.first {
 		t.Fatalf("sha = %s", sha)
+	}
+	if !tree.Time.Equal(f.firstAt) {
+		t.Fatalf("time = %v, want %v", tree.Time, f.firstAt)
 	}
 	if _, err := fs.Stat("app"); err == nil {
 		t.Fatal("older checkout should not contain app/")
@@ -207,12 +220,42 @@ func readTar(t *testing.T, b []byte) map[string]struct {
 	}
 }
 
+var packAt = time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
+
+func TestPack_StampsEntriesWithCommitTime(t *testing.T) {
+	fs := memfs.New()
+	put(t, fs, "compose.yaml", "services: {}\n")
+	put(t, fs, "conf/a.txt", "a")
+	tb, _, err := Pack(fs, packAt, ".", map[string]string{"K": "v"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(bytes.NewReader(tb))
+	n := 0
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !h.ModTime.Equal(packAt) {
+			t.Fatalf("%s mtime = %v, want %v", h.Name, h.ModTime, packAt)
+		}
+		n++
+	}
+	if n != 3 {
+		t.Fatalf("entries = %d", n)
+	}
+}
+
 func TestPack_ManifestExcludesEnvAndEnvIs0600(t *testing.T) {
 	fs := memfs.New()
 	put(t, fs, "app/compose.yaml", "services: {}\n")
 	put(t, fs, "app/conf/a.txt", "a")
 	put(t, fs, "other/x", "x")
-	tb, manifest, err := Pack(fs, "app", map[string]string{"K": "v"})
+	tb, manifest, err := Pack(fs, packAt, "app", map[string]string{"K": "v"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +270,7 @@ func TestPack_ManifestExcludesEnvAndEnvIs0600(t *testing.T) {
 		t.Fatal("packed outside dir")
 	}
 	// No env at all: no .env entry.
-	tb, _, err = Pack(fs, "app", nil)
+	tb, _, err = Pack(fs, packAt, "app", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +283,7 @@ func TestPack_MergesRepoEnvVaultWins(t *testing.T) {
 	fs := memfs.New()
 	put(t, fs, "compose.yaml", "services: {}\n")
 	put(t, fs, ".env", "A=repo\nB=keep\n# note\n")
-	tb, manifest, err := Pack(fs, ".", map[string]string{"A": "vault", "C": "has space"})
+	tb, manifest, err := Pack(fs, packAt, ".", map[string]string{"A": "vault", "C": "has space"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +299,7 @@ func TestPack_MergesRepoEnvVaultWins(t *testing.T) {
 		t.Fatalf("env = %q", e.body)
 	}
 	// Repo .env alone is still written 0600 and not in the manifest.
-	tb, _, err = Pack(fs, ".", nil)
+	tb, _, err = Pack(fs, packAt, ".", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +325,7 @@ func TestPack_RejectsUnsafeEntries(t *testing.T) {
 			fs := memfs.New()
 			put(t, fs, "compose.yaml", "services: {}\n")
 			setup(fs)
-			_, _, err := Pack(fs, ".", nil)
+			_, _, err := Pack(fs, packAt, ".", nil)
 			wantCode(t, err, apperr.CodeDockerComposeInvalid)
 		})
 	}
@@ -291,7 +334,7 @@ func TestPack_RejectsUnsafeEntries(t *testing.T) {
 	for i := 0; i < 500; i++ {
 		put(t, fs, "f"+strings.Repeat("0", i/26)+string(rune('a'+i%26)), "x")
 	}
-	if _, _, err := Pack(fs, ".", nil); err != nil {
+	if _, _, err := Pack(fs, packAt, ".", nil); err != nil {
 		t.Fatalf("500 files: %v", err)
 	}
 }
@@ -301,7 +344,7 @@ func TestPack_TotalSizeLimit(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		put(t, fs, "f"+string(rune('a'+i)), strings.Repeat("x", 1900<<10))
 	}
-	_, _, err := Pack(fs, ".", nil)
+	_, _, err := Pack(fs, packAt, ".", nil)
 	wantCode(t, err, apperr.CodeDockerComposeInvalid)
 }
 

@@ -297,7 +297,7 @@ func (j *job) fetch(ctx context.Context, env map[string]string) ([]byte, []strin
 		return nil, nil, err
 	}
 	j.d.CommitSHA = tree.SHA
-	return gitsrc.Pack(tree.FS, j.app.Path, env)
+	return gitsrc.Pack(tree.FS, tree.Time, j.app.Path, env)
 }
 
 // validate runs config on the staged copy. Its stdout holds interpolated

@@ -31,5 +31,6 @@ Published migrations are immutable.
 - 2026-11-05: real AWS, Aliyun and GCP inventory accepted at `main-1bbb8fe`.
 - 2026-11-13: native GKE authentication verified in Production at `709db86`.
 - v0.1.4: published after Production acceptance of the Docker and Inventory UX revision.
+- 2026-12-15: Docker Compose GitOps (unreleased migration 00022, per-host compose directory) accepted in Production at `main-9cdd90f`.
 
 Per-release CI runs, artifact checksums and image digests are recorded in the `*-release.md` [plans](superpowers/plans/). Operator acceptance and automated artifact verification are recorded separately.

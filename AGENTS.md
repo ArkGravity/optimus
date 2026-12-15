@@ -26,21 +26,20 @@ Unreleased on main:
 
 - PR #19 (`a103b80`) renders absolute UI timestamps on a 24-hour clock through
   `web/src/utils/date-time.ts`.
-- PR #21 (`558ce0b`, 2026-12-15) adds Docker Compose GitOps: Git
-  repositories, compose applications delivered to Docker hosts over SSH,
-  encrypted `.env`, deployments with drift status, and migration 00022. Design:
+- Docker Compose GitOps (PR #21 `558ce0b`, PR #23 `9cdd90f`): Git
+  repositories, compose applications delivered to Docker hosts over SSH into
+  each host's `compose_root` (default `<SSH user home>/optimus-compose`,
+  detected by Test connection, locked after delivery), encrypted `.env`,
+  deployments with drift status, and migration 00022. Design:
   `docs/superpowers/specs/2026-12-14-docker-compose-gitops-design.md`; plan and
   evidence: `docs/superpowers/plans/2026-12-14-docker-compose-gitops.md`;
-  checklist: `scripts/docker-compose-smoke.md`. Main CI run 49510280046
-  passed and published `main-558ce0b`. The operator accepted a local UI
-  walkthrough on Colima (2026-12-15); not released or Production-accepted.
+  operations: `docs/operations/docker.md`; checklist:
+  `scripts/docker-compose-smoke.md`. Main CI run 49587729092 published
+  `main-9cdd90f`; the operator reported Production acceptance of
+  `main-9cdd90f` on 2026-12-15. Not released.
 
 Schema: head is `00022_create_docker_compose.sql` (unreleased, on main); the
-next migration is 00023. By operator decision (2026-12-15) 00022 was edited in
-place after `558ce0b`/`9b54873` to add `docker_hosts.compose_root`; databases
-that applied the earlier 00022 must roll back one step with the previous
-binary before upgrading (`docs/operations/docker.md`). 00022 freezes at the
-next release.
+next migration is 00023.
 Published migrations, version tags, images and release attachments are
 immutable; publish a new version for corrections and never move a tag.
 The published 00001–00021 migrations plus the unreleased 00022 are the only
@@ -48,8 +47,9 @@ supported schema lineage; see `docs/operations/recovery.md`.
 
 Environments: Dev and Production (UAT skipped). Production acceptance records:
 P0–P4 at `d0016d0` (2026-10-28, historical schema), real AWS/Aliyun/GCP inventory
-at `main-1bbb8fe` (2026-11-05), native GKE at `709db86` (2026-11-13), and the
-v0.1.4 revision before its publication. Fixture and CI evidence never substitutes
+at `main-1bbb8fe` (2026-11-05), native GKE at `709db86` (2026-11-13), the
+v0.1.4 revision before its publication, and Docker Compose GitOps at
+`main-9cdd90f` (2026-12-15). Fixture and CI evidence never substitutes
 for real-provider or operator acceptance; record them separately.
 Observability Center is a single Coming Soon page.
 
