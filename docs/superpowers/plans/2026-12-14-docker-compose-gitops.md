@@ -661,3 +661,9 @@ Operator UI walkthrough (2026-12-15): Colima `optimus-dev` stack with an SSH
 Docker host and Git server fixture container; Git repository, application,
 deploy, out-of-sync after a new commit, redeploy, down with and without volume
 removal, and delete were accepted. The fixture was removed afterwards.
+
+Delivery (2026-12-15, operator-authorized): commit `e95722f` on
+`feat/docker-compose-gitops`; PR #21 checks passed (backend quality, unit and
+database tests, web checks, Docker build); merged to main as `558ce0b`. Main CI
+run 49510280046 passed every gate and published `main-558ce0b` to GHCR and
+Docker Hub. Not released or Production-accepted.
