@@ -22,20 +22,21 @@ notes PR #17), with no backend or migration changes. The operator authorized
 publication; Production acceptance has not been reported. Evidence:
 `docs/superpowers/plans/2026-12-10-v0.1.5-release.md`.
 
-Unreleased on main: PR #19 (`a103b80`) renders absolute UI timestamps on a
-24-hour clock through `web/src/utils/date-time.ts`.
+Unreleased on main:
 
-Unreleased feature branch `feat/docker-compose-gitops` adds Docker Compose
-GitOps: Git repositories, compose applications delivered to Docker hosts over
-SSH, encrypted `.env`, deployments with drift status, and migration 00022.
-Design: `docs/superpowers/specs/2026-12-14-docker-compose-gitops-design.md`;
-plan and local Colima smoke evidence (2026-12-15):
-`docs/superpowers/plans/2026-12-14-docker-compose-gitops.md`; checklist:
-`scripts/docker-compose-smoke.md`. The operator accepted a local UI walkthrough
-on Colima (2026-12-15); not merged, released or Production-accepted.
+- PR #19 (`a103b80`) renders absolute UI timestamps on a 24-hour clock through
+  `web/src/utils/date-time.ts`.
+- PR #21 (`558ce0b`, 2026-12-15) adds Docker Compose GitOps: Git
+  repositories, compose applications delivered to Docker hosts over SSH,
+  encrypted `.env`, deployments with drift status, and migration 00022. Design:
+  `docs/superpowers/specs/2026-12-14-docker-compose-gitops-design.md`; plan and
+  evidence: `docs/superpowers/plans/2026-12-14-docker-compose-gitops.md`;
+  checklist: `scripts/docker-compose-smoke.md`. Main CI run 49510280046
+  passed and published `main-558ce0b`. The operator accepted a local UI
+  walkthrough on Colima (2026-12-15); not released or Production-accepted.
 
-Schema: head is `00022_create_docker_compose.sql` (unreleased, on
-`feat/docker-compose-gitops`); the next migration is 00023.
+Schema: head is `00022_create_docker_compose.sql` (unreleased, on main); the
+next migration is 00023.
 Published migrations, version tags, images and release attachments are
 immutable; publish a new version for corrections and never move a tag.
 The published 00001–00021 migrations plus the unreleased 00022 are the only

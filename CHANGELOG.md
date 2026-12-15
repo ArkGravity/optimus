@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-On feature branch `feat/docker-compose-gitops`; not merged or released.
+Merged to main in PR #21 (`558ce0b`); not released.
 
 - Add Docker Compose GitOps: register Git repositories (SSH key, token or
   public) with host key pinning, bind a repository directory to a Docker host
