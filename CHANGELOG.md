@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## v0.1.6 — 2026-12-15
 
-Merged to main in PR #21 (`558ce0b`) and PR #23 (`9cdd90f`); not released.
-Docker Compose GitOps was accepted in Production at `main-9cdd90f`
-(2026-12-15).
+Docker Compose GitOps (PR #21, #23, #24), accepted in Production at
+`main-9cdd90f` (2026-12-15); additive migration 00022. See
+[v0.1.6 notes](docs/releases/v0.1.6.md).
 
 - Add Docker Compose GitOps: register Git repositories (SSH key, token or
   public) with host key pinning, bind a repository directory to a Docker host
@@ -23,6 +23,7 @@ Docker Compose GitOps was accepted in Production at `main-9cdd90f`
   directory is locked once applications have been delivered there, and an
   unwritable directory is reported by name (see `docs/operations/docker.md`).
 - Delivered compose files carry their commit's time instead of 1970-01-01.
+- Show absolute UI timestamps on a 24-hour clock (PR #19).
 
 ## v0.1.5 — 2026-12-10
 

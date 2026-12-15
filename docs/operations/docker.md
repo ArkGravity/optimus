@@ -77,7 +77,8 @@ Every compose route needs `docker:environment:read` plus a compose permission:
 `docker:compose:read` (lists, status, files, deployment history),
 `docker:compose:write` (repositories, applications, environment, connection
 test) and `docker:compose:deploy` (up/pull/down). Deleting an application needs
-both write and deploy. Custom roles need explicit grants after upgrading.
+both write and deploy. Available since v0.1.6 (migration 00022); custom roles
+need explicit grants after upgrading.
 
 ### Repository URLs and credentials
 
