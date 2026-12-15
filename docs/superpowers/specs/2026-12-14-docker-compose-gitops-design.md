@@ -312,8 +312,8 @@ Containers → Docker:
 The first production deploy failed because the SSH user could not create the
 fixed `/opt/optimus/compose`. Operator decisions:
 
-- `docker_hosts.compose_root` (nullable, absolute, quoting-safe; added to the
-  unreleased 00022 in place rather than a new 00023). Its default is
+- `docker_hosts.compose_root` (nullable, absolute, quoting-safe; part of
+  migration 00022). Its default is
   `<SSH user home>/optimus-compose`, where home is the real `$HOME` read over
   SSH, never assumed to be `/home/<user>`; the stored value is a concrete path.
 - Host probe and test check compose readiness over a second SSH connection
@@ -330,8 +330,11 @@ fixed `/opt/optimus/compose`. Operator decisions:
 - Deploying to a host without a root is refused before any command is sent;
   an upload failure caused by permissions reports the directory instead of a
   generic failure.
-- Databases that applied the earlier 00022 roll back one step with the
-  previous binary before upgrading (`docs/operations/docker.md`).
+
+This per-host directory is the operating standard; the fixed
+`/opt/optimus/compose` in the original design and plan is superseded. Delivered
+in PR #23 (`9cdd90f`) and accepted in Production at `main-9cdd90f`
+(2026-12-15).
 
 ## Left to the builder
 

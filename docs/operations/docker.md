@@ -115,25 +115,6 @@ encrypted in the vault and never returned.
   `<root>/.staging/<project>-<id>` on the host containing a merged `.env`.
   Remove it manually.
 
-### Upgrading a database that ran the earlier 00022
-
-Migration 00022 gained `docker_hosts.compose_root` after the `main-558ce0b`
-and `main-9b54873` images were published, before any release. A database that
-already applied the earlier 00022 records version 22 and would not receive the
-column. Before starting a newer image on such a database:
-
-1. Stop Optimus.
-2. With the **previously deployed** image or binary, roll back exactly one
-   migration: `optimus migrate -dir down` (it should report version 21). This
-   drops the compose tables, their data (repositories, applications, encrypted
-   environments, deployment history) and the pinned Docker host keys.
-3. Start the new image; its `migrate` step re-applies 00022. Re-create the
-   repositories and applications; host keys are pinned again on the next
-   connection.
-
-Files already delivered to hosts are not touched; remove a project manually
-with `docker compose -p <project> down` in its old directory if needed.
-
 ### Host key pinning and re-trust
 
 Docker hosts and Git SSH repositories use trust on first use: with no pinned
