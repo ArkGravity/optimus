@@ -17,33 +17,28 @@ Cross-check checkpoints with Git status/history.
 
 ## Status
 
-Latest release (2026-12-10): **v0.1.5**, the console UI refresh (PR #15, #16;
-notes PR #17), with no backend or migration changes. The operator authorized
-publication; Production acceptance has not been reported. Evidence:
-`docs/superpowers/plans/2026-12-10-v0.1.5-release.md`.
+Latest release (2026-12-15): **v0.1.6**, Docker Compose GitOps (PR #21, #23,
+#24; notes PR #26), published as
+[GitHub Release `483905034`](https://github.com/ArkGravity/optimus/releases/tag/v0.1.6)
+at `2026-12-15T21:32:40Z` from `ad71ab3`. Git repositories, compose
+applications delivered to Docker hosts over SSH into each host's
+`compose_root` (default `<SSH user home>/optimus-compose`, detected by Test
+connection, locked after delivery), encrypted `.env`, deployments with drift
+status, 24-hour UI timestamps (PR #19) and migration 00022. The operator
+authorized publication and accepted the feature in Production at
+`main-9cdd90f` (2026-12-15); the tagged revision itself has not been
+Production-accepted. Design:
+`docs/superpowers/specs/2026-12-14-docker-compose-gitops-design.md`; plan:
+`docs/superpowers/plans/2026-12-14-docker-compose-gitops.md`; operations:
+`docs/operations/docker.md`; checklist: `scripts/docker-compose-smoke.md`;
+release evidence: `docs/superpowers/plans/2026-12-15-v0.1.6-release.md`.
 
-Unreleased on main:
-
-- PR #19 (`a103b80`) renders absolute UI timestamps on a 24-hour clock through
-  `web/src/utils/date-time.ts`.
-- Docker Compose GitOps (PR #21 `558ce0b`, PR #23 `9cdd90f`): Git
-  repositories, compose applications delivered to Docker hosts over SSH into
-  each host's `compose_root` (default `<SSH user home>/optimus-compose`,
-  detected by Test connection, locked after delivery), encrypted `.env`,
-  deployments with drift status, and migration 00022. Design:
-  `docs/superpowers/specs/2026-12-14-docker-compose-gitops-design.md`; plan and
-  evidence: `docs/superpowers/plans/2026-12-14-docker-compose-gitops.md`;
-  operations: `docs/operations/docker.md`; checklist:
-  `scripts/docker-compose-smoke.md`. Main CI run 49587729092 published
-  `main-9cdd90f`; the operator reported Production acceptance of
-  `main-9cdd90f` on 2026-12-15. Not released.
-
-Schema: head is `00022_create_docker_compose.sql` (unreleased, on main); the
+Schema: head is `00022_create_docker_compose.sql` (published in v0.1.6); the
 next migration is 00023.
 Published migrations, version tags, images and release attachments are
 immutable; publish a new version for corrections and never move a tag.
-The published 00001–00021 migrations plus the unreleased 00022 are the only
-supported schema lineage; see `docs/operations/recovery.md`.
+The published 00001–00022 migrations are the only supported schema lineage;
+see `docs/operations/recovery.md`.
 
 Environments: Dev and Production (UAT skipped). Production acceptance records:
 P0–P4 at `d0016d0` (2026-10-28, historical schema), real AWS/Aliyun/GCP inventory
@@ -55,6 +50,7 @@ Observability Center is a single Coming Soon page.
 
 | Version | Date | GitHub Release | Source commit | Annotated tag object |
 | --- | --- | --- | --- | --- |
+| v0.1.6 | 2026-12-15 | `483905034` | `ad71ab3e6e79356249db019a235df003877fcbed` | `742ee64648e1b49d3b9e2dcced0aa877878f789b` |
 | v0.1.5 | 2026-12-10 | `477134350` | `46019609daad5dc31a5c6ac67bc2db37dbfab4ba` | `a909d26b562d8ba0233832bd78a5baf9cc77c3d5` |
 | v0.1.4 | 2026-11-18 | `450662295` | `9fabf263003c525668fe1f4b11da46026ce0f571` | `50c0dfe94077fa40618c3299ac897f9e35a9f7c2` |
 | v0.1.3 | 2026-11-18 | `450441441` | `29a966d63a05f17894b468f5ba4cd3ea0a6bcdc4` | `80b317f9cf96a770d044a19b348ca1f68af6bc13` |
