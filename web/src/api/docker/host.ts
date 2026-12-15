@@ -36,6 +36,10 @@ export function makeDockerHostApi(client: AxiosInstance) {
       const r = await client.post<Envelope<DockerHostTestResult>>(`${base}/${id}/test`)
       return r.data.data
     },
+    /** Forget the pinned SSH host key; the next successful connection pins the key presented. */
+    retrust: async (id: number) => {
+      await client.post<Envelope<{ ok: boolean }>>(`${base}/${id}/retrust`)
+    },
   }
 }
 

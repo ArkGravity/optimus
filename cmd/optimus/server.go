@@ -211,6 +211,12 @@ func runServer(args []string) {
 	// credentials Consumer; host passwords use the shared vault cipher.
 	dockerModule := docker.New(gdb, cipher, credsModule.Consumer, auditRec)
 	dockerModule.MountRoutes(protected, permCache)
+	// Deployments interrupted by a previous process must not block their
+	// applications; fail them before the HTTP server starts serving.
+	if err := dockerModule.Start(context.Background()); err != nil {
+		logger.Error("docker compose recovery", "err", err)
+		os.Exit(1)
+	}
 
 	// P3 applications: chart-repo CRUD + application CRUD + helm-driven
 	// release lifecycle. Wiring order matters because three cross-package

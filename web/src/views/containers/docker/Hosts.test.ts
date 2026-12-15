@@ -15,7 +15,7 @@ vi.mock('ant-design-vue', () => ({ message: { success, error: showError } }))
 const row = {
   id: 4, name: 'build-01', description: '', host: '10.0.0.4', port: 2222, socket_path: '/var/run/docker.sock',
   auth_type: 'ssh_key' as const, ssh_key_id: 9, ssh_key_name: 'deploy-key', username: 'deploy',
-  last_check_ok: false, last_check_error: 'unreachable', created_at: '2026-11-18T10:00:00Z', updated_at: '2026-11-18T10:00:00Z',
+  host_key_fingerprint: 'SHA256:abc123', last_check_ok: false, last_check_error: 'unreachable', created_at: '2026-11-18T10:00:00Z', updated_at: '2026-11-18T10:00:00Z',
 }
 const ATable = defineComponent({
   props: ['columns', 'dataSource'],
@@ -41,6 +41,7 @@ function mountHosts(permissions: string[]) {
     list: vi.fn().mockResolvedValue({ items: [row], total: 1, page: 1, page_size: 20 }),
     get: vi.fn(), remove: vi.fn().mockResolvedValue(undefined),
     test: vi.fn().mockResolvedValue({ ok: true, server_version: '27.3.1', checked_at: '' }),
+    retrust: vi.fn().mockResolvedValue(undefined),
   }
   const wrapper = mount(Hosts, { global: {
     provide: { dockerHostApi: api }, stubs,
@@ -78,10 +79,27 @@ describe('Docker Hosts', () => {
     expect(wrapper.find('.delete-host').exists()).toBe(true)
     const docker = useDockerStore()
     docker.setHost(4, 'build-01')
-    await wrapper.get('.confirm').trigger('click')
+    await wrapper.findAll('.confirm')[1]!.trigger('click')
     await flushPromises()
     expect(api.remove).toHaveBeenCalledWith(4)
     expect(docker.selectedHostId).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('shows the pinned fingerprint and gates re-trust on write permission', async () => {
+    const readOnly = mountHosts(['docker:environment:read'])
+    await flushPromises()
+    expect(readOnly.wrapper.text()).toContain('SHA256:abc123')
+    expect(readOnly.wrapper.find('.retrust-host').exists()).toBe(false)
+    readOnly.wrapper.unmount()
+
+    const { wrapper, api } = mountHosts(['docker:environment:read', 'docker:environment:write'])
+    await flushPromises()
+    expect(wrapper.find('.retrust-host').exists()).toBe(true)
+    await wrapper.findAll('.confirm')[0]!.trigger('click')
+    await flushPromises()
+    expect(api.retrust).toHaveBeenCalledWith(4)
+    expect(success).toHaveBeenCalledWith('docker.host.retrusted')
     wrapper.unmount()
   })
 })

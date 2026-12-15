@@ -32,6 +32,7 @@
         <template v-else-if="column.key === 'auth'">
           {{ record.auth_type === 'password' ? $t('docker.host.auth_password') : (record.ssh_key_name || $t('docker.host.auth_ssh_key')) }}
         </template>
+        <template v-else-if="column.key === 'fingerprint'"><code class="host-fingerprint">{{ record.host_key_fingerprint || '-' }}</code></template>
         <template v-else-if="column.key === 'status'">
           <a-tooltip :title="record.last_check_error || undefined">
             <a-badge :status="statusBadge(record.last_check_ok)" :text="statusLabel(record.last_check_ok)" />
@@ -43,6 +44,9 @@
           <a-space>
             <a v-permission="WRITE" class="edit-host" @click="openEdit(record)">{{ $t('common.edit') }}</a>
             <a class="test-host" :class="{ disabled: testing[record.id] }" @click="test(record)">{{ $t('docker.host.test') }}</a>
+            <a-popconfirm :title="$t('docker.host.confirm_retrust', { name: record.name })" @confirm="retrust(record)">
+              <a v-permission="WRITE" class="retrust-host" :class="{ disabled: retrusting[record.id] }">{{ $t('docker.host.retrust') }}</a>
+            </a-popconfirm>
             <a-popconfirm :title="$t('docker.host.confirm_delete', { name: record.name })" @confirm="remove(record)">
               <a v-permission="WRITE" class="delete-host danger">{{ $t('common.delete') }}</a>
             </a-popconfirm>
@@ -98,6 +102,7 @@ const columns = computed(() => [
   { key: 'auth', title: t('docker.host.auth') },
   { key: 'username', title: t('docker.host.username'), dataIndex: 'username' },
   { key: 'socket_path', title: t('docker.host.socket_path'), dataIndex: 'socket_path' },
+  { key: 'fingerprint', title: t('docker.host.fingerprint') },
   { key: 'status', title: t('docker.host.status') },
   { key: 'last_checked_at', title: t('docker.host.last_checked_at') },
   { key: 'created_at', title: t('common.created_at') },
@@ -107,6 +112,7 @@ const columns = computed(() => [
 const formOpen = ref(false)
 const editing = ref<DockerHost | null>(null)
 const testing = reactive<Record<number, boolean>>({})
+const retrusting = reactive<Record<number, boolean>>({})
 
 function statusBadge(ok?: boolean) {
   return ok === true ? 'success' : ok === false ? 'error' : 'default'
@@ -145,6 +151,20 @@ async function test(host: DockerHost) {
     message.error(errorText(error, t('network.error')))
   } finally {
     testing[host.id] = false
+  }
+}
+
+async function retrust(host: DockerHost) {
+  if (retrusting[host.id]) return
+  retrusting[host.id] = true
+  try {
+    await hostApi.retrust(host.id)
+    message.success(t('docker.host.retrusted'))
+    reload()
+  } catch (error) {
+    message.error(errorText(error, t('network.error')))
+  } finally {
+    retrusting[host.id] = false
   }
 }
 

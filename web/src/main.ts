@@ -39,6 +39,8 @@ import { makeAssetsSyncApi } from '@/api/assets/sync'
 import { makeDockerHostApi } from '@/api/docker/host'
 import { makeDockerImageApi } from '@/api/docker/image'
 import { makeDockerContainerApi } from '@/api/docker/container'
+import { makeDockerGitRepoApi } from '@/api/docker/git-repo'
+import { makeDockerComposeAppApi } from '@/api/docker/compose-app'
 import { useAuthStore } from '@/stores/auth'
 import { useMenuStore } from '@/stores/menu'
 import { useAppStore } from '@/stores/app'
@@ -92,6 +94,8 @@ app.provide('assetsSyncApi', makeAssetsSyncApi(client))
 app.provide('dockerHostApi', makeDockerHostApi(client))
 app.provide('dockerImageApi', makeDockerImageApi(client))
 app.provide('dockerContainerApi', makeDockerContainerApi(client))
+app.provide('dockerGitRepoApi', makeDockerGitRepoApi(client))
+app.provide('dockerComposeAppApi', makeDockerComposeAppApi(client))
 
 installGuards(router, meApi)
 app.use(router)

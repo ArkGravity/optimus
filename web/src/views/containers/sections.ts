@@ -10,12 +10,16 @@ export const kubernetesSections = [
 
 export const kubernetesPermissions = [...new Set(kubernetesSections.flatMap(section => [...section.permissions]))]
 
-// Every section is readable with docker:environment:read; the write
-// permission only gates mutation controls inside the sections.
+// The Environment sections are readable with docker:environment:read; the write
+// permission only gates mutation controls inside the sections. Compose also
+// needs docker:environment:read (its route meta requires both) because it
+// reuses the host list.
 export const dockerSections = [
   { key: 'hosts', label: 'docker.sections.hosts', permissions: ['docker:environment:read'] },
   { key: 'images', label: 'docker.sections.images', permissions: ['docker:environment:read'] },
   { key: 'containers', label: 'docker.sections.containers', permissions: ['docker:environment:read'] },
+  { key: 'compose', label: 'docker.sections.compose', permissions: ['docker:compose:read'] },
 ] as const
 
-export const dockerPermissions = [...new Set(dockerSections.flatMap(section => [...section.permissions]))]
+// Menu-level gate: every Docker section additionally requires environment read.
+export const dockerPermissions = ['docker:environment:read']

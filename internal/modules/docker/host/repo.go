@@ -49,6 +49,14 @@ func (r *Repo) GetForUpdate(ctx context.Context, tx *gorm.DB, id uint64) (*model
 	return &m, nil
 }
 
+// CountLiveApps counts non-deleted compose applications placed on the host.
+func (r *Repo) CountLiveApps(ctx context.Context, tx *gorm.DB, id uint64) (int64, error) {
+	var n int64
+	err := tx.WithContext(ctx).Model(&models.DockerComposeApp{}).
+		Where("host_id = ? AND deleted_at IS NULL", id).Count(&n).Error
+	return n, err
+}
+
 func (r *Repo) FindByName(ctx context.Context, name string) (*models.DockerHost, error) {
 	var m models.DockerHost
 	if err := r.db.WithContext(ctx).Where("name = ?", name).First(&m).Error; err != nil {
@@ -131,4 +139,20 @@ func mapWriteError(err error) error {
 		return apperr.Wrap(err, apperr.CodeConflict, "docker.host.name_taken", "Docker host name already exists")
 	}
 	return err
+}
+
+// PinHostKey stores the fingerprint only while none is pinned.
+func (r *Repo) PinHostKey(ctx context.Context, id uint64, fp string) error {
+	return r.db.WithContext(ctx).
+		Model(&models.DockerHost{}).
+		Where("id = ? AND host_key_fingerprint IS NULL", id).
+		Update("host_key_fingerprint", fp).Error
+}
+
+// ClearHostKey removes the pinned fingerprint.
+func (r *Repo) ClearHostKey(ctx context.Context, id uint64) error {
+	return r.db.WithContext(ctx).
+		Model(&models.DockerHost{}).
+		Where("id = ?", id).
+		Update("host_key_fingerprint", nil).Error
 }

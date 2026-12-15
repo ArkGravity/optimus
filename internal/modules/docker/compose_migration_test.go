@@ -1,0 +1,76 @@
+//go:build dbtest
+
+package docker_test
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/pressly/goose/v3"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ArkGravity/optimus/internal/infra/db"
+)
+
+func TestMigration_DockerCompose(t *testing.T) {
+	migrationsDir := filepath.Join("..", "..", "..", "migrations")
+	gdb, cleanup := db.StartTestPostgres(t, migrationsDir)
+	t.Cleanup(cleanup)
+
+	for _, table := range []string{"docker_git_repos", "docker_compose_apps", "docker_compose_deployments"} {
+		require.True(t, gdb.Migrator().HasTable(table), table)
+	}
+	require.True(t, gdb.Migrator().HasColumn("docker_hosts", "host_key_fingerprint"))
+	for _, col := range []string{"deployed_repo_id", "deployed_branch", "deployed_path"} {
+		require.True(t, gdb.Migrator().HasColumn("docker_compose_apps", col), col)
+	}
+
+	require.NoError(t, gdb.Exec(`INSERT INTO docker_hosts (id, name, host, auth_type, username, password_enc)
+		VALUES (1, 'h1', 'h', 'password', 'root', '\x01')`).Error)
+	require.NoError(t, gdb.Exec(`INSERT INTO docker_git_repos (id, name, url, auth_type) VALUES (1, 'r1', 'https://x/y.git', 'none')`).Error)
+
+	// token repo must not carry an SSH key and must carry a token.
+	require.NoError(t, gdb.Exec(`INSERT INTO credentials_ssh_keys (id, name, username, private_key_enc)
+		VALUES (1, 'k', 'u', '\x01')`).Error)
+	require.Error(t, gdb.Exec(`INSERT INTO docker_git_repos (name, url, auth_type, ssh_key_id, token_enc)
+		VALUES ('bad', 'https://x/z.git', 'token', 1, '\x01')`).Error)
+	require.Error(t, gdb.Exec(`INSERT INTO docker_git_repos (name, url, auth_type) VALUES ('bad2', 'https://x/z.git', 'token')`).Error)
+
+	insertApp := func(name string) error {
+		return gdb.Exec(`INSERT INTO docker_compose_apps (name, repo_id, branch, path, host_id, project_name)
+			VALUES (?, 1, 'main', '.', 1, 'proj')`, name).Error
+	}
+	require.NoError(t, insertApp("a1"))
+	require.Error(t, insertApp("a2"))
+	require.NoError(t, gdb.Exec(`UPDATE docker_compose_apps SET deleted_at = NOW() WHERE name = 'a1'`).Error)
+	require.NoError(t, insertApp("a2"))
+
+	var appID uint64
+	require.NoError(t, gdb.Raw(`SELECT id FROM docker_compose_apps WHERE name = 'a2'`).Scan(&appID).Error)
+	// The deployed source is nullable and sized like branch and path.
+	var nulls int64
+	require.NoError(t, gdb.Raw(`SELECT count(*) FROM docker_compose_apps WHERE id = ?
+		AND deployed_repo_id IS NULL AND deployed_branch IS NULL AND deployed_path IS NULL`, appID).Scan(&nulls).Error)
+	require.EqualValues(t, 1, nulls)
+	require.NoError(t, gdb.Exec(`UPDATE docker_compose_apps SET deployed_repo_id = 1, deployed_branch = ?, deployed_path = ?
+		WHERE id = ?`, strings.Repeat("b", 255), strings.Repeat("p", 512), appID).Error)
+	require.Error(t, gdb.Exec(`UPDATE docker_compose_apps SET deployed_branch = ? WHERE id = ?`, strings.Repeat("b", 256), appID).Error)
+	require.Error(t, gdb.Exec(`UPDATE docker_compose_apps SET deployed_path = ? WHERE id = ?`, strings.Repeat("p", 513), appID).Error)
+	insertDep := func() error {
+		return gdb.Exec(`INSERT INTO docker_compose_deployments (app_id, action, status) VALUES (?, 'up', 'pending')`, appID).Error
+	}
+	require.NoError(t, insertDep())
+	require.Error(t, insertDep())
+
+	sqlDB, err := gdb.DB()
+	require.NoError(t, err)
+	abs, err := filepath.Abs(migrationsDir)
+	require.NoError(t, err)
+	require.NoError(t, goose.SetDialect("postgres"))
+	require.NoError(t, goose.Down(sqlDB, abs))
+	require.False(t, gdb.Migrator().HasTable("docker_compose_apps"))
+	require.False(t, gdb.Migrator().HasColumn("docker_hosts", "host_key_fingerprint"))
+	require.NoError(t, goose.Up(sqlDB, abs))
+	require.True(t, gdb.Migrator().HasTable("docker_compose_deployments"))
+}

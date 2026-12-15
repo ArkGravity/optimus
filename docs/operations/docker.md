@@ -14,8 +14,8 @@ connection metadata is stored.
    default.
 3. Use **Test connection** before Save. Save itself probes first and only
    persists the host after a successful probe; the saved host's Reachable/
-   Unreachable status is then recorded. Host key fingerprint pinning is not
-   enforced in this version.
+   Unreachable status is then recorded. The SSH host key fingerprint is pinned
+   on first use; see [Host key pinning](#host-key-pinning-and-re-trust).
 4. On Images and Containers, select the host with HostPicker. The picker never
    auto-selects.
 
@@ -26,3 +26,86 @@ start/stop/restart/delete. Selecting an SSH Key also needs
 
 Available since v0.1.4 (migration 00021). After upgrading, custom roles need
 explicit `docker:environment:*` grants; see [upgrade](recovery.md#upgrade-a-release).
+
+## Compose applications (GitOps)
+
+A compose application binds a Git repository directory to one Docker host and
+project name. Optimus clones the repository in memory, delivers the manifest
+files to the host over SSH and runs `docker compose` there. Applications and
+repositories live under Docker > Compose.
+
+### Host prerequisites
+
+- Docker Compose v2 plugin: `docker compose version` must work for the SSH
+  user. The legacy `docker-compose` binary is not used.
+- The SSH user needs write access to `/opt/optimus/compose` (created on first
+  deploy if its parent is writable) and access to the Docker socket
+  (typically membership of the `docker` group).
+- Each project is delivered to `/opt/optimus/compose/<project>`.
+- sshd must allow forwarding to the Docker socket: `AllowTcpForwarding yes`
+  (or `local`) in `sshd_config`, then reload sshd. Alpine and some hardened
+  images default to `no`, which makes the host test fail with "Docker socket
+  unavailable on host".
+
+### Permissions
+
+Every compose route needs `docker:environment:read` plus a compose permission:
+`docker:compose:read` (lists, status, files, deployment history),
+`docker:compose:write` (repositories, applications, environment, connection
+test) and `docker:compose:deploy` (up/pull/down). Deleting an application needs
+both write and deploy. Custom roles need explicit grants after upgrading.
+
+### Repository URLs and credentials
+
+Repository URLs must be `https://` or `ssh://` (or scp-style) and must not
+embed credentials; use the SSH key or token fields instead. Tokens are stored
+encrypted in the vault and never returned.
+
+### `.env` semantics
+
+- The application's environment is edited from the UI and stored encrypted;
+  only key names are shown afterwards and audited.
+- Optimus writes a `.env` file next to the manifest. It is the merge of the
+  repository directory's own `.env` (if any) and the keys saved in Optimus;
+  vault keys win on conflict. The file is written with mode 0600 and is never
+  part of the delivered manifest list.
+- Compose uses `.env` only for variable interpolation (`${VAR}`). To inject
+  values into a container, reference them in the compose file, for example
+  `env_file: .env`.
+- Changing the environment marks the application as drifted until it is
+  deployed again.
+
+### Data, volumes and deletion
+
+- Bind-mount data placed under the project directory survives redeploys and
+  application deletion. Delete removes only the delivered manifest files and
+  `.env`; the managed directory is never deleted recursively.
+- Deleting with Teardown runs `docker compose down`. Selecting "remove
+  volumes" (it requires typing the project name) adds `-v`, which removes named
+  non-external volumes and anonymous volumes of the project. External volumes
+  and bind mounts are kept.
+- Detach removes the application from Optimus and leaves the project running.
+- Service image references are stored with each deployment for drift
+  detection. Do not put secrets in image names or tags.
+- A deployment that times out (10 minutes) may leave
+  `<root>/.staging/<project>-<id>` on the host containing a merged `.env`.
+  Remove it manually.
+
+### Host key pinning and re-trust
+
+Docker hosts and Git SSH repositories use trust on first use: with no pinned
+fingerprint, the first successful connection pins whatever SSH host key the
+server presents. Saving a host probes it and its first connection pins the key;
+saving an SSH repository pins the key its own probe observed. The UI does not
+ask you to confirm the fingerprint, so compare the value shown in the Hosts or
+Git repositories list with the server's key out of band (for example
+`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server).
+
+A later mismatch fails the connection (code 44106) and never reconnects
+silently. After a legitimate key change, an operator with write access uses
+**Re-trust** on the host (`/docker/hosts/:id/retrust`, requires
+`docker:environment:write`) or on the repository
+(`/docker/git-repos/:id/retrust`, requires `docker:compose:write`). Re-trust
+only clears the pin; the next successful connection (test, branch list,
+status, file view or deploy) pins the key presented then. Verify the new
+fingerprint in the list out of band right after re-trusting.

@@ -5,10 +5,12 @@ package docker_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +26,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/modules/credentials/vault"
 	"github.com/ArkGravity/optimus/internal/modules/docker"
 	"github.com/ArkGravity/optimus/internal/modules/docker/container"
+	"github.com/ArkGravity/optimus/internal/modules/docker/deploy"
 	"github.com/ArkGravity/optimus/internal/modules/docker/image"
 	"github.com/ArkGravity/optimus/internal/modules/docker/internal/enginetest"
 	"github.com/ArkGravity/optimus/internal/modules/rbac"
@@ -155,4 +158,161 @@ func TestLiveMutationsAreAudited(t *testing.T) {
 	check("docker.image.prune", map[string]any{"all": true, "space_reclaimed": float64(512)})
 	check("docker.container.stop", map[string]any{"container": "web", "host_name": "edge-1"})
 	require.Empty(t, logs("docker.container.delete"), "failed mutations are not audited")
+}
+
+func TestRoutes_ComposePermissionMatrix(t *testing.T) {
+	gdb, td := db.StartTestPostgres(t, filepath.Join("..", "..", "..", "migrations"))
+	t.Cleanup(td)
+	ctx := context.Background()
+	_, err := permissions.Register(ctx, gdb, permissions.All)
+	require.NoError(t, err)
+
+	cipher, err := vault.NewCipher(make([]byte, vault.KeyLen))
+	require.NoError(t, err)
+	rec := audit.NewRecorder(gdb)
+	mod := docker.New(gdb, cipher, credentials.New(gdb, cipher, rec).Consumer, rec)
+	// Deployments are enqueued for real; keep their background run offline.
+	mod.Deploy.SetRemote(func(context.Context, uint64, uint64, string) (*models.DockerHost, deploy.Conn, error) {
+		return nil, nil, errors.New("offline")
+	}, nil)
+	t.Cleanup(mod.Deploy.Wait)
+
+	newUser := func(name string, codes ...string) uint64 {
+		role := &models.Role{Code: name, Name: name}
+		require.NoError(t, gdb.Create(role).Error)
+		for _, code := range codes {
+			var p models.Permission
+			require.NoError(t, gdb.Where("code = ?", code).First(&p).Error)
+			require.NoError(t, gdb.Create(&models.RolePermission{RoleID: role.ID, PermissionID: p.ID}).Error)
+		}
+		u := &models.User{Username: name, Email: name + "@example.test", PasswordHash: "x"}
+		require.NoError(t, gdb.Create(u).Error)
+		require.NoError(t, gdb.Create(&models.UserRole{UserID: u.ID, RoleID: role.ID}).Error)
+		return u.ID
+	}
+	composeOnly := newUser("compose-only", "docker:compose:read", "docker:compose:write", "docker:compose:deploy")
+	envRead := newUser("env-read", "docker:environment:read", "docker:compose:read")
+	envReadWrite := newUser("env-rw", "docker:environment:read", "docker:compose:read", "docker:compose:write")
+	envDeploy := newUser("env-deploy", "docker:environment:read", "docker:compose:read", "docker:compose:deploy")
+	envAll := newUser("env-all", "docker:environment:read", "docker:compose:read", "docker:compose:write", "docker:compose:deploy")
+
+	pw := []byte("x")
+	h := &models.DockerHost{Name: "h", Host: "10.0.0.1", Port: 22, AuthType: "password", Username: "u", PasswordEnc: pw}
+	require.NoError(t, gdb.Create(h).Error)
+	repo := &models.DockerGitRepo{Name: "r", URL: "https://example.test/r.git", AuthType: "none"}
+	require.NoError(t, gdb.Create(repo).Error)
+	app := &models.DockerComposeApp{Name: "a", RepoID: repo.ID, Branch: "main", Path: ".", HostID: h.ID, ProjectName: "demo"}
+	require.NoError(t, gdb.Create(app).Error)
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		uid, _ := strconv.ParseUint(c.GetHeader("X-Test-User"), 10, 64)
+		c.Set(middleware.CtxKeyUserID, uid)
+		c.Next()
+	})
+	mod.MountRoutes(r.Group("/api/v1"), rbac.NewPermissionCache(gdb, time.Minute))
+
+	call := func(uid uint64, method, path, body string) (int, map[string]any) {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Test-User", strconv.FormatUint(uid, 10))
+		r.ServeHTTP(w, req)
+		var env map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env), w.Body.String())
+		return w.Code, env
+	}
+	id := strconv.FormatUint(app.ID, 10)
+	rid := strconv.FormatUint(repo.ID, 10)
+	base := "/api/v1/docker/"
+	type route struct{ method, path, body string }
+	reads := []route{
+		{"GET", base + "git-repos", ""}, {"GET", base + "git-repos/" + rid, ""},
+		{"GET", base + "git-repos/" + rid + "/branches", ""}, {"GET", base + "git-repos/" + rid + "/compose-dirs", ""},
+		{"GET", base + "compose-apps", ""}, {"GET", base + "compose-apps/" + id, ""},
+		{"GET", base + "compose-apps/" + id + "/status", ""}, {"GET", base + "compose-apps/" + id + "/files", ""},
+		{"GET", base + "compose-apps/" + id + "/deployments", ""}, {"GET", base + "compose-apps/" + id + "/deployments/1", ""},
+	}
+	writes := []route{
+		{"POST", base + "git-repos", "{}"}, {"POST", base + "git-repos/probe", "{}"},
+		{"POST", base + "git-repos/" + rid + "/test", ""}, {"POST", base + "git-repos/" + rid + "/retrust", ""},
+		{"PUT", base + "git-repos/" + rid, "{}"}, {"DELETE", base + "git-repos/" + rid, ""},
+		{"POST", base + "compose-apps", "{}"}, {"PUT", base + "compose-apps/" + id, "{}"},
+		{"PUT", base + "compose-apps/" + id + "/env", "{}"},
+	}
+	deployRoute := route{"POST", base + "compose-apps/" + id + "/deployments", `{"action":"up"}`}
+	deleteRoute := route{"DELETE", base + "compose-apps/" + id, ""}
+
+	all := append(append([]route{}, reads...), writes...)
+	all = append(all, deployRoute, deleteRoute)
+	for _, rt := range all {
+		status, _ := call(composeOnly, rt.method, rt.path, rt.body)
+		require.Equal(t, http.StatusForbidden, status, "compose-only %s %s", rt.method, rt.path)
+	}
+	// Anonymous (no permissions at all) is denied everywhere too.
+	for _, rt := range reads {
+		status, _ := call(envRead+1000, rt.method, rt.path, rt.body)
+		require.Equal(t, http.StatusForbidden, status, "unknown user %s", rt.path)
+	}
+
+	for _, rt := range reads {
+		status, _ := call(envRead, rt.method, rt.path, rt.body)
+		require.NotEqual(t, http.StatusForbidden, status, "env-read %s %s", rt.method, rt.path)
+	}
+	status, _ := call(envRead, "GET", base+"compose-apps", "")
+	require.Equal(t, http.StatusOK, status)
+	for _, rt := range append(append([]route{}, writes...), deployRoute, deleteRoute) {
+		status, _ := call(envRead, rt.method, rt.path, rt.body)
+		require.Equal(t, http.StatusForbidden, status, "env-read %s %s", rt.method, rt.path)
+	}
+
+	// write without deploy: mutations pass the gate, deploy and delete do not.
+	for _, rt := range writes {
+		status, _ := call(envReadWrite, rt.method, rt.path, rt.body)
+		require.NotEqual(t, http.StatusForbidden, status, "env-rw %s %s", rt.method, rt.path)
+	}
+	for _, rt := range []route{deployRoute, deleteRoute} {
+		status, _ := call(envReadWrite, rt.method, rt.path, rt.body)
+		require.Equal(t, http.StatusForbidden, status, "env-rw %s %s", rt.method, rt.path)
+	}
+	// deploy without write: deployments pass, delete and mutations do not.
+	status, _ = call(envDeploy, deleteRoute.method, deleteRoute.path, "")
+	require.Equal(t, http.StatusForbidden, status)
+	status, _ = call(envDeploy, "PUT", base+"compose-apps/"+id+"/env", "{}")
+	require.Equal(t, http.StatusForbidden, status)
+
+	status, env := call(envDeploy, deployRoute.method, deployRoute.path, deployRoute.body)
+	require.Equal(t, http.StatusOK, status, "%v", env)
+	data, ok := env["data"].(map[string]any)
+	require.True(t, ok, "%v", env)
+	require.Equal(t, "pending", data["status"])
+	mod.Deploy.Wait()
+
+	// envAll deleting is allowed through the gate (the app has no live
+	// deployment left to block it; detach never touches the host).
+	status, _ = call(envAll, deleteRoute.method, deleteRoute.path+"?mode=detach", "")
+	require.NotEqual(t, http.StatusForbidden, status)
+}
+
+func TestModuleStart_FailsInterruptedDeployments(t *testing.T) {
+	gdb, td := db.StartTestPostgres(t, filepath.Join("..", "..", "..", "migrations"))
+	t.Cleanup(td)
+	cipher, err := vault.NewCipher(make([]byte, vault.KeyLen))
+	require.NoError(t, err)
+	rec := audit.NewRecorder(gdb)
+	mod := docker.New(gdb, cipher, credentials.New(gdb, cipher, rec).Consumer, rec)
+
+	h := &models.DockerHost{Name: "h", Host: "10.0.0.1", Port: 22, AuthType: "password", Username: "u", PasswordEnc: []byte("x")}
+	require.NoError(t, gdb.Create(h).Error)
+	repo := &models.DockerGitRepo{Name: "r", URL: "https://example.test/r.git", AuthType: "none"}
+	require.NoError(t, gdb.Create(repo).Error)
+	app := &models.DockerComposeApp{Name: "a", RepoID: repo.ID, Branch: "main", Path: ".", HostID: h.ID, ProjectName: "demo"}
+	require.NoError(t, gdb.Create(app).Error)
+	dep := &models.DockerComposeDeployment{AppID: app.ID, Action: "up", Status: "running"}
+	require.NoError(t, gdb.Create(dep).Error)
+
+	require.NoError(t, mod.Start(context.Background()))
+	require.NoError(t, gdb.First(dep, dep.ID).Error)
+	require.Equal(t, "failed", dep.Status)
 }

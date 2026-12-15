@@ -53,8 +53,14 @@ export const staticRoutes: RouteRecordRaw[] = [
         path: `containers/docker/${section.key}`,
         name: `containers.docker.${section.key}`,
         component: () => import('@/views/containers/Docker.vue'),
-        meta: { permissionsAny: [...section.permissions], dockerSection: section.key },
+        meta: { permission: 'docker:environment:read', permissionsAny: [...section.permissions], dockerSection: section.key },
       })),
+      {
+        path: 'containers/docker/compose/:id(\\d+)',
+        name: 'containers.docker.compose.detail',
+        component: () => import('@/views/containers/docker/compose/AppDetail.vue'),
+        meta: { permission: 'docker:environment:read', permissionsAny: ['docker:compose:read'], dockerSection: 'compose' },
+      },
       ...[
         ['clusters', 'clusters', 'k8s:cluster:read'],
         ['nodes', 'nodes', 'k8s:cluster_resource:read'],

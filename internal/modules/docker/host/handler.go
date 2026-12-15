@@ -16,13 +16,14 @@ type Handler struct {
 
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
-func (h *Handler) HandleList() gin.HandlerFunc   { return h.list }
-func (h *Handler) HandleGet() gin.HandlerFunc    { return h.get }
-func (h *Handler) HandleCreate() gin.HandlerFunc { return h.create }
-func (h *Handler) HandleUpdate() gin.HandlerFunc { return h.update }
-func (h *Handler) HandleDelete() gin.HandlerFunc { return h.delete }
-func (h *Handler) HandleTest() gin.HandlerFunc   { return h.test }
-func (h *Handler) HandleProbe() gin.HandlerFunc  { return h.probe }
+func (h *Handler) HandleList() gin.HandlerFunc    { return h.list }
+func (h *Handler) HandleGet() gin.HandlerFunc     { return h.get }
+func (h *Handler) HandleCreate() gin.HandlerFunc  { return h.create }
+func (h *Handler) HandleUpdate() gin.HandlerFunc  { return h.update }
+func (h *Handler) HandleDelete() gin.HandlerFunc  { return h.delete }
+func (h *Handler) HandleTest() gin.HandlerFunc    { return h.test }
+func (h *Handler) HandleRetrust() gin.HandlerFunc { return h.retrust }
+func (h *Handler) HandleProbe() gin.HandlerFunc   { return h.probe }
 
 func actor(c *gin.Context) uint64 { return c.GetUint64(middleware.CtxKeyUserID) }
 
@@ -195,4 +196,25 @@ func (h *Handler) test(c *gin.Context) {
 		return
 	}
 	response.Success(c, out)
+}
+
+// retrust clears the pinned SSH host key; the next successful connection
+// pins the key the host then presents.
+// @Summary  Re-trust Docker host SSH key
+// @Tags     docker
+// @Security BearerAuth
+// @Produce  json
+// @Param    id path int true "host ID"
+// @Success  200 {object} response.Envelope
+// @Router   /docker/hosts/{id}/retrust [post]
+func (h *Handler) retrust(c *gin.Context) {
+	id, ok := ParseID(c)
+	if !ok {
+		return
+	}
+	if err := h.svc.Retrust(c.Request.Context(), actor(c), c.ClientIP(), c.Request.UserAgent(), id); err != nil {
+		response.Error(c, err)
+		return
+	}
+	response.Success(c, gin.H{"ok": true})
 }
