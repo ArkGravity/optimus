@@ -171,13 +171,15 @@ func (r *Repo) MarkDeployedAt(ctx context.Context, tx *gorm.DB, appID, hostID ui
 }
 
 // MarkDelivered sets ever_deployed once an up has placed files in the managed
-// directory of hostID/project, even if later steps fail. The deployed source
-// is left alone: it must stay paired with last_deployed_sha, which only a
-// successful up sets (MarkDeployedAt). It reports whether the application
-// still targets that host and project.
-func (r *Repo) MarkDelivered(ctx context.Context, tx *gorm.DB, appID, hostID uint64, project string) (bool, error) {
+// directory of hostID/project under root, even if later steps fail. The
+// deployed source is left alone: it must stay paired with last_deployed_sha,
+// which only a successful up sets (MarkDeployedAt). It reports whether the
+// application still targets that host and project and the host still has
+// that compose root.
+func (r *Repo) MarkDelivered(ctx context.Context, tx *gorm.DB, appID, hostID uint64, project, root string) (bool, error) {
 	res := tx.WithContext(ctx).Model(&models.DockerComposeApp{}).
 		Where("id = ? AND host_id = ? AND project_name = ?", appID, hostID, project).
+		Where("EXISTS (SELECT 1 FROM docker_hosts h WHERE h.id = ? AND h.compose_root = ?)", hostID, root).
 		Update("ever_deployed", true)
 	return res.RowsAffected == 1, res.Error
 }

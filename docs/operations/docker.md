@@ -38,14 +38,38 @@ repositories live under Docker > Compose.
 
 - Docker Compose v2 plugin: `docker compose version` must work for the SSH
   user. The legacy `docker-compose` binary is not used.
-- The SSH user needs write access to `/opt/optimus/compose` (created on first
-  deploy if its parent is writable) and access to the Docker socket
-  (typically membership of the `docker` group).
-- Each project is delivered to `/opt/optimus/compose/<project>`.
+- The SSH user needs access to the Docker socket (typically membership of the
+  `docker` group) and write access to the host's compose directory (below).
 - sshd must allow forwarding to the Docker socket: `AllowTcpForwarding yes`
   (or `local`) in `sshd_config`, then reload sshd. Alpine and some hardened
   images default to `no`, which makes the host test fail with "Docker socket
   unavailable on host".
+
+### Compose directory
+
+Each host has one compose directory; every project is delivered to
+`<compose directory>/<project>`, with a per-deployment staging copy under
+`<compose directory>/.staging`.
+
+- By default it is `<SSH user home>/optimus-compose`, so no `sudo` or
+  host-side preparation is needed. **Test connection** (in the host form or the
+  host list) reads the SSH user's real `$HOME`, creates the directory, checks
+  that it is writable and that `docker compose` runs, and reports the result.
+  The form fills in the detected directory; a host saved without one gets it on
+  its first successful test (audited as `compose_root_set`).
+- Any other absolute path the SSH user can write may be entered instead, for
+  example `/srv/optimus-compose` after
+  `sudo install -d -o <user> /srv/optimus-compose`. Only letters, digits, `.`,
+  `_`, `-` and `/` are accepted.
+- Deploying to a host without a compose directory is refused with "run Test
+  connection on the Docker host first".
+- The directory is locked once any live application on the host has been
+  delivered or has a pending or running deployment; delete those applications
+  (which removes their files) before changing it.
+- Relative bind mounts such as `./data` live inside the compose directory, so
+  place it on a filesystem with enough space for application data. Data under
+  a home directory is removed if the user's home is deleted. On SELinux hosts,
+  bind mounts need the usual `:z`/`:Z` labels wherever the directory lives.
 
 ### Permissions
 
@@ -90,6 +114,25 @@ encrypted in the vault and never returned.
 - A deployment that times out (10 minutes) may leave
   `<root>/.staging/<project>-<id>` on the host containing a merged `.env`.
   Remove it manually.
+
+### Upgrading a database that ran the earlier 00022
+
+Migration 00022 gained `docker_hosts.compose_root` after the `main-558ce0b`
+and `main-9b54873` images were published, before any release. A database that
+already applied the earlier 00022 records version 22 and would not receive the
+column. Before starting a newer image on such a database:
+
+1. Stop Optimus.
+2. With the **previously deployed** image or binary, roll back exactly one
+   migration: `optimus migrate -dir down` (it should report version 21). This
+   drops the compose tables, their data (repositories, applications, encrypted
+   environments, deployment history) and the pinned Docker host keys.
+3. Start the new image; its `migrate` step re-applies 00022. Re-create the
+   repositories and applications; host keys are pinned again on the next
+   connection.
+
+Files already delivered to hosts are not touched; remove a project manually
+with `docker compose -p <project> down` in its old directory if needed.
 
 ### Host key pinning and re-trust
 

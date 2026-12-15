@@ -53,6 +53,15 @@
       <a-form-item :label="$t('docker.host.socket_path')" name="socket_path">
         <a-input v-model:value="form.socket_path" :maxlength="255" :placeholder="DEFAULT_SOCKET" />
       </a-form-item>
+      <a-form-item :label="$t('docker.host.compose_root')" name="compose_root">
+        <a-input
+          v-model:value="form.compose_root"
+          class="compose-root"
+          :maxlength="512"
+          :placeholder="$t('docker.host.compose_root_placeholder')"
+        />
+        <div class="hint">{{ $t('docker.host.compose_root_hint') }}</div>
+      </a-form-item>
     </a-form>
     <template #footer>
       <a-button @click="emit('update:open', false)">{{ $t('common.cancel') }}</a-button>
@@ -69,6 +78,7 @@ import { computed, inject, reactive, ref, watch } from 'vue'
 import { message, type FormInstance } from 'ant-design-vue'
 import { useI18n } from '@/hooks/useI18n'
 import { errorText } from './scope'
+import { composeCheckText } from './compose-check'
 import type { DockerHostApi } from '@/api/docker/host'
 import type { SshKeyApi } from '@/api/credentials/ssh-key'
 import type {
@@ -76,6 +86,8 @@ import type {
 } from '@/types/docker'
 
 const DEFAULT_SOCKET = '/var/run/docker.sock'
+// Mirrors compose.ValidRoot: absolute, no spaces or quotes, not "/".
+const COMPOSE_ROOT_PATTERN = /^(\/[A-Za-z0-9._-]+)+$/
 const props = defineProps<{ open: boolean; initial?: DockerHost | null }>()
 const emit = defineEmits<{ 'update:open': [open: boolean]; saved: [] }>()
 
@@ -99,10 +111,11 @@ interface FormShape {
   username: string
   password: string
   socket_path: string
+  compose_root: string
 }
 const blank = (): FormShape => ({
   name: '', description: '', host: '', port: 22, auth_type: 'ssh_key',
-  ssh_key_id: undefined, username: '', password: '', socket_path: DEFAULT_SOCKET,
+  ssh_key_id: undefined, username: '', password: '', socket_path: DEFAULT_SOCKET, compose_root: '',
 })
 const form = reactive<FormShape>(blank())
 
@@ -114,6 +127,7 @@ const rules = computed(() => ({
   ssh_key_id: [{ required: true, type: 'number' as const, message: t('form.required') }],
   username: form.auth_type === 'password' ? required.value : [],
   password: form.auth_type === 'password' && !keepsPassword.value ? required.value : [],
+  compose_root: [{ pattern: COMPOSE_ROOT_PATTERN, message: t('docker.host.compose_root_invalid') }],
 }))
 
 const loadingKeys = ref(false)
@@ -160,6 +174,7 @@ watch(() => props.open, open => {
     ssh_key_id: initial.ssh_key_id,
     username: initial.username,
     socket_path: initial.socket_path,
+    compose_root: initial.compose_root ?? '',
   } : {})
   if (form.auth_type === 'ssh_key') void loadKeys()
 }, { immediate: true })
@@ -175,7 +190,12 @@ function updatePatch(initial: DockerHost): DockerHostUpdateRequest {
   if (form.username !== initial.username) patch.username = form.username
   if (form.auth_type === 'ssh_key' && form.ssh_key_id !== initial.ssh_key_id) patch.ssh_key_id = form.ssh_key_id
   if (form.auth_type === 'password' && form.password) patch.password = form.password
+  if (composeRoot() !== (initial.compose_root ?? '')) patch.compose_root = composeRoot()
   return patch
+}
+
+function composeRoot(): string {
+  return form.compose_root.trim()
 }
 
 function probeBody(): DockerHostProbeRequest {
@@ -185,6 +205,7 @@ function probeBody(): DockerHostProbeRequest {
     socket_path: form.socket_path || undefined,
     auth_type: form.auth_type,
     username: form.username || undefined,
+    compose_root: composeRoot() || undefined,
   }
   if (form.auth_type === 'ssh_key') body.ssh_key_id = form.ssh_key_id
   if (form.auth_type === 'password' && form.password) body.password = form.password
@@ -192,16 +213,24 @@ function probeBody(): DockerHostProbeRequest {
   return body
 }
 
+// runProbe checks the connection. A failed compose check only warns: the host
+// still serves image and container management.
 async function runProbe(announceSuccess: boolean): Promise<boolean> {
   const result = await hostApi.probe(probeBody())
-  if (result.ok) {
-    if (announceSuccess) {
-      message.success(t('docker.host.test_ok', { version: result.server_version || '-' }))
-    }
-    return true
+  if (!result.ok) {
+    message.error(result.message || t('docker.host.test_failed'))
+    return false
   }
-  message.error(result.message || t('docker.host.test_failed'))
-  return false
+  const compose = result.compose
+  if (compose?.root && !composeRoot()) form.compose_root = compose.root
+  if (compose && !compose.ok) {
+    message.warning(composeCheckText(compose, t))
+  } else if (announceSuccess) {
+    message.success(compose
+      ? t('docker.host.test_ok_compose', { version: result.server_version || '-', compose: compose.version || '-', root: compose.root || '-' })
+      : t('docker.host.test_ok', { version: result.server_version || '-' }))
+  }
+  return true
 }
 
 async function onTest() {
@@ -246,6 +275,7 @@ async function onOk() {
         ssh_key_id: form.auth_type === 'ssh_key' ? form.ssh_key_id : undefined,
         username: form.username || undefined,
         password: form.auth_type === 'password' ? form.password : undefined,
+        compose_root: composeRoot() || undefined,
       })
       id = created.id
       message.success(t('docker.host.created'))

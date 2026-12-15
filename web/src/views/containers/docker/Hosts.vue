@@ -33,6 +33,7 @@
           {{ record.auth_type === 'password' ? $t('docker.host.auth_password') : (record.ssh_key_name || $t('docker.host.auth_ssh_key')) }}
         </template>
         <template v-else-if="column.key === 'fingerprint'"><code class="host-fingerprint">{{ record.host_key_fingerprint || '-' }}</code></template>
+        <template v-else-if="column.key === 'compose_root'"><code class="host-compose-root">{{ record.compose_root || '-' }}</code></template>
         <template v-else-if="column.key === 'status'">
           <a-tooltip :title="record.last_check_error || undefined">
             <a-badge :status="statusBadge(record.last_check_ok)" :text="statusLabel(record.last_check_ok)" />
@@ -79,6 +80,7 @@ import { useTable } from '@/hooks/useTable'
 import { useDockerStore } from '@/stores/docker'
 import HostForm from './HostForm.vue'
 import { errorText, formatTime } from './scope'
+import { composeCheckText } from './compose-check'
 import type { DockerHostApi } from '@/api/docker/host'
 import type { DockerHost } from '@/types/docker'
 
@@ -103,6 +105,7 @@ const columns = computed(() => [
   { key: 'username', title: t('docker.host.username'), dataIndex: 'username' },
   { key: 'socket_path', title: t('docker.host.socket_path'), dataIndex: 'socket_path' },
   { key: 'fingerprint', title: t('docker.host.fingerprint') },
+  { key: 'compose_root', title: t('docker.host.compose_root') },
   { key: 'status', title: t('docker.host.status') },
   { key: 'last_checked_at', title: t('docker.host.last_checked_at') },
   { key: 'created_at', title: t('common.created_at') },
@@ -144,8 +147,13 @@ async function test(host: DockerHost) {
   testing[host.id] = true
   try {
     const result = await hostApi.test(host.id)
-    if (result.ok) message.success(t('docker.host.test_ok', { version: result.server_version || '-' }))
-    else message.error(result.message || t('docker.host.test_failed'))
+    if (!result.ok) message.error(result.message || t('docker.host.test_failed'))
+    else if (result.compose && !result.compose.ok) message.warning(composeCheckText(result.compose, t))
+    else if (result.compose) {
+      message.success(t('docker.host.test_ok_compose', {
+        version: result.server_version || '-', compose: result.compose.version || '-', root: result.compose.root || '-',
+      }))
+    } else message.success(t('docker.host.test_ok', { version: result.server_version || '-' }))
     reload()
   } catch (error) {
     message.error(errorText(error, t('network.error')))

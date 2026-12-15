@@ -31,7 +31,8 @@ const (
 	tokenSecret = "ghp-token-secret-value"
 	sshPassword = "ssh-pass-word-secret"
 	project     = "demo"
-	managedDir  = "/opt/optimus/compose/demo"
+	composeRoot = "/opt/optimus/compose"
+	managedDir  = composeRoot + "/demo"
 )
 
 // --- store -----------------------------------------------------------------
@@ -311,10 +312,12 @@ type fakeRemote struct {
 	block    map[string]bool // block until ctx ends, then time out
 	onStep   map[string]func()
 	purposes []string
+	// root is the host's compose root; empty means unset.
+	root string
 }
 
 func newFakeRemote() *fakeRemote {
-	return &fakeRemote{results: map[string]*dockerssh.RunResult{}, block: map[string]bool{}, onStep: map[string]func(){}}
+	return &fakeRemote{results: map[string]*dockerssh.RunResult{}, block: map[string]bool{}, onStep: map[string]func(){}, root: composeRoot}
 }
 
 func stepOf(cmd string) string {
@@ -346,6 +349,10 @@ func (f *fakeRemote) connect(_ context.Context, _, hostID uint64, purpose string
 	f.purposes = append(f.purposes, purpose)
 	f.mu.Unlock()
 	h := &models.DockerHost{ID: hostID, AuthType: dockerssh.AuthPassword, PasswordEnc: []byte(sshPassword), SocketPath: "/var/run/docker.sock"}
+	if f.root != "" {
+		root := f.root
+		h.ComposeRoot = &root
+	}
 	if f.dialErr != nil {
 		return h, nil, f.dialErr
 	}

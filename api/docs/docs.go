@@ -9384,6 +9384,11 @@ const docTemplate = `{
                         "password"
                     ]
                 },
+                "compose_root": {
+                    "description": "ComposeRoot is an absolute directory for compose projects. Empty leaves\nit unset until a connection test derives \u003chome\u003e/optimus-compose.",
+                    "type": "string",
+                    "maxLength": 512
+                },
                 "description": {
                     "type": "string",
                     "maxLength": 4096
@@ -9437,6 +9442,11 @@ const docTemplate = `{
                         "password"
                     ]
                 },
+                "compose_root": {
+                    "description": "ComposeRoot is checked instead of the derived \u003chome\u003e/optimus-compose.",
+                    "type": "string",
+                    "maxLength": 512
+                },
                 "host": {
                     "type": "string",
                     "maxLength": 255
@@ -9475,6 +9485,11 @@ const docTemplate = `{
                         "ssh_key",
                         "password"
                     ]
+                },
+                "compose_root": {
+                    "description": "ComposeRoot changes the compose directory; empty clears it. Refused\nwhile any application has been delivered to the host.",
+                    "type": "string",
+                    "maxLength": 512
                 },
                 "description": {
                     "type": "string",

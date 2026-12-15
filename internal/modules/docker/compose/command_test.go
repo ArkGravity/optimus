@@ -54,8 +54,36 @@ func TestValidators(t *testing.T) {
 }
 
 func TestDirHelpers(t *testing.T) {
-	require.Equal(t, "/opt/optimus/compose/.staging/web-7", compose.StagingDir(compose.DefaultRoot, "web", 7))
-	require.Equal(t, "/opt/optimus/compose/web", compose.ManagedDir(compose.DefaultRoot, "web"))
+	const root = "/home/deploy/optimus-compose"
+	require.Equal(t, root+"/.staging/web-7", compose.StagingDir(root, "web", 7))
+	require.Equal(t, root+"/web", compose.ManagedDir(root, "web"))
+}
+
+func TestRootFromHome(t *testing.T) {
+	for in, want := range map[string]string{
+		"/home/deploy\n": "/home/deploy/optimus-compose",
+		"/root\r\n":      "/root/optimus-compose",
+		"/data/home/u":   "/data/home/u/optimus-compose",
+	} {
+		got, ok := compose.RootFromHome([]byte(in))
+		require.True(t, ok, in)
+		require.Equal(t, want, got)
+	}
+	for _, bad := range []string{"", "\n", "/\n", "relative", "/home/a b", "/home/../etc", "/home/x\n/y", "/" + strings.Repeat("a", compose.MaxRootLen)} {
+		_, ok := compose.RootFromHome([]byte(bad))
+		require.False(t, ok, bad)
+	}
+}
+
+func TestHostChecks(t *testing.T) {
+	require.Equal(t, `printf '%s\n' "$HOME"`, compose.HomeDir().String())
+	require.Equal(t, `mkdir -p -- '/home/deploy/optimus-compose' && test -w '/home/deploy/optimus-compose'`,
+		compose.PrepareRoot("/home/deploy/optimus-compose").String())
+	require.True(t, compose.ValidRoot("/srv/compose"))
+	require.False(t, compose.ValidRoot("/"))
+	require.False(t, compose.ValidRoot("/"+strings.Repeat("a", compose.MaxRootLen)))
+	require.Panics(t, func() { compose.PrepareRoot("/a b") })
+	require.Panics(t, func() { compose.PrepareRoot("/") })
 }
 
 func TestConstructors_PanicOnInvalidToken(t *testing.T) {

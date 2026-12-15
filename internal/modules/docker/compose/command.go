@@ -11,8 +11,12 @@ import (
 	"strings"
 )
 
-// DefaultRoot is the default managed directory root on a Docker host.
-const DefaultRoot = "/opt/optimus/compose"
+// DefaultRootName is the directory created in the SSH user's home when a host
+// has no explicit compose root.
+const DefaultRootName = "optimus-compose"
+
+// MaxRootLen bounds a compose root; it matches docker_hosts.compose_root.
+const MaxRootLen = 512
 
 var (
 	projectRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
@@ -40,6 +44,20 @@ func ValidRelPath(s string) bool {
 // ValidAbsDir reports whether s is a safe absolute directory path.
 func ValidAbsDir(s string) bool {
 	return absDirRe.MatchString(s) && !strings.Contains(s, "..") && path.Clean(s) == s && s != "/"
+}
+
+// ValidRoot reports whether s is an acceptable compose root for a host.
+func ValidRoot(s string) bool { return len(s) <= MaxRootLen && ValidAbsDir(s) }
+
+// RootFromHome derives the default compose root from the output of HomeDir.
+// It reports false when the home directory is not a safe absolute path.
+func RootFromHome(stdout []byte) (string, bool) {
+	home := strings.TrimRight(string(stdout), "\r\n")
+	if home == "/" || !ValidAbsDir(home) {
+		return "", false
+	}
+	root := path.Join(home, DefaultRootName)
+	return root, ValidRoot(root)
 }
 
 // ManagedDir is the host directory that holds a project's files.
@@ -136,6 +154,23 @@ func composeCmd(t Target, sub ...string) Command {
 	toks = append(toks, q(t.Project), token{s: "--project-directory"}, q(t.Dir))
 	toks = append(toks, lit(sub...)...)
 	return Command{env: dockerEnv(t.Socket), toks: toks}
+}
+
+// HomeDir prints the SSH user's home directory. "$HOME" is a fixed literal
+// expanded by the remote shell; no caller-supplied token reaches it.
+func HomeDir() Command { return Command{toks: lit("printf", `'%s\n'`, `"$HOME"`)} }
+
+// PrepareRoot creates the compose root when missing and fails unless the SSH
+// user can write to it.
+func PrepareRoot(root string) Command {
+	if !ValidRoot(root) {
+		panic("compose: invalid compose root")
+	}
+	toks := lit("mkdir", "-p", "--")
+	toks = append(toks, q(root))
+	toks = append(toks, lit("&&", "test", "-w")...)
+	toks = append(toks, q(root))
+	return Command{toks: toks}
 }
 
 // Version reports the Compose plugin version.

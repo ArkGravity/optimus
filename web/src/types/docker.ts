@@ -14,6 +14,8 @@ export interface DockerHost {
   ssh_key_name?: string
   username: string
   host_key_fingerprint?: string
+  /** Directory holding the host's compose projects; empty until set or detected by a test. */
+  compose_root?: string
   last_checked_at?: string
   last_check_ok?: boolean
   last_check_error?: string
@@ -31,6 +33,7 @@ export interface DockerHostCreateRequest {
   ssh_key_id?: number
   username?: string
   password?: string
+  compose_root?: string
 }
 
 export type DockerHostUpdateRequest = Partial<DockerHostCreateRequest>
@@ -44,6 +47,8 @@ export interface DockerHostProbeRequest {
   ssh_key_id?: number
   username?: string
   password?: string
+  /** Checked instead of the detected <home>/optimus-compose. */
+  compose_root?: string
 }
 
 export interface DockerHostListQuery {
@@ -59,12 +64,25 @@ export interface DockerHostListResponse {
   page_size: number
 }
 
+/** Compose readiness reported by a host probe or test. */
+export interface DockerComposeCheck {
+  ok: boolean
+  /** Directory checked: submitted, stored or detected. */
+  root?: string
+  version?: string
+  message?: string
+  message_key?: string
+}
+
 export interface DockerHostTestResult {
   ok: boolean
   server_version?: string
   api_version?: string
   message?: string
   checked_at: string
+  host_key_fingerprint?: string
+  /** Present when the Engine check succeeded. */
+  compose?: DockerComposeCheck
 }
 
 export interface DockerImage {

@@ -1,14 +1,29 @@
 package host
 
 import (
+	"log/slog"
+	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/infra/middleware"
 	"github.com/ArkGravity/optimus/internal/infra/response"
+	dockerssh "github.com/ArkGravity/optimus/internal/modules/docker/client"
 )
+
+// checkWriteBudget covers a probe or test: the Engine connection, a second
+// SSH connection and the compose checks, plus slack for the response.
+const checkWriteBudget = 2*dockerssh.Timeout + ComposeCheckTimeout + 10*time.Second
+
+// extendWriteDeadline lets a connection check outlive the server WriteTimeout.
+func extendWriteDeadline(c *gin.Context) {
+	if err := http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(checkWriteBudget)); err != nil {
+		slog.WarnContext(c.Request.Context(), "docker host: cannot extend write deadline for connection check")
+	}
+}
 
 type Handler struct {
 	svc *Service
@@ -168,6 +183,7 @@ func (h *Handler) probe(c *gin.Context) {
 		response.Error(c, apperr.New(apperr.CodeValidation, "common.validation", err.Error()))
 		return
 	}
+	extendWriteDeadline(c)
 	out, err := h.svc.Probe(c.Request.Context(), actor(c), req)
 	if err != nil {
 		response.Error(c, err)
@@ -177,7 +193,9 @@ func (h *Handler) probe(c *gin.Context) {
 }
 
 // test opens an SSH tunnel to the host's Docker socket, queries the Engine
-// version, and persists the outcome as the host's last check.
+// version, and persists the outcome as the host's last check. It then checks
+// compose readiness and, while the host has none, saves the derived compose
+// directory.
 // @Summary  Test Docker host connection
 // @Tags     docker
 // @Security BearerAuth
@@ -190,6 +208,7 @@ func (h *Handler) test(c *gin.Context) {
 	if !ok {
 		return
 	}
+	extendWriteDeadline(c)
 	out, err := h.svc.Test(c.Request.Context(), actor(c), c.ClientIP(), c.Request.UserAgent(), id)
 	if err != nil {
 		response.Error(c, err)

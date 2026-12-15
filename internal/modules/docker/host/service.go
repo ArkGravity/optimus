@@ -47,6 +47,7 @@ type Service struct {
 	consumer credentials.Consumer
 	dial     DialFunc
 	sshDial  SSHDialFunc
+	run      RunFunc
 	audit    *audit.Recorder
 }
 
@@ -54,7 +55,7 @@ func NewService(repo *Repo, cipher Cipher, consumer credentials.Consumer, dial D
 	if dial == nil {
 		dial = dockerssh.DialObserved
 	}
-	return &Service{repo: repo, cipher: cipher, consumer: consumer, dial: dial, sshDial: dockerssh.DialSSH, audit: rec}
+	return &Service{repo: repo, cipher: cipher, consumer: consumer, dial: dial, sshDial: dockerssh.DialSSH, run: dockerssh.Run, audit: rec}
 }
 
 // SetSSHDial replaces the raw SSH dialer; intended for tests.
@@ -115,6 +116,13 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, req
 	if err := validateConnection(m.Name, m.Host, m.SocketPath); err != nil {
 		return nil, err
 	}
+	root, err := validRootInput(req.ComposeRoot)
+	if err != nil {
+		return nil, err
+	}
+	if root != "" {
+		m.ComposeRoot = &root
+	}
 	switch req.AuthType {
 	case dockerssh.AuthSSHKey:
 		if req.Password != "" {
@@ -154,11 +162,12 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, req
 		return nil, err
 	}
 	s.writeAudit(ctx, actorID, "docker.host.create", m.ID, ip, ua, map[string]any{
-		"name":       m.Name,
-		"host":       m.Host,
-		"port":       m.Port,
-		"auth_type":  m.AuthType,
-		"ssh_key_id": m.SSHKeyID,
+		"name":         m.Name,
+		"host":         m.Host,
+		"port":         m.Port,
+		"auth_type":    m.AuthType,
+		"ssh_key_id":   m.SSHKeyID,
+		"compose_root": m.ComposeRoot,
 	})
 	return s.Get(ctx, m.ID)
 }
@@ -207,6 +216,25 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 	}
 	if err := validateConnection(final.Name, final.Host, final.SocketPath); err != nil {
 		return nil, err
+	}
+	rootChanged := false
+	if req.ComposeRoot != nil {
+		root, err := validRootInput(*req.ComposeRoot)
+		if err != nil {
+			return nil, err
+		}
+		cur := ""
+		if m.ComposeRoot != nil {
+			cur = *m.ComposeRoot
+		}
+		if root != cur {
+			rootChanged = true
+			if root == "" {
+				set("compose_root", nil)
+			} else {
+				set("compose_root", root)
+			}
+		}
 	}
 
 	if req.AuthType != nil {
@@ -297,7 +325,12 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 		fields["last_check_ok"] = nil
 		fields["last_check_error"] = ""
 	}
-	if err := s.repo.Update(ctx, id, fields); err != nil {
+	if rootChanged {
+		err = s.updateLockedRoot(ctx, id, fields)
+	} else {
+		err = s.repo.Update(ctx, id, fields)
+	}
+	if err != nil {
 		return nil, err
 	}
 	for i, c := range changed {
@@ -311,6 +344,30 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 		"secret_rotated": rotated,
 	})
 	return s.Get(ctx, id)
+}
+
+// updateLockedRoot applies an update that changes the compose root, refusing
+// it while any application may have files under the current root. The host
+// row lock serializes concurrent root changes.
+func (s *Service) updateLockedRoot(ctx context.Context, id uint64, fields map[string]any) error {
+	err := s.repo.Transaction(ctx, func(tx *gorm.DB) error {
+		if _, err := s.repo.GetForUpdate(ctx, tx, id); err != nil {
+			return err
+		}
+		n, err := s.repo.CountRootUsers(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			return apperr.New(apperr.CodeDockerComposeInUse, "docker.host.compose_root_locked",
+				fmt.Sprintf("compose directory cannot change: %d compose application(s) have been deployed to this host", n))
+		}
+		return s.repo.UpdateTx(ctx, tx, id, fields)
+	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return notFound()
+	}
+	return err
 }
 
 func (s *Service) Delete(ctx context.Context, actorID uint64, ip, ua string, id uint64) error {
@@ -363,6 +420,16 @@ func (s *Service) Probe(ctx context.Context, actorID uint64, req ProbeRequest) (
 	}
 	if err := validateEndpoint(m.Host, m.SocketPath); err != nil {
 		return nil, err
+	}
+	root, err := validRootInput(req.ComposeRoot)
+	if err != nil {
+		return nil, err
+	}
+	if root == "" && req.HostID != nil {
+		// Editing a saved host: check the stored root unless one is submitted.
+		if existing, err := s.load(ctx, *req.HostID); err == nil && existing.ComposeRoot != nil {
+			root = *existing.ComposeRoot
+		}
 	}
 
 	var mat dockerssh.Material
@@ -419,7 +486,7 @@ func (s *Service) Probe(ctx context.Context, actorID uint64, req ProbeRequest) (
 		return nil, validation("docker.host.auth_type_invalid", "auth_type must be ssh_key or password")
 	}
 
-	return s.runProbe(ctx, m, mat)
+	return s.runProbe(ctx, m, mat, root)
 }
 
 // Test dials the host, queries the Engine version, and persists the outcome.
@@ -427,10 +494,15 @@ func (s *Service) Probe(ctx context.Context, actorID uint64, req ProbeRequest) (
 func (s *Service) Test(ctx context.Context, actorID uint64, ip, ua string, id uint64) (*TestResult, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, dockerssh.Timeout)
 	defer cancel()
-	m, cli, cleanup, err := s.Connect(probeCtx, actorID, id, "docker.host.test")
-	if err != nil && m == nil {
+	m, err := s.load(probeCtx, id)
+	if err != nil {
 		return nil, err
 	}
+	// One credential fetch serves both connections; the copy is for the
+	// compose checks.
+	var again dockerssh.Material
+	defer func() { again.Wipe() }()
+	cli, cleanup, err := s.connectWith(probeCtx, actorID, m, "docker.host.test", &again)
 	res := &TestResult{}
 	if err == nil {
 		v, verr := cli.ServerVersion(probeCtx)
@@ -442,6 +514,10 @@ func (s *Service) Test(ctx context.Context, actorID uint64, ip, ua string, id ui
 			res.ServerVersion = v.Version
 			res.APIVersion = v.APIVersion
 		}
+	}
+	rootSet := false
+	if res.OK {
+		res.Compose, rootSet = s.composeTest(ctx, m, again)
 	}
 	if err != nil {
 		be, ok := apperr.AsBiz(err)
@@ -457,12 +533,20 @@ func (s *Service) Test(ctx context.Context, actorID uint64, ip, ua string, id ui
 	if err := s.repo.UpdateCheck(persistCtx, id, res.OK, res.Message, res.CheckedAt); err != nil {
 		return nil, err
 	}
-	s.writeAudit(persistCtx, actorID, "docker.host.test", id, ip, ua, map[string]any{
+	payload := map[string]any{
 		"name":           m.Name,
 		"ok":             res.OK,
 		"server_version": res.ServerVersion,
 		"error":          res.Message,
-	})
+	}
+	if res.Compose != nil {
+		payload["compose_ok"] = res.Compose.OK
+		payload["compose_error"] = res.Compose.Message
+		if rootSet {
+			payload["compose_root_set"] = res.Compose.Root
+		}
+	}
+	s.writeAudit(persistCtx, actorID, "docker.host.test", id, ip, ua, payload)
 	return res, nil
 }
 
@@ -475,20 +559,31 @@ func (s *Service) Connect(ctx context.Context, actorID, id uint64, purpose strin
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	cli, cleanup, err := s.connectWith(ctx, actorID, m, purpose, nil)
+	return m, cli, cleanup, err
+}
+
+// connectWith resolves the secret material of a loaded host, opens a
+// tunnelled Docker client and pins the host key on first success. When keep
+// is non-nil it receives a copy of the material, which the caller must wipe.
+func (s *Service) connectWith(ctx context.Context, actorID uint64, m *models.DockerHost, purpose string, keep *dockerssh.Material) (*dockerapi.Client, func(), error) {
 	mat, err := s.material(ctx, actorID, m, purpose)
 	if err != nil {
-		return m, nil, nil, err
+		return nil, nil, err
+	}
+	if keep != nil {
+		*keep = cloneMaterial(mat)
 	}
 	cli, cleanup, fp, err := s.dial(ctx, m, mat)
 	mat.Wipe()
 	if err != nil {
-		return m, nil, nil, dockerssh.AppError(err)
+		return nil, nil, dockerssh.AppError(err)
 	}
 	if err := s.pin(ctx, m, fp); err != nil {
 		cleanup()
-		return m, nil, nil, err
+		return nil, nil, err
 	}
-	return m, cli, cleanup, nil
+	return cli, cleanup, nil
 }
 
 // SSHConnect loads the host, resolves its secret material and opens a raw SSH
@@ -629,9 +724,12 @@ func (s *Service) writeAudit(ctx context.Context, actorID uint64, action string,
 	})
 }
 
-func (s *Service) runProbe(ctx context.Context, m *models.DockerHost, mat dockerssh.Material) (*TestResult, error) {
+func (s *Service) runProbe(ctx context.Context, m *models.DockerHost, mat dockerssh.Material, root string) (*TestResult, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, dockerssh.Timeout)
 	defer cancel()
+	// The compose checks need a second connection with the same material.
+	again := cloneMaterial(mat)
+	defer again.Wipe()
 	cli, cleanup, fp, err := s.dial(probeCtx, m, mat)
 	mat.Wipe()
 	res := &TestResult{CheckedAt: time.Now(), HostKeyFingerprint: fp}
@@ -656,6 +754,7 @@ func (s *Service) runProbe(ctx context.Context, m *models.DockerHost, mat docker
 	res.OK = true
 	res.ServerVersion = v.Version
 	res.APIVersion = v.APIVersion
+	res.Compose = s.composeProbe(ctx, m, again, fp, root)
 	return res, nil
 }
 
@@ -724,6 +823,9 @@ func toSummary(m *models.DockerHost) Summary {
 	}
 	if m.HostKeyFingerprint != nil {
 		out.HostKeyFingerprint = *m.HostKeyFingerprint
+	}
+	if m.ComposeRoot != nil {
+		out.ComposeRoot = *m.ComposeRoot
 	}
 	return out
 }

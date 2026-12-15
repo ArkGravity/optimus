@@ -32,8 +32,9 @@ func newDBFixture(t *testing.T) *dbFixture {
 	t.Cleanup(cleanup)
 	repo := &models.DockerGitRepo{Name: "r1", URL: "https://example.com/o/r.git", AuthType: "none"}
 	require.NoError(t, gdb.Create(repo).Error)
+	root := composeRoot
 	h := &models.DockerHost{Name: "h1", Host: "10.0.0.5", Port: 22, SocketPath: "/var/run/docker.sock",
-		AuthType: "password", Username: "root", PasswordEnc: []byte(sshPassword)}
+		AuthType: "password", Username: "root", PasswordEnc: []byte(sshPassword), ComposeRoot: &root}
 	require.NoError(t, gdb.Create(h).Error)
 	app := &models.DockerComposeApp{Name: "app", RepoID: repo.ID, Branch: "main", Path: "app", HostID: h.ID,
 		ProjectName: project, EnvEnc: []byte("sealed"), EnvKeys: models.StringArray{"TAG"}, EnvRevision: 2}
@@ -237,12 +238,32 @@ func TestRepo_MarkDeployedTargetChanged(t *testing.T) {
 	var d models.DockerComposeDeployment
 	require.NoError(t, f.db.First(&d, s.ID).Error)
 	require.Equal(t, StatusFailed, d.Status)
-	require.Equal(t, "the application's host or project changed during the deployment", d.Error)
+	require.Equal(t, "the application's host, project or the host's compose directory changed during the deployment", d.Error)
 	require.NotNil(t, d.FinishedAt)
 	a := f.reload(t)
 	require.Empty(t, a.LastDeployedSHA)
 	require.Equal(t, "not_deployed", a.RuntimeState)
 	require.Equal(t, StatusFailed, a.LastDeployStatus)
+}
+
+func TestRepo_RootChangeDuringDeliveryIsNotRecorded(t *testing.T) {
+	f := newDBFixture(t)
+	// The host's compose root moves while the files are being replaced
+	// (bypassing the service lock): the delivery must not be recorded.
+	f.rem.onStep["replace"] = func() {
+		require.NoError(t, f.db.Model(&models.DockerHost{}).Where("id = ?", f.app.HostID).
+			Update("compose_root", "/srv/other").Error)
+	}
+	s, err := f.r.Enqueue(t.Context(), 0, "", "", f.app.ID, CreateRequest{Action: ActionUp})
+	require.NoError(t, err)
+	f.r.Wait()
+
+	var d models.DockerComposeDeployment
+	require.NoError(t, f.db.First(&d, s.ID).Error)
+	require.Equal(t, StatusFailed, d.Status)
+	require.Equal(t, "the application's host, project or the host's compose directory changed during the deployment", d.Error)
+	require.JSONEq(t, `[]`, string(d.Manifest))
+	require.False(t, f.reload(t).EverDeployed)
 }
 
 func TestRepo_DeleteAppRechecksDeliveryUnderLock(t *testing.T) {

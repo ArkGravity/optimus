@@ -36,7 +36,11 @@ Unreleased on main:
   walkthrough on Colima (2026-12-15); not released or Production-accepted.
 
 Schema: head is `00022_create_docker_compose.sql` (unreleased, on main); the
-next migration is 00023.
+next migration is 00023. By operator decision (2026-12-15) 00022 was edited in
+place after `558ce0b`/`9b54873` to add `docker_hosts.compose_root`; databases
+that applied the earlier 00022 must roll back one step with the previous
+binary before upgrading (`docs/operations/docker.md`). 00022 freezes at the
+next release.
 Published migrations, version tags, images and release attachments are
 immutable; publish a new version for corrections and never move a tag.
 The published 00001–00021 migrations plus the unreleased 00022 are the only
@@ -159,8 +163,11 @@ Integration variants require Colima Docker and the `dbtest` build tag.
   empties `dist/`.
 - Keep code comments in English.
 - Docker Compose: send remote host commands only through the
-  `internal/modules/docker/compose` constructors. Never delete the managed
-  compose directory recursively; remove only manifest files and `.env`.
+  `internal/modules/docker/compose` constructors. Deliver under the host's
+  `compose_root` (default `<SSH user home>/optimus-compose`), never a fixed
+  path, and keep it immutable once an application may have files there. Never
+  delete the managed compose directory recursively; remove only manifest files
+  and `.env`.
 - Pin SSH host keys trust-on-first-use for Docker hosts and Git SSH
   repositories: pin after every successful contact while unset, fail on
   mismatch (44106), and clear only through Re-trust.

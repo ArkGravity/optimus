@@ -15,6 +15,12 @@ Merged to main in PR #21 (`558ce0b`); not released.
   bind-mount data.
 - Add `docker:compose:read|write|deploy` permissions and additive migration
   00022. Checklist: [docker-compose-smoke.md](scripts/docker-compose-smoke.md).
+- Give each Docker host its own compose directory, defaulting to
+  `<SSH user home>/optimus-compose`; Test connection checks it is writable and
+  that `docker compose` runs, and fills it in. Migration 00022 changed in place
+  after `558ce0b`: databases that applied the earlier version must run
+  `optimus migrate -dir down` with the previous image before upgrading (see
+  `docs/operations/docker.md`).
 
 ## v0.1.5 — 2026-12-10
 

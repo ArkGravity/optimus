@@ -9,13 +9,13 @@ import { useDockerStore } from '@/stores/docker'
 import Hosts from './Hosts.vue'
 
 vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
-const { success, showError } = vi.hoisted(() => ({ success: vi.fn(), showError: vi.fn() }))
-vi.mock('ant-design-vue', () => ({ message: { success, error: showError } }))
+const { success, showError, warning } = vi.hoisted(() => ({ success: vi.fn(), showError: vi.fn(), warning: vi.fn() }))
+vi.mock('ant-design-vue', () => ({ message: { success, error: showError, warning } }))
 
 const row = {
   id: 4, name: 'build-01', description: '', host: '10.0.0.4', port: 2222, socket_path: '/var/run/docker.sock',
   auth_type: 'ssh_key' as const, ssh_key_id: 9, ssh_key_name: 'deploy-key', username: 'deploy',
-  host_key_fingerprint: 'SHA256:abc123', last_check_ok: false, last_check_error: 'unreachable', created_at: '2026-11-18T10:00:00Z', updated_at: '2026-11-18T10:00:00Z',
+  host_key_fingerprint: 'SHA256:abc123', compose_root: '/home/deploy/optimus-compose', last_check_ok: false, last_check_error: 'unreachable', created_at: '2026-11-18T10:00:00Z', updated_at: '2026-11-18T10:00:00Z',
 }
 const ATable = defineComponent({
   props: ['columns', 'dataSource'],
@@ -56,6 +56,7 @@ describe('Docker Hosts', () => {
     setActivePinia(createPinia())
     success.mockClear()
     showError.mockClear()
+    warning.mockClear()
   })
 
   it('renders host columns and hides mutation controls for read-only users', async () => {
@@ -100,6 +101,26 @@ describe('Docker Hosts', () => {
     await flushPromises()
     expect(api.retrust).toHaveBeenCalledWith(4)
     expect(success).toHaveBeenCalledWith('docker.host.retrusted')
+    wrapper.unmount()
+  })
+
+  it('shows the compose directory and reports the compose check of a test', async () => {
+    const { wrapper, api } = mountHosts(['docker:environment:read'])
+    await flushPromises()
+    expect(wrapper.find('.host-compose-root').text()).toBe('/home/deploy/optimus-compose')
+
+    api.test.mockResolvedValueOnce({ ok: true, server_version: '27.3.1', checked_at: '',
+      compose: { ok: true, root: '/home/deploy/optimus-compose', version: '2.29.0' } })
+    await wrapper.find('.test-host').trigger('click')
+    await flushPromises()
+    expect(success).toHaveBeenCalledWith('docker.host.test_ok_compose')
+
+    api.test.mockResolvedValueOnce({ ok: true, server_version: '27.3.1', checked_at: '',
+      compose: { ok: false, root: '/opt/x', message: 'compose directory /opt/x cannot be created', message_key: 'docker.host.compose.root_not_writable' } })
+    await wrapper.find('.test-host').trigger('click')
+    await flushPromises()
+    expect(warning).toHaveBeenCalledWith('docker.host.compose_check.root_not_writable')
+    expect(api.list).toHaveBeenCalledTimes(3)
     wrapper.unmount()
   })
 })

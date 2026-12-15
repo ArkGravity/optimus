@@ -22,6 +22,7 @@ func TestMigration_DockerCompose(t *testing.T) {
 		require.True(t, gdb.Migrator().HasTable(table), table)
 	}
 	require.True(t, gdb.Migrator().HasColumn("docker_hosts", "host_key_fingerprint"))
+	require.True(t, gdb.Migrator().HasColumn("docker_hosts", "compose_root"))
 	for _, col := range []string{"deployed_repo_id", "deployed_branch", "deployed_path"} {
 		require.True(t, gdb.Migrator().HasColumn("docker_compose_apps", col), col)
 	}
@@ -29,6 +30,15 @@ func TestMigration_DockerCompose(t *testing.T) {
 	require.NoError(t, gdb.Exec(`INSERT INTO docker_hosts (id, name, host, auth_type, username, password_enc)
 		VALUES (1, 'h1', 'h', 'password', 'root', '\x01')`).Error)
 	require.NoError(t, gdb.Exec(`INSERT INTO docker_git_repos (id, name, url, auth_type) VALUES (1, 'r1', 'https://x/y.git', 'none')`).Error)
+
+	// compose_root is NULL by default and must be an absolute, quoting-safe path.
+	var unset int64
+	require.NoError(t, gdb.Raw(`SELECT count(*) FROM docker_hosts WHERE id = 1 AND compose_root IS NULL`).Scan(&unset).Error)
+	require.EqualValues(t, 1, unset)
+	require.NoError(t, gdb.Exec(`UPDATE docker_hosts SET compose_root = '/home/root/optimus-compose' WHERE id = 1`).Error)
+	for _, bad := range []string{"/", "relative", "/a b", "/a'b", "/" + strings.Repeat("a", 512)} {
+		require.Error(t, gdb.Exec(`UPDATE docker_hosts SET compose_root = ? WHERE id = 1`, bad).Error, bad)
+	}
 
 	// token repo must not carry an SSH key and must carry a token.
 	require.NoError(t, gdb.Exec(`INSERT INTO credentials_ssh_keys (id, name, username, private_key_enc)

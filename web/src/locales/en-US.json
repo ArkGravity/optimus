@@ -1181,7 +1181,20 @@
       "fingerprint": "Host key",
       "retrust": "Re-trust",
       "confirm_retrust": "Forget the pinned host key of {name} and trust the next one presented?",
-      "retrusted": "Host key reset; it will be pinned on the next connection"
+      "retrusted": "Host key reset; it will be pinned on the next connection",
+      "compose_root": "Compose directory",
+      "compose_root_placeholder": "Filled in by Test connection: <home>/optimus-compose",
+      "compose_root_hint": "Holds every compose project on this host, including relative data such as ./data. Leave empty to use the SSH user's home (<home>/optimus-compose). It cannot change once an application has been deployed to this host.",
+      "compose_root_invalid": "Use an absolute path of letters, digits, '.', '_', '-' and '/'",
+      "test_ok_compose": "Connected to Docker {version}; Compose {compose} ready in {root}",
+      "compose_check": {
+        "failed": "Compose check failed",
+        "root_not_writable": "The SSH user cannot create or write the compose directory {root}. Choose a directory the user owns, for example under its home.",
+        "unavailable": "docker compose is not available to the SSH user; install the Docker Compose v2 plugin on the host.",
+        "home_unknown": "Could not determine the SSH user's home directory; enter a compose directory manually.",
+        "exec_failed": "Compose check failed: {reason}",
+        "save_failed": "The detected compose directory could not be saved; test again."
+      }
     },
     "image": {
       "search": "Search repository, tag or ID",
