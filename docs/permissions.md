@@ -48,6 +48,9 @@ Auto-generated from `internal/infra/permissions/codes.go`. Run `make dump-perms`
 
 | Code | Name (i18n) | Description |
 |---|---|---|
+| `docker:compose:deploy` | `perm.docker.compose.deploy` | Deploy, pull and stop Docker compose applications |
+| `docker:compose:read` | `perm.docker.compose.read` | Read Docker compose repositories, applications and deployments |
+| `docker:compose:write` | `perm.docker.compose.write` | Manage Docker compose repositories, applications and environment |
 | `docker:environment:read` | `perm.docker.environment.read` | Read Docker hosts, images and containers |
 | `docker:environment:write` | `perm.docker.environment.write` | Manage Docker hosts, images and containers |
 

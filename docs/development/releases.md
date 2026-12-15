@@ -52,8 +52,9 @@ source needs a new version, not replacement of an existing tag or attachment.
 ## Database compatibility
 
 Published migrations are immutable; a release may only append new ones, and
-each release must upgrade the previous head in place (current head 00021, next
-00022). Keep the API specification's version independent from the product
+each release must upgrade the previous head in place. The Status section of
+[AGENTS.md](../../AGENTS.md) records the current schema head and the next
+migration number. Keep the API specification's version independent from the product
 release version. See [upgrade and recovery](../operations/recovery.md).
 
 ## Verification record

@@ -48,16 +48,19 @@ func HTTPStatus(c Code) int {
 	case c == CodeRateLimited:
 		return 429
 	case c == CodeAssetsCloudAccountInUse || c == CodeAssetsSyncBusy || c == CodeAssetsIdentityMismatch ||
-		c == CodeDockerHostInUse || c == CodeDockerResourceConflict:
+		c == CodeDockerHostInUse || c == CodeDockerResourceConflict ||
+		c == CodeDockerComposeInUse || c == CodeDockerComposeProjectExists ||
+		c == CodeDockerDeploymentBusy || c == CodeDockerHostKeyMismatch:
 		return 409
-	case c == CodeAssetsCloudAccountNotFound || c == CodeAssetsVPCNotFound:
+	case c == CodeAssetsCloudAccountNotFound || c == CodeAssetsVPCNotFound || c == CodeDockerGitRefNotFound:
 		return 404
 	case c == CodeAssetsCloudAccountNameConflict ||
 		c == CodeAssetsRegionInvalid ||
 		c == CodeAssetsProviderUnsupported ||
 		c == CodeAssetsCloudAccountDisabled ||
 		c == CodeAssetsCloudKeyNotFound || c == CodeAssetsConfig ||
-		c == CodeDockerHostConfigInvalid:
+		c == CodeDockerHostConfigInvalid ||
+		c == CodeDockerComposeInvalid || c == CodeDockerComposeUnavailable:
 		return 422
 	case c >= 40400 && c < 40500:
 		return 404

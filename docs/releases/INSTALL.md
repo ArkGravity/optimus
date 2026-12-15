@@ -75,7 +75,7 @@ Create a Cloud Key using AWS/Aliyun AK/SK or GCP Service Account JSON. Create a 
 
 GCP's GOOGLE_API_USE_CLIENT_CERTIFICATE must be unset or case-insensitive false. Collection uses explicit selected credentials and provides no cloud write/manage APIs. Never share raw cloud payloads, secrets, JWTs or kubeconfigs in reports.
 
-A usable recovery set is the database backup plus its matching vault key, configuration and application revision. Restore them together on an isolated target first. PostgreSQL volumes retain their original password after .env changes. Do not delete volumes to rotate passwords. Published baseline19 migrations are immutable; native GKE appends 00020 and the next new migration is 00021.
+A usable recovery set is the database backup plus its matching vault key, configuration and application revision. Restore them together on an isolated target first. PostgreSQL volumes retain their original password after .env changes. Do not delete volumes to rotate passwords. Published migrations are immutable; the current schema head is recorded in the Status section of AGENTS.md (https://github.com/ArkGravity/optimus/blob/@VERSION@/AGENTS.md).
 
 Full guides: https://github.com/ArkGravity/optimus/blob/@VERSION@/docs/installation.md and https://github.com/ArkGravity/optimus/blob/@VERSION@/docs/operations/recovery.md
 

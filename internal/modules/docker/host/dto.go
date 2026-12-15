@@ -4,21 +4,24 @@ import "time"
 
 // Summary is the public host shape. Password material is never included.
 type Summary struct {
-	ID             uint64     `json:"id"`
-	Name           string     `json:"name"`
-	Description    string     `json:"description"`
-	Host           string     `json:"host"`
-	Port           int        `json:"port"`
-	SocketPath     string     `json:"socket_path"`
-	AuthType       string     `json:"auth_type"`
-	SSHKeyID       *uint64    `json:"ssh_key_id,omitempty"`
-	SSHKeyName     string     `json:"ssh_key_name,omitempty"`
-	Username       string     `json:"username"`
-	LastCheckedAt  *time.Time `json:"last_checked_at,omitempty"`
-	LastCheckOK    *bool      `json:"last_check_ok,omitempty"`
-	LastCheckError string     `json:"last_check_error,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID          uint64  `json:"id"`
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	Host        string  `json:"host"`
+	Port        int     `json:"port"`
+	SocketPath  string  `json:"socket_path"`
+	AuthType    string  `json:"auth_type"`
+	SSHKeyID    *uint64 `json:"ssh_key_id,omitempty"`
+	SSHKeyName  string  `json:"ssh_key_name,omitempty"`
+	Username    string  `json:"username"`
+	// HostKeyFingerprint is the pinned SSH host key (public data); empty until
+	// the first successful connection.
+	HostKeyFingerprint string     `json:"host_key_fingerprint"`
+	LastCheckedAt      *time.Time `json:"last_checked_at,omitempty"`
+	LastCheckOK        *bool      `json:"last_check_ok,omitempty"`
+	LastCheckError     string     `json:"last_check_error,omitempty"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 }
 
 type Detail = Summary
@@ -36,6 +39,8 @@ type CreateRequest struct {
 	SSHKeyID    *uint64 `json:"ssh_key_id"`
 	Username    string  `json:"username"    binding:"max=64"`
 	Password    string  `json:"password"    binding:"max=1024"`
+	// HostKeyFingerprint is the fingerprint the operator confirmed from a probe.
+	HostKeyFingerprint string `json:"host_key_fingerprint" binding:"max=128"`
 }
 
 // UpdateRequest patches a host. Omitted fields are unchanged. An omitted or
@@ -87,4 +92,7 @@ type TestResult struct {
 	APIVersion    string    `json:"api_version,omitempty"`
 	Message       string    `json:"message,omitempty"`
 	CheckedAt     time.Time `json:"checked_at"`
+	// HostKeyFingerprint is what the server presented, reported by probes of
+	// unsaved hosts so the operator can confirm it before creating the host.
+	HostKeyFingerprint string `json:"host_key_fingerprint,omitempty"`
 }

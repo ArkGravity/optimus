@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+On feature branch `feat/docker-compose-gitops`; not merged or released.
+
+- Add Docker Compose GitOps: register Git repositories (SSH key, token or
+  public) with host key pinning, bind a repository directory to a Docker host
+  and project, and deploy with `docker compose` over SSH (up, pull, down with a
+  typed confirmation for volume removal).
+- Store application `.env` values encrypted; only key names are returned and
+  audited, and the delivered `.env` is written with mode 0600.
+- Show live status (`synced`, `out_of_sync` with reasons, `stopped`), deployment
+  history with redacted output, and teardown or detach deletion that keeps
+  bind-mount data.
+- Add `docker:compose:read|write|deploy` permissions and additive migration
+  00022. Checklist: [docker-compose-smoke.md](scripts/docker-compose-smoke.md).
+
 ## v0.1.5 — 2026-12-10
 
 Console UI refresh; no backend, API or migration changes.

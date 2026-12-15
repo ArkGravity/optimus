@@ -25,11 +25,21 @@ publication; Production acceptance has not been reported. Evidence:
 Unreleased on main: PR #19 (`a103b80`) renders absolute UI timestamps on a
 24-hour clock through `web/src/utils/date-time.ts`.
 
-Schema: head is `00021_create_docker_hosts.sql`; the next migration is 00022.
+Unreleased feature branch `feat/docker-compose-gitops` adds Docker Compose
+GitOps: Git repositories, compose applications delivered to Docker hosts over
+SSH, encrypted `.env`, deployments with drift status, and migration 00022.
+Design: `docs/superpowers/specs/2026-12-14-docker-compose-gitops-design.md`;
+plan and local Colima smoke evidence (2026-12-15):
+`docs/superpowers/plans/2026-12-14-docker-compose-gitops.md`; checklist:
+`scripts/docker-compose-smoke.md`. The operator accepted a local UI walkthrough
+on Colima (2026-12-15); not merged, released or Production-accepted.
+
+Schema: head is `00022_create_docker_compose.sql` (unreleased, on
+`feat/docker-compose-gitops`); the next migration is 00023.
 Published migrations, version tags, images and release attachments are
 immutable; publish a new version for corrections and never move a tag.
-The 00001–00021 migrations are the only supported schema lineage; see
-`docs/operations/recovery.md`.
+The published 00001–00021 migrations plus the unreleased 00022 are the only
+supported schema lineage; see `docs/operations/recovery.md`.
 
 Environments: Dev and Production (UAT skipped). Production acceptance records:
 P0–P4 at `d0016d0` (2026-10-28, historical schema), real AWS/Aliyun/GCP inventory
@@ -85,7 +95,7 @@ Run from the repository root:
 - `make swag` / `make swagger-diff`
 - `make dump-perms` / `make perm-check`
 - `make migrate-up` / `make migrate-down`
-- `make migrate-new name=<snake_case>` (sequential numbering, next is 00022)
+- `make migrate-new name=<snake_case>` (sequential numbering, next is 00023)
 - `make seed`
 
 Frontend commands run from `web/`: `bun install`, `bun run dev`,
@@ -147,6 +157,13 @@ Integration variants require Colima Docker and the `dbtest` build tag.
 - Keep `web/dist/.gitkeep` tracked; `bun run build` recreates it after Vite
   empties `dist/`.
 - Keep code comments in English.
+- Docker Compose: send remote host commands only through the
+  `internal/modules/docker/compose` constructors. Never delete the managed
+  compose directory recursively; remove only manifest files and `.env`.
+- Pin SSH host keys trust-on-first-use for Docker hosts and Git SSH
+  repositories: pin after every successful contact while unset, fail on
+  mismatch (44106), and clear only through Re-trust.
+- Accept only `https` and `ssh` Git URLs without embedded credentials.
 
 ## Backend Architecture
 

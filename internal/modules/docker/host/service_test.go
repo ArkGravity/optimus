@@ -40,9 +40,13 @@ type fakeDialer struct {
 	err  error
 	url  string
 	seen []dockerssh.Material
+	// fingerprint is the host key the fake server "presents".
+	fingerprint string
+	// enforce makes the fake refuse a pinned host whose key differs.
+	enforce bool
 }
 
-func (f *fakeDialer) dial(_ context.Context, _ *models.DockerHost, m dockerssh.Material) (*dockerapi.Client, func(), error) {
+func (f *fakeDialer) dial(_ context.Context, h *models.DockerHost, m dockerssh.Material) (*dockerapi.Client, func(), string, error) {
 	f.mu.Lock()
 	// Copy before the service wipes the caller's buffers.
 	f.seen = append(f.seen, dockerssh.Material{
@@ -52,13 +56,16 @@ func (f *fakeDialer) dial(_ context.Context, _ *models.DockerHost, m dockerssh.M
 	})
 	f.mu.Unlock()
 	if f.err != nil {
-		return nil, nil, f.err
+		return nil, nil, "", f.err
+	}
+	if f.enforce && h != nil && h.HostKeyFingerprint != nil && *h.HostKeyFingerprint != f.fingerprint {
+		return nil, nil, "", &dockerssh.Error{Kind: dockerssh.KindHostKey}
 	}
 	cli, err := dockerapi.NewClientWithOpts(dockerapi.WithHost(f.url), dockerapi.WithAPIVersionNegotiation())
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
-	return cli, func() { _ = cli.Close() }, nil
+	return cli, func() { _ = cli.Close() }, f.fingerprint, nil
 }
 
 type fixture struct {
@@ -94,7 +101,7 @@ func newFixture(t *testing.T) *fixture {
 		}
 	}))
 	t.Cleanup(engine.Close)
-	fd := &fakeDialer{url: "tcp://" + strings.TrimPrefix(engine.URL, "http://")}
+	fd := &fakeDialer{fingerprint: "SHA256:first", url: "tcp://" + strings.TrimPrefix(engine.URL, "http://")}
 	return &fixture{
 		svc:    host.NewService(host.NewRepo(gdb), cipher, creds.Consumer, fd.dial, rec),
 		keys:   creds.SSH,
@@ -421,4 +428,138 @@ func TestConnect_ReturnsSafeDialErrors(t *testing.T) {
 	require.Nil(t, cli)
 	require.Nil(t, cleanup)
 	requireBiz(t, err, apperr.CodeDockerHostUnreachable, "docker.host.unreachable")
+}
+
+func TestConnect_PinsFingerprintOnFirstSuccess(t *testing.T) {
+	f := newFixture(t)
+	d := f.createPasswordHost(t, "pin")
+	require.Empty(t, d.HostKeyFingerprint)
+
+	_, _, cleanup, err := f.svc.Connect(t.Context(), 0, d.ID, "docker.host.test")
+	require.NoError(t, err)
+	cleanup()
+	got, err := f.svc.Get(t.Context(), d.ID)
+	require.NoError(t, err)
+	require.Equal(t, "SHA256:first", got.HostKeyFingerprint)
+
+	// A later connection never rewrites an existing pin.
+	f.dialer.fingerprint = "SHA256:second"
+	_, _, cleanup, err = f.svc.Connect(t.Context(), 0, d.ID, "docker.host.test")
+	require.NoError(t, err)
+	cleanup()
+	got, err = f.svc.Get(t.Context(), d.ID)
+	require.NoError(t, err)
+	require.Equal(t, "SHA256:first", got.HostKeyFingerprint)
+
+	// A failed dial pins nothing.
+	other := f.createPasswordHost(t, "pin-fail")
+	f.dialer.err = &dockerssh.Error{Kind: dockerssh.KindHostKey}
+	_, _, _, err = f.svc.Connect(t.Context(), 0, other.ID, "docker.host.test")
+	requireBiz(t, err, apperr.CodeDockerHostKeyMismatch, "docker.host.host_key_mismatch")
+	got, err = f.svc.Get(t.Context(), other.ID)
+	require.NoError(t, err)
+	require.Empty(t, got.HostKeyFingerprint)
+}
+
+func TestSSHConnect_PinsFingerprintOnFirstSuccess(t *testing.T) {
+	f := newFixture(t)
+	d := f.createPasswordHost(t, "ssh-pin")
+	f.svc.SetSSHDial(func(_ context.Context, _ *models.DockerHost, _ dockerssh.Material) (*ssh.Client, string, error) {
+		return nil, "SHA256:ssh", nil
+	})
+	m, _, err := f.svc.SSHConnect(t.Context(), 0, d.ID, "docker.compose.deploy")
+	require.NoError(t, err)
+	require.Equal(t, "SHA256:ssh", *m.HostKeyFingerprint)
+	got, err := f.svc.Get(t.Context(), d.ID)
+	require.NoError(t, err)
+	require.Equal(t, "SHA256:ssh", got.HostKeyFingerprint)
+}
+
+func TestRetrust_ClearsFingerprintAndAudits(t *testing.T) {
+	f := newFixture(t)
+	d := f.createPasswordHost(t, "retrust")
+	_, _, cleanup, err := f.svc.Connect(t.Context(), 0, d.ID, "docker.host.test")
+	require.NoError(t, err)
+	cleanup()
+
+	require.NoError(t, f.svc.Retrust(t.Context(), 0, "", "", d.ID))
+	got, err := f.svc.Get(t.Context(), d.ID)
+	require.NoError(t, err)
+	require.Empty(t, got.HostKeyFingerprint)
+	var n int64
+	require.NoError(t, f.db.Model(&models.AuditLog{}).Where("action = ?", "docker.host.retrust").Count(&n).Error)
+	require.EqualValues(t, 1, n)
+
+	requireBiz(t, f.svc.Retrust(t.Context(), 0, "", "", 999999), apperr.CodeNotFound, "docker.host.not_found")
+}
+
+func TestProbe_ReportsFingerprintWithoutPersisting(t *testing.T) {
+	f := newFixture(t)
+	res, err := f.svc.Probe(t.Context(), 0, host.ProbeRequest{Host: "10.0.0.9", AuthType: "password", Username: "root", Password: hostPassword})
+	require.NoError(t, err)
+	require.Equal(t, "SHA256:first", res.HostKeyFingerprint)
+
+	d, err := f.svc.Create(t.Context(), 0, "", "", host.CreateRequest{
+		Name: "with-fp", Host: "10.0.0.9", AuthType: "password", Username: "root", Password: hostPassword,
+		HostKeyFingerprint: res.HostKeyFingerprint,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "SHA256:first", d.HostKeyFingerprint)
+}
+
+func TestProbe_HostIDReuseVerifiesPinAndEndpoint(t *testing.T) {
+	f := newFixture(t)
+	f.dialer.enforce = true
+	d := f.createPasswordHost(t, "reuse")
+	_, _, cleanup, err := f.svc.Connect(t.Context(), 0, d.ID, "docker.host.test")
+	require.NoError(t, err)
+	cleanup()
+
+	req := host.ProbeRequest{HostID: &d.ID, Host: d.Host, Port: d.Port, AuthType: "password", Username: d.Username}
+	ok, err := f.svc.Probe(t.Context(), 0, req)
+	require.NoError(t, err)
+	require.True(t, ok.OK)
+
+	f.dialer.fingerprint = "SHA256:impostor"
+	bad, err := f.svc.Probe(t.Context(), 0, req)
+	require.NoError(t, err)
+	require.False(t, bad.OK)
+	require.Equal(t, "SSH host key changed", bad.Message)
+
+	moved := req
+	moved.Host = "10.9.9.9"
+	seen := len(f.dialer.seen)
+	_, err = f.svc.Probe(t.Context(), 0, moved)
+	requireBiz(t, err, apperr.CodeValidation, "docker.host.stored_secret_endpoint_changed")
+	moved = req
+	moved.Port = 2222
+	_, err = f.svc.Probe(t.Context(), 0, moved)
+	requireBiz(t, err, apperr.CodeValidation, "docker.host.stored_secret_endpoint_changed")
+	require.Len(t, f.dialer.seen, seen)
+}
+
+func TestUpdate_EndpointChangeClearsPinAndAudits(t *testing.T) {
+	f := newFixture(t)
+	d := f.createPasswordHost(t, "moveme")
+	_, _, cleanup, err := f.svc.Connect(t.Context(), 0, d.ID, "docker.host.test")
+	require.NoError(t, err)
+	cleanup()
+
+	// A non-endpoint change keeps the pin.
+	_, err = f.svc.Update(t.Context(), 0, "", "", d.ID, host.UpdateRequest{Description: sptr("x")})
+	require.NoError(t, err)
+	got, err := f.svc.Get(t.Context(), d.ID)
+	require.NoError(t, err)
+	require.Equal(t, "SHA256:first", got.HostKeyFingerprint)
+
+	_, err = f.svc.Update(t.Context(), 0, "", "", d.ID, host.UpdateRequest{Host: sptr("10.0.0.77")})
+	require.NoError(t, err)
+	got, err = f.svc.Get(t.Context(), d.ID)
+	require.NoError(t, err)
+	require.Empty(t, got.HostKeyFingerprint)
+	var logs []models.AuditLog
+	require.NoError(t, f.db.Where("action = ?", "docker.host.update").Order("id").Find(&logs).Error)
+	require.Len(t, logs, 2)
+	require.NotContains(t, string(logs[0].Payload), "host_key_fingerprint")
+	require.Contains(t, string(logs[1].Payload), "host_key_fingerprint")
 }

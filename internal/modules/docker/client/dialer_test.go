@@ -29,9 +29,56 @@ import (
 const testPassword = "s3cret-pass"
 
 type fakeSSHServer struct {
-	addr      string
-	mu        sync.Mutex
-	socketsIn []string
+	addr        string
+	fingerprint string
+	mu          sync.Mutex
+	socketsIn   []string
+	hangSession bool
+	exec        func(cmd string, stdin io.Reader, stdout, stderr io.Writer) int
+}
+
+// setExec registers the handler that serves session exec requests.
+func (s *fakeSSHServer) setExec(h func(cmd string, stdin io.Reader, stdout, stderr io.Writer) int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.exec = h
+}
+
+func (s *fakeSSHServer) serveSession(nc ssh.NewChannel) {
+	s.mu.Lock()
+	hang := s.hangSession
+	s.mu.Unlock()
+	if hang {
+		time.Sleep(30 * time.Second) // never answer the channel open
+		return
+	}
+	ch, reqs, err := nc.Accept()
+	if err != nil {
+		return
+	}
+	defer ch.Close()
+	for req := range reqs {
+		if req.Type != "exec" {
+			_ = req.Reply(false, nil)
+			continue
+		}
+		var p struct{ Command string }
+		if err := ssh.Unmarshal(req.Payload, &p); err != nil {
+			_ = req.Reply(false, nil)
+			return
+		}
+		s.mu.Lock()
+		h := s.exec
+		s.mu.Unlock()
+		if h == nil {
+			_ = req.Reply(false, nil)
+			return
+		}
+		_ = req.Reply(true, nil)
+		code := h(p.Command, ch, ch, ch.Stderr())
+		_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{uint32(code)}))
+		return
+	}
 }
 
 func (s *fakeSSHServer) sockets() []string {
@@ -48,6 +95,7 @@ func startFakeSSH(t *testing.T, authorizedKey ssh.PublicKey) *fakeSSHServer {
 	require.NoError(t, err)
 	hostSigner, err := ssh.NewSignerFromKey(hostPriv)
 	require.NoError(t, err)
+	hostFingerprint := dockerclient.Fingerprint(hostSigner.PublicKey())
 	cfg := &ssh.ServerConfig{
 		PasswordCallback: func(_ ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) {
 			if string(pw) == testPassword {
@@ -66,7 +114,7 @@ func startFakeSSH(t *testing.T, authorizedKey ssh.PublicKey) *fakeSSHServer {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
-	srv := &fakeSSHServer{addr: ln.Addr().String()}
+	srv := &fakeSSHServer{addr: ln.Addr().String(), fingerprint: hostFingerprint}
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -88,6 +136,10 @@ func (s *fakeSSHServer) serve(conn net.Conn, cfg *ssh.ServerConfig) {
 	defer sc.Close()
 	go ssh.DiscardRequests(reqs)
 	for nc := range chans {
+		if nc.ChannelType() == "session" {
+			go s.serveSession(nc)
+			continue
+		}
 		if nc.ChannelType() != "direct-streamlocal@openssh.com" {
 			_ = nc.Reject(ssh.UnknownChannelType, "unsupported")
 			continue
@@ -309,4 +361,46 @@ func TestMaterialWipe(t *testing.T) {
 	m.Wipe()
 	require.Nil(t, m.Password)
 	require.Equal(t, make([]byte, len(pw)), pw)
+}
+
+func TestDial_FirstConnectReportsFingerprint(t *testing.T) {
+	srv := startFakeSSH(t, nil)
+	h := hostFor(t, srv.addr, dockerclient.AuthPassword, "")
+	c, fp, err := dockerclient.DialSSH(t.Context(), h, dockerclient.Material{Password: []byte(testPassword)})
+	require.NoError(t, err)
+	defer c.Close()
+	require.Equal(t, srv.fingerprint, fp)
+	require.True(t, strings.HasPrefix(fp, "SHA256:"))
+}
+
+func TestDial_PinnedMatchSucceeds(t *testing.T) {
+	srv := startFakeSSH(t, nil)
+	h := hostFor(t, srv.addr, dockerclient.AuthPassword, "")
+	h.HostKeyFingerprint = &srv.fingerprint
+	c, fp, err := dockerclient.DialSSH(t.Context(), h, dockerclient.Material{Password: []byte(testPassword)})
+	require.NoError(t, err)
+	defer c.Close()
+	require.Equal(t, srv.fingerprint, fp)
+}
+
+func TestDial_PinnedMismatchRefused(t *testing.T) {
+	srv := startFakeSSH(t, nil)
+	h := hostFor(t, srv.addr, dockerclient.AuthPassword, "")
+	other := "SHA256:other"
+	h.HostKeyFingerprint = &other
+	mat := dockerclient.Material{Password: []byte(testPassword)}
+
+	_, _, err := dockerclient.DialSSH(t.Context(), h, mat)
+	require.Error(t, err)
+	require.Equal(t, dockerclient.KindHostKey, dockerclient.Classify(err))
+	require.Equal(t, "SSH host key changed", err.Error())
+	be, ok := apperr.AsBiz(dockerclient.AppError(err))
+	require.True(t, ok)
+	require.Equal(t, apperr.CodeDockerHostKeyMismatch, be.Code)
+
+	cli, cleanup, err := dockerclient.Dial(t.Context(), h, mat)
+	require.Error(t, err)
+	require.Nil(t, cli)
+	require.Nil(t, cleanup)
+	require.Equal(t, dockerclient.KindHostKey, dockerclient.Classify(err))
 }

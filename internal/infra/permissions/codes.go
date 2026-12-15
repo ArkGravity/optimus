@@ -64,6 +64,9 @@ var All = []Permission{
 	// P2 k8s management
 	{Code: "docker:environment:read", Name: "perm.docker.environment.read", Category: "docker", Description: "Read Docker hosts, images and containers"},
 	{Code: "docker:environment:write", Name: "perm.docker.environment.write", Category: "docker", Description: "Manage Docker hosts, images and containers"},
+	{Code: "docker:compose:read", Name: "perm.docker.compose.read", Category: "docker", Description: "Read Docker compose repositories, applications and deployments"},
+	{Code: "docker:compose:write", Name: "perm.docker.compose.write", Category: "docker", Description: "Manage Docker compose repositories, applications and environment"},
+	{Code: "docker:compose:deploy", Name: "perm.docker.compose.deploy", Category: "docker", Description: "Deploy, pull and stop Docker compose applications"},
 	{Code: "k8s:storage:read", Name: "perm.k8s.storage.read", Category: "k8s", Description: "Read persistent volumes, claims and storage classes"},
 	{Code: "k8s:cluster:read", Name: "perm.k8s.cluster.read", Category: "k8s", Description: "Read clusters"},
 	{Code: "k8s:cluster:write", Name: "perm.k8s.cluster.write", Category: "k8s", Description: "Create/update/delete clusters"},

@@ -80,7 +80,7 @@ func TestMulticloudFreshBaselineAndSeedAcceptance(t *testing.T) {
 				require.NoError(t, err)
 				version, err := goose.GetDBVersion(database)
 				require.NoError(t, err)
-				require.EqualValues(t, 21, version)
+				require.EqualValues(t, 22, version)
 				for table, want := range snapshots {
 					var actual string
 					require.NoError(t, database.QueryRow(fmt.Sprintf(`SELECT row_to_json(r)::text FROM %s r WHERE id=7001`, table)).Scan(&actual))
@@ -146,7 +146,7 @@ func TestMulticloudValidServiceAccountBaselineAcceptance(t *testing.T) {
 	require.NoError(t, runGoose(database, "up"))
 	version, err := goose.GetDBVersion(database)
 	require.NoError(t, err)
-	require.EqualValues(t, 21, version)
+	require.EqualValues(t, 22, version)
 	var stored []byte
 	require.NoError(t, database.QueryRow(`SELECT service_account_json_enc FROM credentials_cloud_keys WHERE id=$1`, id).Scan(&stored))
 	require.Equal(t, sealed, stored)
@@ -181,6 +181,9 @@ func TestFreshBaselinePopulatedDownAndReinitialize(t *testing.T) {
 		`INSERT INTO audit_logs(user_id,action) SELECT id,'baseline-test' FROM users LIMIT 1`,
 		`INSERT INTO credentials_ssh_keys(name,username,private_key_enc) VALUES ('ssh','fixture','sealed')`,
 		`INSERT INTO docker_hosts(name,host,port,socket_path,auth_type,ssh_key_id,username) SELECT 'docker-host','127.0.0.1',22,'/var/run/docker.sock','ssh_key',id,'fixture' FROM credentials_ssh_keys LIMIT 1`,
+		`INSERT INTO docker_git_repos(name,url,auth_type) VALUES ('git-repo','https://example.test/r.git','none')`,
+		`INSERT INTO docker_compose_apps(name,repo_id,branch,path,host_id,project_name) SELECT 'compose-app',r.id,'main','.',h.id,'demo' FROM docker_git_repos r CROSS JOIN docker_hosts h LIMIT 1`,
+		`INSERT INTO docker_compose_deployments(app_id,action,status) SELECT id,'up','succeeded' FROM docker_compose_apps LIMIT 1`,
 		`INSERT INTO credentials_kubeconfigs(name,kubeconfig_enc) VALUES ('kube','sealed')`,
 		`INSERT INTO clusters(name,kubeconfig_id,context) SELECT 'cluster',id,'fixture' FROM credentials_kubeconfigs LIMIT 1`,
 		`INSERT INTO apps_chart_repos(name,type,url) VALUES ('repo','http','https://example.test')`,
@@ -218,7 +221,7 @@ func TestFreshBaselinePopulatedDownAndReinitialize(t *testing.T) {
 	}
 	require.NoError(t, rows.Err())
 	require.NoError(t, rows.Close())
-	require.Len(t, tables, 32)
+	require.Len(t, tables, 35)
 	for _, table := range tables {
 		var count int
 		require.NoError(t, database.QueryRow(fmt.Sprintf(`SELECT count(*) FROM %s`, table)).Scan(&count))
@@ -240,7 +243,7 @@ func TestFreshBaselinePopulatedDownAndReinitialize(t *testing.T) {
 	}
 	version, err = goose.GetDBVersion(database)
 	require.NoError(t, err)
-	require.EqualValues(t, 21, version)
+	require.EqualValues(t, 22, version)
 	var menus int64
 	require.NoError(t, gdb.Model(&models.Menu{}).Where("code = ?", "assets.inventory").Count(&menus).Error)
 	require.EqualValues(t, 1, menus)

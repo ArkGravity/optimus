@@ -70,6 +70,35 @@ describe('router guards', () => {
       expect(router.currentRoute.value.path).toBe(allowed ? path : '/403')
     }
   })
+  it('requires both docker:environment:read and docker:compose:read for the Compose section', async () => {
+    const cases: Array<[string[], boolean]> = [
+      [['docker:environment:read'], false],
+      [['docker:compose:read'], false],
+      [['docker:environment:read', 'docker:compose:read'], true],
+    ]
+    for (const [permissions, allowed] of cases) {
+      const { router, meApi, auth } = setup()
+      auth.setActiveTokens('access', 'refresh')
+      vi.mocked(meApi.permissions).mockResolvedValue(permissions)
+      await router.push('/containers/docker/compose')
+      await router.isReady()
+      expect(router.currentRoute.value.path).toBe(allowed ? '/containers/docker/compose' : '/403')
+    }
+  })
+  it('guards the Compose application detail route like the Compose section', async () => {
+    const cases: Array<[string[], boolean]> = [
+      [['docker:compose:read'], false],
+      [['docker:environment:read', 'docker:compose:read'], true],
+    ]
+    for (const [permissions, allowed] of cases) {
+      const { router, meApi, auth } = setup()
+      auth.setActiveTokens('access', 'refresh')
+      vi.mocked(meApi.permissions).mockResolvedValue(permissions)
+      await router.push('/containers/docker/compose/7?action=up')
+      await router.isReady()
+      expect(router.currentRoute.value.path).toBe(allowed ? '/containers/docker/compose/7' : '/403')
+    }
+  })
   it.each([false, true])('checks the old Kubernetes URL before compatibility navigation (allowed=%s)', async allowed => {
     const { router, meApi, auth } = setup()
     auth.setActiveTokens('access', 'refresh')

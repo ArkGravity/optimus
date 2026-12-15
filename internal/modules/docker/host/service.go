@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"regexp"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	dockerapi "github.com/docker/docker/client"
+	"golang.org/x/crypto/ssh"
 	"gorm.io/gorm"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
@@ -32,23 +34,31 @@ type Cipher interface {
 	Open([]byte) ([]byte, error)
 }
 
-// DialFunc opens a tunnelled Docker client; production uses dockerssh.Dial.
-type DialFunc func(ctx context.Context, h *models.DockerHost, m dockerssh.Material) (*dockerapi.Client, func(), error)
+// DialFunc opens a tunnelled Docker client and reports the SSH host key
+// fingerprint the server presented; production uses dockerssh.DialObserved.
+type DialFunc func(ctx context.Context, h *models.DockerHost, m dockerssh.Material) (*dockerapi.Client, func(), string, error)
+
+// SSHDialFunc opens a raw SSH connection; production uses dockerssh.DialSSH.
+type SSHDialFunc func(ctx context.Context, h *models.DockerHost, m dockerssh.Material) (*ssh.Client, string, error)
 
 type Service struct {
 	repo     *Repo
 	cipher   Cipher
 	consumer credentials.Consumer
 	dial     DialFunc
+	sshDial  SSHDialFunc
 	audit    *audit.Recorder
 }
 
 func NewService(repo *Repo, cipher Cipher, consumer credentials.Consumer, dial DialFunc, rec *audit.Recorder) *Service {
 	if dial == nil {
-		dial = dockerssh.Dial
+		dial = dockerssh.DialObserved
 	}
-	return &Service{repo: repo, cipher: cipher, consumer: consumer, dial: dial, audit: rec}
+	return &Service{repo: repo, cipher: cipher, consumer: consumer, dial: dial, sshDial: dockerssh.DialSSH, audit: rec}
 }
+
+// SetSSHDial replaces the raw SSH dialer; intended for tests.
+func (s *Service) SetSSHDial(d SSHDialFunc) { s.sshDial = d }
 
 func (s *Service) Repo() *Repo { return s.repo }
 
@@ -92,6 +102,9 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, req
 		SocketPath:  strings.TrimSpace(req.SocketPath),
 		AuthType:    req.AuthType,
 		Username:    strings.TrimSpace(req.Username),
+	}
+	if fp := strings.TrimSpace(req.HostKeyFingerprint); fp != "" {
+		m.HostKeyFingerprint = &fp
 	}
 	if m.Port == 0 {
 		m.Port = defaultPort
@@ -271,6 +284,15 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 	}
 	if connectionChanged(fields) {
 		// A stale probe result must not describe the new endpoint.
+		// A different endpoint presents a different host key, so drop the pin.
+		_, hostChanged := fields["host"]
+		_, portChanged := fields["port"]
+		if hostChanged || portChanged {
+			fields["host_key_fingerprint"] = nil
+			if m.HostKeyFingerprint != nil {
+				changed = append(changed, "host_key_fingerprint")
+			}
+		}
 		fields["last_checked_at"] = nil
 		fields["last_check_ok"] = nil
 		fields["last_check_error"] = ""
@@ -296,6 +318,14 @@ func (s *Service) Delete(ctx context.Context, actorID uint64, ip, ua string, id 
 		m, err := s.repo.GetForUpdate(ctx, tx, id)
 		if err != nil {
 			return err
+		}
+		n, err := s.repo.CountLiveApps(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			return apperr.New(apperr.CodeDockerComposeInUse, "docker.host.in_use",
+				fmt.Sprintf("Docker host is referenced by %d compose application(s)", n))
 		}
 		if err := s.repo.SoftDeleteTx(ctx, tx, id); err != nil {
 			return err
@@ -371,6 +401,12 @@ func (s *Service) Probe(ctx context.Context, actorID uint64, req ProbeRequest) (
 			if existing.AuthType != dockerssh.AuthPassword || len(existing.PasswordEnc) == 0 {
 				return nil, validation("docker.host.password_required", "password is required for password authentication")
 			}
+			// Stored secrets may only go to the saved endpoint, and only if its
+			// pinned host key still matches.
+			if existing.Host != m.Host || existing.Port != m.Port {
+				return nil, validation("docker.host.stored_secret_endpoint_changed", "host or port changed; resubmit the password to probe the new endpoint")
+			}
+			m.HostKeyFingerprint = existing.HostKeyFingerprint
 			m.PasswordEnc = existing.PasswordEnc
 			mat, err = s.material(ctx, actorID, m, "docker.host.probe")
 			if err != nil {
@@ -443,12 +479,71 @@ func (s *Service) Connect(ctx context.Context, actorID, id uint64, purpose strin
 	if err != nil {
 		return m, nil, nil, err
 	}
-	cli, cleanup, err := s.dial(ctx, m, mat)
+	cli, cleanup, fp, err := s.dial(ctx, m, mat)
 	mat.Wipe()
 	if err != nil {
 		return m, nil, nil, dockerssh.AppError(err)
 	}
+	if err := s.pin(ctx, m, fp); err != nil {
+		cleanup()
+		return m, nil, nil, err
+	}
 	return m, cli, cleanup, nil
+}
+
+// SSHConnect loads the host, resolves its secret material and opens a raw SSH
+// connection, pinning the host key on first success exactly like Connect. The
+// caller must Close the returned client.
+func (s *Service) SSHConnect(ctx context.Context, actorID, hostID uint64, purpose string) (*models.DockerHost, *ssh.Client, error) {
+	m, err := s.load(ctx, hostID)
+	if err != nil {
+		return nil, nil, err
+	}
+	mat, err := s.material(ctx, actorID, m, purpose)
+	if err != nil {
+		return m, nil, err
+	}
+	c, fp, err := s.sshDial(ctx, m, mat)
+	mat.Wipe()
+	if err != nil {
+		return m, nil, dockerssh.AppError(err)
+	}
+	if err := s.pin(ctx, m, fp); err != nil {
+		_ = c.Close()
+		return m, nil, err
+	}
+	return m, c, nil
+}
+
+// pin persists the observed fingerprint when none is stored yet. The
+// conditional UPDATE keeps concurrent first connections from overwriting each
+// other.
+func (s *Service) pin(ctx context.Context, m *models.DockerHost, fp string) error {
+	if fp == "" || (m.HostKeyFingerprint != nil && *m.HostKeyFingerprint != "") {
+		return nil
+	}
+	if err := s.repo.PinHostKey(ctx, m.ID, fp); err != nil {
+		return err
+	}
+	m.HostKeyFingerprint = &fp
+	return nil
+}
+
+// Retrust clears the pinned host key so the next successful connection pins
+// whatever key the host presents. Use after a legitimate host key rotation.
+func (s *Service) Retrust(ctx context.Context, actorID uint64, ip, ua string, id uint64) error {
+	m, err := s.load(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := s.repo.ClearHostKey(ctx, id); err != nil {
+		return err
+	}
+	s.writeAudit(ctx, actorID, "docker.host.retrust", id, ip, ua, map[string]any{
+		"name":                 m.Name,
+		"previous_fingerprint": m.HostKeyFingerprint,
+	})
+	return nil
 }
 
 // --- helpers ---------------------------------------------------------------
@@ -537,9 +632,9 @@ func (s *Service) writeAudit(ctx context.Context, actorID uint64, action string,
 func (s *Service) runProbe(ctx context.Context, m *models.DockerHost, mat dockerssh.Material) (*TestResult, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, dockerssh.Timeout)
 	defer cancel()
-	cli, cleanup, err := s.dial(probeCtx, m, mat)
+	cli, cleanup, fp, err := s.dial(probeCtx, m, mat)
 	mat.Wipe()
-	res := &TestResult{CheckedAt: time.Now()}
+	res := &TestResult{CheckedAt: time.Now(), HostKeyFingerprint: fp}
 	if err != nil {
 		be, ok := apperr.AsBiz(dockerssh.AppError(err))
 		if !ok {
@@ -626,6 +721,9 @@ func toSummary(m *models.DockerHost) Summary {
 	}
 	if m.SSHKey != nil {
 		out.SSHKeyName = m.SSHKey.Name
+	}
+	if m.HostKeyFingerprint != nil {
+		out.HostKeyFingerprint = *m.HostKeyFingerprint
 	}
 	return out
 }

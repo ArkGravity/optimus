@@ -5,6 +5,7 @@ package client
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"net"
 	"net/http"
@@ -63,6 +64,7 @@ const (
 	KindSocket
 	KindTimeout
 	KindEngine
+	KindHostKey
 )
 
 // Error wraps a raw transport error with its Kind. Error() never includes the
@@ -92,6 +94,8 @@ func SafeMessage(k Kind) string {
 		return "connection to Docker host timed out"
 	case KindEngine:
 		return "Docker Engine request failed"
+	case KindHostKey:
+		return "SSH host key changed"
 	default:
 		return "Docker host connection failed"
 	}
@@ -125,6 +129,8 @@ func AppError(err error) error {
 		return apperr.Wrap(err, apperr.CodeDockerHostConfigInvalid, "docker.host.config_invalid", msg)
 	case KindAuth:
 		return apperr.Wrap(err, apperr.CodeDockerHostAuthFailed, "docker.host.auth_failed", msg)
+	case KindHostKey:
+		return apperr.Wrap(err, apperr.CodeDockerHostKeyMismatch, "docker.host.host_key_mismatch", msg)
 	case KindEngine:
 		return apperr.Wrap(err, apperr.CodeDockerEngineError, "docker.engine.error", msg)
 	default:
@@ -135,6 +141,31 @@ func AppError(err error) error {
 // SSHConfig builds the SSH client configuration for one host. Only private
 // key or password authentication is supported; no agents or external helpers.
 func SSHConfig(h *models.DockerHost, m Material) (*ssh.ClientConfig, error) {
+	var observed string
+	return sshConfig(h, m, &observed)
+}
+
+// Fingerprint returns the OpenSSH SHA256 fingerprint of a host public key.
+func Fingerprint(key ssh.PublicKey) string { return ssh.FingerprintSHA256(key) }
+
+// hostKeyCallback implements trust on first use: with no stored fingerprint
+// the presented key is recorded in observed and accepted; otherwise it must
+// match the stored value. observed is always set so callers can pin it.
+func hostKeyCallback(stored *string, observed *string) ssh.HostKeyCallback {
+	return func(_ string, _ net.Addr, key ssh.PublicKey) error {
+		fp := Fingerprint(key)
+		*observed = fp
+		if stored == nil || *stored == "" {
+			return nil
+		}
+		if subtle.ConstantTimeCompare([]byte(*stored), []byte(fp)) == 1 {
+			return nil
+		}
+		return &Error{Kind: KindHostKey, err: errors.New("host key does not match pinned fingerprint")}
+	}
+}
+
+func sshConfig(h *models.DockerHost, m Material, observed *string) (*ssh.ClientConfig, error) {
 	if h == nil || strings.TrimSpace(h.Username) == "" {
 		return nil, &Error{Kind: KindConfig, err: errors.New("missing host or username")}
 	}
@@ -168,11 +199,9 @@ func SSHConfig(h *models.DockerHost, m Material) (*ssh.ClientConfig, error) {
 		return nil, &Error{Kind: KindConfig, err: errors.New("unsupported auth type")}
 	}
 	return &ssh.ClientConfig{
-		User: h.Username,
-		Auth: auth,
-		// Host key fingerprint pinning is a planned follow-up; until a
-		// fingerprint is stored per host, the host key is not verified.
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		User:            h.Username,
+		Auth:            auth,
+		HostKeyCallback: hostKeyCallback(h.HostKeyFingerprint, observed),
 		Timeout:         Timeout,
 	}, nil
 }
@@ -199,14 +228,40 @@ func parseSigner(key, passphrase []byte) (ssh.Signer, error) {
 // HTTP transport tunnels every request to the remote socket. cleanup closes
 // the Docker client and the SSH connection and is safe to call repeatedly.
 func Dial(ctx context.Context, h *models.DockerHost, m Material) (*dockerclient.Client, func(), error) {
-	cfg, err := SSHConfig(h, m)
+	cli, cleanup, _, err := DialObserved(ctx, h, m)
+	return cli, cleanup, err
+}
+
+// DialObserved is Dial that also returns the host key fingerprint presented
+// by the server, so callers can pin it after a successful first connection.
+func DialObserved(ctx context.Context, h *models.DockerHost, m Material) (*dockerclient.Client, func(), string, error) {
+	sshClient, fp, err := DialSSH(ctx, h, m)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
-	sshClient, err := dialSSH(ctx, net.JoinHostPort(h.Host, strconv.Itoa(h.Port)), cfg)
+	cli, cleanup, err := engineClient(sshClient, h)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
+	return cli, cleanup, fp, nil
+}
+
+// DialSSH opens a verified SSH connection and returns it with the observed
+// host key fingerprint. The caller must Close the client.
+func DialSSH(ctx context.Context, h *models.DockerHost, m Material) (*ssh.Client, string, error) {
+	var observed string
+	cfg, err := sshConfig(h, m, &observed)
+	if err != nil {
+		return nil, "", err
+	}
+	c, err := dialSSH(ctx, net.JoinHostPort(h.Host, strconv.Itoa(h.Port)), cfg)
+	if err != nil {
+		return nil, "", err
+	}
+	return c, observed, nil
+}
+
+func engineClient(sshClient *ssh.Client, h *models.DockerHost) (*dockerclient.Client, func(), error) {
 	socket := h.SocketPath
 	if socket == "" {
 		socket = DefaultSocketPath
@@ -266,6 +321,10 @@ func dialSSH(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Clie
 	}
 	if err != nil {
 		_ = conn.Close()
+		var he *Error
+		if errors.As(err, &he) && he.Kind == KindHostKey {
+			return nil, he
+		}
 		if strings.Contains(err.Error(), "unable to authenticate") {
 			return nil, &Error{Kind: KindAuth, err: err}
 		}
