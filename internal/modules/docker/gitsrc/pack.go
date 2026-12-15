@@ -21,7 +21,6 @@ import (
 var (
 	envKeyRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	envPlainRe = regexp.MustCompile(`^[A-Za-z0-9_./:@%+,=-]*$`)
-	packEpoch  = time.Unix(0, 0)
 )
 
 func invalid(key, msg string) *apperr.BizError {
@@ -37,8 +36,10 @@ type packFile struct {
 // Pack tars the files under dir. Symlinks, unsafe names and oversize
 // projects are rejected. The .env entry is the repository's .env merged with
 // env (env keys win), written with mode 0600 and omitted from the manifest;
-// no .env entry is written when both are empty.
-func Pack(fs billy.Filesystem, dir string, env map[string]string) ([]byte, []string, error) {
+// no .env entry is written when both are empty. Every entry carries mtime,
+// normally the commit time (Tree.Time), so delivered files show when their
+// content was committed; a zero mtime falls back to the current time.
+func Pack(fs billy.Filesystem, mtime time.Time, dir string, env map[string]string) ([]byte, []string, error) {
 	if dir == "" {
 		dir = "."
 	}
@@ -147,12 +148,16 @@ func Pack(fs billy.Filesystem, dir string, env map[string]string) ([]byte, []str
 		all = append(append([]packFile{}, files...), packFile{rel: ".env", data: merged, mode: 0o600})
 	}
 
+	if mtime.IsZero() {
+		mtime = time.Now()
+	}
+	mtime = mtime.UTC().Truncate(time.Second)
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	for _, f := range all {
 		if err := tw.WriteHeader(&tar.Header{
 			Typeflag: tar.TypeReg, Name: f.rel, Mode: f.mode, Size: int64(len(f.data)),
-			ModTime: packEpoch, Format: tar.FormatPAX,
+			ModTime: mtime, Format: tar.FormatPAX,
 		}); err != nil {
 			return nil, nil, err
 		}

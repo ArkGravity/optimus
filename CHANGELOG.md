@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-Merged to main in PR #21 (`558ce0b`); not released.
+Merged to main in PR #21 (`558ce0b`) and PR #23 (`9cdd90f`); not released.
+Docker Compose GitOps was accepted in Production at `main-9cdd90f`
+(2026-12-15).
 
 - Add Docker Compose GitOps: register Git repositories (SSH key, token or
   public) with host key pinning, bind a repository directory to a Docker host
@@ -16,11 +18,11 @@ Merged to main in PR #21 (`558ce0b`); not released.
 - Add `docker:compose:read|write|deploy` permissions and additive migration
   00022. Checklist: [docker-compose-smoke.md](scripts/docker-compose-smoke.md).
 - Give each Docker host its own compose directory, defaulting to
-  `<SSH user home>/optimus-compose`; Test connection checks it is writable and
-  that `docker compose` runs, and fills it in. Migration 00022 changed in place
-  after `558ce0b`: databases that applied the earlier version must run
-  `optimus migrate -dir down` with the previous image before upgrading (see
-  `docs/operations/docker.md`).
+  `<SSH user home>/optimus-compose` so no `sudo` is needed; Test connection
+  checks it is writable and that `docker compose` runs, and fills it in. The
+  directory is locked once applications have been delivered there, and an
+  unwritable directory is reported by name (see `docs/operations/docker.md`).
+- Delivered compose files carry their commit's time instead of 1970-01-01.
 
 ## v0.1.5 — 2026-12-10
 

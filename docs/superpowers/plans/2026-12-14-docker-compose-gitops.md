@@ -666,4 +666,22 @@ Delivery (2026-12-15, operator-authorized): commit `e95722f` on
 `feat/docker-compose-gitops`; PR #21 checks passed (backend quality, unit and
 database tests, web checks, Docker build); merged to main as `558ce0b`. Main CI
 run 49510280046 passed every gate and published `main-558ce0b` to GHCR and
-Docker Hub. Not released or Production-accepted.
+Docker Hub.
+
+Per-host compose directory (2026-12-15): the first Production deploy failed
+because the SSH user could not create the fixed `/opt/optimus/compose`. The
+design addendum replaced it with `docker_hosts.compose_root` in migration
+00022, defaulting to `<SSH user home>/optimus-compose` and locked after
+delivery, plus compose readiness checks in host probe/test and a named
+upload error. This supersedes the `DefaultRoot` and `/opt/optimus/compose`
+prerequisite in the tasks above. Gates: `GOTOOLCHAIN=go1.25.0 make lint`,
+`make test`, `make test-int`, `make swagger-diff`, `make perm-check`, and the
+web lint/typecheck/i18n/test (426)/build — PASS. A real-SSH run on Colima
+covered detection of `/home/deploy/optimus-compose`, an unwritable root, an
+invalid path (40002), pinning on test, the post-delivery lock (44002), a host
+without a root, a permission-denied upload and teardown — PASS. Merged as PR
+#23 (`9cdd90f`); main CI run 49587729092 published `main-9cdd90f`.
+
+Production acceptance (2026-12-15): the operator upgraded Production to
+`main-9cdd90f` and reported that Docker Compose GitOps meets the requirements.
+Not released.
