@@ -73,6 +73,7 @@ type fixture struct {
 	keys   *sshkey.Service
 	cipher *vault.Cipher
 	dialer *fakeDialer
+	shell  *fakeShell
 	db     *gorm.DB
 }
 
@@ -102,11 +103,16 @@ func newFixture(t *testing.T) *fixture {
 	}))
 	t.Cleanup(engine.Close)
 	fd := &fakeDialer{fingerprint: "SHA256:first", url: "tcp://" + strings.TrimPrefix(engine.URL, "http://")}
+	svc := host.NewService(host.NewRepo(gdb), cipher, creds.Consumer, fd.dial, rec)
+	sh := newFakeShell()
+	svc.SetSSHDial(sh.sshDial)
+	svc.SetRun(sh.run)
 	return &fixture{
-		svc:    host.NewService(host.NewRepo(gdb), cipher, creds.Consumer, fd.dial, rec),
+		svc:    svc,
 		keys:   creds.SSH,
 		cipher: cipher,
 		dialer: fd,
+		shell:  sh,
 		db:     gdb,
 	}
 }

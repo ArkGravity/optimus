@@ -1,5 +1,11 @@
 -- +goose Up
 ALTER TABLE docker_hosts ADD COLUMN host_key_fingerprint VARCHAR(128);
+-- compose_root is the directory that holds every managed compose project on
+-- the host. NULL until the operator sets it or the first successful
+-- connection test derives <SSH user home>/optimus-compose.
+ALTER TABLE docker_hosts ADD COLUMN compose_root VARCHAR(512)
+    CONSTRAINT docker_hosts_compose_root_check
+    CHECK (compose_root IS NULL OR (compose_root ~ '^/[A-Za-z0-9._/-]+$' AND compose_root <> '/'));
 
 CREATE TABLE docker_git_repos (
     id                  BIGSERIAL    PRIMARY KEY,
@@ -95,4 +101,5 @@ CREATE INDEX docker_compose_deployments_app_created_idx
 DROP TABLE docker_compose_deployments;
 DROP TABLE docker_compose_apps;
 DROP TABLE docker_git_repos;
+ALTER TABLE docker_hosts DROP COLUMN compose_root;
 ALTER TABLE docker_hosts DROP COLUMN host_key_fingerprint;

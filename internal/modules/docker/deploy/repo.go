@@ -67,9 +67,12 @@ type Deployed struct {
 // Delivered records that an up completed Replace: the manifest files now
 // exist in the managed directory of HostID/Project.
 type Delivered struct {
-	ID, AppID         uint64
-	HostID            uint64
-	Project           string
+	ID, AppID uint64
+	HostID    uint64
+	Project   string
+	// Root is the compose root the files were delivered under; the delivery
+	// is recorded only while the host still has that root.
+	Root              string
 	Services, Volumes datatypes.JSON
 	Manifest          datatypes.JSON
 }
@@ -131,7 +134,7 @@ func (r *Repo) LastDelivered(ctx context.Context, appID uint64) (*models.DockerC
 
 func (r *Repo) MarkDelivered(ctx context.Context, dl Delivered) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		ok, err := r.apps.MarkDelivered(ctx, tx, dl.AppID, dl.HostID, dl.Project)
+		ok, err := r.apps.MarkDelivered(ctx, tx, dl.AppID, dl.HostID, dl.Project, dl.Root)
 		if err != nil {
 			return err
 		}
@@ -339,7 +342,7 @@ func appNotFound() error {
 
 func targetChanged() error {
 	return apperr.New(apperr.CodeConflict, "docker.compose.target_changed",
-		"the application's host or project changed during the deployment")
+		"the application's host, project or the host's compose directory changed during the deployment")
 }
 
 func isTargetChanged(err error) bool {

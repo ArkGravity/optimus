@@ -20,13 +20,16 @@ type DockerHost struct {
 	PasswordEnc []byte `gorm:"column:password_enc"`
 	// HostKeyFingerprint pins the SSH host key (trust on first use).
 	HostKeyFingerprint *string `gorm:"column:host_key_fingerprint;size:128"`
-	LastCheckedAt      *time.Time
-	LastCheckOK        *bool  `gorm:"column:last_check_ok"`
-	LastCheckError     string `gorm:"column:last_check_error;type:text;not null;default:''"`
-	CreatedByUserID    *uint64
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
-	DeletedAt          gorm.DeletedAt `gorm:"index"`
+	// ComposeRoot holds the managed compose projects; nil until set or derived
+	// from the SSH user's home by a connection test.
+	ComposeRoot     *string `gorm:"column:compose_root;size:512"`
+	LastCheckedAt   *time.Time
+	LastCheckOK     *bool  `gorm:"column:last_check_ok"`
+	LastCheckError  string `gorm:"column:last_check_error;type:text;not null;default:''"`
+	CreatedByUserID *uint64
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	DeletedAt       gorm.DeletedAt `gorm:"index"`
 
 	SSHKey *CredentialSSHKey `gorm:"foreignKey:SSHKeyID;references:ID"`
 }

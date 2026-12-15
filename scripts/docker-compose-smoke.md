@@ -37,7 +37,9 @@ The same steps can be walked through the UI under Docker > Compose.
   -v /opt/optimus/compose:/opt/optimus/compose --entrypoint sleep
   docker:27-cli infinity`. Both paths resolve inside the Colima VM, so
   relative bind mounts such as `./data` land in the same directory the host
-  user sees.
+  user sees. This fixture therefore uses `/opt/optimus/compose` as the host's
+  compose directory instead of the default under the user's home, which
+  exists only inside the container.
 - [ ] Inside: `apk add --upgrade openssh openssh-client-common git` (the image
   ships an older client that conflicts without `--upgrade`), `ssh-keygen -A`.
 - [ ] Create a group with the socket's GID (`stat -c %g` in the VM) and a
@@ -56,9 +58,15 @@ The same steps can be walked through the UI under Docker > Compose.
 ## 3. Register resources
 
 - [ ] `POST /credentials/ssh-keys` (username `deploy`, private key) -> id.
-- [ ] `POST /docker/hosts/probe` -> `host_key_fingerprint`; `POST
-  /docker/hosts` with that fingerprint; `POST /docker/hosts/:id/test` ->
-  `ok: true`.
+- [ ] `POST /docker/hosts/probe` without `compose_root` -> `ok: true`,
+  `host_key_fingerprint`, and `compose.ok: true` with
+  `compose.root: /home/deploy/optimus-compose` (detected from `$HOME`).
+- [ ] Probe with `compose_root: /opt/forbidden` -> `ok: true`,
+  `compose.ok: false`, `compose.message_key:
+  docker.host.compose.root_not_writable`.
+- [ ] `POST /docker/hosts` with that fingerprint and
+  `compose_root: /opt/optimus/compose`; `POST /docker/hosts/:id/test` ->
+  `ok: true`, `compose.ok: true`, `compose.root: /opt/optimus/compose`.
 - [ ] `POST /docker/git-repos/probe` and `POST /docker/git-repos` with URL
   `ssh://git@127.0.0.1:2222/srv/git/apps.git`, `auth_type: ssh_key`, the same
   key -> fingerprint pinned, `last_check_ok: true`.

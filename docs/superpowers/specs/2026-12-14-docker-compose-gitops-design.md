@@ -137,9 +137,9 @@ Additive migration `00022_create_docker_compose.sql`:
 - Extend `internal/modules/docker/client` with an SSH session that runs one
   allow-listed command with stdin, bounded output and a timeout, reusing the
   existing dial and auth-material path (`host.Service` material and `Dial`).
-- Managed directory: `<compose_root>/<project_name>/`, with compose_root
-  defaulting to `/opt/optimus/compose`. The builder may make it a host column; it
-  must be a validated absolute path.
+- Managed directory: `<compose_root>/<project_name>/`. compose_root is a
+  per-host column (see the 2026-12-15 addendum); it must be a validated
+  absolute path.
 - Allow-listed commands. All tokens are validated, then shell-quoted, and
   `DOCKER_HOST=unix://<socket_path>` comes from the host row:
   - `docker compose version` (preflight)
@@ -306,6 +306,32 @@ Containers → Docker:
   bind-mount behaviour and the compose plugin prerequisite.
 - Client errors never contain raw SSH, Git or compose payloads (`apperr` only),
   and outputs are redacted.
+
+## Addendum (2026-12-15): per-host compose directory
+
+The first production deploy failed because the SSH user could not create the
+fixed `/opt/optimus/compose`. Operator decisions:
+
+- `docker_hosts.compose_root` (nullable, absolute, quoting-safe; added to the
+  unreleased 00022 in place rather than a new 00023). Its default is
+  `<SSH user home>/optimus-compose`, where home is the real `$HOME` read over
+  SSH, never assumed to be `/home/<user>`; the stored value is a concrete path.
+- Host probe and test check compose readiness over a second SSH connection
+  that must present the host key the Engine connection observed: resolve the
+  root, `mkdir -p` it and `test -w` it (`compose.HomeDir`, `compose.PrepareRoot`),
+  then `docker compose version`. A failed compose check is reported next to a
+  successful Engine check and never fails the host test. A test of a host
+  without a root pins the derived root when the checks pass (TOFU-like,
+  audited).
+- The root is immutable while any live application on the host has been
+  delivered or has a pending or running deployment (host row lock). The first
+  delivery is recorded only if the host still has the root the deployment
+  used.
+- Deploying to a host without a root is refused before any command is sent;
+  an upload failure caused by permissions reports the directory instead of a
+  generic failure.
+- Databases that applied the earlier 00022 roll back one step with the
+  previous binary before upgrading (`docs/operations/docker.md`).
 
 ## Left to the builder
 

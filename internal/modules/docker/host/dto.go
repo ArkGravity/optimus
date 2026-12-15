@@ -16,12 +16,15 @@ type Summary struct {
 	Username    string  `json:"username"`
 	// HostKeyFingerprint is the pinned SSH host key (public data); empty until
 	// the first successful connection.
-	HostKeyFingerprint string     `json:"host_key_fingerprint"`
-	LastCheckedAt      *time.Time `json:"last_checked_at,omitempty"`
-	LastCheckOK        *bool      `json:"last_check_ok,omitempty"`
-	LastCheckError     string     `json:"last_check_error,omitempty"`
-	CreatedAt          time.Time  `json:"created_at"`
-	UpdatedAt          time.Time  `json:"updated_at"`
+	HostKeyFingerprint string `json:"host_key_fingerprint"`
+	// ComposeRoot holds the managed compose projects; empty until set or
+	// derived from the SSH user's home by a connection test.
+	ComposeRoot    string     `json:"compose_root"`
+	LastCheckedAt  *time.Time `json:"last_checked_at,omitempty"`
+	LastCheckOK    *bool      `json:"last_check_ok,omitempty"`
+	LastCheckError string     `json:"last_check_error,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 type Detail = Summary
@@ -41,6 +44,9 @@ type CreateRequest struct {
 	Password    string  `json:"password"    binding:"max=1024"`
 	// HostKeyFingerprint is the fingerprint the operator confirmed from a probe.
 	HostKeyFingerprint string `json:"host_key_fingerprint" binding:"max=128"`
+	// ComposeRoot is an absolute directory for compose projects. Empty leaves
+	// it unset until a connection test derives <home>/optimus-compose.
+	ComposeRoot string `json:"compose_root" binding:"max=512"`
 }
 
 // UpdateRequest patches a host. Omitted fields are unchanged. An omitted or
@@ -56,6 +62,9 @@ type UpdateRequest struct {
 	SSHKeyID    *uint64 `json:"ssh_key_id,omitempty"`
 	Username    *string `json:"username,omitempty"    binding:"omitempty,max=64"`
 	Password    *string `json:"password,omitempty"    binding:"omitempty,max=1024"`
+	// ComposeRoot changes the compose directory; empty clears it. Refused
+	// while any application has been delivered to the host.
+	ComposeRoot *string `json:"compose_root,omitempty" binding:"omitempty,max=512"`
 }
 
 type ListQuery struct {
@@ -83,6 +92,21 @@ type ProbeRequest struct {
 	SSHKeyID   *uint64 `json:"ssh_key_id"`
 	Username   string  `json:"username"    binding:"max=64"`
 	Password   string  `json:"password"    binding:"max=1024"`
+	// ComposeRoot is checked instead of the derived <home>/optimus-compose.
+	ComposeRoot string `json:"compose_root" binding:"max=512"`
+}
+
+// ComposeCheck reports whether the host can take compose deployments: the
+// compose root exists and is writable by the SSH user, and the compose plugin
+// runs. Message is a fixed safe text keyed by MessageKey.
+type ComposeCheck struct {
+	OK bool `json:"ok"`
+	// Root is the directory checked: the requested or stored root, or the
+	// derived default. Empty when it could not be determined.
+	Root       string `json:"root,omitempty"`
+	Version    string `json:"version,omitempty"`
+	Message    string `json:"message,omitempty"`
+	MessageKey string `json:"message_key,omitempty"`
 }
 
 // TestResult reports one connection probe. Message is a fixed safe text.
@@ -95,4 +119,6 @@ type TestResult struct {
 	// HostKeyFingerprint is what the server presented, reported by probes of
 	// unsaved hosts so the operator can confirm it before creating the host.
 	HostKeyFingerprint string `json:"host_key_fingerprint,omitempty"`
+	// Compose is present when the Engine check succeeded.
+	Compose *ComposeCheck `json:"compose,omitempty"`
 }

@@ -39,6 +39,8 @@ type job struct {
 	app     *models.DockerComposeApp
 	conn    Conn
 	socket  string
+	// root is the host's compose root, read when the connection opens.
+	root    string
 	secrets [][]byte
 	out     bytes.Buffer
 	// broken is set after a command timeout: the connection is closed.
@@ -121,8 +123,6 @@ func (j *job) finish(stepErr error) Finish {
 // copy, so a failure before replace leaves the running project untouched.
 func (j *job) up(ctx context.Context) error {
 	app := j.app
-	managed := compose.ManagedDir(compose.DefaultRoot, app.ProjectName)
-	staging := compose.StagingDir(compose.DefaultRoot, app.ProjectName, j.d.ID)
 	env, err := j.loadEnv(ctx)
 	if err != nil {
 		return err
@@ -151,6 +151,8 @@ func (j *job) up(ctx context.Context) error {
 	if err := j.dial(ctx); err != nil {
 		return err
 	}
+	managed := compose.ManagedDir(j.root, app.ProjectName)
+	staging := compose.StagingDir(j.root, app.ProjectName, j.d.ID)
 	res, err := j.step(ctx, "version", compose.Version(j.socket), nil, compose.CommandTimeout)
 	if err != nil {
 		return err
@@ -173,6 +175,9 @@ func (j *job) up(ctx context.Context) error {
 	}
 	j.record("upload", res.Stdout, res.Stderr)
 	if res.ExitCode != 0 {
+		if notWritable(res.Stderr) {
+			return rootNotWritable(j.root)
+		}
 		return commandFailed("upload")
 	}
 
@@ -217,7 +222,7 @@ func (j *job) markDelivered(ctx context.Context, res *upResult) error {
 	mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 	defer cancel()
 	return j.r.store.MarkDelivered(mctx, Delivered{
-		ID: j.d.ID, AppID: j.app.ID, HostID: j.app.HostID, Project: j.app.ProjectName,
+		ID: j.d.ID, AppID: j.app.ID, HostID: j.app.HostID, Project: j.app.ProjectName, Root: j.root,
 		Services: res.services, Volumes: res.volumes, Manifest: res.manifest,
 	})
 }
@@ -261,7 +266,7 @@ func (j *job) teardown(ctx context.Context, manifest []string) error {
 		return err
 	}
 	files := append(append([]string{}, manifest...), ".env")
-	dir := compose.ManagedDir(compose.DefaultRoot, j.app.ProjectName)
+	dir := compose.ManagedDir(j.root, j.app.ProjectName)
 	return j.simple(ctx, "remove files", compose.RemoveFiles(dir, files))
 }
 
@@ -414,6 +419,11 @@ func (j *job) dial(ctx context.Context) error {
 	if j.socket == "" {
 		j.socket = dockerssh.DefaultSocketPath
 	}
+	if h.ComposeRoot == nil || !compose.ValidRoot(*h.ComposeRoot) {
+		// guard closes the connection.
+		return rootUnset()
+	}
+	j.root = *h.ComposeRoot
 	if h.AuthType == dockerssh.AuthPassword && j.r.cipher != nil && len(h.PasswordEnc) > 0 {
 		if pw, err := j.r.cipher.Open(h.PasswordEnc); err == nil {
 			j.secrets = append(j.secrets, pw)
@@ -444,7 +454,7 @@ func (j *job) addSecret(b []byte) {
 func (j *job) managedTarget() compose.Target {
 	return compose.Target{
 		Project: j.app.ProjectName,
-		Dir:     compose.ManagedDir(compose.DefaultRoot, j.app.ProjectName),
+		Dir:     compose.ManagedDir(j.root, j.app.ProjectName),
 		Socket:  j.socket,
 	}
 }
@@ -557,6 +567,22 @@ func tarHasEnv(b []byte) bool {
 
 func commandFailed(step string) error {
 	return apperr.New(apperr.CodeDockerCommandFailed, "docker.compose.command_failed", "docker compose "+step+" failed")
+}
+
+func rootUnset() error {
+	return apperr.New(apperr.CodeDockerComposeUnavailable, "docker.compose.root_unset",
+		"the host has no compose directory; run Test connection on the Docker host first")
+}
+
+func rootNotWritable(root string) error {
+	return apperr.New(apperr.CodeDockerCommandFailed, "docker.compose.root_not_writable",
+		"compose directory "+root+" is not writable by the SSH user; run Test connection on the Docker host for details")
+}
+
+// notWritable reports whether an upload failed because the SSH user cannot
+// write under the compose root.
+func notWritable(stderr []byte) bool {
+	return bytes.Contains(stderr, []byte("Permission denied")) || bytes.Contains(stderr, []byte("Read-only file system"))
 }
 
 func errInternal() error { return apperr.New(apperr.CodeInternal, "common.internal", "internal error") }

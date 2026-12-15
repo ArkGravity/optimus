@@ -57,6 +57,27 @@ func (r *Repo) CountLiveApps(ctx context.Context, tx *gorm.DB, id uint64) (int64
 	return n, err
 }
 
+// CountRootUsers counts live compose applications on the host whose files
+// may already be under its compose root: ever delivered, or with a pending
+// or running deployment that may be delivering right now.
+func (r *Repo) CountRootUsers(ctx context.Context, tx *gorm.DB, id uint64) (int64, error) {
+	var n int64
+	err := tx.WithContext(ctx).Model(&models.DockerComposeApp{}).
+		Where("host_id = ? AND deleted_at IS NULL", id).
+		Where(`ever_deployed OR EXISTS (SELECT 1 FROM docker_compose_deployments d
+			WHERE d.app_id = docker_compose_apps.id AND d.status IN ('pending', 'running'))`).
+		Count(&n).Error
+	return n, err
+}
+
+// UpdateTx applies a fields map inside tx. A nil value clears a nullable column.
+func (r *Repo) UpdateTx(ctx context.Context, tx *gorm.DB, id uint64, fields map[string]any) error {
+	return mapWriteError(tx.WithContext(ctx).
+		Model(&models.DockerHost{}).
+		Where("id = ?", id).
+		Updates(fields).Error)
+}
+
 func (r *Repo) FindByName(ctx context.Context, name string) (*models.DockerHost, error) {
 	var m models.DockerHost
 	if err := r.db.WithContext(ctx).Where("name = ?", name).First(&m).Error; err != nil {
@@ -147,6 +168,16 @@ func (r *Repo) PinHostKey(ctx context.Context, id uint64, fp string) error {
 		Model(&models.DockerHost{}).
 		Where("id = ? AND host_key_fingerprint IS NULL", id).
 		Update("host_key_fingerprint", fp).Error
+}
+
+// PinComposeRoot stores the compose root only while none is set and reports
+// whether this call set it.
+func (r *Repo) PinComposeRoot(ctx context.Context, id uint64, root string) (bool, error) {
+	res := r.db.WithContext(ctx).
+		Model(&models.DockerHost{}).
+		Where("id = ? AND compose_root IS NULL AND deleted_at IS NULL", id).
+		Update("compose_root", root)
+	return res.RowsAffected == 1, res.Error
 }
 
 // ClearHostKey removes the pinned fingerprint.

@@ -115,6 +115,44 @@ func TestUp_MissingComposePlugin(t *testing.T) {
 	require.Equal(t, "docker compose plugin is not available on the host", d.Error)
 }
 
+func TestUp_UsesHostComposeRoot(t *testing.T) {
+	f := newFixture(t)
+	f.rem.root = "/home/deploy/optimus-compose"
+	s := f.enqueue(t, CreateRequest{Action: ActionUp})
+	require.Equal(t, StatusSucceeded, f.store.dep(t, s.ID).Status)
+	require.Contains(t, f.rem.cmd(t, "extract").cmd, "'/home/deploy/optimus-compose/.staging/demo-")
+	require.Contains(t, f.rem.cmd(t, "replace").cmd, "'/home/deploy/optimus-compose/demo'")
+	require.Contains(t, f.rem.cmd(t, "up").cmd, "--project-directory '/home/deploy/optimus-compose/demo'")
+}
+
+func TestUp_RootUnsetSendsNothing(t *testing.T) {
+	f := newFixture(t)
+	f.rem.root = ""
+	s := f.enqueue(t, CreateRequest{Action: ActionUp})
+	require.Empty(t, f.rem.steps(), "no command reaches the host")
+	require.Equal(t, 1, f.rem.closed, "the connection is closed")
+	d := f.store.dep(t, s.ID)
+	require.Equal(t, StatusFailed, d.Status)
+	require.Equal(t, "the host has no compose directory; run Test connection on the Docker host first", d.Error)
+}
+
+func TestUp_UploadPermissionDenied(t *testing.T) {
+	f := newFixture(t)
+	f.rem.results["extract"] = &dockerssh.RunResult{ExitCode: 1,
+		Stderr: []byte("mkdir: cannot create directory '/opt/optimus': Permission denied\n")}
+	s := f.enqueue(t, CreateRequest{Action: ActionUp})
+	d := f.store.dep(t, s.ID)
+	require.Equal(t, StatusFailed, d.Status)
+	require.Equal(t, "compose directory /opt/optimus/compose is not writable by the SSH user; run Test connection on the Docker host for details", d.Error)
+	require.Contains(t, d.Output, "Permission denied", "the host's own message stays in the output")
+
+	// Other upload failures keep the generic message.
+	f2 := newFixture(t)
+	f2.rem.results["extract"] = &dockerssh.RunResult{ExitCode: 2, Stderr: []byte("tar: short read\n")}
+	s = f2.enqueue(t, CreateRequest{Action: ActionUp})
+	require.Equal(t, "docker compose upload failed", f2.store.dep(t, s.ID).Error)
+}
+
 func TestReplaceManifest_KeepsUnknownFiles(t *testing.T) {
 	require.Equal(t, []string{"old.conf"}, removedFiles(
 		[]string{"compose.yaml", "old.conf", "conf/a.conf"}, []string{"compose.yaml", "conf/a.conf"}))
@@ -412,7 +450,7 @@ func TestUp_TargetChangedFailsDeployment(t *testing.T) {
 	s := f.enqueue(t, CreateRequest{Action: ActionUp})
 	d := f.store.dep(t, s.ID)
 	require.Equal(t, StatusFailed, d.Status)
-	require.Equal(t, "the application's host or project changed during the deployment", d.Error)
+	require.Equal(t, "the application's host, project or the host's compose directory changed during the deployment", d.Error)
 	a := f.store.app(f.app.ID)
 	require.Empty(t, a.LastDeployedSHA)
 	require.Equal(t, StatusFailed, a.LastDeployStatus)
@@ -429,7 +467,7 @@ func TestUp_TargetChangedFailsDeployment(t *testing.T) {
 	require.Equal(t, []string{"version", "extract", "config", "replace"}, f2.rem.steps())
 	d = f2.store.dep(t, s.ID)
 	require.Equal(t, StatusFailed, d.Status)
-	require.Equal(t, "the application's host or project changed during the deployment", d.Error)
+	require.Equal(t, "the application's host, project or the host's compose directory changed during the deployment", d.Error)
 	require.False(t, f2.store.app(f2.app.ID).EverDeployed)
 }
 

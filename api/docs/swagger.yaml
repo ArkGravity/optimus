@@ -1749,6 +1749,12 @@ definitions:
         - ssh_key
         - password
         type: string
+      compose_root:
+        description: |-
+          ComposeRoot is an absolute directory for compose projects. Empty leaves
+          it unset until a connection test derives <home>/optimus-compose.
+        maxLength: 512
+        type: string
       description:
         maxLength: 4096
         type: string
@@ -1790,6 +1796,10 @@ definitions:
         - ssh_key
         - password
         type: string
+      compose_root:
+        description: ComposeRoot is checked instead of the derived <home>/optimus-compose.
+        maxLength: 512
+        type: string
       host:
         maxLength: 255
         type: string
@@ -1820,6 +1830,12 @@ definitions:
         enum:
         - ssh_key
         - password
+        type: string
+      compose_root:
+        description: |-
+          ComposeRoot changes the compose directory; empty clears it. Refused
+          while any application has been delivered to the host.
+        maxLength: 512
         type: string
       description:
         maxLength: 4096

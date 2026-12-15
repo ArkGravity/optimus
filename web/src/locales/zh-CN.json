@@ -1181,7 +1181,20 @@
       "fingerprint": "主机密钥",
       "retrust": "重新信任",
       "confirm_retrust": "清除 {name} 已固定的主机密钥，并信任下次出示的密钥？",
-      "retrusted": "主机密钥已重置，将在下次连接时重新固定"
+      "retrusted": "主机密钥已重置，将在下次连接时重新固定",
+      "compose_root": "Compose 目录",
+      "compose_root_placeholder": "测试连接时自动填入：<家目录>/optimus-compose",
+      "compose_root_hint": "存放这台宿主机上所有 Compose 项目，包括 ./data 这类相对路径的数据。留空则使用 SSH 用户的家目录（<家目录>/optimus-compose）。一旦有应用部署到这台宿主机，就不能再修改。",
+      "compose_root_invalid": "请填写绝对路径，只能包含字母、数字、'.'、'_'、'-' 和 '/'",
+      "test_ok_compose": "已连接 Docker {version}；Compose {compose} 可用，目录 {root}",
+      "compose_check": {
+        "failed": "Compose 检查失败",
+        "root_not_writable": "SSH 用户无法创建或写入 Compose 目录 {root}。请改用该用户自己拥有的目录，例如家目录下的目录。",
+        "unavailable": "SSH 用户无法使用 docker compose，请在宿主机上安装 Docker Compose v2 插件。",
+        "home_unknown": "无法确定 SSH 用户的家目录，请手动填写 Compose 目录。",
+        "exec_failed": "Compose 检查失败：{reason}",
+        "save_failed": "检测到的 Compose 目录未能保存，请重新测试。"
+      }
     },
     "image": {
       "search": "搜索仓库、标签或 ID",
