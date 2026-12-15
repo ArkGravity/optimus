@@ -42,6 +42,7 @@ import { makeDockerContainerApi } from '@/api/docker/container'
 import { makeDockerGitRepoApi } from '@/api/docker/git-repo'
 import { makeDockerComposeAppApi } from '@/api/docker/compose-app'
 import { useAuthStore } from '@/stores/auth'
+import { installAuthTabSync } from '@/stores/auth-sync'
 import { useMenuStore } from '@/stores/menu'
 import { useAppStore } from '@/stores/app'
 
@@ -53,15 +54,19 @@ app.use(i18n)
 
 const router = createAppRouter()
 
+function logout() {
+  useAuthStore().reset()
+  useMenuStore().reset()
+  router.push('/login')
+}
+
 const client = createApiClient({
   baseURL: import.meta.env.VITE_API_BASE_URL,
-  onLogout: () => {
-    useAuthStore().reset()
-    useMenuStore().reset()
-    router.push('/login')
-  },
+  onLogout: logout,
   getLocale: () => useAppStore().locale
 })
+// Follow token rotation and sign-out performed in other tabs.
+installAuthTabSync({ onSignedOut: logout })
 
 const authApi = makeAuthApi(client)
 const meApi = makeMeApi(client)
