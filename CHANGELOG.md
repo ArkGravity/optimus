@@ -35,6 +35,12 @@ Console UI refresh; no backend, API or migration changes.
 - Tighten list pages and shorten English menu group names. See
   [v0.1.5 notes](docs/releases/v0.1.5.md).
 
+## Removed releases (v0.1.0–v0.1.4)
+
+The GitHub Releases, attachments and tags for v0.1.0–v0.1.4 were removed on
+2026-12-16 at the operator's request. The entries below are kept as history;
+their versioned images remain in GHCR and Docker Hub. Use v0.1.5 or later.
+
 ## v0.1.4 — 2026-11-18
 
 Published with verified Linux amd64/arm64 archives and images in both registries
@@ -81,7 +87,7 @@ Published with verified Linux amd64/arm64 archives and images in both registries
 
 ## v0.1.0 — 2026-11-06
 
-The first versioned release was [published](https://github.com/ArkGravity/optimus/releases/tag/v0.1.0) on 2026-11-06 (UTC), after final operator review of the verified draft.
+The first versioned release was published on 2026-11-06 (UTC), after final operator review of the verified draft.
 
 - Self-hosted Go binary with embedded Vue UI, PostgreSQL 17 and Docker Compose deployment.
 - Authentication, RBAC, menu administration and audit records.

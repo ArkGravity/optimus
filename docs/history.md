@@ -22,6 +22,11 @@ Before v0.1.0, development and the first Production deployment used migrations n
 | v0.1.0–v0.1.2 | 00019 | Fresh baseline |
 | v0.1.3 | 00020 | Native GKE credential bindings |
 | v0.1.4–v0.1.5 | 00021 | Docker hosts |
+| v0.1.6 | 00022 | Docker Compose GitOps |
+
+The v0.1.0–v0.1.4 GitHub Releases, attachments and tags were removed on
+2026-12-16 at the operator's request; their notes in [releases](releases/) are
+kept as history and their versioned images remain in both registries.
 
 Published migrations are immutable.
 
@@ -31,6 +36,6 @@ Published migrations are immutable.
 - 2026-11-05: real AWS, Aliyun and GCP inventory accepted at `main-1bbb8fe`.
 - 2026-11-13: native GKE authentication verified in Production at `709db86`.
 - v0.1.4: published after Production acceptance of the Docker and Inventory UX revision.
-- 2026-12-15: Docker Compose GitOps (unreleased migration 00022, per-host compose directory) accepted in Production at `main-9cdd90f`.
+- 2026-12-15: Docker Compose GitOps (migration 00022, per-host compose directory; released in v0.1.6) accepted in Production at `main-9cdd90f`.
 
 Per-release CI runs, artifact checksums and image digests are recorded in the `*-release.md` [plans](superpowers/plans/). Operator acceptance and automated artifact verification are recorded separately.
