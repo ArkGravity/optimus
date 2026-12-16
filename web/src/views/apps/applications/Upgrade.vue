@@ -77,7 +77,7 @@ import type { ApplicationDetail } from '@/types/apps'
  * Upgrade page — /apps/applications/:id/upgrade.
  *
  * Pre-fills the chart picker with the application's current repo + chart;
- * the repo is locked because cross-repo upgrades are out of P3 scope. The
+ * the repo is locked because cross-repo upgrades are out of scope. The
  * version is intentionally left blank so the user has to consciously pick
  * a target version (preventing accidental same-version upgrades).
  *

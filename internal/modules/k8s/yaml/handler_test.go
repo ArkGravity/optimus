@@ -40,7 +40,7 @@ func TestKindPerm_Complete(t *testing.T) {
 	require.Equal(t, len(expected), len(yamlmod.KindPerm), "unexpected extra kinds")
 }
 
-// Documented boundary: spec §5.6/§11.5. Secret YAML is gated on the same
+// Documented boundary: docs/architecture/kubernetes.md. Secret YAML is gated on the same
 // :read perm as List/Get, not the stronger :reveal. A regression here
 // would either over-restrict legitimate ops (everyone needs :reveal to
 // view YAML) or under-restrict (no perm check). Pin it explicitly.

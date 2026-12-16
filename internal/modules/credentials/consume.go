@@ -1,11 +1,11 @@
-// Package credentials is the entry point for downstream sub-projects (P2/P3/P4)
+// Package credentials is the entry point for downstream modules (Kubernetes, Helm, inventory, Docker)
 // that need to read decrypted credential material. The exported Consumer interface
 // is the SOLE credential retrieval API — downstream callers must not import the sshkey /
 // kubeconfig / cloudkey sub-packages directly.
 //
 // Permission semantics: this seam does NOT enforce credentials:*:use. Downstream
 // packages enforce their own feature-specific RBAC (e.g., k8s:exec:write); the
-// :use code is registered for role-management visibility but P1 itself does not
+// :use code is registered for role-management visibility but this package does not
 // gate calls on it.
 package credentials
 

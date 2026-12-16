@@ -1,5 +1,5 @@
 // Package network exposes read-only handlers for the namespaced Kubernetes
-// network kinds in the P2 catalogue: Service and Ingress. The two kinds are
+// network kinds in the Kubernetes catalogue: Service and Ingress. The two kinds are
 // dispatched by the `kind` path parameter so the URL shape mirrors the
 // workload vertical:
 //

@@ -30,13 +30,35 @@ records; their versioned images remain in both registries.
 
 Published migrations are immutable.
 
+## Releases
+
+| Version | Date | GitHub Release | Source commit | Annotated tag object |
+| --- | --- | --- | --- | --- |
+| v0.1.6 | 2026-12-15 | `483905034` | `ad71ab3e6e79356249db019a235df003877fcbed` | `742ee64648e1b49d3b9e2dcced0aa877878f789b` |
+| v0.1.5 | 2026-12-10 | `477134350` | `46019609daad5dc31a5c6ac67bc2db37dbfab4ba` | `a909d26b562d8ba0233832bd78a5baf9cc77c3d5` |
+| v0.1.4 (removed) | 2026-11-18 | `450662295` | `9fabf263003c525668fe1f4b11da46026ce0f571` | `50c0dfe94077fa40618c3299ac897f9e35a9f7c2` |
+| v0.1.3 (removed) | 2026-11-18 | `450441441` | `29a966d63a05f17894b468f5ba4cd3ea0a6bcdc4` | `80b317f9cf96a770d044a19b348ca1f68af6bc13` |
+| v0.1.2 (removed) | 2026-11-12 | `443492677` | `c610ee11de8ad3a889f784897d9eaa534ce22f2a` | `d6c9f82e01fb577960eae14f52e4e7bdb24deef9` |
+| v0.1.1 (removed) | 2026-11-12 | `443447913` | `bdab35a1beef238f0738d66a100e54dbf6481b77` | `442c8100757b424364c5495820f13c2b00042c0c` |
+| v0.1.0 (removed) | 2026-11-06 | `437039266` | `7102a3f60b84ce9dcf978596a49e3552ea907dc5` | `f8a132fa02ee97aa1733bb055ad0c8ccb8812eb8` |
+
+Only v0.1.5 and v0.1.6 remain on GitHub; each has six verified attachments and
+identical amd64/arm64 images in GHCR and Docker Hub. The v0.1.0–v0.1.4
+Releases, attachments and tags were deleted on 2026-12-16 at the operator's
+request (an explicit exception to tag immutability; do not recreate them).
+Their source commits remain on main and their versioned images remain in both
+registries (v0.1.1 never had attachments or images). The release workflow's
+publisher has repeatedly failed its immediate draft read-back on attempt 1;
+rerunning reuses the tested outputs and replaces nothing.
+
 ## Acceptance records
 
-- 2026-10-28: Production rebuilt and accepted at `d0016d0` (historical schema 00022), covering P0–P4 with AWS-only inventory.
+- 2026-10-28: Production rebuilt and accepted at `d0016d0` (historical schema 00022), covering the platform, credentials, Kubernetes, Helm applications and AWS-only inventory.
 - 2026-11-05: real AWS, Aliyun and GCP inventory accepted at `main-1bbb8fe`.
 - 2026-11-13: native GKE authentication verified in Production at `709db86`.
 - v0.1.4: published after Production acceptance of the Docker and Inventory UX revision.
 - 2026-12-15: Docker Compose GitOps (migration 00022, per-host compose directory; released in v0.1.6) accepted in Production at `main-9cdd90f`.
+- 2026-12-16: Production upgraded to the published v0.1.6 release.
 
 Per-release CI runs, artifact checksums and image digests are recorded in the [release records](releases/records/). Operator acceptance and automated artifact verification are recorded separately.
 

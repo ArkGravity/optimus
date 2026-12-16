@@ -1,4 +1,4 @@
-// Package module is the composition root for the P3 application lifecycle
+// Package module is the composition root for the Helm application lifecycle
 // surface. It wires the chart-repo CRUD service, the application CRUD
 // service, and the helm-driven release service into a single Module value
 // with one MountRoutes entrypoint.
@@ -113,7 +113,7 @@ func (m *Module) MountRoutes(protected *gin.RouterGroup, cache *rbac.PermissionC
 	rel := apps.Group("/:id/release")
 
 	// status + history are gated by apps:application:read — they read live
-	// helm state for an application the caller can already see. The 10 P3
+	// helm state for an application the caller can already see. The 10 apps
 	// permission codes (3 app + 4 release verbs + 3 repo) deliberately have
 	// no dedicated "release:read" code; that would force every viewer to
 	// receive a second grant just to see what /apps/applications/:id already

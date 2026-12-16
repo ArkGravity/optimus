@@ -203,7 +203,7 @@ export interface AuditListQuery {
   end?: string    // RFC3339
 }
 
-// ─── Credentials (P1) ───────────────────────────────────────────────────────
+// ─── Credentials ────────────────────────────────────────────────────────────
 export interface CredentialActor {
   id: number
   username?: string
@@ -328,7 +328,7 @@ export interface CloudKeyListQuery {
   provider?: CloudProvider
 }
 
-// ─── K8s (P2) ───────────────────────────────────────────────────────────────
+// ─── K8s ────────────────────────────────────────────────────────────────────
 // Cluster CRUD (mirrors internal/modules/k8s/cluster/dto.go).
 export interface Cluster {
   id: number

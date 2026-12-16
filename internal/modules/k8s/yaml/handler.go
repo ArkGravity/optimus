@@ -9,8 +9,8 @@
 // permission until it has parsed the query string.
 //
 // For Secret: the boundary is k8s:secret:read (NOT :reveal). Returning the
-// full object as YAML inevitably exposes base64-encoded data; spec §5.6 and
-// §11.5 document that an operator with cluster YAML access can decode the
+// full object as YAML inevitably exposes base64-encoded data; docs/architecture/kubernetes.md
+// accepts that an operator with cluster YAML access can decode the
 // payload offline anyway, so a separate :reveal permission would not change
 // the effective exposure.
 package yaml

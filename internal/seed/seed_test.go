@@ -330,7 +330,7 @@ func TestRun_SeedsInitialMenuTree(t *testing.T) {
 	gdb.Model(&models.Menu{}).Where("parent_id = ?", k8sParent.ID).Count(&k8sChildren)
 	require.Equal(t, int64(2), k8sChildren)
 
-	// Parent linkage: apps.* children must have parent_id = apps.id (P3).
+	// Parent linkage: apps.* children must have parent_id = apps.id.
 	var appsParent models.Menu
 	require.NoError(t, gdb.Where("code = ?", "apps").First(&appsParent).Error)
 	var appsChildren int64
@@ -338,7 +338,7 @@ func TestRun_SeedsInitialMenuTree(t *testing.T) {
 	require.Equal(t, int64(2), appsChildren)
 }
 
-// TestRun_AdminRoleIncludesAppsPermissions covers the implicit P3 grant:
+// TestRun_AdminRoleIncludesAppsPermissions covers the implicit Helm applications grant:
 // bindAdminPermissions binds every permission row, so the 10 apps:* codes
 // flow to admin automatically without explicit per-role wiring in seed.
 func TestRun_AdminRoleIncludesAppsPermissions(t *testing.T) {
@@ -371,7 +371,7 @@ func TestRun_AdminRoleIncludesAppsPermissions(t *testing.T) {
 	}
 }
 
-// TestRun_ViewerRoleIncludesAppsReadPermissions covers the implicit P3 viewer
+// TestRun_ViewerRoleIncludesAppsReadPermissions covers the implicit Helm applications viewer
 // grant: bindViewerPermissions binds every "%:read" code, so the apps read
 // permissions flow to viewer automatically.
 func TestRun_ViewerRoleIncludesAppsReadPermissions(t *testing.T) {

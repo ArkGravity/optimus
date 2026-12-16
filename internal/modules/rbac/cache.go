@@ -14,7 +14,7 @@ type cacheEntry struct {
 }
 
 // PermissionCache caches user → permission code list with a TTL.
-// Single-process; no cross-instance invalidation. Sufficient for P0.
+// Single-process; no cross-instance invalidation. Sufficient for a single application instance.
 type PermissionCache struct {
 	db  *gorm.DB
 	ttl time.Duration

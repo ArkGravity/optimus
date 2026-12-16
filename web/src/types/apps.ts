@@ -1,5 +1,5 @@
 // Hand-written DTOs mirroring internal/modules/apps/{repo,application,release}/dto.go.
-// Naming convention matches user.Summary / user.Detail used by P0.
+// Naming convention matches user.Summary / user.Detail used by the system pages.
 // Source of truth: docs/api/swagger.json + internal/modules/apps/*/dto.go.
 // When BE contracts change, update this file in the same PR.
 

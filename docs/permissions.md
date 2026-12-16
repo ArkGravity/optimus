@@ -1,4 +1,4 @@
-# P0 Permissions Registry
+# Permissions Registry
 
 Auto-generated from `internal/infra/permissions/codes.go`. Run `make dump-perms` to refresh. CI fails if this is stale.
 

@@ -8,7 +8,7 @@ import (
 )
 
 // LoginLimiter enforces per-IP AND per-username quotas. Allow returns false if either is exhausted.
-// In-memory only — single process, no Redis. Sufficient for P0 internal tool.
+// In-memory only — single process, no Redis. Sufficient for a single application instance.
 type LoginLimiter struct {
 	quota  int
 	window time.Duration

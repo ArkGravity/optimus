@@ -150,7 +150,7 @@ describe('axios client single-flight refresh', () => {
 
   it('shares the in-flight refresh promise across concurrent callers (store-level)', async () => {
     // Direct test against the store's refreshAccessTokenShared API — exercises
-    // the same single-flight slot that the upcoming useLogStream (P2 T19/T21)
+    // the same single-flight slot that useLogStream
     // will join from a fetch-based SSE transport. We stub `fetch` (not
     // `_doRefresh`) because Pinia's setup-style action references are
     // closure-bound and not swappable via `store._doRefresh = ...`.

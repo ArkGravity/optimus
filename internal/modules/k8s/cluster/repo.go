@@ -126,7 +126,7 @@ func (r *Repo) UpdateHealth(ctx context.Context, id uint64, ok bool, msg string)
 }
 
 // CountByKubeconfigID reports how many live clusters reference the given
-// kubeconfig. Used by P1's kubeconfig delete handler (via the inuse package)
+// kubeconfig. Used by the credentials kubeconfig delete handler (via the inuse package)
 // to gate DELETE.
 func (r *Repo) CountByKubeconfigID(ctx context.Context, kubeconfigID uint64) (int64, error) {
 	var n int64

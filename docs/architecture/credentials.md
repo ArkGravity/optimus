@@ -59,7 +59,8 @@ repositories), Kubernetes credentials (clusters and Helm) and cloud keys
   (cloud key, `43001`), GKE credentials (cloud key), Docker hosts and Git
   repositories (SSH key). References from already-deleted rows are detached in
   the same transaction as the delete and its audit event. Restrictive foreign
-  keys and check constraints back this up.
+  keys and check constraints back this up. Each in-use counter is optional at
+  wiring time, so deletion stays nil-safe when a consumer module is absent.
 
 ## Decisions
 

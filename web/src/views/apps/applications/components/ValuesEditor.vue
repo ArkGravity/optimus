@@ -39,7 +39,7 @@ import type { AppsRepoApi } from '@/api/apps/repo'
  *                        2-space indentation. Only succeeds when the document
  *                        decodes to a YAML map (top-level mapping).
  *
- * No localStorage draft cache per spec §8.4: closing the wizard discards the
+ * No localStorage draft cache: closing the wizard discards the
  * buffer intentionally.
  */
 const props = defineProps<{
