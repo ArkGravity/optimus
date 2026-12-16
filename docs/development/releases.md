@@ -1,6 +1,6 @@
 # Versioned releases
 
-Published versions are listed in the [changelog](../../CHANGELOG.md); per-release CI runs, checksums and image digests are recorded in the `*-release.md` [plans](../superpowers/plans/).
+Published versions are listed in the [changelog](../../CHANGELOG.md); per-release CI runs, checksums and image digests are recorded in the [release records](../releases/records/).
 
 ## Release contract
 

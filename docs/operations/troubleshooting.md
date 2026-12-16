@@ -7,7 +7,7 @@ Failed rows in **Sync Runs** show a sanitized error code; hover it for the messa
 | Code | Meaning | What to check |
 | --- | --- | --- |
 | `43201` | Unauthorized | The Cloud Key is invalid, expired or revoked. Rotate its secret. |
-| `43202` | Forbidden | The identity lacks a read permission for this resource type. See the [AWS](../../scripts/p4-smoke.md) and [multi-cloud](../../scripts/p4-multicloud-smoke.md) checklists. |
+| `43202` | Forbidden | The identity lacks a read permission for this resource type. See the [inventory checklist](../testing/inventory.md). |
 | `43203` | Unreachable | Network, DNS or timeout from the Optimus server to the provider API. See [timeouts](configuration.md#inventory-sync). |
 | `43204` | Throttled | Provider rate limit or quota after retries. Reduce sync frequency or raise the quota. |
 | `43205` | Config | Invalid region, project or request, for example a wrong GCP target Project ID. |

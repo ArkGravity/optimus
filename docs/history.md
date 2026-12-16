@@ -25,8 +25,8 @@ Before v0.1.0, development and the first Production deployment used migrations n
 | v0.1.6 | 00022 | Docker Compose GitOps |
 
 The v0.1.0–v0.1.4 GitHub Releases, attachments and tags were removed on
-2026-12-16 at the operator's request; their notes in [releases](releases/) are
-kept as history and their versioned images remain in both registries.
+2026-12-16 at the operator's request, together with their release notes and
+records; their versioned images remain in both registries.
 
 Published migrations are immutable.
 
@@ -38,4 +38,14 @@ Published migrations are immutable.
 - v0.1.4: published after Production acceptance of the Docker and Inventory UX revision.
 - 2026-12-15: Docker Compose GitOps (migration 00022, per-host compose directory; released in v0.1.6) accepted in Production at `main-9cdd90f`.
 
-Per-release CI runs, artifact checksums and image digests are recorded in the `*-release.md` [plans](superpowers/plans/). Operator acceptance and automated artifact verification are recorded separately.
+Per-release CI runs, artifact checksums and image digests are recorded in the [release records](releases/records/). Operator acceptance and automated artifact verification are recorded separately.
+
+## Documentation consolidation
+
+On 2026-12-16 the documentation was consolidated around the current product.
+Removed documents (v0.1.0–v0.1.4 release notes and records, the AWS-only
+inventory checklist, and later the completed phase specifications and plans)
+remain in Git history. Read them from the last commit before consolidation,
+`97e150e55fb9e785a1ecf52d60473fef9d4ae51d`, for example
+`git show 97e150e:docs/superpowers/plans/2026-06-11-p4-assets.md`. Manual smoke
+checklists moved from `scripts/` to [testing](testing/).
