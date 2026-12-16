@@ -1,0 +1,164 @@
+# Platform
+
+The platform is everything the feature areas share: one binary, one database,
+authentication, RBAC, menus, audit, the API envelope and the web UI shell.
+Feature areas are described in the other [architecture](README.md) documents.
+
+## Delivery shape
+
+- One Go binary (`cmd/optimus`) serves the API under `/api/v1`, Swagger at
+  `/swagger/index.html` and the embedded Vue build at `/`. Subcommands:
+  `server` (default), `migrate`, `seed`, `vault-keygen`, `version`.
+- PostgreSQL 17 is the only store. Goose migrations are embedded and
+  append-only; published migrations are never edited (see
+  [recovery](../operations/recovery.md) for the schema-head table).
+- The container image and the release archives are built from the same
+  source. `docker-compose.yml` runs `postgres`, one-shot `migrate` and `seed`,
+  then `optimus`, all from one image selected by `OPTIMUS_VERSION`.
+- One application instance per database. In-process schedulers and workers
+  (inventory sync, compose deployments) assume a single instance.
+- Configuration is YAML plus `OPTIMUS_*` environment overrides; see
+  [configuration](../operations/configuration.md).
+
+## Backend structure
+
+- Each module under `internal/modules/<area>` is layered
+  `dto.go` → `repo.go` → `service.go` → `handler.go`. Handlers bind and
+  validate, services own business rules plus audit and cache effects,
+  repositories own GORM access.
+- `cmd/optimus/server.go` is the only composition root: it loads
+  configuration, opens the vault and database, registers permissions, builds
+  the shared RBAC cache and audit recorder, wires credential consumers and
+  cross-module counters, and mounts routes.
+- Cross-module checks (for example "is this cluster used by applications")
+  are small interfaces declared by the owner and injected at the composition
+  root; modules do not import each other's internals.
+
+### API envelope and errors
+
+- Business JSON responses use `{code, data, message, message_key?}`;
+  `code = 0` is success. `GET /api/v1/health` is the exception and returns a
+  raw `{db, version}` probe for container health checks (GET only).
+- Errors are created with `apperr.New`/`apperr.Wrap` and carry a numeric code
+  plus an i18n `message_key`. Raw upstream or SDK error text never reaches the
+  client. Codes live in `internal/infra/errors/codes.go`: `40xxx` generic,
+  `41xxx` Kubernetes, `42xxx` Helm applications, `43xxx` inventory, `44xxx`
+  Docker. See [troubleshooting](../operations/troubleshooting.md).
+- Unknown `/api*` and `/swagger*` paths return the envelope with `40401`,
+  never the SPA shell.
+
+## Authentication
+
+- Username/password login (bcrypt) returns a short-lived JWT access token
+  (`jwt.access_ttl`, default 15m) and an opaque refresh token
+  (`jwt.refresh_ttl`, default 168h). The JWT secret must be at least 32 bytes.
+- Refresh tokens are stored hashed and **rotated** on every refresh. Presenting
+  a revoked refresh token is treated as replay: all of the user's refresh
+  tokens are revoked and `auth.refresh.replay` is audited.
+- Login is rate-limited per IP and per username (default 5 per minute, 1 minute
+  block); rate-limited attempts are audited.
+- The browser keeps tokens in the persisted auth store. Refresh is
+  single-flight per tab and serialized across tabs with the Web Locks API;
+  tabs re-read storage before refreshing and follow each other's sign-out
+  through `storage` events, so concurrent tabs never replay a rotated token.
+- `server.trusted_proxies` is empty by default, so the client IP used for
+  rate limiting and audit is the TCP peer; set it only to the TLS proxy.
+
+## Authorization
+
+- Permission codes (`<area>:<resource>:<action>`) are declared only in
+  `internal/infra/permissions/codes.go`, registered into the database at
+  startup and listed in [permissions](../permissions.md) (`make dump-perms`).
+- Users have roles; roles have permissions. Resolution excludes soft-deleted
+  users and roles and is cached in a shared permission cache that services
+  invalidate when roles, user roles or role permissions change.
+- Routes are protected by nesting `Group("", RequirePermission(...))`; passing
+  middleware as variadic route arguments is not equivalent.
+- Built-in roles, re-applied by every `seed`:
+  - `admin`: every permission;
+  - `editor`: every permission except `system:*`;
+  - `viewer`: every `*:read` permission except `system:*` and `credentials:*`.
+  Custom roles keep their grants and must be granted new permissions
+  explicitly after upgrades.
+- `credentials:*:use` codes exist for role visibility only; consumption is
+  authorized by the feature permission of the caller (for example deploying a
+  compose app), not by `:use`.
+
+## Menus and seed
+
+- `seed` is idempotent: it creates the first administrator (password printed
+  once, never reset), the built-in roles and their grants, and the menu tree.
+  Menu codes are stable; renames happen in place so menu IDs and custom grants
+  survive.
+- Top-level menus: Dashboard, Assets (Inventory), Containers (Kubernetes,
+  Docker), Applications (Apps, Chart Repos), Observability (Coming Soon page),
+  Credentials (SSH Keys, Kubeconfigs, Cloud Keys) and System (Users, Roles,
+  Permissions, Menus, Audit Logs). Menu names are locale keys, so wording
+  changes need no reseed.
+- `web/src/test/fixtures/menu-contract.json` is the reviewed snapshot of the
+  seed menus used by frontend route tests.
+
+## Audit
+
+- One shared recorder is created at the composition root; every mutating
+  service path records through it, usually in the same transaction as the
+  change. Do not construct a second recorder.
+- Rows carry actor, action, target, IP, user agent and a JSON payload. Secrets
+  never enter payloads: credential and environment changes record names or
+  key names only. Deleted objects keep a name snapshot in the payload.
+- Background work records its own history tables (inventory sync runs,
+  compose deployments) rather than audit rows, except where a user action
+  started it.
+
+## Web UI
+
+### Serving
+
+- `internal/infra/webui` is Gin's `NoRoute` handler, so API routes always win.
+  The embedded build is preloaded with ETags and gzip variants;
+  `server.web_dir` serves a build from disk instead.
+- Hashed `/assets/*` files are immutable, `index.html` is `no-store`, other
+  files revalidate. Client routes fall back to `index.html`; missing hashed or
+  dotted resources return 404.
+- `SecurityHeaders` sets `nosniff`, `X-Frame-Options: SAMEORIGIN` and a
+  referrer policy on every response. The embedded UI is same-origin and needs
+  no CORS entry.
+
+### Application shell
+
+- Bootstrap order: Pinia, Ant Design Vue, i18n, API client, module APIs,
+  router guards, mount. On the first authenticated navigation the app loads
+  `/me`, `/me/menus` and `/me/permissions` in parallel, registers dynamic
+  routes and replays the original URL.
+- Permissions are enforced twice from the same store: route
+  `meta.permission` and the `v-permission` directive. Components never fetch
+  permissions themselves.
+- The API client validates the envelope, turns non-zero codes into
+  `BizError`, and replays each request at most once after a shared refresh.
+  Streams (pod logs) use `fetch` + `ReadableStream`, never `EventSource`, so
+  the token stays in the `Authorization` header; logout aborts them.
+- Locales are `zh-CN` and `en-US` with enforced key parity
+  (`bun run i18n:check`). Frontend paths are lowercase kebab-case.
+- Theme (light/dark/system) and language are switched from the sidebar account
+  menu. The jade palette lives in `web/src/theme/brand.ts`; custom surfaces use
+  Ant Design tokens. Absolute timestamps use a 24-hour clock
+  (`web/src/utils/date-time.ts`).
+- Section areas (Inventory, Kubernetes, Docker) show their sections as header
+  tabs; list cards have no title, create actions sit in the filter row and
+  resource-type switches above the toolbar. Only approved list state is kept
+  across navigation; see [workspace state](../workspace-tabs.md).
+
+## Decisions
+
+- **Single binary and one image** instead of separate API, web and nginx
+  images: one version to deploy, no proxy configuration to keep in sync.
+- **Append-only migrations with a consolidated v0.1.0 baseline**: earlier
+  development migrations were collapsed into 00019 before the first release
+  (see [history](../history.md)); since then only additive migrations.
+- **Rotating refresh tokens with replay detection** over long-lived access
+  tokens: a stolen refresh token is usable once and then revokes the session.
+- **Permission codes in code, roles in the database**: code owns what can be
+  checked; operators own who gets it.
+- **Out of scope:** SSO/OIDC, multi-tenancy, multiple application instances
+  sharing one database, and an observability backend (the Observability menu
+  is a placeholder).

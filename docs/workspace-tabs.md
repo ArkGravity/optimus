@@ -76,4 +76,4 @@ then deletes those rows. A reserved-code collision rolls the seed transaction
 back. Custom roles keep their existing assets grants. Published migrations are
 unchanged.
 
-Implementation and verification: [container navigation plan](superpowers/plans/2026-11-12-container-navigation.md).
+See also the [platform architecture](architecture/platform.md#application-shell).

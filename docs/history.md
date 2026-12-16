@@ -4,7 +4,7 @@ Background for reading older designs, plans and release notes. Current instructi
 
 ## Repository layout
 
-The original `logic3579/optimus` monorepo was split on 2026-09-14 into `optimus-be` and `optimus-fe`, then merged back into this repository on 2026-09-24 with both split histories preserved ([design](superpowers/specs/2026-09-24-monorepo-single-binary-design.md)). The split repositories and the original monorepo were deleted, so pre-split commit IDs do not resolve here.
+The original `logic3579/optimus` monorepo was split on 2026-09-14 into `optimus-be` and `optimus-fe`, then merged back into this repository on 2026-09-24 with both split histories preserved (design: `docs/superpowers/specs/2026-09-24-monorepo-single-binary-design.md` at commit `97e150e`). The split repositories and the original monorepo were deleted, so pre-split commit IDs do not resolve here.
 
 Read old paths and commands with this mapping:
 
@@ -44,8 +44,8 @@ Per-release CI runs, artifact checksums and image digests are recorded in the [r
 
 On 2026-12-16 the documentation was consolidated around the current product.
 Removed documents (v0.1.0–v0.1.4 release notes and records, the AWS-only
-inventory checklist, and later the completed phase specifications and plans)
-remain in Git history. Read them from the last commit before consolidation,
+inventory checklist, and every completed specification and plan, replaced by
+the [architecture](architecture/README.md) documents) remain in Git history. Read them from the last commit before consolidation,
 `97e150e55fb9e785a1ecf52d60473fef9d4ae51d`, for example
 `git show 97e150e:docs/superpowers/plans/2026-06-11-p4-assets.md`. Manual smoke
 checklists moved from `scripts/` to [testing](testing/).
