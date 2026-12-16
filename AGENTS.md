@@ -36,7 +36,8 @@ release evidence: `docs/superpowers/plans/2026-12-15-v0.1.6-release.md`.
 Schema: head is `00022_create_docker_compose.sql` (published in v0.1.6); the
 next migration is 00023.
 Published migrations, version tags, images and release attachments are
-immutable; publish a new version for corrections and never move a tag.
+immutable; publish a new version for corrections and never move a tag (the
+2026-12-16 removal of v0.1.0–v0.1.4 was an explicit operator exception).
 The published 00001–00022 migrations are the only supported schema lineage;
 see `docs/operations/recovery.md`.
 
@@ -58,9 +59,13 @@ Observability Center is a single Coming Soon page.
 | v0.1.1 | 2026-11-12 | `443447913` | `bdab35a1beef238f0738d66a100e54dbf6481b77` | `442c8100757b424364c5495820f13c2b00042c0c` |
 | v0.1.0 | 2026-11-06 | `437039266` | `7102a3f60b84ce9dcf978596a49e3552ea907dc5` | `f8a132fa02ee97aa1733bb055ad0c8ccb8812eb8` |
 
-v0.1.1 is a source-only release without attachments or versioned images. Every
-other release has six verified attachments and identical amd64/arm64 images in
-GHCR and Docker Hub. The release workflow's publisher has repeatedly failed its
+Only v0.1.5 and v0.1.6 remain on GitHub. At the operator's request the
+v0.1.0–v0.1.4 GitHub Releases, their attachments and their tags were deleted on
+2026-12-16; their rows above are history only, their source commits remain on
+main and their versioned images remain in GHCR and Docker Hub (v0.1.1 never had
+attachments or images). Do not recreate those tags or releases. Each remaining
+release has six verified attachments and identical amd64/arm64 images in GHCR
+and Docker Hub. The release workflow's publisher has repeatedly failed its
 immediate draft read-back on attempt 1; rerunning reuses the tested outputs and
 replaces nothing. Each `docs/superpowers/plans/*-release.md` holds the exact CI
 runs, image index digests and verification evidence.
