@@ -58,6 +58,7 @@ rerunning reuses the tested outputs and replaces nothing.
 - 2026-11-13: native GKE authentication verified in Production at `709db86`.
 - v0.1.4: published after Production acceptance of the Docker and Inventory UX revision.
 - 2026-12-15: Docker Compose GitOps (migration 00022, per-host compose directory; released in v0.1.6) accepted in Production at `main-9cdd90f`.
+- 2026-12-16: Production upgraded to the published v0.1.6 release.
 
 Per-release CI runs, artifact checksums and image digests are recorded in the [release records](releases/records/). Operator acceptance and automated artifact verification are recorded separately.
 

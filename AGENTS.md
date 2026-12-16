@@ -32,11 +32,9 @@ mappings for historical paths.
   see [history](docs/history.md#releases) before touching releases or tags.
 - Schema head: `00022_create_docker_compose.sql`; the next migration is 00023.
   The published 00001–00022 migrations are the only supported lineage.
-- Environments: Dev and Production (UAT skipped). The last reported
-  Production revision is `main-9cdd90f`, which accepted Docker Compose GitOps
-  on 2026-12-15; the v0.1.6 tag itself has not been separately
-  Production-accepted. Earlier
-  acceptance records are in [history](docs/history.md#acceptance-records).
+- Environments: Dev and Production (UAT skipped). Production runs **v0.1.6**
+  (upgrade reported by the operator on 2026-12-16). Earlier acceptance records
+  are in [history](docs/history.md#acceptance-records).
   Fixture and CI evidence never substitutes for real-provider or operator
   acceptance; record them separately.
 - Published migrations, version tags, images and release attachments are
