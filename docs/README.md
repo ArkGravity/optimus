@@ -21,6 +21,7 @@ Manual validation checklists (including cloud provider permissions): [inventory]
 
 ## Reference
 
+- [Architecture](architecture/README.md): current behaviour, invariants and design decisions per area (platform, credentials, Kubernetes, Helm applications, inventory, Docker).
 - [API specification](api/swagger.json) (`make swag`; also served at `/swagger/index.html`)
 - [Permission catalog](permissions.md) (`make dump-perms`, from `internal/infra/permissions/codes.go`)
 - [Workspace navigation and retained page state](workspace-tabs.md)
@@ -30,4 +31,4 @@ Manual validation checklists (including cloud provider permissions): [inventory]
 ## History
 
 - [Project history](history.md): monorepo merge, path mapping for old documents, migration renumbering and acceptance records.
-- [Specifications](superpowers/specs/) and [plans](superpowers/plans/), named `YYYY-MM-DD-<topic>`, record design decisions. They describe the state at the time they were written; the guides above describe the current product.
+- In-progress designs and plans live in [superpowers](superpowers/README.md) until merged; completed ones are folded into the architecture documents and removed (readable from commit `97e150e`).

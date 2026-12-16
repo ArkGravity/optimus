@@ -2,7 +2,8 @@
 
 ## First Read
 
-Read this file and the active design/plan before substantial changes. See
+Read this file and the relevant [architecture](docs/architecture/README.md)
+document before substantial changes. See
 [docs/README.md](docs/README.md) for document ownership and
 [docs/history.md](docs/history.md) for the mapping from historical paths. This is the sole project
 operating-contract file. Keep code comments in English.
@@ -27,9 +28,7 @@ connection, locked after delivery), encrypted `.env`, deployments with drift
 status, 24-hour UI timestamps (PR #19) and migration 00022. The operator
 authorized publication and accepted the feature in Production at
 `main-9cdd90f` (2026-12-15); the tagged revision itself has not been
-Production-accepted. Design:
-`docs/superpowers/specs/2026-12-14-docker-compose-gitops-design.md`; plan:
-`docs/superpowers/plans/2026-12-14-docker-compose-gitops.md`; operations:
+Production-accepted. Architecture: `docs/architecture/docker.md`; operations:
 `docs/operations/docker.md`; checklist: `docs/testing/docker-compose.md`;
 release evidence: `docs/releases/records/v0.1.6.md`.
 
@@ -70,10 +69,9 @@ immediate draft read-back on attempt 1; rerunning reuses the tested outputs and
 replaces nothing. Each `docs/releases/records/vX.Y.Z.md` holds the exact CI
 runs, image index digests and verification evidence.
 
-Design and implementation history (P0–P4, monorepo merge, multi-cloud assets,
-container navigation, GKE, Docker, UI refresh) lives in `docs/superpowers/specs`
-and `docs/superpowers/plans`. Read the relevant design and plan before changing
-that area. Do not commit, push, release or deploy without explicit operator
+Current behaviour and design decisions per area live in `docs/architecture/`.
+New work uses a spec and plan in `docs/superpowers/`; after merge, fold lasting
+decisions into the architecture document and delete the spec and plan. Do not commit, push, release or deploy without explicit operator
 authorization for that specific change.
 
 ## Repository Layout
@@ -83,8 +81,9 @@ authorization for that specific change.
   `migrations/`, `configs/`, `api/docs/`, `tests/`.
 - `web/`: Vue 3 SPA built with Bun and Vite. `web/embed.go` embeds `web/dist`.
 - `docs/`: generated API spec and permission catalog, UI notes, release
-  notes and records (`releases/`), manual smoke checklists (`testing/`), and
-  `superpowers/specs|plans`.
+  notes and records (`releases/`), manual smoke checklists (`testing/`),
+  per-area architecture (`architecture/`) and in-progress work
+  (`superpowers/`).
 - `scripts/`: CI change classifier and release tooling;
   `web/scripts/`: i18n key parity checker.
 
@@ -307,10 +306,7 @@ Integration variants require Colima Docker and the `dbtest` build tag.
 
 ## P4 Assets Rules
 
-For P4, preserve the historical AWS baseline in
-`docs/superpowers/plans/2026-06-11-p4-assets.md`; active multi-cloud work follows
-`docs/superpowers/plans/2026-10-28-multicloud-assets.md`.
-The most important rules are:
+See `docs/architecture/inventory.md`. The most important rules are:
 
 - `credentials.Consumer` is the only path for cloud keys.
 - Fetch cloud keys with a purpose like `assets.sync.<reason>` and wipe them
