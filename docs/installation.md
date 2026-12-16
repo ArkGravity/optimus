@@ -72,7 +72,7 @@ Persist the JWT secret and vault key (for example in your service manager's prot
 
 Open `http://127.0.0.1:8080` (or your HTTPS address) and sign in as `admin` (`OPTIMUS_BOOTSTRAP_ADMIN_USERNAME`) with the password from `seed`. Store it in a password manager: rerunning `seed` does not print or reset it.
 
-1. **Cloud inventory:** create a Cloud Key (AWS/Aliyun AK/SK or GCP Service Account JSON), then a Cloud Account with its provider, regions and, for GCP, the target Project ID. Run **Sync** and check **Sync Runs**. Grant read-only permissions only; see the [AWS](../scripts/p4-smoke.md) and [multi-cloud](../scripts/p4-multicloud-smoke.md) checklists, and [troubleshooting](operations/troubleshooting.md) for sync errors.
+1. **Cloud inventory:** create a Cloud Key (AWS/Aliyun AK/SK or GCP Service Account JSON), then a Cloud Account with its provider, regions and, for GCP, the target Project ID. Run **Sync** and check **Sync Runs**. Grant read-only permissions only; see the [inventory checklist](testing/inventory.md), and [troubleshooting](operations/troubleshooting.md) for sync errors.
 2. **Kubernetes:** store a kubeconfig (no `exec`/`auth-provider` plugins) or a [native GKE credential](operations/gke.md), add a cluster, and select it on Kubernetes pages.
 3. **Docker:** add a [Docker host over SSH](operations/docker.md).
 

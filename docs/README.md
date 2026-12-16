@@ -10,7 +10,7 @@
 - [Changelog](../CHANGELOG.md) and [release notes](releases/); downloads on [GitHub Releases](https://github.com/ArkGravity/optimus/releases).
 - [Security reporting](../SECURITY.md)
 
-Provider permissions and manual validation checklists: [AWS](../scripts/p4-smoke.md), [multi-cloud](../scripts/p4-multicloud-smoke.md), [Helm applications](../scripts/p3-smoke.md). Use disposable resources and never publish credentials or provider payloads.
+Manual validation checklists (including cloud provider permissions): [inventory](testing/inventory.md), [Helm applications](testing/applications.md), [Docker Compose](testing/docker-compose.md). Use disposable resources and never publish credentials or provider payloads.
 
 ## Develop
 
@@ -30,4 +30,4 @@ Provider permissions and manual validation checklists: [AWS](../scripts/p4-smoke
 ## History
 
 - [Project history](history.md): monorepo merge, path mapping for old documents, migration renumbering and acceptance records.
-- [Specifications](superpowers/specs/) and [plans](superpowers/plans/), named `YYYY-MM-DD-<topic>`, record design decisions and per-release verification evidence. They describe the state at the time they were written; the guides above describe the current product.
+- [Specifications](superpowers/specs/) and [plans](superpowers/plans/), named `YYYY-MM-DD-<topic>`, record design decisions. They describe the state at the time they were written; the guides above describe the current product.

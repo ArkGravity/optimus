@@ -1,18 +1,19 @@
-# P3 smoke checklist
+# Helm applications manual smoke checklist
 
 > **Run on a Docker-enabled workstation against a live dev cluster — not
-> automated.** This checklist is the manual sign-off the team performs before
-> tagging a P3 release. It is intentionally not wired into CI because each
-> step talks to an external Helm chart repository (HTTP + OCI) whose
-> availability and chart versions drift independently of our codebase.
+> automated.** This is the manual sign-off before releasing changes to Helm
+> repositories or applications. It is not wired into CI because each step
+> talks to an external Helm chart repository (HTTP + OCI) whose availability
+> and chart versions drift independently of our codebase.
 
 Run after a fresh deploy or whenever you suspect upstream chart-repo
 behaviour has shifted.
 
 ## Prereqs
 
-- BE + FE running locally (`make run` + `bun run dev`).
-- A P2-registered dev cluster (kubeconfig in P1 vault).
+- Backend and web UI running locally (`make run` + `make web-dev`).
+- A dev cluster registered under Kubernetes > Clusters, with its kubeconfig
+  stored as a credential.
 - Admin login.
 
 ## Steps

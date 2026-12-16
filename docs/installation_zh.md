@@ -72,7 +72,7 @@ JWT 密钥和 vault 密钥需持久保存（例如放在服务管理器受保护
 
 打开 `http://127.0.0.1:8080`（或你的 HTTPS 地址），以 `admin`（`OPTIMUS_BOOTSTRAP_ADMIN_USERNAME`）和 seed 输出的密码登录。请存入密码管理器：再次执行 seed 不会重新打印或重置密码。
 
-1. **云资产：** 创建 Cloud Key（AWS/阿里云 AK/SK 或 GCP Service Account JSON），再创建 Cloud Account，选择云平台、区域，GCP 需填写目标 Project ID。执行 **Sync** 并在 **Sync Runs** 查看结果。只授予只读权限，见 [AWS](../scripts/p4-smoke.md) 与 [多云](../scripts/p4-multicloud-smoke.md) 检查单；同步报错见 [故障排查](operations/troubleshooting.md)。
+1. **云资产：** 创建 Cloud Key（AWS/阿里云 AK/SK 或 GCP Service Account JSON），再创建 Cloud Account，选择云平台、区域，GCP 需填写目标 Project ID。执行 **Sync** 并在 **Sync Runs** 查看结果。只授予只读权限，见 [云资产检查单](testing/inventory.md)；同步报错见 [故障排查](operations/troubleshooting.md)。
 2. **Kubernetes：** 保存 kubeconfig（不支持 `exec`/`auth-provider` 插件）或 [原生 GKE 凭据](operations/gke.md)，添加集群后在 Kubernetes 页面选择。
 3. **Docker：** 添加 [SSH 方式的 Docker 主机](operations/docker.md)。
 

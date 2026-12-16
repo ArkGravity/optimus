@@ -16,7 +16,7 @@ Docker Compose GitOps (PR #21, #23, #24), accepted in Production at
   history with redacted output, and teardown or detach deletion that keeps
   bind-mount data.
 - Add `docker:compose:read|write|deploy` permissions and additive migration
-  00022. Checklist: [docker-compose-smoke.md](scripts/docker-compose-smoke.md).
+  00022. Checklist: [docs/testing/docker-compose.md](docs/testing/docker-compose.md).
 - Give each Docker host its own compose directory, defaulting to
   `<SSH user home>/optimus-compose` so no `sudo` is needed; Test connection
   checks it is writable and that `docker compose` runs, and fills it in. The
@@ -38,8 +38,9 @@ Console UI refresh; no backend, API or migration changes.
 ## Removed releases (v0.1.0–v0.1.4)
 
 The GitHub Releases, attachments and tags for v0.1.0–v0.1.4 were removed on
-2026-12-16 at the operator's request. The entries below are kept as history;
-their versioned images remain in GHCR and Docker Hub. Use v0.1.5 or later.
+2026-12-16 at the operator's request. The entries below are kept as
+history (their notes were removed with them); their versioned images remain in
+GHCR and Docker Hub. Use v0.1.5 or later.
 
 ## v0.1.4 — 2026-11-18
 
@@ -49,8 +50,7 @@ after Production acceptance of the Docker and Inventory UX revision.
 - Add Docker hosts over SSH with image and container Engine operations, probe
   before save, and additive migration 00021.
 - Align Inventory UX: Provider-first Cloud Accounts, Native ID-only VPC detail
-  navigation, shared detail Back, and filter Reset. See
-  [v0.1.4 notes](docs/releases/v0.1.4.md).
+  navigation, shared detail Back, and filter Reset.
 
 ## v0.1.3 — 2026-11-18
 
@@ -61,8 +61,7 @@ Published with verified Linux amd64/arm64 archives and images in both registries
 - Collapse extra VPC, firewall, instance and database filters behind More
   filters, and remove the Firewalls list inventory notice.
 - Add native GKE authentication through an existing GCP Service Account Cloud
-  Key, with additive migration 00020. See
-  [v0.1.3 notes](docs/releases/v0.1.3.md).
+  Key, with additive migration 00020.
 
 ## v0.1.2 — 2026-11-12
 
@@ -73,8 +72,7 @@ Published with verified Linux amd64/arm64 archives and images in both registries
   precision, with a deterministic nanosecond fixture.
 - Remove the permission-cache TTL test's dependence on database timing.
 - Carry the accepted v0.1.1 container navigation and read-only Kubernetes storage
-  functionality through the complete native artifact release pipeline. See
-  [v0.1.2 notes](docs/releases/v0.1.2.md).
+  functionality through the complete native artifact release pipeline.
 
 ## v0.1.1 — 2026-11-12
 
@@ -83,7 +81,7 @@ Published with verified Linux amd64/arm64 archives and images in both registries
 - Consolidate Kubernetes into Clusters, Nodes, Namespaces, Workloads, Network, Storage and Configs; remove the redundant heading card.
 - Add read-only PV/PVC/StorageClass inventory and top-right resource-type controls.
 - Update routes, permissions and idempotent menu seeding while preserving legacy URLs, menu IDs and custom grants.
-- Publish directly as a source release at the operator's request, without waiting for CI or verifying release artifacts. No binary attachments or versioned-image availability are asserted. See [v0.1.1 notes](docs/releases/v0.1.1.md).
+- Publish directly as a source release at the operator's request, without waiting for CI or verifying release artifacts. No binary attachments or versioned-image availability are asserted.
 
 ## v0.1.0 — 2026-11-06
 
@@ -98,4 +96,4 @@ The first versioned release was published on 2026-11-06 (UTC), after final opera
 - Fresh migration baseline ending at 00019. Historical 00022/00023/00028 databases require recreation; see [recovery](docs/operations/recovery.md).
 - MIT License and installation, contribution and release documentation.
 
-The operator confirmed real-cloud acceptance of `main-1bbb8fe` on 2026-11-05. That report is separate from completed verification of the exact versioned artifacts and Release publication; no Production rollout or database recreation was performed for this release. See [v0.1.0 notes](docs/releases/v0.1.0.md).
+The operator confirmed real-cloud acceptance of `main-1bbb8fe` on 2026-11-05. That report is separate from completed verification of the exact versioned artifacts and Release publication; no Production rollout or database recreation was performed for this release.

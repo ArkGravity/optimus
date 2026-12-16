@@ -30,8 +30,8 @@ authorized publication and accepted the feature in Production at
 Production-accepted. Design:
 `docs/superpowers/specs/2026-12-14-docker-compose-gitops-design.md`; plan:
 `docs/superpowers/plans/2026-12-14-docker-compose-gitops.md`; operations:
-`docs/operations/docker.md`; checklist: `scripts/docker-compose-smoke.md`;
-release evidence: `docs/superpowers/plans/2026-12-15-v0.1.6-release.md`.
+`docs/operations/docker.md`; checklist: `docs/testing/docker-compose.md`;
+release evidence: `docs/releases/records/v0.1.6.md`.
 
 Schema: head is `00022_create_docker_compose.sql` (published in v0.1.6); the
 next migration is 00023.
@@ -67,7 +67,7 @@ attachments or images). Do not recreate those tags or releases. Each remaining
 release has six verified attachments and identical amd64/arm64 images in GHCR
 and Docker Hub. The release workflow's publisher has repeatedly failed its
 immediate draft read-back on attempt 1; rerunning reuses the tested outputs and
-replaces nothing. Each `docs/superpowers/plans/*-release.md` holds the exact CI
+replaces nothing. Each `docs/releases/records/vX.Y.Z.md` holds the exact CI
 runs, image index digests and verification evidence.
 
 Design and implementation history (P0–P4, monorepo merge, multi-cloud assets,
@@ -82,9 +82,10 @@ authorization for that specific change.
   (single binary), `cmd/dump-permissions` (dev tool), `internal/`,
   `migrations/`, `configs/`, `api/docs/`, `tests/`.
 - `web/`: Vue 3 SPA built with Bun and Vite. `web/embed.go` embeds `web/dist`.
-- `docs/`: generated API spec and permission catalog, UI notes, and
+- `docs/`: generated API spec and permission catalog, UI notes, release
+  notes and records (`releases/`), manual smoke checklists (`testing/`), and
   `superpowers/specs|plans`.
-- `scripts/`: CI change classifier and P3/P4 smoke checklists;
+- `scripts/`: CI change classifier and release tooling;
   `web/scripts/`: i18n key parity checker.
 
 ## Commands
@@ -341,9 +342,9 @@ The most important rules are:
   ceilings above 15m remain effective; unit budgets remain at most 15m and actual
   global/regional/zonal plans determine the overflow-safe aggregate budget.
 
-P4's manual release checklists are `scripts/p4-smoke.md` (AWS) and
-`scripts/p4-multicloud-smoke.md` (all providers). Real-provider acceptance remains
-pending; fixtures are separate evidence. Do not add cloud write/manage APIs.
+The manual inventory checklist (all providers) is `docs/testing/inventory.md`.
+Real AWS/Aliyun/GCP inventory was accepted at `main-1bbb8fe`; fixtures are
+separate evidence. Do not add cloud write/manage APIs.
 GCP uses fixed official universe/endpoints. Ambient mTLS discovery is unsupported:
 `GOOGLE_API_USE_CLIENT_CERTIFICATE` accepts unset/case-insensitive false only;
 true/unknown fails Config before SDK discovery. Never mutate global environment
