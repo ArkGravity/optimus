@@ -118,8 +118,10 @@ Feature areas are described in the other [architecture](README.md) documents.
   The embedded build is preloaded with ETags and gzip variants;
   `server.web_dir` serves a build from disk instead.
 - Hashed `/assets/*` files are immutable, `index.html` is `no-store`, other
-  files revalidate. Client routes fall back to `index.html`; missing hashed or
-  dotted resources return 404.
+  files revalidate. Only GET and HEAD are served. Client routes fall back to
+  `index.html`; missing hashed or dotted resources return 404. Under
+  `/assets/`, only known Inventory pages and valid detail URLs fall back to the
+  shell; other paths there return 404.
 - `SecurityHeaders` sets `nosniff`, `X-Frame-Options: SAMEORIGIN` and a
   referrer policy on every response. The embedded UI is same-origin and needs
   no CORS entry.
@@ -144,8 +146,11 @@ Feature areas are described in the other [architecture](README.md) documents.
   Ant Design tokens. Absolute timestamps use a 24-hour clock
   (`web/src/utils/date-time.ts`).
 - Section areas (Inventory, Kubernetes, Docker) show their sections as header
-  tabs; list cards have no title, create actions sit in the filter row and
-  resource-type switches above the toolbar. Only approved list state is kept
+  tabs (`useSectionNav`); the header also shows the version, Docs and Submit
+  issue. `web/public/optimus-logo.svg` serves the sidebar, login and favicon
+  ([branding](../branding.md)). In section areas list cards have no title,
+  create actions sit in the filter row and resource-type switches sit above
+  the toolbar. Only approved list state is kept
   across navigation; see [workspace state](../workspace-tabs.md).
 
 ## Decisions

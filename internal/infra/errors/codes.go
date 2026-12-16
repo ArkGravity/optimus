@@ -38,16 +38,16 @@ const (
 
 	// 41xxx k8s runtime — runtime failures reaching or talking to apiserver.
 	// Distinct from 40xxx client errors because they encode upstream-dependency
-	// state, not malformed/unauthorized client requests. See P2 spec §9.
+	// state, not malformed/unauthorized client requests. See docs/architecture/kubernetes.md.
 	CodeClusterUnreachable    Code = 41101 // network/timeout reaching apiserver
 	CodeAPIServerForbidden    Code = 41103 // kubeconfig user's RBAC denies the call
 	CodeAPIServerUnauthorized Code = 41104 // kubeconfig credentials expired/invalid
 	CodeAPIServerOther        Code = 41105 // generic apiserver StatusError
 	CodeLogUnavailable        Code = 41202 // pod log unavailable (pending/init/no previous)
 
-	// 42xxx P3 apps domain — chart repo upstream + helm release runtime.
+	// 42xxx Helm applications domain — chart repo upstream + helm release runtime.
 	// Distinct from 40xxx mirror because these encode upstream-helm/registry
-	// dependency state, not malformed client requests. See P3 spec §5.
+	// dependency state, not malformed client requests. See docs/architecture/applications.md.
 	//
 	// 42001-42099 apps generic
 	CodeAppsApplicationInUse            Code = 42001 // delete blocked: helm release still present
@@ -71,8 +71,8 @@ const (
 	CodeAppsReleaseInvalidValues   Code = 42205 // values yaml parse error / not a map
 	CodeAppsReleaseOther           Code = 42299 // other helm SDK error
 
-	// 43xxx P4 assets domain — cloud asset discovery + AWS SDK runtime.
-	// See P4 spec §9. 43001-43099 cloud-account domain; 43100-43199 sync/AWS.
+	// 43xxx Inventory domain — cloud asset discovery + AWS SDK runtime.
+	// See docs/architecture/inventory.md. 43001-43099 cloud-account domain; 43100-43199 sync/AWS.
 	// Provider-neutral asset collection failures.
 	CodeAssetsUnauthorized     Code = 43201
 	CodeAssetsForbidden        Code = 43202

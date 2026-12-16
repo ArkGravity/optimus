@@ -93,7 +93,7 @@ func TestAssets43xxxCodesDistinct(t *testing.T) {
 		seen[tc.code] = true
 	}
 	if len(codes) != 15 {
-		t.Errorf("expected 15 P4 codes, got %d", len(codes))
+		t.Errorf("expected 15 inventory codes, got %d", len(codes))
 	}
 }
 

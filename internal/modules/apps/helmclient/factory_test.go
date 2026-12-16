@@ -75,7 +75,7 @@ users:
     token: fake-token
 `
 
-// kubeconfigWithExec triggers the P1 exec-plugin rejection rule.
+// kubeconfigWithExec triggers the kubeconfig exec-plugin rejection rule.
 const kubeconfigWithExec = `apiVersion: v1
 kind: Config
 current-context: test-ctx
@@ -99,7 +99,7 @@ users:
       args: ["hi"]
 `
 
-// kubeconfigWithAuthProvider triggers the P1 auth-provider-plugin rejection rule.
+// kubeconfigWithAuthProvider triggers the kubeconfig auth-provider-plugin rejection rule.
 const kubeconfigWithAuthProvider = `apiVersion: v1
 kind: Config
 current-context: test-ctx

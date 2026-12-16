@@ -1,5 +1,5 @@
 // Package clusterscoped exposes read-only handlers for the three
-// cluster-scoped Kubernetes kinds the P2 catalogue calls out: Namespace,
+// cluster-scoped Kubernetes kinds the Kubernetes catalogue calls out: Namespace,
 // Node, and Event. It is the canonical resource-vertical shape — subsequent
 // verticals (workload, network, config, secret) follow the same DTO →
 // Service → Handler layout and reuse the generic ListResponse[T] envelope
@@ -44,7 +44,7 @@ type EventSummary struct {
 }
 
 // ListResponse is the generic list envelope used by every resource vertical
-// in P2. See spec §5.3. Continue is the apiserver opaque pagination token
+// here. Continue is the apiserver opaque pagination token
 // (empty when the listing is complete); Truncated mirrors Continue != "" so
 // the FE can render a "load more" affordance without re-checking the token.
 type ListResponse[T any] struct {

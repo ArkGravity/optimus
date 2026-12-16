@@ -89,7 +89,7 @@ import type { UserApi } from '@/api/user'
  * Install wizard (creating a new application) and the Detail page
  * (read-only via :is-edit="true").
  *
- * Spec §3.2 immutables after create: name, release_name, cluster_id,
+ * Immutable after create: name, release_name, cluster_id,
  * namespace. They are disabled in edit mode but still rendered for context.
  *
  * `modelValue` is shaped to overlap with both ApplicationCreateRequest and

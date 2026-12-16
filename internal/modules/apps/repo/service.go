@@ -15,7 +15,7 @@ import (
 // Cipher is the subset of vault.Cipher the service depends on. Defined as an
 // interface so tests can mock it without spinning up real AES. The single
 // vault.Cipher instance built in main.go satisfies this interface and is the
-// SAME cipher P1's credentials.Consumer uses — never construct a second one.
+// SAME cipher the credentials.Consumer uses — never construct a second one.
 type Cipher interface {
 	Seal([]byte) ([]byte, error)
 	Open([]byte) ([]byte, error)

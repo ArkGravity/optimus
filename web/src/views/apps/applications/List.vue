@@ -99,12 +99,12 @@ import type { ClusterApi } from '@/api/k8s/cluster'
 import type { ApplicationSummary, ApplicationListQuery } from '@/types/apps'
 
 /**
- * Applications List — P3 §8.5.
+ * Applications List.
  *
  * Filters: name search, cluster (from useAppsStore filterClusterId), namespace
  * (session-only from store.filterNamespace). Selecting a cluster filter writes
  * back into the store so navigating away and back preserves the user's choice.
- * Per spec §8.5 no list data is cached in the store — every reload re-queries
+ * No list data is cached in the store — every reload re-queries
  * the BE which itself proxies the live release status.
  */
 

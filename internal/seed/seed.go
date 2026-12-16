@@ -185,12 +185,12 @@ func ensureInitialMenus(ctx context.Context, tx *gorm.DB) error {
 			{Code: "containers.kubernetes", Name: "menu.containers.kubernetes", Path: "/containers/kubernetes", Component: "containers/Kubernetes"},
 			{Code: "containers.docker", Name: "menu.containers.docker", Path: "/containers/docker", Component: "containers/Docker", PermissionCode: sp("docker:environment:read")},
 		}},
-		// P3 apps: chart-repo CRUD + application lifecycle (helm-driven).
+		// Helm applications: chart-repo CRUD + application lifecycle (helm-driven).
 		// Role grants are not edited here — the existing wildcard logic
 		// already covers them: bindAdminPermissions binds every permission,
 		// and bindViewerPermissions binds every "%:read" code (so apps:repo:read
 		// and apps:application:read flow to viewer automatically). Note the
-		// 10 P3 codes have no dedicated apps:release:read — status/history are
+		// 10 apps codes have no dedicated apps:release:read — status/history are
 		// gated by apps:application:read in the module router.
 		{Code: "apps", Name: "menu.apps_group", Path: "/apps", Component: "", Icon: "appstore", Children: []spec{
 			{Code: "apps.applications", Name: "menu.apps.applications", Path: "/apps/applications", Component: "apps/applications/List", PermissionCode: sp("apps:application:read")},

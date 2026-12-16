@@ -9,7 +9,7 @@ type Permission struct {
 }
 
 const (
-	// P4 assets domain
+	// Inventory (cloud assets)
 	PermAssetsAccountRead   = "assets:account:read"
 	PermAssetsAccountWrite  = "assets:account:write" // create / update / manual-sync trigger
 	PermAssetsAccountDelete = "assets:account:delete"
@@ -61,7 +61,7 @@ var All = []Permission{
 
 	// credentials: http
 
-	// P2 k8s management
+	// Kubernetes
 	{Code: "docker:environment:read", Name: "perm.docker.environment.read", Category: "docker", Description: "Read Docker hosts, images and containers"},
 	{Code: "docker:environment:write", Name: "perm.docker.environment.write", Category: "docker", Description: "Manage Docker hosts, images and containers"},
 	{Code: "docker:compose:read", Name: "perm.docker.compose.read", Category: "docker", Description: "Read Docker compose repositories, applications and deployments"},
@@ -78,7 +78,7 @@ var All = []Permission{
 	{Code: "k8s:cluster_resource:read", Name: "perm.k8s.cluster_resource.read", Category: "k8s", Description: "Read namespaces, nodes, and events"},
 	{Code: "k8s:log:read", Name: "perm.k8s.log.read", Category: "k8s", Description: "Stream pod logs"},
 
-	// P3 — applications
+	// Helm applications
 	{Code: "apps:application:read", Name: "perm.apps.application.read", Category: "apps", Description: "Read applications"},
 	{Code: "apps:application:write", Name: "perm.apps.application.write", Category: "apps", Description: "Create/update applications"},
 	{Code: "apps:application:delete", Name: "perm.apps.application.delete", Category: "apps", Description: "Delete applications"},
@@ -90,7 +90,7 @@ var All = []Permission{
 	{Code: "apps:repo:write", Name: "perm.apps.repo.write", Category: "apps", Description: "Create/update chart repositories"},
 	{Code: "apps:repo:delete", Name: "perm.apps.repo.delete", Category: "apps", Description: "Delete chart repositories"},
 
-	// P4 assets domain
+	// Inventory (cloud assets)
 	{Code: PermAssetsAccountRead, Name: "perm.assets.account.read", Category: "assets", Description: "Read cloud accounts"},
 	{Code: PermAssetsAccountWrite, Name: "perm.assets.account.write", Category: "assets", Description: "Create/update cloud accounts and trigger manual syncs"},
 	{Code: PermAssetsAccountDelete, Name: "perm.assets.account.delete", Category: "assets", Description: "Delete cloud accounts"},

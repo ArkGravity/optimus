@@ -49,7 +49,7 @@ import (
 
 // @title           Optimus Admin API
 // @version         1.0
-// @description     P0 admin backend for Optimus — auth, RBAC, users, roles, permissions, menus, audit.
+// @description     Optimus operations platform API — platform, credentials, Kubernetes, Helm applications, inventory and Docker.
 // @description     All authenticated endpoints expect `Authorization: Bearer <access_token>`.
 // @host            localhost:8080
 // @BasePath        /api/v1
@@ -121,7 +121,7 @@ func runServer(args []string) {
 	})
 	authHandler := auth.NewHandler(authSvc)
 
-	// Permission cache TTL: 60s per spec §7.4.
+	// Permission cache TTL: 60s.
 	permCache := rbac.NewPermissionCache(gdb, 60*time.Second)
 
 	// userSvc is constructed before MeService because MeService depends on it
@@ -194,14 +194,14 @@ func runServer(args []string) {
 	auditHandler := audit.NewHandler(auditSvc)
 	mountAuditRoutes(protected, auditHandler, permCache)
 
-	// P1 credentials vault: 3 CRUD surfaces under /credentials, gated by the
+	// Credentials vault: 3 CRUD surfaces under /credentials, gated by the
 	// 12 credentials:* permission codes. The exposed credsModule.Consumer is
-	// the Go-only seam for downstream sub-projects (P2+).
+	// the Go-only seam for downstream modules.
 	credsModule := credentials.New(gdb, cipher, auditRec)
 	credsModule.MountRoutes(protected, permCache)
 	_ = credsModule.Consumer // referenced once so vet/staticcheck see it as live API
 
-	// P2 k8s management: cluster CRUD + 13 read kinds + SSE pod logs.
+	// Kubernetes management: cluster CRUD + 13 read kinds + SSE pod logs.
 	// Reuses credsModule.Consumer for kubeconfig fetch; emits audit via the
 	// shared recorder.
 	k8sModule := k8s.New(gdb, credsModule.Consumer, auditRec, permCache)
@@ -218,7 +218,7 @@ func runServer(args []string) {
 		os.Exit(1)
 	}
 
-	// P3 applications: chart-repo CRUD + application CRUD + helm-driven
+	// Helm applications: chart-repo CRUD + application CRUD + helm-driven
 	// release lifecycle. Wiring order matters because three cross-package
 	// seams are post-construction:
 	//   1. apprepo.Service ← application.Repo as InUseCounter (refuses
@@ -235,7 +235,7 @@ func runServer(args []string) {
 	//
 	// The vault cipher is the SAME instance the credentials module owns —
 	// never construct a second AEAD; the apps/repo chart-repo password
-	// re-uses the P1 master key (see AGENTS.md "Credentials and Kubernetes Architecture").
+	// re-uses the vault master key (see docs/architecture/credentials.md).
 	appsRepoSvc := apprepo.NewService(apprepo.NewRepo(gdb), cipher, auditRec)
 	appsAppRepo := application.NewRepo(gdb)
 	appsAppSvc := application.NewService(appsAppRepo, auditRec)
@@ -249,7 +249,7 @@ func runServer(args []string) {
 
 	appsModule := appsmodule.New(appsRepoSvc, appsAppSvc, appsRelSvc)
 	appsModule.MountRoutes(protected, permCache)
-	// P4 assets: cloud-account CRUD, AWS discovery, read-only inventory,
+	// Inventory: cloud-account CRUD, AWS discovery, read-only inventory,
 	// sync-run history, scheduler, and the Go-only Consumer seam.
 	assetsCtx, cancelAssets := context.WithCancel(context.Background())
 	assetsModule := assetsmodule.Wire(assetsCtx, assetsmodule.Input{
@@ -320,7 +320,7 @@ func trimmed(values []string) []string {
 	return out
 }
 
-// mountUserRoutes mounts /users with per-route RBAC gates per spec §7.2.
+// mountUserRoutes mounts /users with per-route RBAC gates.
 func mountUserRoutes(protected *gin.RouterGroup, h *user.Handler, cache *rbac.PermissionCache) {
 	g := protected.Group("/users")
 
@@ -341,7 +341,7 @@ func mountUserRoutes(protected *gin.RouterGroup, h *user.Handler, cache *rbac.Pe
 	del.DELETE("/:id", h.HandleDelete())
 }
 
-// mountRoleRoutes mounts /roles with per-route RBAC gates per spec §7.2.
+// mountRoleRoutes mounts /roles with per-route RBAC gates.
 func mountRoleRoutes(protected *gin.RouterGroup, h *role.Handler, cache *rbac.PermissionCache) {
 	g := protected.Group("/roles")
 
@@ -365,7 +365,7 @@ func mountPermissionRoutes(protected *gin.RouterGroup, h *permission.Handler, ca
 	rd.GET("", h.HandleList())
 }
 
-// mountMenuRoutes mounts /menus with per-route RBAC gates per spec §7.2.
+// mountMenuRoutes mounts /menus with per-route RBAC gates.
 func mountMenuRoutes(protected *gin.RouterGroup, h *menu.Handler, cache *rbac.PermissionCache) {
 	g := protected.Group("/menus")
 

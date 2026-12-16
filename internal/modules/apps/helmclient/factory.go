@@ -2,7 +2,7 @@
 // the apps/release sub-package. helm action.Configuration's internal
 // KubeClient holds REST handles and is NOT safe to share across goroutines,
 // so the rule is: build per request, discard before the handler returns.
-// See P3 spec §7.1.
+// See docs/architecture/applications.md.
 package helmclient
 
 import (
@@ -76,7 +76,7 @@ func (f *Factory) NewForCluster(
 	if err != nil {
 		return nil, err
 	}
-	// 3. Defense-in-depth: rerun the P1 kubeconfig validation on every build.
+	// 3. Defense-in-depth: rerun the credentials kubeconfig validation on every build.
 	//    Catches a kubeconfig that was somehow mutated post-create to add an
 	//    exec / auth-provider plugin.
 	if err := cluster.ValidateCredential(kc, c.Context); err != nil {

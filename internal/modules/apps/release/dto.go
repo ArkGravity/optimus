@@ -1,7 +1,7 @@
 // Package release wraps the helm SDK action.* surface (install, upgrade,
 // rollback, uninstall, status, history) behind a Gin handler that always
 // roots writes at an Optimus-registered application. Operations on
-// unregistered helm releases are not possible by API design (see P3 spec §6).
+// unregistered helm releases are not possible by API design (see docs/architecture/applications.md).
 package release
 
 // InstallRequest is the body of POST /apps/applications/:id/release/install.

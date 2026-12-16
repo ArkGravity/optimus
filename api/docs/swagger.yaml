@@ -2181,7 +2181,7 @@ host: localhost:8080
 info:
   contact: {}
   description: |-
-    P0 admin backend for Optimus — auth, RBAC, users, roles, permissions, menus, audit.
+    Optimus operations platform API — platform, credentials, Kubernetes, Helm applications, inventory and Docker.
     All authenticated endpoints expect `Authorization: Bearer <access_token>`.
   title: Optimus Admin API
   version: "1.0"

@@ -2,14 +2,14 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
 /**
- * useAppsStore — UI filter state for the P3 Applications surface.
+ * useAppsStore — UI filter state for the Helm Applications surface.
  *
  * Holds only the list-page filter selections (cluster id + namespace) so the
  * user keeps their filter when navigating away to a detail page and back.
- * No application list is cached here per spec §8.5 — every page fetches
+ * No application list is cached here — every page fetches
  * fresh from the BE, which itself queries the live release status.
  *
- * The cluster filter is persisted across reloads (matches P2's ClusterPicker
+ * The cluster filter is persisted across reloads (matches the Kubernetes ClusterPicker
  * UX); the namespace filter is intentionally session-only so it does not
  * silently drift when clusters change off-screen.
  */

@@ -5,7 +5,7 @@
     ],
     "swagger": "2.0",
     "info": {
-        "description": "P0 admin backend for Optimus — auth, RBAC, users, roles, permissions, menus, audit.\nAll authenticated endpoints expect `Authorization: Bearer \u003caccess_token\u003e`.",
+        "description": "Optimus operations platform API — platform, credentials, Kubernetes, Helm applications, inventory and Docker.\nAll authenticated endpoints expect `Authorization: Bearer \u003caccess_token\u003e`.",
         "title": "Optimus Admin API",
         "contact": {},
         "version": "1.0"

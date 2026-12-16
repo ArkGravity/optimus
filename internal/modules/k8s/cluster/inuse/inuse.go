@@ -1,10 +1,10 @@
-// Package inuse is the one-way dependency surface from P1 (credentials) into
-// P2 (k8s). It counts live references and detaches deleted-cluster references
+// Package inuse is the one-way dependency surface from credentials into
+// Kubernetes clusters. It counts live references and detaches deleted-cluster references
 // during credential deletion without exposing the cluster service.
 //
 // The helper lives in its own tiny sub-package (no transitive k8s deps) so
-// P1's credentials/kubeconfig can import it without dragging the rest of the
-// cluster module — which would create a P1 -> P2 -> P1 import cycle.
+// credentials/kubeconfig can import it without dragging the rest of the
+// cluster module — which would create a credentials -> k8s -> credentials import cycle.
 package inuse
 
 import (

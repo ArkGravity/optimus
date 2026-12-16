@@ -1,7 +1,7 @@
 // Package client builds per-request Kubernetes clientsets from credentials.
 // Nothing is cached. Every call walks: cluster repo -> Consumer -> clientcmd
 // -> kubernetes.NewForConfig. Discarding clientsets per-request avoids the
-// connection-pool / credential-staleness foot-guns described in P2 spec §6.3
+// connection-pool / credential-staleness foot-guns described in docs/architecture/kubernetes.md
 // and keeps the audit trail tight (every apiserver call traces back to one
 // fresh GetKubeconfig consume).
 package client
@@ -60,7 +60,7 @@ type Factory struct {
 	repo     ReadRepo
 }
 
-// NewFactory constructs a Factory bound to the given Consumer (P1 seam) and
+// NewFactory constructs a Factory bound to the given Consumer (credentials seam) and
 // cluster read repo.
 func NewFactory(consumer credentials.Consumer, repo ReadRepo) *Factory {
 	return &Factory{consumer: consumer, repo: repo}
@@ -88,7 +88,7 @@ func (f *Factory) RestConfig(ctx context.Context, clusterID uint64, purpose stri
 }
 
 // Clientset returns a kubernetes.Interface with a 10s request timeout — for
-// regular List / Get / etc. See spec §6.3.
+// regular List / Get / etc. See docs/architecture/kubernetes.md.
 func (f *Factory) Clientset(ctx context.Context, clusterID uint64, purpose string) (kubernetes.Interface, error) {
 	cfg, err := f.RestConfig(ctx, clusterID, purpose)
 	if err != nil {

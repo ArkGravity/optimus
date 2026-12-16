@@ -1,4 +1,4 @@
-// Package k8s is the composition root for the P2 Kubernetes management
+// Package k8s is the composition root for the Kubernetes management
 // surface. It wires the cluster CRUD service, the per-request clientset
 // factory, and the read-only verticals (workload / network / config /
 // secret / clusterscoped / yaml / log) into a single Module value with
@@ -29,7 +29,7 @@ import (
 // needs to call New + MountRoutes. Exported fields (Cluster) are the Go-only
 // seams used by tests or future sub-projects (the rest stay unexported).
 type Module struct {
-	// Cluster exposes the CRUD service so future P3+ code can list / lookup
+	// Cluster exposes the CRUD service so other modules can list / lookup
 	// clusters without going through HTTP. Currently referenced by main.go
 	// only to satisfy vet/staticcheck (it is "live" via the routes).
 	Cluster *cluster.Service
@@ -46,7 +46,7 @@ type Module struct {
 	logH           *logmod.Handler
 }
 
-// New constructs the full Module graph. `consumer` comes from the P1
+// New constructs the full Module graph. `consumer` comes from the credentials
 // credentials module (the single Go-only seam for credential reads);
 // `rec` is the shared audit recorder so cluster mutations land in the
 // same sink as /users and /me writes; `cache` is the shared rbac cache

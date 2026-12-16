@@ -10001,7 +10001,7 @@ var SwaggerInfo = &swag.Spec{
 	BasePath:         "/api/v1",
 	Schemes:          []string{"http", "https"},
 	Title:            "Optimus Admin API",
-	Description:      "P0 admin backend for Optimus — auth, RBAC, users, roles, permissions, menus, audit.\nAll authenticated endpoints expect `Authorization: Bearer <access_token>`.",
+	Description:      "Optimus operations platform API — platform, credentials, Kubernetes, Helm applications, inventory and Docker.\nAll authenticated endpoints expect `Authorization: Bearer <access_token>`.",
 	InfoInstanceName: "swagger",
 	SwaggerTemplate:  docTemplate,
 	LeftDelim:        "{{",

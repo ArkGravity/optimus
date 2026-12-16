@@ -1,7 +1,7 @@
 // Package apps provides MapError, the central error-mapping function used by
 // the helmclient/, repo/, application/, and release/ sub-packages to normalise
 // helm SDK / OCI registry / chart repository / network errors into BizError
-// values in the 42xxx range. See P3 spec §5.
+// values in the 42xxx range. See docs/architecture/applications.md.
 package apps
 
 import (

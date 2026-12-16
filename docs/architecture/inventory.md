@@ -56,8 +56,9 @@ Runs. Optimus never creates, changes or deletes cloud resources.
   sweeps are one transaction and one `network` unit.
 - Provider failures map to `43201`–`43209` (Unauthorized, Forbidden,
   Unreachable, Throttled, Config, Partial, APIDisabled, Other,
-  IdentityMismatch); AWS also keeps `43102`–`43107`. Raw SDK payloads are
-  never logged or returned.
+  IdentityMismatch); AWS also keeps `43102`–`43107`. Raw SDK payloads, SA
+  JSON, tokens and AK/SK are never logged or returned, and collectors never
+  change process-wide environment variables.
 
 ## Storage and reads
 

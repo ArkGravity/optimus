@@ -85,7 +85,7 @@ import type { ApplicationDetail, ReleaseStatus, RevisionRow } from '@/types/apps
 import { formatDateTime } from '@/utils/date-time'
 
 /**
- * Applications Detail — P3 §8.6.
+ * Applications Detail.
  *
  * Three reads run in parallel on mount: application metadata + live release
  * status + revision history. Rollback dispatches a confirm-flow via the

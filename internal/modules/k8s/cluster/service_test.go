@@ -243,7 +243,7 @@ func TestService_Ping_NoProber(t *testing.T) {
 	require.Equal(t, "prober not configured", pr.Message)
 }
 
-// fakeAppsCounter satisfies cluster.AppsApplicationCounter for the P3
+// fakeAppsCounter satisfies cluster.AppsApplicationCounter for the Helm applications
 // delete-refused test. n is the count returned for any cluster id.
 type fakeAppsCounter struct {
 	n       int

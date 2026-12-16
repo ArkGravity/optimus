@@ -73,7 +73,7 @@ func (r *Repo) Update(ctx context.Context, id uint64, fields map[string]any) err
 }
 
 // SoftDelete soft-deletes the user AND hard-deletes associations (user_roles, refresh_tokens)
-// in a single transaction (spec §6.2: cascading FKs don't fire on soft delete).
+// in a single transaction (cascading FKs don't fire on soft delete).
 func (r *Repo) SoftDelete(ctx context.Context, id uint64) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("user_id = ?", id).Delete(&models.UserRole{}).Error; err != nil {

@@ -74,7 +74,7 @@ func NewService(repo *Repo, consumer credentials.Consumer, prober Prober, rec *a
 // brought up before apps/application is constructed in main.go.
 func (s *Service) SetAppsCounter(c AppsApplicationCounter) { s.appsCounter = c }
 
-// Repo lets callers (P1 inuse helper, tests) reach the underlying DB.
+// Repo lets callers (credentials inuse helper, tests) reach the underlying DB.
 func (s *Service) Repo() *Repo { return s.repo }
 
 // --- queries ---------------------------------------------------------------
@@ -311,7 +311,7 @@ func (s *Service) validateRef(ctx context.Context, actorID uint64, kubeconfigID 
 	}
 	rec, err := s.consumer.GetKubeconfig(ctx, kubeconfigID, "k8s.cluster.validate")
 	if err != nil {
-		return err // 40401 / 40002 / etc from P1
+		return err // 40401 / 40002 / etc from credentials
 	}
 	return ValidateCredential(rec, contextName)
 }

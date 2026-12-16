@@ -16,7 +16,7 @@ import (
 
 func main() {
 	out := strings.Builder{}
-	out.WriteString("# P0 Permissions Registry\n\n")
+	out.WriteString("# Permissions Registry\n\n")
 	out.WriteString("Auto-generated from `internal/infra/permissions/codes.go`. ")
 	out.WriteString("Run `make dump-perms` to refresh. CI fails if this is stale.\n\n")
 

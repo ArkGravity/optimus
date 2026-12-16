@@ -1,5 +1,5 @@
 // Package workload exposes read-only handlers for the 7 workload-style
-// Kubernetes kinds the P2 catalogue calls out: Deployment, StatefulSet,
+// Kubernetes kinds the Kubernetes catalogue calls out: Deployment, StatefulSet,
 // DaemonSet, Job, CronJob, ReplicaSet, and Pod. Unlike the clusterscoped
 // vertical (which has one handler per kind), all 7 are dispatched by the
 // `kind` path parameter so the URL shape is uniform:

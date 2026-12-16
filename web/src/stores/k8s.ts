@@ -2,14 +2,14 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
 /**
- * P2 §7.2 — Frontend caches the namespace list for 5 minutes per cluster
+ * Frontend caches the namespace list for 5 minutes per cluster
  * to avoid pounding apiserver every time the namespace dropdown opens.
  */
 const NS_CACHE_TTL_MS = 5 * 60 * 1000
 
 /**
  * useK8sStore holds the currently-selected cluster and the per-cluster
- * namespace cache for the P2 k8s management surface. The cluster id/name
+ * namespace cache for the Kubernetes management surface. The cluster id/name
  * are persisted across reloads so the page the user lands on shows the
  * same cluster they last picked.
  *

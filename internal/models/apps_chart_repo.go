@@ -7,7 +7,7 @@ import (
 )
 
 // AppsChartRepo is a registered Helm chart source (OCI or HTTP).
-// EncryptedPassword holds bytes from P1's vault.Cipher. The repo service is
+// EncryptedPassword holds bytes from the shared vault.Cipher. The repo service is
 // responsible for decryption at use time; plaintext is never persisted or
 // held on the struct beyond a single function call.
 type AppsChartRepo struct {
