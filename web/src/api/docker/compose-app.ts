@@ -4,7 +4,7 @@ import type {
   ComposeApp, ComposeAppCreateRequest, ComposeEnvChange, ComposeAppListQuery, ComposeAppListResponse,
   ComposeAppUpdateRequest, ComposeDeleteResult, ComposeDeployment, ComposeDeploymentDetail,
   ComposeDeploymentListResponse, ComposeDeployRequest, ComposeEnvKeys, ComposeFiles,
-  ComposeRemoveOptions, ComposeStatus,
+  ComposeRemoveOptions, ComposeStatus, GitComposeDirs,
 } from '@/types/docker'
 
 /**
@@ -42,6 +42,11 @@ export function makeDockerComposeAppApi(client: AxiosInstance) {
     },
     status: async (id: number) => {
       const r = await client.get<Envelope<ComposeStatus>>(`${base}/${id}/status`)
+      return r.data.data
+    },
+    /** Compose directories at a branch head of a Credentials Git repository. */
+    repoDirs: async (repoId: number, branch: string) => {
+      const r = await client.get<Envelope<GitComposeDirs>>(`${base}/repo-dirs`, { params: { repo_id: repoId, branch } })
       return r.data.data
     },
     files: async (id: number, ref = 'head') => {
