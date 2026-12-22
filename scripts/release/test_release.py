@@ -690,8 +690,11 @@ class ValidationTests(unittest.TestCase):
         self.fake.mkdir()
         (self.fake / "gh").write_text("#!/usr/bin/env python3\nimport json, os, sys\na=sys.argv\nif os.environ.get('FAIL_API'): sys.exit(1)\nif '/releases?' in a[-1]: print(os.environ.get('RELEASES', '[[]]'))\nelif '/jobs?' in a[-1]: print(json.dumps([{'jobs': json.loads(os.environ['JOBS'])}]))\nelse: print(json.dumps([{'workflow_runs': json.loads(os.environ['RUNS'])}]))\n")
         (self.fake / "gh").chmod(0o755)
-        names = ["Web checks", "Backend quality", "Backend unit tests", "Backend database tests", "Docker build", "Publish image to GHCR and Docker Hub"]
-        self.env = {**os.environ, "PATH": str(self.fake) + os.pathsep + os.environ["PATH"], "GITHUB_REF_TYPE": "tag", "GITHUB_REF_NAME": "v1.2.3", "GITHUB_SHA": self.sha, "GITHUB_REPOSITORY": "example/optimus", "RUNS": json.dumps([{"id": 1, "head_sha": self.sha, "head_branch": "main", "event": "push", "status": "completed", "conclusion": "success"}]), "JOBS": json.dumps([{"name": n, "status": "completed", "conclusion": "success"} for n in names])}
+        names = ["Web checks", "Backend quality", "Backend unit tests", "Backend database tests", "Docker build"]
+        # Full-check steps prove the classifier did not skip database tests and the image build.
+        steps = {"Backend database tests": "Database tests", "Docker build": "Build dual-platform image"}
+        jobs = [{"name": n, "status": "completed", "conclusion": "success", "steps": [{"name": "Detect documentation-only changes", "status": "completed", "conclusion": "success"}] + ([{"name": steps[n], "status": "completed", "conclusion": "success"}] if n in steps else [])} for n in names]
+        self.env = {**os.environ, "PATH": str(self.fake) + os.pathsep + os.environ["PATH"], "GITHUB_REF_TYPE": "tag", "GITHUB_REF_NAME": "v1.2.3", "GITHUB_SHA": self.sha, "GITHUB_REPOSITORY": "example/optimus", "RUNS": json.dumps([{"id": 1, "head_sha": self.sha, "head_branch": "main", "event": "push", "status": "completed", "conclusion": "success"}]), "JOBS": json.dumps(jobs)}
 
     def git(self, *args):
         return subprocess.check_output(["git", "-C", str(self.repo), *args], stderr=subprocess.DEVNULL, text=True).strip()
@@ -710,6 +713,24 @@ class ValidationTests(unittest.TestCase):
             self.assertNotEqual(self.validate(RUNS=runs).returncode, 0)
         self.assertNotEqual(self.validate(GITHUB_REF_TYPE="branch").returncode, 0)
         self.assertNotEqual(self.validate(RELEASES='[[{}]]').returncode, 0)
+
+    def test_full_check_steps_required(self):
+        def with_step(job_name, change):
+            jobs = json.loads(self.env["JOBS"])
+            for job in jobs:
+                if job["name"] == job_name:
+                    job["steps"] = change(job["steps"])
+            return json.dumps(jobs)
+        # A prose-only head skips the key steps while the jobs stay green.
+        skipped = lambda steps: [{**s, "conclusion": "skipped"} for s in steps]
+        self.assertNotEqual(self.validate(JOBS=with_step("Backend database tests", skipped)).returncode, 0)
+        self.assertNotEqual(self.validate(JOBS=with_step("Docker build", skipped)).returncode, 0)
+        # A renamed or missing step must not be treated as success.
+        self.assertNotEqual(self.validate(JOBS=with_step("Docker build", lambda steps: steps[:1])).returncode, 0)
+        self.assertNotEqual(self.validate(JOBS=with_step("Backend database tests", lambda steps: None)).returncode, 0)
+        # Runs from before release-only publication still carry the old publish job.
+        jobs = json.loads(self.env["JOBS"]) + [{"name": "Publish image to GHCR and Docker Hub", "status": "completed", "conclusion": "success", "steps": []}]
+        self.assertEqual(self.validate(JOBS=json.dumps(jobs)).returncode, 0)
 
     def test_published_rejected_draft_retry_allowed(self):
         self.assertNotEqual(self.validate(RELEASES='[[{"tag_name":"v1.2.3","draft":false}]]').returncode, 0)

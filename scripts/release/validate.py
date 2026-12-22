@@ -6,7 +6,10 @@ import re
 import subprocess
 import sys
 
-JOBS = {"Web checks", "Backend quality", "Backend unit tests", "Backend database tests", "Docker build", "Publish image to GHCR and Docker Hub"}
+JOBS = {"Web checks", "Backend quality", "Backend unit tests", "Backend database tests", "Docker build"}
+# Prose-only pushes skip these steps while their jobs stay green; requiring
+# them proves the release commit ran the full checks.
+REQUIRED_STEPS = {"Backend database tests": "Database tests", "Docker build": "Build dual-platform image"}
 
 def run(*args):
     return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL, timeout=90).strip()
@@ -23,6 +26,16 @@ def api(path, key=None):
             raise ValueError("malformed API data")
         result.extend(rows)
     return result
+
+def ran_full_checks(jobs):
+    for job_name, step_name in REQUIRED_STEPS.items():
+        steps = next(j for j in jobs if j["name"] == job_name).get("steps")
+        if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
+            return False
+        matches = [step for step in steps if step.get("name") == step_name]
+        if len(matches) != 1 or matches[0].get("status") != "completed" or matches[0].get("conclusion") != "success":
+            return False
+    return True
 
 def validate():
     version = os.environ["GITHUB_REF_NAME"]
@@ -52,14 +65,14 @@ def validate():
             raise ValueError("malformed run id")
         jobs = api(f"repos/{repo}/actions/runs/{candidate['id']}/jobs?filter=latest&per_page=100", "jobs")
         selected = [j for j in jobs if j.get("name") in JOBS]
-        if len(selected) == len(JOBS) and {j["name"] for j in selected} == JOBS and all(j.get("status") == "completed" and j.get("conclusion") == "success" for j in selected):
+        if len(selected) == len(JOBS) and {j["name"] for j in selected} == JOBS and all(j.get("status") == "completed" and j.get("conclusion") == "success" for j in selected) and ran_full_checks(selected):
             result = {"version": version, "commit": commit, "build_time": run("git", "show", "-s", "--format=%cI", commit)}
             if os.environ.get("GITHUB_OUTPUT"):
                 with open(os.environ["GITHUB_OUTPUT"], "a") as output:
                     output.writelines(f"{k}={v}\n" for k, v in result.items())
             print(f"Eligible release: {version} ({commit})")
             return result
-    raise ValueError("exact main push requires all six successful CI jobs")
+    raise ValueError("exact main push requires all five successful CI jobs with full checks run")
 
 if __name__ == "__main__":
     try:

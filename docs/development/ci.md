@@ -4,14 +4,22 @@ The [CI workflow](../../.github/workflows/ci.yml) runs on main/dev pushes, pull 
 
 ## Images and registry setup
 
-After main's gates pass, the image publishing job builds and publishes `main-<short-sha>` to both:
+CI publishes no images. Pull requests, dev and main pushes build the
+dual-platform image without pushing it, to prove the Dockerfile still builds.
+Images are published only by the [release workflow](releases.md), which builds,
+smoke-tests and pushes the exact tested bytes as `vX.Y.Z` to:
 
 - `ghcr.io/arkgravity/optimus`
 - `docker.io/logic3579/optimus`
 
-Pull requests and dev builds do not publish. This main CI image flow is distinct from [versioned release publication](releases.md). Versioned publication must retain the exact tested image bytes and digests.
+Unreleased main revisions have no pullable image; build them locally with
+`docker compose up -d --build`. `main-<short-sha>` tags are no longer produced.
 
-Both image jobs target `linux/amd64` and `linux/arm64`. QEMU is set up before Buildx for runtime package installation; Bun runs on the builder's native platform and Go cross-compiles on BUILDPLATFORM with TARGETOS/TARGETARCH and CGO disabled. Provenance entries shown as `unknown/unknown` are metadata. Earlier tags from before dual-platform delivery remain amd64-only.
+The Docker build targets `linux/amd64` and `linux/arm64`. QEMU is set up before Buildx for runtime package installation; Bun runs on the builder's native platform and Go cross-compiles on BUILDPLATFORM with TARGETOS/TARGETARCH and CGO disabled. Provenance entries shown as `unknown/unknown` are metadata.
+
+Release validation ([validate.py](../../scripts/release/validate.py)) requires a successful main push run of all five jobs in which the `Database tests` step of "Backend database tests" and the `Build dual-platform image` step of "Docker build" concluded `success`; a prose-only run, where those steps are skipped, is not releasable. Keep those step names stable.
+
+The release workflow needs these Actions settings:
 
 | Actions setting | Name | Purpose |
 | --- | --- | --- |
@@ -19,7 +27,7 @@ Both image jobs target `linux/amd64` and `linux/arm64`. QEMU is set up before Bu
 | Variable | `DOCKERHUB_USERNAME` | Login, defaults to `logic3579` |
 | Variable | `DOCKERHUB_NAMESPACE` | Namespace, defaults to `logic3579` |
 
-GHCR uses `GITHUB_TOKEN` with `packages: write`. Confirm package visibility for anonymous pulls separately. Missing Docker Hub configuration fails main publication explicitly.
+GHCR uses `GITHUB_TOKEN` with `packages: write`. Confirm package visibility for anonymous pulls separately. Missing Docker Hub configuration fails release publication explicitly.
 
 ## Test execution
 
