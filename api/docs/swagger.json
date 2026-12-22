@@ -3094,6 +3094,330 @@
                 }
             }
         },
+        "/credentials/git-repos": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "credentials"
+                ],
+                "summary": "List Git repositories",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "page (default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "page size (default 20)",
+                        "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "name / description / URL substring",
+                        "name": "search",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "credentials"
+                ],
+                "summary": "Create Git repository",
+                "parameters": [
+                    {
+                        "description": "repository payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_modules_credentials_gitrepo.CreateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/credentials/git-repos/probe": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "credentials"
+                ],
+                "summary": "Probe Git repository",
+                "parameters": [
+                    {
+                        "description": "connection parameters",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_modules_credentials_gitrepo.ProbeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/credentials/git-repos/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "credentials"
+                ],
+                "summary": "Get Git repository",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "repository ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "credentials"
+                ],
+                "summary": "Update Git repository",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "repository ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "repository payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_modules_credentials_gitrepo.UpdateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "credentials"
+                ],
+                "summary": "Delete Git repository",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "repository ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/credentials/git-repos/{id}/branches": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "credentials"
+                ],
+                "summary": "List Git repository branches",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "repository ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/credentials/git-repos/{id}/retrust": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "credentials"
+                ],
+                "summary": "Re-trust Git repository SSH key",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "repository ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/credentials/git-repos/{id}/test": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "credentials"
+                ],
+                "summary": "Test Git repository",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "repository ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
         "/credentials/kubeconfigs": {
             "get": {
                 "security": [
@@ -4094,264 +4418,6 @@
                 }
             }
         },
-        "/docker/git-repos": {
-            "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "docker"
-                ],
-                "summary": "List Docker Git repositories",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "page (default 1)",
-                        "name": "page",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
-                        "description": "page size (default 20)",
-                        "name": "page_size",
-                        "in": "query"
-                    },
-                    {
-                        "type": "string",
-                        "description": "name / description / URL substring",
-                        "name": "search",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
-                        }
-                    }
-                }
-            },
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "docker"
-                ],
-                "summary": "Create Docker Git repository",
-                "parameters": [
-                    {
-                        "description": "repository payload",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/internal_modules_docker_gitrepo.CreateRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
-                        }
-                    }
-                }
-            }
-        },
-        "/docker/git-repos/probe": {
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "docker"
-                ],
-                "summary": "Probe Docker Git repository",
-                "parameters": [
-                    {
-                        "description": "connection parameters",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/internal_modules_docker_gitrepo.ProbeRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
-                        }
-                    }
-                }
-            }
-        },
-        "/docker/git-repos/{id}": {
-            "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "docker"
-                ],
-                "summary": "Get Docker Git repository",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "repository ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
-                        }
-                    }
-                }
-            },
-            "put": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "docker"
-                ],
-                "summary": "Update Docker Git repository",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "repository ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "repository payload",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/internal_modules_docker_gitrepo.UpdateRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
-                        }
-                    }
-                }
-            },
-            "delete": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "docker"
-                ],
-                "summary": "Delete Docker Git repository",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "repository ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
-                        }
-                    }
-                }
-            }
-        },
-        "/docker/git-repos/{id}/branches": {
-            "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "docker"
-                ],
-                "summary": "List Docker Git repository branches",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "repository ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
-                        }
-                    }
-                }
-            }
-        },
         "/docker/git-repos/{id}/compose-dirs": {
             "get": {
                 "security": [
@@ -4379,72 +4445,6 @@
                         "description": "branch name",
                         "name": "branch",
                         "in": "query",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
-                        }
-                    }
-                }
-            }
-        },
-        "/docker/git-repos/{id}/retrust": {
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "docker"
-                ],
-                "summary": "Re-trust Docker Git repository SSH key",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "repository ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
-                        }
-                    }
-                }
-            }
-        },
-        "/docker/git-repos/{id}/test": {
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "docker"
-                ],
-                "summary": "Test Docker Git repository",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "repository ID",
-                        "name": "id",
-                        "in": "path",
                         "required": true
                     }
                 ],
@@ -8711,6 +8711,118 @@
                 }
             }
         },
+        "internal_modules_credentials_gitrepo.CreateRequest": {
+            "type": "object",
+            "required": [
+                "auth_type",
+                "name",
+                "url"
+            ],
+            "properties": {
+                "auth_type": {
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "ssh_key",
+                        "token"
+                    ]
+                },
+                "description": {
+                    "type": "string",
+                    "maxLength": 4096
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 128
+                },
+                "ssh_key_id": {
+                    "type": "integer"
+                },
+                "token": {
+                    "type": "string",
+                    "maxLength": 4096
+                },
+                "url": {
+                    "type": "string",
+                    "maxLength": 512
+                },
+                "username": {
+                    "type": "string",
+                    "maxLength": 128
+                }
+            }
+        },
+        "internal_modules_credentials_gitrepo.ProbeRequest": {
+            "type": "object",
+            "required": [
+                "auth_type",
+                "url"
+            ],
+            "properties": {
+                "auth_type": {
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "ssh_key",
+                        "token"
+                    ]
+                },
+                "repo_id": {
+                    "type": "integer"
+                },
+                "ssh_key_id": {
+                    "type": "integer"
+                },
+                "token": {
+                    "type": "string",
+                    "maxLength": 4096
+                },
+                "url": {
+                    "type": "string",
+                    "maxLength": 512
+                },
+                "username": {
+                    "type": "string",
+                    "maxLength": 128
+                }
+            }
+        },
+        "internal_modules_credentials_gitrepo.UpdateRequest": {
+            "type": "object",
+            "properties": {
+                "auth_type": {
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "ssh_key",
+                        "token"
+                    ]
+                },
+                "description": {
+                    "type": "string",
+                    "maxLength": 4096
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 128
+                },
+                "ssh_key_id": {
+                    "type": "integer"
+                },
+                "token": {
+                    "type": "string",
+                    "maxLength": 4096
+                },
+                "url": {
+                    "type": "string",
+                    "maxLength": 512
+                },
+                "username": {
+                    "type": "string",
+                    "maxLength": 128
+                }
+            }
+        },
         "internal_modules_credentials_kubeconfig.Actor": {
             "type": "object",
             "properties": {
@@ -9252,118 +9364,6 @@
                 },
                 "remove_volumes": {
                     "type": "boolean"
-                }
-            }
-        },
-        "internal_modules_docker_gitrepo.CreateRequest": {
-            "type": "object",
-            "required": [
-                "auth_type",
-                "name",
-                "url"
-            ],
-            "properties": {
-                "auth_type": {
-                    "type": "string",
-                    "enum": [
-                        "none",
-                        "ssh_key",
-                        "token"
-                    ]
-                },
-                "description": {
-                    "type": "string",
-                    "maxLength": 4096
-                },
-                "name": {
-                    "type": "string",
-                    "maxLength": 128
-                },
-                "ssh_key_id": {
-                    "type": "integer"
-                },
-                "token": {
-                    "type": "string",
-                    "maxLength": 4096
-                },
-                "url": {
-                    "type": "string",
-                    "maxLength": 512
-                },
-                "username": {
-                    "type": "string",
-                    "maxLength": 128
-                }
-            }
-        },
-        "internal_modules_docker_gitrepo.ProbeRequest": {
-            "type": "object",
-            "required": [
-                "auth_type",
-                "url"
-            ],
-            "properties": {
-                "auth_type": {
-                    "type": "string",
-                    "enum": [
-                        "none",
-                        "ssh_key",
-                        "token"
-                    ]
-                },
-                "repo_id": {
-                    "type": "integer"
-                },
-                "ssh_key_id": {
-                    "type": "integer"
-                },
-                "token": {
-                    "type": "string",
-                    "maxLength": 4096
-                },
-                "url": {
-                    "type": "string",
-                    "maxLength": 512
-                },
-                "username": {
-                    "type": "string",
-                    "maxLength": 128
-                }
-            }
-        },
-        "internal_modules_docker_gitrepo.UpdateRequest": {
-            "type": "object",
-            "properties": {
-                "auth_type": {
-                    "type": "string",
-                    "enum": [
-                        "none",
-                        "ssh_key",
-                        "token"
-                    ]
-                },
-                "description": {
-                    "type": "string",
-                    "maxLength": 4096
-                },
-                "name": {
-                    "type": "string",
-                    "maxLength": 128
-                },
-                "ssh_key_id": {
-                    "type": "integer"
-                },
-                "token": {
-                    "type": "string",
-                    "maxLength": 4096
-                },
-                "url": {
-                    "type": "string",
-                    "maxLength": 512
-                },
-                "username": {
-                    "type": "string",
-                    "maxLength": 128
                 }
             }
         },

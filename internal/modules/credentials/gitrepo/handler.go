@@ -34,15 +34,15 @@ func bindError(c *gin.Context, err error) {
 }
 
 // list returns a paginated set of Git repositories.
-// @Summary  List Docker Git repositories
-// @Tags     docker
+// @Summary  List Git repositories
+// @Tags     credentials
 // @Security BearerAuth
 // @Produce  json
 // @Param    page      query int    false "page (default 1)"
 // @Param    page_size query int    false "page size (default 20)"
 // @Param    search    query string false "name / description / URL substring"
 // @Success  200 {object} response.Envelope
-// @Router   /docker/git-repos [get]
+// @Router   /credentials/git-repos [get]
 func (h *Handler) list(c *gin.Context) {
 	var q ListQuery
 	if err := c.ShouldBindQuery(&q); err != nil {
@@ -58,13 +58,13 @@ func (h *Handler) list(c *gin.Context) {
 }
 
 // get returns one Git repository. The token is never returned.
-// @Summary  Get Docker Git repository
-// @Tags     docker
+// @Summary  Get Git repository
+// @Tags     credentials
 // @Security BearerAuth
 // @Produce  json
 // @Param    id path int true "repository ID"
 // @Success  200 {object} response.Envelope
-// @Router   /docker/git-repos/{id} [get]
+// @Router   /credentials/git-repos/{id} [get]
 func (h *Handler) get(c *gin.Context) {
 	id, ok := parseID(c)
 	if !ok {
@@ -79,14 +79,14 @@ func (h *Handler) get(c *gin.Context) {
 }
 
 // create probes and stores a Git repository. Tokens are sealed and never returned.
-// @Summary  Create Docker Git repository
-// @Tags     docker
+// @Summary  Create Git repository
+// @Tags     credentials
 // @Security BearerAuth
 // @Accept   json
 // @Produce  json
 // @Param    body body CreateRequest true "repository payload"
 // @Success  200 {object} response.Envelope
-// @Router   /docker/git-repos [post]
+// @Router   /credentials/git-repos [post]
 func (h *Handler) create(c *gin.Context) {
 	var req CreateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -102,15 +102,15 @@ func (h *Handler) create(c *gin.Context) {
 }
 
 // update patches a Git repository. An omitted token keeps the stored one.
-// @Summary  Update Docker Git repository
-// @Tags     docker
+// @Summary  Update Git repository
+// @Tags     credentials
 // @Security BearerAuth
 // @Accept   json
 // @Produce  json
 // @Param    id   path int           true "repository ID"
 // @Param    body body UpdateRequest true "repository payload"
 // @Success  200 {object} response.Envelope
-// @Router   /docker/git-repos/{id} [put]
+// @Router   /credentials/git-repos/{id} [put]
 func (h *Handler) update(c *gin.Context) {
 	id, ok := parseID(c)
 	if !ok {
@@ -130,13 +130,13 @@ func (h *Handler) update(c *gin.Context) {
 }
 
 // delete soft-deletes a Git repository unless compose applications use it.
-// @Summary  Delete Docker Git repository
-// @Tags     docker
+// @Summary  Delete Git repository
+// @Tags     credentials
 // @Security BearerAuth
 // @Produce  json
 // @Param    id path int true "repository ID"
 // @Success  200 {object} response.Envelope
-// @Router   /docker/git-repos/{id} [delete]
+// @Router   /credentials/git-repos/{id} [delete]
 func (h *Handler) delete(c *gin.Context) {
 	id, ok := parseID(c)
 	if !ok {
@@ -150,14 +150,14 @@ func (h *Handler) delete(c *gin.Context) {
 }
 
 // probe checks submitted parameters against the remote without saving.
-// @Summary  Probe Docker Git repository
-// @Tags     docker
+// @Summary  Probe Git repository
+// @Tags     credentials
 // @Security BearerAuth
 // @Accept   json
 // @Produce  json
 // @Param    body body ProbeRequest true "connection parameters"
 // @Success  200 {object} response.Envelope
-// @Router   /docker/git-repos/probe [post]
+// @Router   /credentials/git-repos/probe [post]
 func (h *Handler) probe(c *gin.Context) {
 	var req ProbeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -173,13 +173,13 @@ func (h *Handler) probe(c *gin.Context) {
 }
 
 // test checks the saved repository and persists the outcome.
-// @Summary  Test Docker Git repository
-// @Tags     docker
+// @Summary  Test Git repository
+// @Tags     credentials
 // @Security BearerAuth
 // @Produce  json
 // @Param    id path int true "repository ID"
 // @Success  200 {object} response.Envelope
-// @Router   /docker/git-repos/{id}/test [post]
+// @Router   /credentials/git-repos/{id}/test [post]
 func (h *Handler) test(c *gin.Context) {
 	id, ok := parseID(c)
 	if !ok {
@@ -194,13 +194,13 @@ func (h *Handler) test(c *gin.Context) {
 }
 
 // retrust clears the pinned SSH host key.
-// @Summary  Re-trust Docker Git repository SSH key
-// @Tags     docker
+// @Summary  Re-trust Git repository SSH key
+// @Tags     credentials
 // @Security BearerAuth
 // @Produce  json
 // @Param    id path int true "repository ID"
 // @Success  200 {object} response.Envelope
-// @Router   /docker/git-repos/{id}/retrust [post]
+// @Router   /credentials/git-repos/{id}/retrust [post]
 func (h *Handler) retrust(c *gin.Context) {
 	id, ok := parseID(c)
 	if !ok {
@@ -214,13 +214,13 @@ func (h *Handler) retrust(c *gin.Context) {
 }
 
 // branches lists the advertised branches and default branch.
-// @Summary  List Docker Git repository branches
-// @Tags     docker
+// @Summary  List Git repository branches
+// @Tags     credentials
 // @Security BearerAuth
 // @Produce  json
 // @Param    id path int true "repository ID"
 // @Success  200 {object} response.Envelope
-// @Router   /docker/git-repos/{id}/branches [get]
+// @Router   /credentials/git-repos/{id}/branches [get]
 func (h *Handler) branches(c *gin.Context) {
 	id, ok := parseID(c)
 	if !ok {
