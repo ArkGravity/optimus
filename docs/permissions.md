@@ -35,6 +35,10 @@ Auto-generated from `internal/infra/permissions/codes.go`. Run `make dump-perms`
 | `credentials:cloud_key:read` | `perm.credentials.cloud_key.read` | Read cloud keys |
 | `credentials:cloud_key:use` | `perm.credentials.cloud_key.use` | Use cloud keys |
 | `credentials:cloud_key:write` | `perm.credentials.cloud_key.write` | Create/update cloud keys |
+| `credentials:git_repo:delete` | `perm.credentials.git_repo.delete` | Delete Git repositories |
+| `credentials:git_repo:read` | `perm.credentials.git_repo.read` | Read Git repositories |
+| `credentials:git_repo:use` | `perm.credentials.git_repo.use` | Use Git repositories |
+| `credentials:git_repo:write` | `perm.credentials.git_repo.write` | Create/update/test Git repositories |
 | `credentials:kubeconfig:delete` | `perm.credentials.kubeconfig.delete` | Delete kubeconfigs |
 | `credentials:kubeconfig:read` | `perm.credentials.kubeconfig.read` | Read kubeconfigs |
 | `credentials:kubeconfig:use` | `perm.credentials.kubeconfig.use` | Use kubeconfigs |
@@ -49,8 +53,8 @@ Auto-generated from `internal/infra/permissions/codes.go`. Run `make dump-perms`
 | Code | Name (i18n) | Description |
 |---|---|---|
 | `docker:compose:deploy` | `perm.docker.compose.deploy` | Deploy, pull and stop Docker compose applications |
-| `docker:compose:read` | `perm.docker.compose.read` | Read Docker compose repositories, applications and deployments |
-| `docker:compose:write` | `perm.docker.compose.write` | Manage Docker compose repositories, applications and environment |
+| `docker:compose:read` | `perm.docker.compose.read` | Read Docker compose applications and deployments |
+| `docker:compose:write` | `perm.docker.compose.write` | Manage Docker compose applications and environment |
 | `docker:environment:read` | `perm.docker.environment.read` | Read Docker hosts, images and containers |
 | `docker:environment:write` | `perm.docker.environment.write` | Manage Docker hosts, images and containers |
 

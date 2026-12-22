@@ -38,6 +38,7 @@ func TestAll_IncludesCredentialPermissions(t *testing.T) {
 		"credentials:ssh_key:read", "credentials:ssh_key:write", "credentials:ssh_key:delete", "credentials:ssh_key:use",
 		"credentials:kubeconfig:read", "credentials:kubeconfig:write", "credentials:kubeconfig:delete", "credentials:kubeconfig:use",
 		"credentials:cloud_key:read", "credentials:cloud_key:write", "credentials:cloud_key:delete", "credentials:cloud_key:use",
+		"credentials:git_repo:read", "credentials:git_repo:write", "credentials:git_repo:delete", "credentials:git_repo:use",
 	}
 	got := map[string]Permission{}
 	for _, p := range All {
