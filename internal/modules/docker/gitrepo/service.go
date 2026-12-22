@@ -12,10 +12,11 @@ import (
 	"gorm.io/gorm"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/infra/gitsrc"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	"github.com/ArkGravity/optimus/internal/modules/credentials"
-	"github.com/ArkGravity/optimus/internal/modules/docker/gitsrc"
+	"github.com/ArkGravity/optimus/internal/modules/docker/composefs"
 	"github.com/ArkGravity/optimus/internal/modules/docker/host"
 )
 
@@ -557,7 +558,7 @@ func (s *Service) ComposeDirs(ctx context.Context, actorID, id uint64, branch st
 	if err := s.PinObserved(ctx, m, tree.HostKeyFingerprint); err != nil {
 		return nil, err
 	}
-	dirs, err := gitsrc.ComposeDirs(tree.FS, composeDirsMax)
+	dirs, err := composefs.ComposeDirs(tree.FS, composeDirsMax)
 	if err != nil {
 		return nil, err
 	}
@@ -752,7 +753,7 @@ func notFound() error {
 }
 
 func authInvalid() error {
-	return apperr.New(apperr.CodeDockerGitAuthFailed, "docker.git.auth_failed", "git authentication failed")
+	return apperr.New(apperr.CodeGitAuthFailed, "docker.git.auth_failed", "git authentication failed")
 }
 
 func ptrIfNonZero(v uint64) *uint64 {

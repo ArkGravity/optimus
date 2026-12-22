@@ -19,13 +19,13 @@ import (
 
 	"github.com/ArkGravity/optimus/internal/infra/db"
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/infra/gitsrc"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	"github.com/ArkGravity/optimus/internal/modules/credentials"
 	"github.com/ArkGravity/optimus/internal/modules/credentials/sshkey"
 	"github.com/ArkGravity/optimus/internal/modules/credentials/vault"
 	"github.com/ArkGravity/optimus/internal/modules/docker/gitrepo"
-	"github.com/ArkGravity/optimus/internal/modules/docker/gitsrc"
 )
 
 type fakeGit struct {
@@ -151,9 +151,9 @@ func TestCreate_RejectsUnsafeURLs(t *testing.T) {
 
 func TestCreate_ProbesAndFailsClosed(t *testing.T) {
 	f := newFixture(t)
-	f.git.err = apperr.New(apperr.CodeDockerGitUnreachable, "docker.git.unreachable", "git repository is unreachable")
+	f.git.err = apperr.New(apperr.CodeGitUnreachable, "docker.git.unreachable", "git repository is unreachable")
 	_, err := f.svc.Create(t.Context(), 0, "", "", gitrepo.CreateRequest{Name: "r", URL: "https://example.com/o/r.git", AuthType: "none"})
-	requireBiz(t, err, apperr.CodeDockerGitUnreachable, "docker.git.unreachable")
+	requireBiz(t, err, apperr.CodeGitUnreachable, "docker.git.unreachable")
 	var n int64
 	require.NoError(t, f.db.Model(&models.CredentialGitRepo{}).Count(&n).Error)
 	require.Zero(t, n)
@@ -282,7 +282,7 @@ func TestTest_RecordsResultAndPinsIfUnset(t *testing.T) {
 	got, _ = f.svc.Get(t.Context(), m.ID)
 	require.Equal(t, "SHA256:first", got.HostKeyFingerprint)
 
-	f.git.err = apperr.New(apperr.CodeDockerGitAuthFailed, "docker.git.auth_failed", "git authentication failed")
+	f.git.err = apperr.New(apperr.CodeGitAuthFailed, "docker.git.auth_failed", "git authentication failed")
 	res, err = f.svc.Test(t.Context(), 0, "", "", m.ID)
 	require.NoError(t, err)
 	require.False(t, res.OK)
@@ -355,9 +355,9 @@ func TestUpdate_ProbesAndFailsClosed(t *testing.T) {
 	require.NoError(t, err)
 	calls := f.git.calls
 
-	f.git.err = apperr.New(apperr.CodeDockerGitUnreachable, "docker.git.unreachable", "git repository is unreachable")
+	f.git.err = apperr.New(apperr.CodeGitUnreachable, "docker.git.unreachable", "git repository is unreachable")
 	_, err = f.svc.Update(t.Context(), 0, "", "", d.ID, gitrepo.UpdateRequest{URL: sptr("git@b.example.com:o/r.git")})
-	requireBiz(t, err, apperr.CodeDockerGitUnreachable, "docker.git.unreachable")
+	requireBiz(t, err, apperr.CodeGitUnreachable, "docker.git.unreachable")
 	require.Equal(t, calls+1, f.git.calls)
 	got, _ := f.svc.Get(t.Context(), d.ID)
 	require.Equal(t, "git@a.example.com:o/r.git", got.URL)

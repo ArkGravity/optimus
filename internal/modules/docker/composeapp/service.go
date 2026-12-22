@@ -16,12 +16,13 @@ import (
 	"gorm.io/gorm"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/infra/gitsrc"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	dockerssh "github.com/ArkGravity/optimus/internal/modules/docker/client"
 	"github.com/ArkGravity/optimus/internal/modules/docker/compose"
+	"github.com/ArkGravity/optimus/internal/modules/docker/composefs"
 	"github.com/ArkGravity/optimus/internal/modules/docker/gitrepo"
-	"github.com/ArkGravity/optimus/internal/modules/docker/gitsrc"
 	"github.com/ArkGravity/optimus/internal/modules/docker/host"
 )
 
@@ -485,7 +486,7 @@ func (s *Service) Files(ctx context.Context, actorID, id uint64, ref string) (*F
 	if err := s.repos.PinObserved(ctx, repo, tree.HostKeyFingerprint); err != nil {
 		return nil, err
 	}
-	files, err := gitsrc.ComposeFiles(tree.FS, src.Path)
+	files, err := composefs.ComposeFiles(tree.FS, src.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -619,7 +620,7 @@ func (s *Service) verifyBranch(ctx context.Context, actorID uint64, repo *models
 			}
 		}
 	}
-	return apperr.New(apperr.CodeDockerGitRefNotFound, "docker.git.ref_not_found", "git branch or revision not found")
+	return apperr.New(apperr.CodeGitRefNotFound, "docker.git.ref_not_found", "git branch or revision not found")
 }
 
 // ensureProjectFree refuses a project name that already has containers on the

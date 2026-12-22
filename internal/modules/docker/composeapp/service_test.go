@@ -18,13 +18,13 @@ import (
 
 	"github.com/ArkGravity/optimus/internal/infra/db"
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/infra/gitsrc"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	"github.com/ArkGravity/optimus/internal/modules/credentials"
 	"github.com/ArkGravity/optimus/internal/modules/credentials/vault"
 	"github.com/ArkGravity/optimus/internal/modules/docker/composeapp"
 	"github.com/ArkGravity/optimus/internal/modules/docker/gitrepo"
-	"github.com/ArkGravity/optimus/internal/modules/docker/gitsrc"
 	"github.com/ArkGravity/optimus/internal/modules/docker/host"
 )
 
@@ -178,7 +178,7 @@ func TestCreate_RefusesUnknownBranch(t *testing.T) {
 	req := f.req("app1", "web")
 	req.Branch = "nope"
 	_, err := f.svc.Create(t.Context(), 0, "", "", req)
-	requireBiz(t, err, apperr.CodeDockerGitRefNotFound, "")
+	requireBiz(t, err, apperr.CodeGitRefNotFound, "")
 }
 
 func TestCreate_RefusesInvalidInputAndUnreachableHost(t *testing.T) {

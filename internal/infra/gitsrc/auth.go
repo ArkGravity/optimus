@@ -97,7 +97,7 @@ func buildAuth(ctx context.Context, rawURL string, a Auth, observed *hostKeyObse
 	switch a.Kind {
 	case AuthSSHKey:
 		if !ssh {
-			return nil, apperr.New(apperr.CodeDockerGitAuthFailed, "docker.git.auth_failed", "git authentication failed")
+			return nil, apperr.New(apperr.CodeGitAuthFailed, "credentials.git_repo.auth_failed", "git authentication failed")
 		}
 		user := "git"
 		if ep, err := transport.NewEndpoint(rawURL); err == nil && ep.User != "" {
@@ -113,13 +113,13 @@ func buildAuth(ctx context.Context, rawURL string, a Auth, observed *hostKeyObse
 			m, err = gitssh.NewPublicKeys(user, a.PrivateKey, "")
 		}
 		if err != nil {
-			return nil, apperr.New(apperr.CodeDockerGitAuthFailed, "docker.git.auth_failed", "git authentication failed")
+			return nil, apperr.New(apperr.CodeGitAuthFailed, "credentials.git_repo.auth_failed", "git authentication failed")
 		}
 		m.HostKeyCallback = hostKeyCallback(a.PinnedHostKey, observed)
 		return &timedKeys{PublicKeys: m, timeout: sshDialTimeout(ctx)}, nil
 	case AuthToken:
 		if ssh || proto != "https" || len(a.Token) == 0 {
-			return nil, apperr.New(apperr.CodeDockerGitAuthFailed, "docker.git.auth_failed", "git authentication failed")
+			return nil, apperr.New(apperr.CodeGitAuthFailed, "credentials.git_repo.auth_failed", "git authentication failed")
 		}
 		user := a.Username
 		if user == "" {
@@ -129,7 +129,7 @@ func buildAuth(ctx context.Context, rawURL string, a Auth, observed *hostKeyObse
 	default:
 		if ssh {
 			// Never fall back to an ambient ssh-agent or known_hosts.
-			return nil, apperr.New(apperr.CodeDockerGitAuthFailed, "docker.git.auth_failed", "git authentication failed")
+			return nil, apperr.New(apperr.CodeGitAuthFailed, "credentials.git_repo.auth_failed", "git authentication failed")
 		}
 		return nil, nil
 	}
@@ -142,7 +142,7 @@ var allowFileProtocol bool
 // endpoint parser, so classification can never disagree with the transport.
 // Only https and ssh (including scp-like syntax) are accepted.
 func classifyURL(rawURL string) (string, error) {
-	unsupported := apperr.New(apperr.CodeValidation, "docker.git.url_unsupported", "unsupported git URL")
+	unsupported := apperr.New(apperr.CodeValidation, "credentials.git_repo.url_unsupported", "unsupported git URL")
 	if strings.TrimSpace(rawURL) == "" {
 		return "", unsupported
 	}
@@ -216,19 +216,19 @@ func mapErr(err error) *apperr.BizError {
 	case err == nil:
 		return nil
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		return apperr.New(apperr.CodeDockerGitUnreachable, "docker.git.unreachable", "git repository is unreachable")
+		return apperr.New(apperr.CodeGitUnreachable, "credentials.git_repo.unreachable", "git repository is unreachable")
 	case errors.Is(err, errHostKeyMismatch):
-		return apperr.New(apperr.CodeDockerHostKeyMismatch, "docker.git.host_key_mismatch", "git host key does not match the pinned fingerprint")
+		return apperr.New(apperr.CodeDockerHostKeyMismatch, "credentials.git_repo.host_key_mismatch", "git host key does not match the pinned fingerprint")
 	case errors.Is(err, transport.ErrAuthenticationRequired), errors.Is(err, transport.ErrAuthorizationFailed),
 		errors.Is(err, transport.ErrInvalidAuthMethod), errors.Is(err, transport.ErrEmptyUploadPackRequest):
-		return apperr.New(apperr.CodeDockerGitAuthFailed, "docker.git.auth_failed", "git authentication failed")
+		return apperr.New(apperr.CodeGitAuthFailed, "credentials.git_repo.auth_failed", "git authentication failed")
 	case strings.Contains(err.Error(), "unable to authenticate"), strings.Contains(err.Error(), "handshake failed"):
-		return apperr.New(apperr.CodeDockerGitAuthFailed, "docker.git.auth_failed", "git authentication failed")
+		return apperr.New(apperr.CodeGitAuthFailed, "credentials.git_repo.auth_failed", "git authentication failed")
 	default:
-		return apperr.New(apperr.CodeDockerGitUnreachable, "docker.git.unreachable", "git repository is unreachable")
+		return apperr.New(apperr.CodeGitUnreachable, "credentials.git_repo.unreachable", "git repository is unreachable")
 	}
 }
 
 // ValidateURL reports the protocol ("https" or "ssh") of a supported Git URL
-// or a validation error with key docker.git.url_unsupported.
+// or a validation error with key credentials.git_repo.url_unsupported.
 func ValidateURL(raw string) (string, error) { return classifyURL(raw) }

@@ -56,7 +56,7 @@ type DockerComposeDeployment struct {
 	// Volumes is a JSON array of named, non-external volume names.
 	Volumes datatypes.JSON `gorm:"type:jsonb;not null;default:'[]'"`
 	// Manifest is a JSON array of the relative file paths an up delivered to
-	// the managed directory (from gitsrc.Pack); it never includes ".env".
+	// the managed directory (from composefs.Pack); it never includes ".env".
 	Manifest    datatypes.JSON `gorm:"type:jsonb;not null;default:'[]'"`
 	Output      string         `gorm:"type:text;not null;default:''"`
 	Error       string         `gorm:"type:text;not null;default:''"`

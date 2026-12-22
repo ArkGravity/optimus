@@ -19,7 +19,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/models"
 	dockerssh "github.com/ArkGravity/optimus/internal/modules/docker/client"
 	"github.com/ArkGravity/optimus/internal/modules/docker/compose"
-	"github.com/ArkGravity/optimus/internal/modules/docker/gitsrc"
+	"github.com/ArkGravity/optimus/internal/modules/docker/composefs"
 )
 
 // runLimit is the per-stream capture limit. It exceeds the persisted cap so
@@ -297,7 +297,7 @@ func (j *job) fetch(ctx context.Context, env map[string]string) ([]byte, []strin
 		return nil, nil, err
 	}
 	j.d.CommitSHA = tree.SHA
-	return gitsrc.Pack(tree.FS, tree.Time, j.app.Path, env)
+	return composefs.Pack(tree.FS, tree.Time, j.app.Path, env)
 }
 
 // validate runs config on the staged copy. Its stdout holds interpolated
