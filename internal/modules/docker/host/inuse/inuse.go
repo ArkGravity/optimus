@@ -29,14 +29,3 @@ func DetachDeletedBySSHKeyID(ctx context.Context, tx *gorm.DB, sshKeyID uint64) 
 		Where("ssh_key_id = ? AND deleted_at IS NOT NULL", sshKeyID).
 		Update("ssh_key_id", nil).Error
 }
-
-// CountGitReposBySSHKeyID returns the number of Git repositories
-// that reference the given SSH key.
-func CountGitReposBySSHKeyID(ctx context.Context, db *gorm.DB, sshKeyID uint64) (int64, error) {
-	var n int64
-	err := db.WithContext(ctx).
-		Model(&models.CredentialGitRepo{}).
-		Where("ssh_key_id = ?", sshKeyID).
-		Count(&n).Error
-	return n, err
-}

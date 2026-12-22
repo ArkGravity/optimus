@@ -22,9 +22,9 @@ import (
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	"github.com/ArkGravity/optimus/internal/modules/credentials"
+	"github.com/ArkGravity/optimus/internal/modules/credentials/gitrepo"
 	"github.com/ArkGravity/optimus/internal/modules/credentials/vault"
 	"github.com/ArkGravity/optimus/internal/modules/docker/composeapp"
-	"github.com/ArkGravity/optimus/internal/modules/docker/gitrepo"
 	"github.com/ArkGravity/optimus/internal/modules/docker/host"
 )
 
@@ -118,11 +118,13 @@ func newFixture(t *testing.T) *fixture {
 	rec := audit.NewRecorder(gdb)
 	creds := credentials.New(gdb, cipher, rec)
 
-	repoSvc := gitrepo.NewService(gitrepo.NewRepo(gdb), cipher, creds.Consumer, rec)
+	repoSvc := gitrepo.NewService(gitrepo.NewRepo(gdb), cipher, creds.SSH, rec)
 	hostSvc := host.NewService(host.NewRepo(gdb), cipher, creds.Consumer, nil, rec)
 	fk := &fakes{branches: map[string]string{"main": headSHA, "dev": headSHA}}
 	repoSvc.SetGit(fk.ls, fk.checkout)
-	svc := composeapp.NewService(composeapp.NewRepo(gdb), repoSvc, hostSvc, cipher, rec)
+	appRepo := composeapp.NewRepo(gdb)
+	repoSvc.SetInUseCounter(appRepo)
+	svc := composeapp.NewService(appRepo, repoSvc, hostSvc, cipher, rec)
 	svc.SetGit(fk.ls, fk.checkout)
 	svc.SetContainers(fk.list)
 
@@ -361,7 +363,7 @@ func TestHostDelete_RefusedWhileLiveApps(t *testing.T) {
 	f := newFixture(t)
 	d := f.create(t, "app1", "web")
 	requireBiz(t, f.hosts.Delete(t.Context(), 0, "", "", f.hostID), apperr.CodeDockerComposeInUse, "docker.host.in_use")
-	requireBiz(t, f.repos.Delete(t.Context(), 0, "", "", f.repoID), apperr.CodeDockerComposeInUse, "docker.git_repo.in_use")
+	requireBiz(t, f.repos.Delete(t.Context(), 0, "", "", f.repoID), apperr.CodeGitRepoInUse, "credentials.git_repo.in_use")
 
 	require.NoError(t, f.svc.Repo().Transaction(t.Context(), func(tx *gorm.DB) error {
 		return f.svc.Repo().SoftDeleteTx(t.Context(), tx, d.ID)
@@ -603,4 +605,34 @@ func TestStatus_SourceChangedIsOutOfSync(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, composeapp.StatusOutOfSync, st.Status)
 	require.Equal(t, []string{composeapp.ReasonSourceChanged}, st.Reasons)
+}
+
+func TestCountLiveByRepoID_IgnoresDeleted(t *testing.T) {
+	f := newFixture(t)
+	live := f.create(t, "live", "live")
+	gone := f.create(t, "gone", "gone")
+	require.NoError(t, f.db.Delete(&models.DockerComposeApp{}, gone.ID).Error)
+	repo := f.svc.Repo()
+
+	n, err := repo.CountLiveByRepoID(t.Context(), f.db, f.repoID)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+	_ = live
+}
+
+func TestDetachDeleted_ListStillWorks(t *testing.T) {
+	f := newFixture(t)
+	f.create(t, "live", "live")
+	gone := f.create(t, "gone", "gone")
+	require.NoError(t, f.db.Delete(&models.DockerComposeApp{}, gone.ID).Error)
+	repo := f.svc.Repo()
+
+	require.NoError(t, repo.DetachDeletedByRepoID(t.Context(), f.db, f.repoID))
+	var nulls int64
+	require.NoError(t, f.db.Unscoped().Model(&models.DockerComposeApp{}).Where("id = ? AND repo_id IS NULL", gone.ID).Count(&nulls).Error)
+	require.EqualValues(t, 1, nulls, "soft-deleted application detached")
+	res, err := f.svc.List(t.Context(), composeapp.ListQuery{Page: 1, PageSize: 20})
+	require.NoError(t, err)
+	require.Len(t, res.Items, 1)
+	require.Equal(t, f.repoID, res.Items[0].RepoID)
 }

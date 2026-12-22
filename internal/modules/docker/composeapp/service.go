@@ -19,10 +19,10 @@ import (
 	"github.com/ArkGravity/optimus/internal/infra/gitsrc"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
+	"github.com/ArkGravity/optimus/internal/modules/credentials/gitrepo"
 	dockerssh "github.com/ArkGravity/optimus/internal/modules/docker/client"
 	"github.com/ArkGravity/optimus/internal/modules/docker/compose"
 	"github.com/ArkGravity/optimus/internal/modules/docker/composefs"
-	"github.com/ArkGravity/optimus/internal/modules/docker/gitrepo"
 	"github.com/ArkGravity/optimus/internal/modules/docker/host"
 )
 

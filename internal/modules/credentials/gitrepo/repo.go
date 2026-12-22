@@ -98,22 +98,9 @@ func (r *Repo) Update(ctx context.Context, id uint64, fields map[string]any) err
 		Updates(fields).Error)
 }
 
-// CountLiveApps counts non-deleted compose applications using the repository.
-func (r *Repo) CountLiveApps(ctx context.Context, tx *gorm.DB, id uint64) (int64, error) {
-	var n int64
-	err := tx.WithContext(ctx).Model(&models.DockerComposeApp{}).
-		Where("repo_id = ? AND deleted_at IS NULL", id).Count(&n).Error
-	return n, err
-}
-
-// DeleteTx detaches soft-deleted compose applications and hard-deletes the
-// repository. Call after checking live references in the same transaction.
+// DeleteTx hard-deletes the repository. Call after checking and detaching
+// consumer references in the same transaction.
 func (r *Repo) DeleteTx(ctx context.Context, tx *gorm.DB, id uint64) error {
-	if err := tx.WithContext(ctx).Unscoped().Model(&models.DockerComposeApp{}).
-		Where("repo_id = ? AND deleted_at IS NOT NULL", id).
-		Update("repo_id", nil).Error; err != nil {
-		return err
-	}
 	return tx.WithContext(ctx).Delete(&models.CredentialGitRepo{}, id).Error
 }
 
@@ -151,10 +138,10 @@ func mapWriteError(err error) error {
 		return err
 	}
 	switch {
-	case pgErr.Code == "23503" && pgErr.ConstraintName == "docker_git_repos_ssh_key_id_fkey":
+	case pgErr.Code == "23503" && pgErr.ConstraintName == "credentials_git_repos_ssh_key_id_fkey":
 		return apperr.Wrap(err, apperr.CodeNotFound, "credentials.not_found", "credential not found")
-	case pgErr.Code == "23505" && pgErr.ConstraintName == "docker_git_repos_name_unique":
-		return apperr.Wrap(err, apperr.CodeConflict, "docker.git_repo.name_taken", "Git repository name already exists")
+	case pgErr.Code == "23505" && pgErr.ConstraintName == "credentials_git_repos_name_unique":
+		return apperr.Wrap(err, apperr.CodeConflict, "credentials.git_repo.name_taken", "Git repository name already exists")
 	}
 	return err
 }

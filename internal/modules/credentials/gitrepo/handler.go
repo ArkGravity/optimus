@@ -1,12 +1,13 @@
 package gitrepo
 
 import (
+	"strconv"
+
 	"github.com/gin-gonic/gin"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/infra/middleware"
 	"github.com/ArkGravity/optimus/internal/infra/response"
-	"github.com/ArkGravity/optimus/internal/modules/docker/host"
 )
 
 type Handler struct {
@@ -65,7 +66,7 @@ func (h *Handler) list(c *gin.Context) {
 // @Success  200 {object} response.Envelope
 // @Router   /docker/git-repos/{id} [get]
 func (h *Handler) get(c *gin.Context) {
-	id, ok := host.ParseID(c)
+	id, ok := parseID(c)
 	if !ok {
 		return
 	}
@@ -111,7 +112,7 @@ func (h *Handler) create(c *gin.Context) {
 // @Success  200 {object} response.Envelope
 // @Router   /docker/git-repos/{id} [put]
 func (h *Handler) update(c *gin.Context) {
-	id, ok := host.ParseID(c)
+	id, ok := parseID(c)
 	if !ok {
 		return
 	}
@@ -137,7 +138,7 @@ func (h *Handler) update(c *gin.Context) {
 // @Success  200 {object} response.Envelope
 // @Router   /docker/git-repos/{id} [delete]
 func (h *Handler) delete(c *gin.Context) {
-	id, ok := host.ParseID(c)
+	id, ok := parseID(c)
 	if !ok {
 		return
 	}
@@ -180,7 +181,7 @@ func (h *Handler) probe(c *gin.Context) {
 // @Success  200 {object} response.Envelope
 // @Router   /docker/git-repos/{id}/test [post]
 func (h *Handler) test(c *gin.Context) {
-	id, ok := host.ParseID(c)
+	id, ok := parseID(c)
 	if !ok {
 		return
 	}
@@ -201,7 +202,7 @@ func (h *Handler) test(c *gin.Context) {
 // @Success  200 {object} response.Envelope
 // @Router   /docker/git-repos/{id}/retrust [post]
 func (h *Handler) retrust(c *gin.Context) {
-	id, ok := host.ParseID(c)
+	id, ok := parseID(c)
 	if !ok {
 		return
 	}
@@ -221,7 +222,7 @@ func (h *Handler) retrust(c *gin.Context) {
 // @Success  200 {object} response.Envelope
 // @Router   /docker/git-repos/{id}/branches [get]
 func (h *Handler) branches(c *gin.Context) {
-	id, ok := host.ParseID(c)
+	id, ok := parseID(c)
 	if !ok {
 		return
 	}
@@ -243,7 +244,7 @@ func (h *Handler) branches(c *gin.Context) {
 // @Success  200 {object} response.Envelope
 // @Router   /docker/git-repos/{id}/compose-dirs [get]
 func (h *Handler) composeDirs(c *gin.Context) {
-	id, ok := host.ParseID(c)
+	id, ok := parseID(c)
 	if !ok {
 		return
 	}
@@ -253,4 +254,14 @@ func (h *Handler) composeDirs(c *gin.Context) {
 		return
 	}
 	response.Success(c, out)
+}
+
+// parseID reads the :id path parameter, writing a bad-request error on failure.
+func parseID(c *gin.Context) (uint64, bool) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		response.Error(c, apperr.New(apperr.CodeBadRequest, "common.bad_request", "invalid id"))
+		return 0, false
+	}
+	return id, true
 }

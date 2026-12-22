@@ -99,7 +99,7 @@ func TestSSHKeyDelete_RefusedByLiveGitRepo(t *testing.T) {
 	err = svc.Delete(ctx, 0, "", "", key.ID)
 	be, ok := apperr.AsBiz(err)
 	require.True(t, ok)
-	require.Equal(t, apperr.CodeDockerComposeInUse, be.Code)
+	require.Equal(t, apperr.CodeGitRepoSSHKeyInUse, be.Code)
 	require.Equal(t, "credentials.ssh_key.in_use_by_git_repos", be.MessageKey)
 	var kept models.CredentialGitRepo
 	require.NoError(t, db.First(&kept, live.ID).Error)

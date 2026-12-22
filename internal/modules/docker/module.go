@@ -11,10 +11,11 @@ import (
 	"github.com/ArkGravity/optimus/internal/infra/middleware"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	"github.com/ArkGravity/optimus/internal/modules/credentials"
+	"github.com/ArkGravity/optimus/internal/modules/credentials/gitrepo"
+	"github.com/ArkGravity/optimus/internal/modules/credentials/sshkey"
 	"github.com/ArkGravity/optimus/internal/modules/docker/composeapp"
 	"github.com/ArkGravity/optimus/internal/modules/docker/container"
 	"github.com/ArkGravity/optimus/internal/modules/docker/deploy"
-	"github.com/ArkGravity/optimus/internal/modules/docker/gitrepo"
 	"github.com/ArkGravity/optimus/internal/modules/docker/host"
 	"github.com/ArkGravity/optimus/internal/modules/docker/image"
 	"github.com/ArkGravity/optimus/internal/modules/rbac"
@@ -45,8 +46,9 @@ func New(db *gorm.DB, cipher host.Cipher, consumer credentials.Consumer, rec *au
 	hostSvc := host.NewService(host.NewRepo(db), cipher, consumer, nil, rec)
 	imageSvc := image.NewService(hostSvc.Connect, rec)
 	containerSvc := container.NewService(hostSvc.Connect, rec)
-	gitSvc := gitrepo.NewService(gitrepo.NewRepo(db), cipher, consumer, rec)
+	gitSvc := gitrepo.NewService(gitrepo.NewRepo(db), cipher, consumerKeys{consumer}, rec)
 	appRepo := composeapp.NewRepo(db)
+	gitSvc.SetInUseCounter(appRepo)
 	appSvc := composeapp.NewService(appRepo, gitSvc, hostSvc, cipher, rec)
 	runner := deploy.NewRunner(deploy.NewRepo(db, appRepo, rec), hostSvc, gitSvc, appSvc, cipher)
 	return &Module{
@@ -136,4 +138,18 @@ func (m *Module) mountCompose(protected *gin.RouterGroup, cache *rbac.Permission
 	// Deleting an application stops its project, so it needs write and deploy.
 	del := write.Group("", middleware.RequirePermission(cache, "docker:compose:deploy"))
 	del.DELETE("/compose-apps/:id", m.deployHandler.HandleDeleteApp())
+}
+
+// consumerKeys adapts the credentials Consumer to gitrepo.SSHKeyConsumer.
+type consumerKeys struct{ c credentials.Consumer }
+
+func (a consumerKeys) Consume(ctx context.Context, actor *uint64, id uint64, purpose string) (*sshkey.ConsumeRecord, error) {
+	if actor != nil {
+		ctx = credentials.WithActor(ctx, *actor)
+	}
+	k, err := a.c.GetSSHKey(ctx, id, purpose)
+	if err != nil {
+		return nil, err
+	}
+	return &sshkey.ConsumeRecord{Name: k.Name, Username: k.Username, PrivateKey: k.PrivateKey, Passphrase: k.Passphrase}, nil
 }

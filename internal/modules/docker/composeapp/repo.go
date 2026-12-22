@@ -73,6 +73,22 @@ func (r *Repo) LockRepoShare(ctx context.Context, tx *gorm.DB, id uint64) error 
 	return tx.WithContext(ctx).Clauses(clause.Locking{Strength: "SHARE"}).Select("id").First(&m, id).Error
 }
 
+// CountLiveByRepoID counts live applications that use the Git repository.
+// It implements gitrepo.InUseCounter and runs in the repository delete tx.
+func (r *Repo) CountLiveByRepoID(ctx context.Context, tx *gorm.DB, repoID uint64) (int64, error) {
+	var n int64
+	err := tx.WithContext(ctx).Model(&models.DockerComposeApp{}).Where("repo_id = ?", repoID).Count(&n).Error
+	return n, err
+}
+
+// DetachDeletedByRepoID clears repo_id on soft-deleted applications so the
+// repository can be hard-deleted.
+func (r *Repo) DetachDeletedByRepoID(ctx context.Context, tx *gorm.DB, repoID uint64) error {
+	return tx.WithContext(ctx).Unscoped().Model(&models.DockerComposeApp{}).
+		Where("repo_id = ? AND deleted_at IS NOT NULL", repoID).
+		Update("repo_id", nil).Error
+}
+
 func (r *Repo) LockHostShare(ctx context.Context, tx *gorm.DB, id uint64) error {
 	var m models.DockerHost
 	return tx.WithContext(ctx).Clauses(clause.Locking{Strength: "SHARE"}).Select("id").First(&m, id).Error
