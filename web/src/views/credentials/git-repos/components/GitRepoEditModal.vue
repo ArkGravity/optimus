@@ -1,38 +1,38 @@
 <template>
   <a-modal
     :open="open"
-    :title="isEdit ? $t('docker.git.edit') : $t('docker.git.create')"
+    :title="isEdit ? $t('credentials.git_repo.edit') : $t('credentials.git_repo.create')"
     :confirm-loading="saving"
     width="640px"
     destroy-on-close
     @cancel="emit('update:open', false)"
   >
     <a-form ref="formRef" :model="form" layout="vertical" :rules="rules">
-      <a-form-item :label="$t('docker.git.name')" name="name">
+      <a-form-item :label="$t('credentials.git_repo.name')" name="name">
         <a-input v-model:value="form.name" class="f-name" :maxlength="128" />
       </a-form-item>
-      <a-form-item :label="$t('docker.git.description')" name="description">
+      <a-form-item :label="$t('credentials.git_repo.description')" name="description">
         <a-textarea v-model:value="form.description" :rows="2" :maxlength="4096" />
       </a-form-item>
-      <a-form-item :label="$t('docker.git.url')" name="url">
+      <a-form-item :label="$t('credentials.git_repo.url')" name="url">
         <a-input v-model:value="form.url" class="f-url" :maxlength="512" placeholder="git@git.example.com:team/app.git" />
-        <div v-if="mismatch" class="url-auth-error">{{ $t('docker.git.url_auth_mismatch') }}</div>
+        <div v-if="mismatch" class="url-auth-error">{{ $t('credentials.git_repo.url_auth_mismatch') }}</div>
       </a-form-item>
-      <a-form-item :label="$t('docker.git.auth')" name="auth_type">
+      <a-form-item :label="$t('credentials.git_repo.auth')" name="auth_type">
         <a-radio-group v-model:value="form.auth_type">
-          <a-radio-button value="none">{{ $t('docker.git.auth_none') }}</a-radio-button>
-          <a-radio-button value="ssh_key">{{ $t('docker.git.auth_ssh_key') }}</a-radio-button>
-          <a-radio-button value="token">{{ $t('docker.git.auth_token') }}</a-radio-button>
+          <a-radio-button value="none">{{ $t('credentials.git_repo.auth_none') }}</a-radio-button>
+          <a-radio-button value="ssh_key">{{ $t('credentials.git_repo.auth_ssh_key') }}</a-radio-button>
+          <a-radio-button value="token">{{ $t('credentials.git_repo.auth_token') }}</a-radio-button>
         </a-radio-group>
       </a-form-item>
       <template v-if="form.auth_type === 'ssh_key'">
-        <a-form-item :label="$t('docker.git.ssh_key')" name="ssh_key_id">
+        <a-form-item :label="$t('credentials.git_repo.ssh_key')" name="ssh_key_id">
           <a-space>
             <a-select
               v-model:value="form.ssh_key_id"
               :options="keyOptions"
               :loading="loadingKeys"
-              :placeholder="$t('docker.git.ssh_key')"
+              :placeholder="$t('credentials.git_repo.ssh_key')"
               option-filter-prop="label"
               show-search
               style="width: 320px"
@@ -40,39 +40,39 @@
             <a-button :loading="loadingKeys" :title="$t('common.refresh')" @click="reloadKeys">
               <template #icon><ReloadOutlined /></template>
             </a-button>
-            <a class="ssh-keys-link" href="/credentials/ssh-keys" target="_blank" rel="noopener">{{ $t('docker.git.ssh_key_manage') }}</a>
+            <a class="ssh-keys-link" href="/credentials/ssh-keys" target="_blank" rel="noopener">{{ $t('credentials.git_repo.ssh_key_manage') }}</a>
           </a-space>
-          <div class="hint">{{ $t('docker.git.ssh_hint') }}</div>
+          <div class="hint">{{ $t('credentials.git_repo.ssh_hint') }}</div>
         </a-form-item>
       </template>
       <template v-else-if="form.auth_type === 'token'">
-        <a-form-item :label="$t('docker.git.username')" name="username">
+        <a-form-item :label="$t('credentials.git_repo.username')" name="username">
           <a-input v-model:value="form.username" class="f-username" :maxlength="128" autocomplete="off" />
         </a-form-item>
-        <a-form-item :label="$t('docker.git.token')" name="token">
+        <a-form-item :label="$t('credentials.git_repo.token')" name="token">
           <a-input-password
             v-model:value="form.token"
             class="f-token"
             :maxlength="4096"
             autocomplete="new-password"
-            :placeholder="keepsToken ? $t('docker.git.token_keep') : undefined"
+            :placeholder="keepsToken ? $t('credentials.git_repo.token_keep') : undefined"
           />
         </a-form-item>
       </template>
     </a-form>
     <div v-if="probe" class="probe-result">
       <a-alert v-if="probe.ok" type="success" show-icon>
-        <div>{{ $t('docker.git.probe_branches', { count: probe.branches?.length ?? 0 }) }}</div>
-        <div v-if="probe.default_branch">{{ $t('docker.git.probe_default', { branch: probe.default_branch }) }}</div>
+        <div>{{ $t('credentials.git_repo.probe_branches', { count: probe.branches?.length ?? 0 }) }}</div>
+        <div v-if="probe.default_branch">{{ $t('credentials.git_repo.probe_default', { branch: probe.default_branch }) }}</div>
         <div v-if="probe.host_key_fingerprint">
-          {{ $t('docker.git.probe_fingerprint') }} <code class="fingerprint">{{ probe.host_key_fingerprint }}</code>
+          {{ $t('credentials.git_repo.probe_fingerprint') }} <code class="fingerprint">{{ probe.host_key_fingerprint }}</code>
         </div>
       </a-alert>
-      <a-alert v-else type="error" show-icon :message="probe.message || $t('docker.git.test_failed')" />
+      <a-alert v-else type="error" show-icon :message="probe.message || $t('credentials.git_repo.test_failed')" />
     </div>
     <template #footer>
       <a-button @click="emit('update:open', false)">{{ $t('common.cancel') }}</a-button>
-      <a-button class="test-connection" :loading="testing" @click="onTest">{{ $t('docker.git.test_connection') }}</a-button>
+      <a-button class="test-connection" :loading="testing" @click="onTest">{{ $t('credentials.git_repo.test_connection') }}</a-button>
       <a-button class="save-repo" type="primary" :loading="saving" @click="onOk">{{ $t('common.save') }}</a-button>
     </template>
   </a-modal>
@@ -83,18 +83,18 @@ import { computed, inject, reactive, ref, watch } from 'vue'
 import { message, type FormInstance } from 'ant-design-vue'
 import { ReloadOutlined } from '@ant-design/icons-vue'
 import { useI18n } from '@/hooks/useI18n'
-import { errorText } from '../scope'
-import type { DockerGitRepoApi } from '@/api/docker/git-repo'
+import { errorText } from '../format'
+import type { GitRepoApi } from '@/api/credentials/git-repo'
 import type { SshKeyApi } from '@/api/credentials/ssh-key'
 import type {
   GitAuthType, GitRepo, GitRepoProbeRequest, GitRepoTestResult, GitRepoUpdateRequest,
-} from '@/types/docker'
+} from '@/types/git-repo'
 
 const props = defineProps<{ open: boolean; initial?: GitRepo | null }>()
 const emit = defineEmits<{ 'update:open': [open: boolean]; saved: [] }>()
 
 const { t } = useI18n()
-const repoApi = inject<DockerGitRepoApi>('dockerGitRepoApi')!
+const repoApi = inject<GitRepoApi>('gitRepoApi')!
 const sshKeyApi = inject<SshKeyApi>('sshKeyApi')!
 const formRef = ref<FormInstance>()
 const saving = ref(false)
@@ -227,7 +227,7 @@ async function validate(): Promise<boolean> {
 async function runProbe(): Promise<boolean> {
   const result = await repoApi.probe(probeBody())
   probe.value = result
-  if (!result.ok) message.error(result.message || t('docker.git.test_failed'))
+  if (!result.ok) message.error(result.message || t('credentials.git_repo.test_failed'))
   return result.ok
 }
 
@@ -251,7 +251,7 @@ async function onOk() {
     if (props.initial) {
       const patch = updatePatch(props.initial)
       if (Object.keys(patch).length) await repoApi.update(props.initial.id, patch)
-      message.success(t('docker.git.updated'))
+      message.success(t('credentials.git_repo.updated'))
     } else {
       await repoApi.create({
         name: form.name,
@@ -262,7 +262,7 @@ async function onOk() {
         username: form.auth_type === 'token' ? form.username || undefined : undefined,
         token: form.auth_type === 'token' ? form.token : undefined,
       })
-      message.success(t('docker.git.created'))
+      message.success(t('credentials.git_repo.created'))
     }
     emit('update:open', false)
     emit('saved')

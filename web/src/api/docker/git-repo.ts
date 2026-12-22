@@ -1,9 +1,10 @@
 import type { AxiosInstance } from 'axios'
 import type { Envelope } from '@/types/api'
+import type { GitComposeDirs } from '@/types/docker'
 import type {
-  GitBranches, GitComposeDirs, GitRepo, GitRepoCreateRequest, GitRepoListQuery,
+  GitBranches, GitRepo, GitRepoCreateRequest, GitRepoListQuery,
   GitRepoListResponse, GitRepoProbeRequest, GitRepoTestResult, GitRepoUpdateRequest,
-} from '@/types/docker'
+} from '@/types/git-repo'
 
 /** Git repository client. Maps 1:1 to /api/v1/docker/git-repos. */
 export function makeDockerGitRepoApi(client: AxiosInstance) {

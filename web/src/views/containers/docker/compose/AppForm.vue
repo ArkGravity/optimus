@@ -81,7 +81,8 @@ import { errorText } from '../scope'
 import type { DockerComposeAppApi } from '@/api/docker/compose-app'
 import type { DockerGitRepoApi } from '@/api/docker/git-repo'
 import type { DockerHostApi } from '@/api/docker/host'
-import type { ComposeApp, ComposeAppUpdateRequest, DockerHost, GitRepo } from '@/types/docker'
+import type { ComposeApp, ComposeAppUpdateRequest, DockerHost } from '@/types/docker'
+import type { GitRepo } from '@/types/git-repo'
 
 const props = defineProps<{ open: boolean; initial?: ComposeApp | null }>()
 const emit = defineEmits<{ 'update:open': [open: boolean]; saved: [] }>()

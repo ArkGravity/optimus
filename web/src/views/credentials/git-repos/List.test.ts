@@ -5,7 +5,7 @@ import { defineComponent, h } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { permissionDirective } from '@/directives/permission'
 import { useAuthStore } from '@/stores/auth'
-import GitRepos from './GitRepos.vue'
+import List from './List.vue'
 
 vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 const { success, showError } = vi.hoisted(() => ({ success: vi.fn(), showError: vi.fn() }))
@@ -31,7 +31,7 @@ const stubs = {
   'a-button': { template: '<button><slot/></button>' },
   'a-popconfirm': { template: '<span><slot/></span>' },
   'a-table': ATable,
-  GitRepoForm: true,
+  GitRepoEditModal: true,
 }
 
 function mountRepos(permissions: string[]) {
@@ -40,31 +40,40 @@ function mountRepos(permissions: string[]) {
     list: vi.fn().mockResolvedValue({ items: [row], total: 1, page: 1, page_size: 20 }),
     test: vi.fn().mockResolvedValue({ ok: true, branches: ['main'], checked_at: '' }),
   }
-  const wrapper = mount(GitRepos, { global: {
-    provide: { dockerGitRepoApi: api }, stubs,
+  const wrapper = mount(List, { global: {
+    provide: { gitRepoApi: api }, stubs,
     mocks: { $t: (key: string) => key }, directives: { permission: permissionDirective },
   } })
   return { wrapper, api }
 }
 
-const controls = ['.test-repo', '.retrust-repo', '.edit-repo', '.delete-repo', '.create-repo']
+const writeControls = ['.test-repo', '.retrust-repo', '.edit-repo', '.create-repo']
+const controls = [...writeControls, '.delete-repo']
 
-describe('Compose GitRepos', () => {
+describe('Credentials Git repositories list', () => {
   beforeEach(() => { setActivePinia(createPinia()); success.mockClear(); showError.mockClear() })
 
-  it('renders no mutating controls with docker:compose:read only', async () => {
-    const { wrapper } = mountRepos(['docker:compose:read'])
+  it('renders no mutating controls with credentials:git_repo:read only', async () => {
+    const { wrapper } = mountRepos(['credentials:git_repo:read'])
     await flushPromises()
     expect(wrapper.text()).toContain('SHA256:abc')
     for (const cls of controls) expect(wrapper.find(cls).exists(), cls).toBe(false)
   })
 
-  it('renders every control with write and Test calls the test API', async () => {
-    const { wrapper, api } = mountRepos(['docker:compose:read', 'docker:compose:write'])
+  it('renders write controls but not delete with write only, and Test calls the test API', async () => {
+    const { wrapper, api } = mountRepos(['credentials:git_repo:read', 'credentials:git_repo:write'])
     await flushPromises()
-    for (const cls of controls) expect(wrapper.find(cls).exists(), cls).toBe(true)
+    for (const cls of writeControls) expect(wrapper.find(cls).exists(), cls).toBe(true)
+    expect(wrapper.find('.delete-repo').exists()).toBe(false)
     await wrapper.get('.test-repo').trigger('click')
     await flushPromises()
     expect(api.test).toHaveBeenCalledWith(4)
+  })
+
+  it('renders delete only with credentials:git_repo:delete', async () => {
+    const { wrapper } = mountRepos(['credentials:git_repo:read', 'credentials:git_repo:delete'])
+    await flushPromises()
+    expect(wrapper.find('.delete-repo').exists()).toBe(true)
+    for (const cls of writeControls) expect(wrapper.find(cls).exists(), cls).toBe(false)
   })
 })
