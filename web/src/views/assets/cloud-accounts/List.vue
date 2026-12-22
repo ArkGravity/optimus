@@ -48,7 +48,7 @@
       row-key="id"
     >
       <template #bodyCell="{ column, record }">
-        <template v-if="column.key === 'provider'">{{ providerNames[record.provider as Provider] }}</template>
+        <template v-if="column.key === 'provider'">{{ providerLabel(record.provider) }}</template>
         <template v-else-if="column.key === 'project_id' || column.key === 'external_account_id'">{{ record[column.key] || t('assets.detail.not_applicable') }}</template>
         <template v-else-if="column.key === 'enabled'">
           <a-tag :color="record.enabled ? 'green' : 'default'">{{ record.enabled ? '✓' : '—' }}</a-tag>
@@ -115,6 +115,7 @@ import type { CloudAccountDetail, CloudAccountSummary, Provider } from '@/types/
 import { isBizError } from '@/utils/http-error'
 import Form from './Form.vue'
 import { formatDateTime } from '@/utils/date-time'
+import { providerLabel, providerOptions } from '@/utils/cloud-provider'
 
 const accountApi = inject<AssetsAccountApi>('assetsAccountApi')!
 const { t } = useI18n()
@@ -122,8 +123,6 @@ const store = useAssetsStore()
 const searchInput = ref('')
 const enabledFilter = ref<boolean | undefined>()
 const providerFilter = ref<Provider | undefined>()
-const providerNames: Record<Provider, string> = { aws: 'AWS', aliyun: 'Aliyun', gcp: 'GCP' }
-const providerOptions = Object.entries(providerNames).map(([value, label]) => ({ value, label }))
 const formOpen = ref(false)
 const editing = ref<CloudAccountDetail | null>(null)
 let editGeneration = 0

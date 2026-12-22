@@ -60,6 +60,12 @@ export function resourceListContract(component: Component, family: Exclude<Asset
         }
       }
     })
+    it('renders provider slugs as brand names', async () => {
+      const rows = (['aws', 'aliyun', 'gcp'] as const).map((provider, index) => ({ ...fixture, id: index + 1, provider, asset_key: `${provider}:${family}:${index + 1}` }))
+      const { wrapper } = setup(vi.fn().mockResolvedValue({ items: rows, total: rows.length }))
+      await flushPromises()
+      expect(wrapper.findAll('[data-column="provider"]').map(cell => cell.text())).toEqual(['AWS', 'Aliyun', 'GCP'])
+    })
     it('types a multi-word query and applies real provider/account selectors with dependent resets', async () => {
       const { wrapper, load, accountApi } = setup()
       await flushPromises()

@@ -39,6 +39,7 @@ describe('Cloud Key identity summaries', () => {
       },
     })
     await flushPromises()
+    expect(wrapper.text()).toContain('GCP')
     if (legacy) expect(wrapper.text()).toContain('credentials.cloud_keys.needs_configuration')
     else {
       expect(wrapper.text()).toContain(summary.service_account_email)

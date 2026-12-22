@@ -4,7 +4,7 @@
     <a-alert v-if="errorMessage" type="error" :message="errorMessage" />
     <a-form ref="formRef" :model="form" :rules="rules" layout="vertical">
       <a-form-item :label="t('assets.account.name')" name="name"><a-input v-model:value="form.name" :maxlength="128" /></a-form-item>
-      <a-form-item :label="t('assets.account.provider')"><a-input data-testid="provider" :value="providerLabel" disabled /></a-form-item>
+      <a-form-item :label="t('assets.account.provider')"><a-input data-testid="provider" :value="providerDisplay" disabled /></a-form-item>
       <a-form-item :label="t('assets.account.cloudkey')" name="cloudkey_id">
         <a-select v-model:value="form.cloudkey_id" data-testid="cloudkey" :disabled="isEdit || !canReadKeys" :loading="loadingCloudKeys" :options="cloudKeyOptions" @change="onKeyChange" />
       </a-form-item>
@@ -32,6 +32,7 @@ import { usePermission } from '@/hooks/usePermission'
 import type { CloudKeySummary } from '@/types/api'
 import type { CloudAccountDetail, CreateCloudAccountRequest, Provider, RegionOption, UpdateCloudAccountRequest } from '@/types/assets'
 import { isBizError } from '@/utils/http-error'
+import { providerLabel } from '@/utils/cloud-provider'
 
 const props = defineProps<{ open: boolean; editing?: CloudAccountDetail | null }>()
 const emit = defineEmits<{ (event: 'close'): void; (event: 'saved'): void }>()
@@ -56,7 +57,7 @@ let submissionGeneration = 0
 let active = true
 const current = (version: number) => active && props.open && version === epoch
 const selectedKey = computed(() => cloudKeys.value.find(key => key.id === form.cloudkey_id))
-const providerLabel = computed(() => ({ aws: 'AWS', aliyun: 'Aliyun', gcp: 'GCP', '': '' })[form.provider])
+const providerDisplay = computed(() => providerLabel(form.provider))
 const cloudKeyOptions = computed(() => isEdit.value ? [{ value: props.editing!.cloudkey_id, label: props.editing!.cloudkey_name || String(props.editing!.cloudkey_id) }] : cloudKeys.value.map(key => ({ value: key.id, label: key.name })))
 const regionOptions = computed(() => {
   const options = new Map(regions.value.map(region => [region.id, { value: region.id, label: region.name || region.id }]))
