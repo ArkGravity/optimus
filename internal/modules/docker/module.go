@@ -11,8 +11,6 @@ import (
 	"github.com/ArkGravity/optimus/internal/infra/middleware"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	"github.com/ArkGravity/optimus/internal/modules/credentials"
-	"github.com/ArkGravity/optimus/internal/modules/credentials/gitrepo"
-	"github.com/ArkGravity/optimus/internal/modules/credentials/sshkey"
 	"github.com/ArkGravity/optimus/internal/modules/docker/composeapp"
 	"github.com/ArkGravity/optimus/internal/modules/docker/container"
 	"github.com/ArkGravity/optimus/internal/modules/docker/deploy"
@@ -27,12 +25,11 @@ type Module struct {
 	Host      *host.Service
 	Image     *image.Service
 	Container *container.Service
-	// GitRepo, ComposeApp and Deploy back the compose GitOps API.
-	GitRepo    *gitrepo.Service
+	// ComposeApp and Deploy back the compose GitOps API. Git repositories
+	// belong to Credentials; compose reads them through composeapp.GitSource.
 	ComposeApp *composeapp.Service
 	Deploy     *deploy.Runner
 
-	gitHandler       *gitrepo.Handler
 	appHandler       *composeapp.Handler
 	deployHandler    *deploy.Handler
 	hostHandler      *host.Handler
@@ -41,24 +38,22 @@ type Module struct {
 }
 
 // New wires the module. cipher is the shared vault cipher; consumer is the
-// credentials seam used to read SSH keys.
-func New(db *gorm.DB, cipher host.Cipher, consumer credentials.Consumer, rec *audit.Recorder) *Module {
+// credentials seam used to read SSH keys; git is the Credentials Git access
+// service. The caller registers ComposeApp.Repo() as the Git repository
+// in-use counter.
+func New(db *gorm.DB, cipher host.Cipher, consumer credentials.Consumer, git composeapp.GitSource, rec *audit.Recorder) *Module {
 	hostSvc := host.NewService(host.NewRepo(db), cipher, consumer, nil, rec)
 	imageSvc := image.NewService(hostSvc.Connect, rec)
 	containerSvc := container.NewService(hostSvc.Connect, rec)
-	gitSvc := gitrepo.NewService(gitrepo.NewRepo(db), cipher, consumerKeys{consumer}, rec)
 	appRepo := composeapp.NewRepo(db)
-	gitSvc.SetInUseCounter(appRepo)
-	appSvc := composeapp.NewService(appRepo, gitSvc, hostSvc, cipher, rec)
-	runner := deploy.NewRunner(deploy.NewRepo(db, appRepo, rec), hostSvc, gitSvc, appSvc, cipher)
+	appSvc := composeapp.NewService(appRepo, git, hostSvc, cipher, rec)
+	runner := deploy.NewRunner(deploy.NewRepo(db, appRepo, rec), hostSvc, git, appSvc, cipher)
 	return &Module{
 		Host:             hostSvc,
 		Image:            imageSvc,
 		Container:        containerSvc,
-		GitRepo:          gitSvc,
 		ComposeApp:       appSvc,
 		Deploy:           runner,
-		gitHandler:       gitrepo.NewHandler(gitSvc),
 		appHandler:       composeapp.NewHandler(appSvc),
 		deployHandler:    deploy.NewHandler(runner),
 		hostHandler:      host.NewHandler(hostSvc),
@@ -109,25 +104,18 @@ func (m *Module) mountCompose(protected *gin.RouterGroup, cache *rbac.Permission
 	env := protected.Group("/docker", middleware.RequirePermission(cache, "docker:environment:read"))
 
 	read := env.Group("", middleware.RequirePermission(cache, "docker:compose:read"))
-	read.GET("/git-repos", m.gitHandler.HandleList())
-	read.GET("/git-repos/:id", m.gitHandler.HandleGet())
-	read.GET("/git-repos/:id/branches", m.gitHandler.HandleBranches())
-	read.GET("/git-repos/:id/compose-dirs", m.gitHandler.HandleComposeDirs())
 	read.GET("/compose-apps", m.appHandler.HandleList())
+	// Directory discovery reads repository content, so it also needs the
+	// Git repository read permission. Static path, registered before :id.
+	gitRead := read.Group("", middleware.RequirePermission(cache, "credentials:git_repo:read"))
+	gitRead.GET("/compose-apps/repo-dirs", m.appHandler.HandleRepoDirs())
 	read.GET("/compose-apps/:id", m.appHandler.HandleGet())
 	read.GET("/compose-apps/:id/status", m.appHandler.HandleStatus())
 	read.GET("/compose-apps/:id/files", m.appHandler.HandleFiles())
 	read.GET("/compose-apps/:id/deployments", m.deployHandler.HandleList())
 	read.GET("/compose-apps/:id/deployments/:depId", m.deployHandler.HandleGet())
 
-	// Test pins the Git host key on first use, so it is a write operation.
 	write := read.Group("", middleware.RequirePermission(cache, "docker:compose:write"))
-	write.POST("/git-repos", m.gitHandler.HandleCreate())
-	write.POST("/git-repos/probe", m.gitHandler.HandleProbe())
-	write.POST("/git-repos/:id/test", m.gitHandler.HandleTest())
-	write.POST("/git-repos/:id/retrust", m.gitHandler.HandleRetrust())
-	write.PUT("/git-repos/:id", m.gitHandler.HandleUpdate())
-	write.DELETE("/git-repos/:id", m.gitHandler.HandleDelete())
 	write.POST("/compose-apps", m.appHandler.HandleCreate())
 	write.PUT("/compose-apps/:id", m.appHandler.HandleUpdate())
 	write.PUT("/compose-apps/:id/env", m.appHandler.HandlePutEnv())
@@ -138,18 +126,4 @@ func (m *Module) mountCompose(protected *gin.RouterGroup, cache *rbac.Permission
 	// Deleting an application stops its project, so it needs write and deploy.
 	del := write.Group("", middleware.RequirePermission(cache, "docker:compose:deploy"))
 	del.DELETE("/compose-apps/:id", m.deployHandler.HandleDeleteApp())
-}
-
-// consumerKeys adapts the credentials Consumer to gitrepo.SSHKeyConsumer.
-type consumerKeys struct{ c credentials.Consumer }
-
-func (a consumerKeys) Consume(ctx context.Context, actor *uint64, id uint64, purpose string) (*sshkey.ConsumeRecord, error) {
-	if actor != nil {
-		ctx = credentials.WithActor(ctx, *actor)
-	}
-	k, err := a.c.GetSSHKey(ctx, id, purpose)
-	if err != nil {
-		return nil, err
-	}
-	return &sshkey.ConsumeRecord{Name: k.Name, Username: k.Username, PrivateKey: k.PrivateKey, Passphrase: k.Passphrase}, nil
 }

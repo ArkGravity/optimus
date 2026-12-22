@@ -33,7 +33,7 @@ func (s *Service) Remote(ctx context.Context, actorID, id uint64, purpose string
 	if err != nil {
 		return nil, nil, err
 	}
-	a, err := s.Auth(ctx, actorID, m, purpose)
+	a, err := s.auth(ctx, actorID, m, purpose)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -42,7 +42,7 @@ func (s *Service) Remote(ctx context.Context, actorID, id uint64, purpose string
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := s.PinObserved(ctx, m, rem.HostKeyFingerprint); err != nil {
+	if err := s.pinObserved(ctx, m, rem.HostKeyFingerprint); err != nil {
 		return nil, nil, err
 	}
 	return rem, shas, nil
@@ -55,7 +55,7 @@ func (s *Service) Checkout(ctx context.Context, actorID, id uint64, branch, sha,
 	if err != nil {
 		return nil, err
 	}
-	a, err := s.Auth(ctx, actorID, m, purpose)
+	a, err := s.auth(ctx, actorID, m, purpose)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +64,7 @@ func (s *Service) Checkout(ctx context.Context, actorID, id uint64, branch, sha,
 	if err != nil {
 		return nil, err
 	}
-	if err := s.PinObserved(ctx, m, tree.HostKeyFingerprint); err != nil {
+	if err := s.pinObserved(ctx, m, tree.HostKeyFingerprint); err != nil {
 		return nil, err
 	}
 	return tree, nil

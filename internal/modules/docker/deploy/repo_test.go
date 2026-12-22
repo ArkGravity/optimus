@@ -44,12 +44,11 @@ func newDBFixture(t *testing.T) *dbFixture {
 	rem.results["config"] = &dockerssh.RunResult{Stdout: []byte(okConfig)}
 	g := &fakeGit{files: map[string]string{"app/compose.yaml": "services: {}\n"}}
 	r := newRunner(deps{
-		store:    NewRepo(gdb, composeapp.NewRepo(gdb), audit.NewRecorder(gdb)),
-		connect:  rem.connect,
-		git:      g,
-		checkout: g.checkout,
-		env:      &fakeEnv{vars: map[string]string{"TAG": "1"}},
-		cipher:   plainCipher{},
+		store:   NewRepo(gdb, composeapp.NewRepo(gdb), audit.NewRecorder(gdb)),
+		connect: rem.connect,
+		git:     g,
+		env:     &fakeEnv{vars: map[string]string{"TAG": "1"}},
+		cipher:  plainCipher{},
 	})
 	return &dbFixture{db: gdb, r: r, rem: rem, app: app}
 }

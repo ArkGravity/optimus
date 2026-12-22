@@ -16,10 +16,8 @@ import (
 	"gorm.io/datatypes"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
-	"github.com/ArkGravity/optimus/internal/infra/gitsrc"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
-	"github.com/ArkGravity/optimus/internal/modules/credentials/gitrepo"
 	dockerssh "github.com/ArkGravity/optimus/internal/modules/docker/client"
 	"github.com/ArkGravity/optimus/internal/modules/docker/compose"
 	"github.com/ArkGravity/optimus/internal/modules/docker/composeapp"
@@ -45,13 +43,8 @@ type Conn interface {
 // ConnectFunc opens one SSH connection; production uses host.Service.SSHConnect.
 type ConnectFunc func(ctx context.Context, actorID, hostID uint64, purpose string) (*models.DockerHost, Conn, error)
 
-// GitSource loads repositories and their credentials and pins observed SSH
-// host keys; gitrepo.Service.
-type GitSource interface {
-	Load(ctx context.Context, id uint64) (*models.CredentialGitRepo, error)
-	Auth(ctx context.Context, actorID uint64, r *models.CredentialGitRepo, purpose string) (gitsrc.Auth, error)
-	PinObserved(ctx context.Context, r *models.CredentialGitRepo, fp string) error
-}
+// GitSource is the Credentials Git access service; see composeapp.GitSource.
+type GitSource = composeapp.GitSource
 
 // EnvSource decrypts application variables; composeapp.Service.
 type EnvSource interface {
@@ -63,7 +56,6 @@ type Runner struct {
 	store           Store
 	connect         ConnectFunc
 	git             GitSource
-	checkout        gitrepo.CheckoutFunc
 	env             EnvSource
 	cipher          host.Cipher
 	timeout         time.Duration
@@ -72,41 +64,36 @@ type Runner struct {
 }
 
 type deps struct {
-	store    Store
-	connect  ConnectFunc
-	git      GitSource
-	checkout gitrepo.CheckoutFunc
-	env      EnvSource
-	cipher   host.Cipher
+	store   Store
+	connect ConnectFunc
+	git     GitSource
+	env     EnvSource
+	cipher  host.Cipher
 }
 
 func newRunner(d deps) *Runner {
 	return &Runner{
-		store: d.store, connect: d.connect, git: d.git, checkout: d.checkout, env: d.env, cipher: d.cipher,
+		store: d.store, connect: d.connect, git: d.git, env: d.env, cipher: d.cipher,
 		timeout: compose.DeploymentTimeout, teardownTimeout: compose.TeardownTimeout,
 	}
 }
 
 // NewRunner wires the production dependencies. cipher is the shared vault
 // cipher; it only opens a host password so it can be redacted from output.
-func NewRunner(repo *Repo, hosts *host.Service, repos *gitrepo.Service, apps *composeapp.Service, cipher host.Cipher) *Runner {
+func NewRunner(repo *Repo, hosts *host.Service, git GitSource, apps *composeapp.Service, cipher host.Cipher) *Runner {
 	return newRunner(deps{
-		store:    repo,
-		connect:  sshConnect(hosts),
-		git:      repos,
-		checkout: gitsrc.Checkout,
-		env:      apps,
-		cipher:   cipher,
+		store:   repo,
+		connect: sshConnect(hosts),
+		git:     git,
+		env:     apps,
+		cipher:  cipher,
 	})
 }
 
-// SetRemote replaces the SSH connection and Git checkout; intended for tests.
-func (r *Runner) SetRemote(c ConnectFunc, co gitrepo.CheckoutFunc) {
+// SetRemote replaces the SSH connection; intended for tests.
+func (r *Runner) SetRemote(c ConnectFunc) {
 	if c != nil {
 		r.connect = c
-	}
-	if co != nil {
-		r.checkout = co
 	}
 }
 

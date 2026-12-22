@@ -16,16 +16,15 @@ type Handler struct {
 
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
-func (h *Handler) HandleList() gin.HandlerFunc        { return h.list }
-func (h *Handler) HandleGet() gin.HandlerFunc         { return h.get }
-func (h *Handler) HandleCreate() gin.HandlerFunc      { return h.create }
-func (h *Handler) HandleUpdate() gin.HandlerFunc      { return h.update }
-func (h *Handler) HandleDelete() gin.HandlerFunc      { return h.delete }
-func (h *Handler) HandleProbe() gin.HandlerFunc       { return h.probe }
-func (h *Handler) HandleTest() gin.HandlerFunc        { return h.test }
-func (h *Handler) HandleRetrust() gin.HandlerFunc     { return h.retrust }
-func (h *Handler) HandleBranches() gin.HandlerFunc    { return h.branches }
-func (h *Handler) HandleComposeDirs() gin.HandlerFunc { return h.composeDirs }
+func (h *Handler) HandleList() gin.HandlerFunc     { return h.list }
+func (h *Handler) HandleGet() gin.HandlerFunc      { return h.get }
+func (h *Handler) HandleCreate() gin.HandlerFunc   { return h.create }
+func (h *Handler) HandleUpdate() gin.HandlerFunc   { return h.update }
+func (h *Handler) HandleDelete() gin.HandlerFunc   { return h.delete }
+func (h *Handler) HandleProbe() gin.HandlerFunc    { return h.probe }
+func (h *Handler) HandleTest() gin.HandlerFunc     { return h.test }
+func (h *Handler) HandleRetrust() gin.HandlerFunc  { return h.retrust }
+func (h *Handler) HandleBranches() gin.HandlerFunc { return h.branches }
 
 func actor(c *gin.Context) uint64 { return c.GetUint64(middleware.CtxKeyUserID) }
 
@@ -227,28 +226,6 @@ func (h *Handler) branches(c *gin.Context) {
 		return
 	}
 	out, err := h.svc.Branches(c.Request.Context(), actor(c), id)
-	if err != nil {
-		response.Error(c, err)
-		return
-	}
-	response.Success(c, out)
-}
-
-// composeDirs lists directories containing a Compose file at the branch head.
-// @Summary  List Compose directories of a Git repository branch
-// @Tags     docker
-// @Security BearerAuth
-// @Produce  json
-// @Param    id     path  int    true "repository ID"
-// @Param    branch query string true "branch name"
-// @Success  200 {object} response.Envelope
-// @Router   /docker/git-repos/{id}/compose-dirs [get]
-func (h *Handler) composeDirs(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	out, err := h.svc.ComposeDirs(c.Request.Context(), actor(c), id, c.Query("branch"))
 	if err != nil {
 		response.Error(c, err)
 		return

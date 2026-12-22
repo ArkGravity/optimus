@@ -44,7 +44,8 @@ func TestCompose_CRUDAndInUseRefusals(t *testing.T) {
 	require.NoError(t, err)
 	rec := audit.NewRecorder(gdb)
 	creds := credentials.New(gdb, cipher, rec)
-	dockerMod := docker.New(gdb, cipher, creds.Consumer, rec)
+	dockerMod := docker.New(gdb, cipher, creds.Consumer, creds.GitRepo, rec)
+	creds.GitRepo.SetInUseCounter(dockerMod.ComposeApp.Repo())
 	require.NoError(t, dockerMod.Start(ctx))
 
 	gin.SetMode(gin.TestMode)
@@ -81,7 +82,7 @@ func TestCompose_CRUDAndInUseRefusals(t *testing.T) {
 	require.NoError(t, gdb.Create(app).Error)
 
 	// Reads work through the full route tree.
-	status, code := call("GET", "/api/v1/docker/git-repos")
+	status, code := call("GET", "/api/v1/credentials/git-repos")
 	require.Equal(t, http.StatusOK, status)
 	require.Equal(t, 0, code)
 	status, _ = call("GET", "/api/v1/docker/compose-apps/"+id(app.ID))
@@ -92,21 +93,24 @@ func TestCompose_CRUDAndInUseRefusals(t *testing.T) {
 	require.Equal(t, http.StatusConflict, status)
 	status, code = call("DELETE", "/api/v1/credentials/ssh-keys/"+id(repoKey.ID))
 	require.Equal(t, http.StatusConflict, status)
-	require.Equal(t, 44002, code)
+	require.Equal(t, 45002, code)
 
 	// A live application blocks host and repository deletion.
 	status, code = call("DELETE", "/api/v1/docker/hosts/"+id(h.ID))
 	require.Equal(t, http.StatusConflict, status)
 	require.Equal(t, 44002, code)
-	status, code = call("DELETE", "/api/v1/docker/git-repos/"+id(repo.ID))
+	status, code = call("DELETE", "/api/v1/credentials/git-repos/"+id(repo.ID))
 	require.Equal(t, http.StatusConflict, status)
-	require.Equal(t, 44002, code)
+	require.Equal(t, 45001, code)
 
 	// Detaching the application releases the host and repository.
 	status, _ = call("DELETE", "/api/v1/docker/compose-apps/"+id(app.ID)+"?mode=detach")
 	require.Equal(t, http.StatusOK, status)
-	status, _ = call("DELETE", "/api/v1/docker/git-repos/"+id(repo.ID))
+	status, _ = call("DELETE", "/api/v1/credentials/git-repos/"+id(repo.ID))
 	require.Equal(t, http.StatusOK, status)
+	var detached int64
+	require.NoError(t, gdb.Unscoped().Model(&models.DockerComposeApp{}).Where("id = ? AND repo_id IS NULL", app.ID).Count(&detached).Error)
+	require.EqualValues(t, 1, detached, "the detached application no longer references the deleted repository")
 	status, _ = call("DELETE", "/api/v1/docker/hosts/"+id(h.ID))
 	require.Equal(t, http.StatusOK, status)
 	status, _ = call("DELETE", "/api/v1/credentials/ssh-keys/"+id(repoKey.ID))

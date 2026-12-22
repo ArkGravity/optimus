@@ -4050,6 +4050,46 @@ const docTemplate = `{
                 }
             }
         },
+        "/docker/compose-apps/repo-dirs": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "docker"
+                ],
+                "summary": "List Compose directories of a Git repository branch",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Git repository ID",
+                        "name": "repo_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "branch name",
+                        "name": "branch",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
         "/docker/compose-apps/{id}": {
             "get": {
                 "security": [
@@ -4407,46 +4447,6 @@ const docTemplate = `{
                         "description": "application ID",
                         "name": "id",
                         "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
-                        }
-                    }
-                }
-            }
-        },
-        "/docker/git-repos/{id}/compose-dirs": {
-            "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "docker"
-                ],
-                "summary": "List Compose directories of a Git repository branch",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "repository ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "branch name",
-                        "name": "branch",
-                        "in": "query",
                         "required": true
                     }
                 ],

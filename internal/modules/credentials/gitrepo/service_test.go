@@ -325,9 +325,12 @@ func TestTest_RecordsResultAndPinsIfUnset(t *testing.T) {
 	require.Equal(t, "SHA256:first", got.HostKeyFingerprint)
 
 	// A different observed key does not overwrite the pin.
-	require.NoError(t, f.svc.PinIfUnset(t.Context(), m.ID, "SHA256:other"))
+	f.git.fingerprint = "SHA256:other"
+	_, err = f.svc.Test(t.Context(), 0, "", "", m.ID)
+	require.NoError(t, err)
 	got, _ = f.svc.Get(t.Context(), m.ID)
 	require.Equal(t, "SHA256:first", got.HostKeyFingerprint)
+	f.git.fingerprint = "SHA256:first"
 
 	f.git.err = apperr.New(apperr.CodeGitAuthFailed, "credentials.git_repo.auth_failed", "git authentication failed")
 	res, err = f.svc.Test(t.Context(), 0, "", "", m.ID)
@@ -369,30 +372,14 @@ func TestProbe_UsesStoredTokenOnlyForSavedURL(t *testing.T) {
 	requireBiz(t, err, apperr.CodeValidation, "credentials.git_repo.stored_secret_url_changed")
 }
 
-func TestBranchesAndComposeDirs(t *testing.T) {
+func TestBranches_ListsAdvertisedBranches(t *testing.T) {
 	f := newFixture(t)
 	d, err := f.svc.Create(t.Context(), 0, "", "", gitrepo.CreateRequest{Name: "r", URL: "https://example.com/o/r.git", AuthType: "none"})
 	require.NoError(t, err)
 	b, err := f.svc.Branches(t.Context(), 0, d.ID)
 	require.NoError(t, err)
 	require.Equal(t, "main", b.DefaultBranch)
-	dirs, err := f.svc.ComposeDirs(t.Context(), 0, d.ID, "main")
-	require.NoError(t, err)
-	require.Equal(t, []string{"app"}, dirs.Dirs)
-}
-
-func TestComposeDirs_PinsObservedHostKeyAfterRetrust(t *testing.T) {
-	f := newFixture(t)
-	key := f.createKey(t, "k")
-	d, err := f.svc.Create(t.Context(), 0, "", "", gitrepo.CreateRequest{Name: "r", URL: "git@a.example.com:o/r.git", AuthType: "ssh_key", SSHKeyID: uptr(key.ID)})
-	require.NoError(t, err)
-	require.NoError(t, f.svc.Retrust(t.Context(), 0, "", "", d.ID))
-	f.git.fingerprint = "SHA256:rotated"
-	_, err = f.svc.ComposeDirs(t.Context(), 0, d.ID, "main")
-	require.NoError(t, err)
-	got, err := f.svc.Get(t.Context(), d.ID)
-	require.NoError(t, err)
-	require.Equal(t, "SHA256:rotated", got.HostKeyFingerprint, "the checkout pins the observed key")
+	require.Equal(t, []string{"dev", "main"}, b.Branches)
 }
 
 func TestUpdate_ProbesAndFailsClosed(t *testing.T) {

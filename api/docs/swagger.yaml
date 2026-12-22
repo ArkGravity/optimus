@@ -4921,12 +4921,12 @@ paths:
       summary: Get Docker compose application status
       tags:
       - docker
-  /docker/git-repos/{id}/compose-dirs:
+  /docker/compose-apps/repo-dirs:
     get:
       parameters:
-      - description: repository ID
-        in: path
-        name: id
+      - description: Git repository ID
+        in: query
+        name: repo_id
         required: true
         type: integer
       - description: branch name

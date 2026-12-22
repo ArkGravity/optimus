@@ -16,13 +16,9 @@ import (
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	"github.com/ArkGravity/optimus/internal/modules/credentials/sshkey"
-	"github.com/ArkGravity/optimus/internal/modules/docker/composefs"
 )
 
-const (
-	maxURLLen      = 512
-	composeDirsMax = 500
-)
+const maxURLLen = 512
 
 // LsRemoteFunc and CheckoutFunc abstract the Git transport; production uses
 // gitsrc.LsRemote and gitsrc.Checkout.
@@ -108,12 +104,6 @@ func (s *Service) Get(ctx context.Context, id uint64) (*Detail, error) {
 	}
 	d := toSummary(m)
 	return &d, nil
-}
-
-// Load returns the stored row (including the sealed token) for in-process
-// callers such as the compose application service.
-func (s *Service) Load(ctx context.Context, id uint64) (*models.CredentialGitRepo, error) {
-	return s.load(ctx, id)
 }
 
 // --- mutations -------------------------------------------------------------
@@ -509,7 +499,7 @@ func (s *Service) Test(ctx context.Context, actorID uint64, ip, ua string, id ui
 		return nil, err
 	}
 	if res.OK && res.HostKeyFingerprint != "" {
-		if err := s.PinIfUnset(persistCtx, id, res.HostKeyFingerprint); err != nil {
+		if err := s.pinIfUnset(persistCtx, id, res.HostKeyFingerprint); err != nil {
 			return nil, err
 		}
 	}
@@ -536,9 +526,9 @@ func (s *Service) Retrust(ctx context.Context, actorID uint64, ip, ua string, id
 	return nil
 }
 
-// PinIfUnset stores fp only while no fingerprint is pinned, so concurrent
+// pinIfUnset stores fp only while no fingerprint is pinned, so concurrent
 // first contacts cannot overwrite each other.
-func (s *Service) PinIfUnset(ctx context.Context, id uint64, fp string) error {
+func (s *Service) pinIfUnset(ctx context.Context, id uint64, fp string) error {
 	if fp == "" {
 		return nil
 	}
@@ -555,7 +545,7 @@ func (s *Service) Branches(ctx context.Context, actorID, id uint64) (*BranchesRe
 	if err != nil {
 		return nil, err
 	}
-	if err := s.PinObserved(ctx, m, rem.HostKeyFingerprint); err != nil {
+	if err := s.pinObserved(ctx, m, rem.HostKeyFingerprint); err != nil {
 		return nil, err
 	}
 	branches := rem.Branches
@@ -565,41 +555,8 @@ func (s *Service) Branches(ctx context.Context, actorID, id uint64) (*BranchesRe
 	return &BranchesResult{Branches: branches, DefaultBranch: rem.DefaultBranch}, nil
 }
 
-// ComposeDirs checks out the branch head and lists directories that contain a
-// Compose file.
-func (s *Service) ComposeDirs(ctx context.Context, actorID, id uint64, branch string) (*ComposeDirsResult, error) {
-	branch = strings.TrimSpace(branch)
-	if branch == "" {
-		return nil, validation("credentials.git_repo.branch_required", "branch is required")
-	}
-	m, err := s.load(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	a, err := s.Auth(ctx, actorID, m, "docker.compose.git.dirs")
-	if err != nil {
-		return nil, err
-	}
-	defer a.Wipe()
-	tree, err := s.checkout(ctx, m.URL, branch, "", a)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.PinObserved(ctx, m, tree.HostKeyFingerprint); err != nil {
-		return nil, err
-	}
-	dirs, err := composefs.ComposeDirs(tree.FS, composeDirsMax)
-	if err != nil {
-		return nil, err
-	}
-	if dirs == nil {
-		dirs = []string{}
-	}
-	return &ComposeDirsResult{Branch: branch, Dirs: dirs}, nil
-}
-
-// Auth builds the Git credential material for r. The caller must Wipe it.
-func (s *Service) Auth(ctx context.Context, actorID uint64, r *models.CredentialGitRepo, purpose string) (gitsrc.Auth, error) {
+// auth builds the Git credential material for r. The caller must Wipe it.
+func (s *Service) auth(ctx context.Context, actorID uint64, r *models.CredentialGitRepo, purpose string) (gitsrc.Auth, error) {
 	a := gitsrc.Auth{Kind: r.AuthType, Username: r.Username, PinnedHostKey: r.HostKeyFingerprint}
 	actor := ptrIfNonZero(actorID)
 	if actor == nil {
@@ -639,7 +596,7 @@ func (s *Service) Auth(ctx context.Context, actorID uint64, r *models.Credential
 // --- helpers ---------------------------------------------------------------
 
 func (s *Service) lsRemote(ctx context.Context, actorID uint64, m *models.CredentialGitRepo, purpose string) (*gitsrc.Remote, error) {
-	a, err := s.Auth(ctx, actorID, m, purpose)
+	a, err := s.auth(ctx, actorID, m, purpose)
 	if err != nil {
 		return nil, err
 	}
@@ -651,13 +608,13 @@ func (s *Service) lsRemote(ctx context.Context, actorID uint64, m *models.Creden
 	return rem, nil
 }
 
-// PinObserved pins fp (trust on first use) when the repository has no pinned
+// pinObserved pins fp (trust on first use) when the repository has no pinned
 // host key yet.
-func (s *Service) PinObserved(ctx context.Context, m *models.CredentialGitRepo, fp string) error {
+func (s *Service) pinObserved(ctx context.Context, m *models.CredentialGitRepo, fp string) error {
 	if fp == "" || (m.HostKeyFingerprint != nil && *m.HostKeyFingerprint != "") {
 		return nil
 	}
-	return s.PinIfUnset(ctx, m.ID, fp)
+	return s.pinIfUnset(ctx, m.ID, fp)
 }
 
 func fillResult(res *TestResult, rem *gitsrc.Remote) {

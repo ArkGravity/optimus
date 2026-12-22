@@ -209,7 +209,8 @@ func runServer(args []string) {
 
 	// Docker management: SSH-connected hosts. SSH keys come through the
 	// credentials Consumer; host passwords use the shared vault cipher.
-	dockerModule := docker.New(gdb, cipher, credsModule.Consumer, auditRec)
+	dockerModule := docker.New(gdb, cipher, credsModule.Consumer, credsModule.GitRepo, auditRec)
+	credsModule.GitRepo.SetInUseCounter(dockerModule.ComposeApp.Repo())
 	dockerModule.MountRoutes(protected, permCache)
 	// Deployments interrupted by a previous process must not block their
 	// applications; fail them before the HTTP server starts serving.

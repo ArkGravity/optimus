@@ -45,7 +45,7 @@ type fakes struct {
 // mismatch mimics gitsrc: a pinned key that differs from the server key fails.
 func (f *fakes) mismatch(a gitsrc.Auth) error {
 	if a.PinnedHostKey != nil && *a.PinnedHostKey != "" && *a.PinnedHostKey != f.fingerprint {
-		return apperr.New(apperr.CodeDockerHostKeyMismatch, "docker.git.host_key_mismatch", "git host key does not match the pinned fingerprint")
+		return apperr.New(apperr.CodeDockerHostKeyMismatch, "credentials.git_repo.host_key_mismatch", "git host key does not match the pinned fingerprint")
 	}
 	return nil
 }
@@ -125,7 +125,6 @@ func newFixture(t *testing.T) *fixture {
 	appRepo := composeapp.NewRepo(gdb)
 	repoSvc.SetInUseCounter(appRepo)
 	svc := composeapp.NewService(appRepo, repoSvc, hostSvc, cipher, rec)
-	svc.SetGit(fk.ls, fk.checkout)
 	svc.SetContainers(fk.list)
 
 	r := &models.CredentialGitRepo{Name: "r1", URL: "https://example.com/o/r.git", AuthType: "none"}
@@ -533,7 +532,7 @@ func TestFiles_PinsObservedHostKeyAndRejectsMismatch(t *testing.T) {
 
 	f.fk.fingerprint = "SHA256:impostor"
 	_, err = f.svc.Files(t.Context(), 0, d.ID, "head")
-	requireBiz(t, err, apperr.CodeDockerHostKeyMismatch, "docker.git.host_key_mismatch")
+	requireBiz(t, err, apperr.CodeDockerHostKeyMismatch, "credentials.git_repo.host_key_mismatch")
 	require.Equal(t, "SHA256:new-server-key", f.repoFingerprint(t, f.repoID))
 }
 
@@ -635,4 +634,16 @@ func TestDetachDeleted_ListStillWorks(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, res.Items, 1)
 	require.Equal(t, f.repoID, res.Items[0].RepoID)
+}
+
+func TestRepoDirs_ListsComposeDirectories(t *testing.T) {
+	f := newFixture(t)
+	res, err := f.svc.RepoDirs(t.Context(), 0, f.repoID, "main")
+	require.NoError(t, err)
+	require.Equal(t, &composeapp.RepoDirsResult{Branch: "main", Dirs: []string{"app", "other"}}, res)
+
+	_, err = f.svc.RepoDirs(t.Context(), 0, f.repoID, " ")
+	requireBiz(t, err, apperr.CodeValidation, "docker.compose_app.branch_required")
+	_, err = f.svc.RepoDirs(t.Context(), 0, f.repoID+100, "main")
+	requireBiz(t, err, apperr.CodeNotFound, "credentials.git_repo.not_found")
 }
