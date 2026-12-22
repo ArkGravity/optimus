@@ -155,7 +155,7 @@ func TestCreate_ProbesAndFailsClosed(t *testing.T) {
 	_, err := f.svc.Create(t.Context(), 0, "", "", gitrepo.CreateRequest{Name: "r", URL: "https://example.com/o/r.git", AuthType: "none"})
 	requireBiz(t, err, apperr.CodeDockerGitUnreachable, "docker.git.unreachable")
 	var n int64
-	require.NoError(t, f.db.Model(&models.DockerGitRepo{}).Count(&n).Error)
+	require.NoError(t, f.db.Model(&models.CredentialGitRepo{}).Count(&n).Error)
 	require.Zero(t, n)
 	require.Zero(t, f.auditCount(t, "docker.git_repo.create"))
 }
@@ -184,14 +184,14 @@ func TestUpdate_EmptyTokenKeepsStored(t *testing.T) {
 	d, err := f.svc.Create(t.Context(), 0, "", "", gitrepo.CreateRequest{Name: "r", URL: "https://example.com/o/r.git", AuthType: "token", Username: "bot", Token: "s3cret"})
 	require.NoError(t, err)
 	require.True(t, d.HasToken)
-	var before models.DockerGitRepo
+	var before models.CredentialGitRepo
 	require.NoError(t, f.db.First(&before, d.ID).Error)
 
 	d2, err := f.svc.Update(t.Context(), 0, "", "", d.ID, gitrepo.UpdateRequest{Description: sptr("hi"), Token: sptr("")})
 	require.NoError(t, err)
 	require.Equal(t, "hi", d2.Description)
 	require.True(t, d2.HasToken)
-	var after models.DockerGitRepo
+	var after models.CredentialGitRepo
 	require.NoError(t, f.db.First(&after, d.ID).Error)
 	require.Equal(t, before.TokenEnc, after.TokenEnc)
 	require.Equal(t, int64(1), f.auditCount(t, "docker.git_repo.update"))
@@ -251,10 +251,9 @@ func TestDelete_RefusedWhileLiveAppsReference(t *testing.T) {
 
 	require.NoError(t, f.db.Delete(app).Error)
 	require.NoError(t, f.svc.Delete(t.Context(), 0, "", "", d.ID))
-	var row models.DockerGitRepo
-	require.NoError(t, f.db.Unscoped().First(&row, d.ID).Error)
-	require.True(t, row.DeletedAt.Valid)
-	require.Nil(t, row.TokenEnc, "deleted rows drop sealed tokens")
+	var n int64
+	require.NoError(t, f.db.Model(&models.CredentialGitRepo{}).Where("id = ?", d.ID).Count(&n).Error)
+	require.Zero(t, n, "repositories are hard-deleted")
 	require.Equal(t, int64(1), f.auditCount(t, "docker.git_repo.delete"))
 	_, err = f.svc.Get(t.Context(), d.ID)
 	requireBiz(t, err, apperr.CodeNotFound, "docker.git_repo.not_found")
@@ -265,7 +264,7 @@ func TestTest_RecordsResultAndPinsIfUnset(t *testing.T) {
 	// Insert directly so no fingerprint is pinned.
 	enc, err := f.cipher.Seal([]byte("tok"))
 	require.NoError(t, err)
-	m := &models.DockerGitRepo{Name: "r", URL: "https://example.com/o/r.git", AuthType: "token", TokenEnc: enc, Username: "bot"}
+	m := &models.CredentialGitRepo{Name: "r", URL: "https://example.com/o/r.git", AuthType: "token", TokenEnc: enc, Username: "bot"}
 	require.NoError(t, f.db.Create(m).Error)
 
 	res, err := f.svc.Test(t.Context(), 0, "", "", m.ID)

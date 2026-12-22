@@ -29,28 +29,28 @@ func (r *Repo) Transaction(ctx context.Context, fn func(*gorm.DB) error) error {
 // preloadKeyMeta joins only non-secret SSH key columns.
 func preloadKeyMeta(db *gorm.DB) *gorm.DB { return db.Select("id", "name", "username") }
 
-func (r *Repo) Create(ctx context.Context, m *models.DockerGitRepo) error {
+func (r *Repo) Create(ctx context.Context, m *models.CredentialGitRepo) error {
 	return mapWriteError(r.db.WithContext(ctx).Omit("SSHKey").Create(m).Error)
 }
 
-func (r *Repo) Get(ctx context.Context, id uint64) (*models.DockerGitRepo, error) {
-	var m models.DockerGitRepo
+func (r *Repo) Get(ctx context.Context, id uint64) (*models.CredentialGitRepo, error) {
+	var m models.CredentialGitRepo
 	if err := r.db.WithContext(ctx).Preload("SSHKey", preloadKeyMeta).First(&m, id).Error; err != nil {
 		return nil, err
 	}
 	return &m, nil
 }
 
-func (r *Repo) GetForUpdate(ctx context.Context, tx *gorm.DB, id uint64) (*models.DockerGitRepo, error) {
-	var m models.DockerGitRepo
+func (r *Repo) GetForUpdate(ctx context.Context, tx *gorm.DB, id uint64) (*models.CredentialGitRepo, error) {
+	var m models.CredentialGitRepo
 	if err := tx.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).First(&m, id).Error; err != nil {
 		return nil, err
 	}
 	return &m, nil
 }
 
-func (r *Repo) FindByName(ctx context.Context, name string) (*models.DockerGitRepo, error) {
-	var m models.DockerGitRepo
+func (r *Repo) FindByName(ctx context.Context, name string) (*models.CredentialGitRepo, error) {
+	var m models.CredentialGitRepo
 	if err := r.db.WithContext(ctx).Where("name = ?", name).First(&m).Error; err != nil {
 		return nil, err
 	}
@@ -66,8 +66,8 @@ func (r *Repo) SSHKeyMeta(ctx context.Context, id uint64) (*models.CredentialSSH
 	return &k, nil
 }
 
-func (r *Repo) List(ctx context.Context, q ListQuery) ([]models.DockerGitRepo, int64, error) {
-	tx := r.db.WithContext(ctx).Model(&models.DockerGitRepo{})
+func (r *Repo) List(ctx context.Context, q ListQuery) ([]models.CredentialGitRepo, int64, error) {
+	tx := r.db.WithContext(ctx).Model(&models.CredentialGitRepo{})
 	if s := strings.TrimSpace(q.Search); s != "" {
 		pat := "%" + s + "%"
 		tx = tx.Where("name ILIKE ? OR description ILIKE ? OR url ILIKE ?", pat, pat, pat)
@@ -76,7 +76,7 @@ func (r *Repo) List(ctx context.Context, q ListQuery) ([]models.DockerGitRepo, i
 	if err := tx.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	var rows []models.DockerGitRepo
+	var rows []models.CredentialGitRepo
 	if err := tx.Preload("SSHKey", preloadKeyMeta).
 		Order("id DESC").
 		Limit(q.PageSize).
@@ -93,7 +93,7 @@ func (r *Repo) Update(ctx context.Context, id uint64, fields map[string]any) err
 		return nil
 	}
 	return mapWriteError(r.db.WithContext(ctx).
-		Model(&models.DockerGitRepo{}).
+		Model(&models.CredentialGitRepo{}).
 		Where("id = ?", id).
 		Updates(fields).Error)
 }
@@ -106,17 +106,20 @@ func (r *Repo) CountLiveApps(ctx context.Context, tx *gorm.DB, id uint64) (int64
 	return n, err
 }
 
-// SoftDeleteTx marks the row deleted and drops its sealed token in the same
-// statement, so historical rows never retain secret material.
-func (r *Repo) SoftDeleteTx(ctx context.Context, tx *gorm.DB, id uint64) error {
-	return tx.WithContext(ctx).Model(&models.DockerGitRepo{}).
-		Where("id = ?", id).
-		Updates(map[string]any{"deleted_at": time.Now(), "token_enc": nil}).Error
+// DeleteTx detaches soft-deleted compose applications and hard-deletes the
+// repository. Call after checking live references in the same transaction.
+func (r *Repo) DeleteTx(ctx context.Context, tx *gorm.DB, id uint64) error {
+	if err := tx.WithContext(ctx).Unscoped().Model(&models.DockerComposeApp{}).
+		Where("repo_id = ? AND deleted_at IS NOT NULL", id).
+		Update("repo_id", nil).Error; err != nil {
+		return err
+	}
+	return tx.WithContext(ctx).Delete(&models.CredentialGitRepo{}, id).Error
 }
 
 func (r *Repo) UpdateCheck(ctx context.Context, id uint64, ok bool, msg string, at time.Time) error {
 	return r.db.WithContext(ctx).
-		Model(&models.DockerGitRepo{}).
+		Model(&models.CredentialGitRepo{}).
 		Where("id = ?", id).
 		Updates(map[string]any{
 			"last_checked_at":  at,
@@ -128,7 +131,7 @@ func (r *Repo) UpdateCheck(ctx context.Context, id uint64, ok bool, msg string, 
 // PinHostKey stores the fingerprint only while none is pinned.
 func (r *Repo) PinHostKey(ctx context.Context, id uint64, fp string) error {
 	return r.db.WithContext(ctx).
-		Model(&models.DockerGitRepo{}).
+		Model(&models.CredentialGitRepo{}).
 		Where("id = ? AND host_key_fingerprint IS NULL", id).
 		Update("host_key_fingerprint", fp).Error
 }
@@ -136,7 +139,7 @@ func (r *Repo) PinHostKey(ctx context.Context, id uint64, fp string) error {
 // ClearHostKey removes the pinned fingerprint.
 func (r *Repo) ClearHostKey(ctx context.Context, id uint64) error {
 	return r.db.WithContext(ctx).
-		Model(&models.DockerGitRepo{}).
+		Model(&models.CredentialGitRepo{}).
 		Where("id = ?", id).
 		Update("host_key_fingerprint", nil).Error
 }

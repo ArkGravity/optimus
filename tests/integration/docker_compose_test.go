@@ -75,7 +75,7 @@ func TestCompose_CRUDAndInUseRefusals(t *testing.T) {
 	require.NoError(t, gdb.Create(repoKey).Error)
 	h := &models.DockerHost{Name: "h", Host: "10.0.0.1", Port: 22, AuthType: "ssh_key", SSHKeyID: &hostKey.ID, Username: "u"}
 	require.NoError(t, gdb.Create(h).Error)
-	repo := &models.DockerGitRepo{Name: "r", URL: "ssh://git@example.test/r.git", AuthType: "ssh_key", SSHKeyID: &repoKey.ID}
+	repo := &models.CredentialGitRepo{Name: "r", URL: "ssh://git@example.test/r.git", AuthType: "ssh_key", SSHKeyID: &repoKey.ID}
 	require.NoError(t, gdb.Create(repo).Error)
 	app := &models.DockerComposeApp{Name: "a", RepoID: repo.ID, Branch: "main", Path: ".", HostID: h.ID, ProjectName: "demo"}
 	require.NoError(t, gdb.Create(app).Error)

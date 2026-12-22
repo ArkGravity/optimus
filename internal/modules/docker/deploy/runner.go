@@ -48,9 +48,9 @@ type ConnectFunc func(ctx context.Context, actorID, hostID uint64, purpose strin
 // GitSource loads repositories and their credentials and pins observed SSH
 // host keys; gitrepo.Service.
 type GitSource interface {
-	Load(ctx context.Context, id uint64) (*models.DockerGitRepo, error)
-	Auth(ctx context.Context, actorID uint64, r *models.DockerGitRepo, purpose string) (gitsrc.Auth, error)
-	PinObserved(ctx context.Context, r *models.DockerGitRepo, fp string) error
+	Load(ctx context.Context, id uint64) (*models.CredentialGitRepo, error)
+	Auth(ctx context.Context, actorID uint64, r *models.CredentialGitRepo, purpose string) (gitsrc.Auth, error)
+	PinObserved(ctx context.Context, r *models.CredentialGitRepo, fp string) error
 }
 
 // EnvSource decrypts application variables; composeapp.Service.

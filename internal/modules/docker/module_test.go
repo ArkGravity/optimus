@@ -199,7 +199,7 @@ func TestRoutes_ComposePermissionMatrix(t *testing.T) {
 	pw := []byte("x")
 	h := &models.DockerHost{Name: "h", Host: "10.0.0.1", Port: 22, AuthType: "password", Username: "u", PasswordEnc: pw}
 	require.NoError(t, gdb.Create(h).Error)
-	repo := &models.DockerGitRepo{Name: "r", URL: "https://example.test/r.git", AuthType: "none"}
+	repo := &models.CredentialGitRepo{Name: "r", URL: "https://example.test/r.git", AuthType: "none"}
 	require.NoError(t, gdb.Create(repo).Error)
 	app := &models.DockerComposeApp{Name: "a", RepoID: repo.ID, Branch: "main", Path: ".", HostID: h.ID, ProjectName: "demo"}
 	require.NoError(t, gdb.Create(app).Error)
@@ -305,7 +305,7 @@ func TestModuleStart_FailsInterruptedDeployments(t *testing.T) {
 
 	h := &models.DockerHost{Name: "h", Host: "10.0.0.1", Port: 22, AuthType: "password", Username: "u", PasswordEnc: []byte("x")}
 	require.NoError(t, gdb.Create(h).Error)
-	repo := &models.DockerGitRepo{Name: "r", URL: "https://example.test/r.git", AuthType: "none"}
+	repo := &models.CredentialGitRepo{Name: "r", URL: "https://example.test/r.git", AuthType: "none"}
 	require.NoError(t, gdb.Create(repo).Error)
 	app := &models.DockerComposeApp{Name: "a", RepoID: repo.ID, Branch: "main", Path: ".", HostID: h.ID, ProjectName: "demo"}
 	require.NoError(t, gdb.Create(app).Error)

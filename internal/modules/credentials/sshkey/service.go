@@ -230,9 +230,6 @@ func (s *Service) Delete(ctx context.Context, actorID uint64, ip, ua string, id 
 		if err := inuse.DetachDeletedBySSHKeyID(ctx, tx, id); err != nil {
 			return err
 		}
-		if err := inuse.DetachDeletedGitReposBySSHKeyID(ctx, tx, id); err != nil {
-			return err
-		}
 		if err := s.repo.DeleteTx(ctx, tx, id); err != nil {
 			return err
 		}

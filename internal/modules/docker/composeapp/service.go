@@ -594,7 +594,7 @@ func (s *Service) headSHA(ctx context.Context, actorID uint64, app *models.Docke
 }
 
 // verifyBranch confirms the branch is advertised by the remote.
-func (s *Service) verifyBranch(ctx context.Context, actorID uint64, repo *models.DockerGitRepo, branch string) error {
+func (s *Service) verifyBranch(ctx context.Context, actorID uint64, repo *models.CredentialGitRepo, branch string) error {
 	a, err := s.repos.Auth(ctx, actorID, repo, "docker.compose.app.branch")
 	if err != nil {
 		return err

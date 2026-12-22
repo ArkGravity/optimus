@@ -26,7 +26,7 @@ func TestRunGoose_UpAppliesAllMigrations(t *testing.T) {
 	var maxVersion int64
 	require.NoError(t,
 		db.QueryRow("SELECT MAX(version_id) FROM goose_db_version").Scan(&maxVersion))
-	require.Equal(t, int64(22), maxVersion, "current schema must end at 00022")
+	require.Equal(t, int64(23), maxVersion, "current schema must end at 00023")
 
 	rows, err := db.Query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name")
 	require.NoError(t, err)
@@ -41,7 +41,7 @@ func TestRunGoose_UpAppliesAllMigrations(t *testing.T) {
 	require.ElementsMatch(t, []string{
 		"users", "roles", "permissions", "user_roles", "role_permissions", "menus", "refresh_tokens", "audit_logs",
 		"credentials_ssh_keys", "credentials_kubeconfigs", "credentials_cloud_keys", "clusters",
-		"apps_chart_repos", "apps_applications", "goose_db_version", "docker_hosts", "docker_git_repos", "docker_compose_apps", "docker_compose_deployments",
+		"apps_chart_repos", "apps_applications", "goose_db_version", "docker_hosts", "credentials_git_repos", "docker_compose_apps", "docker_compose_deployments",
 		"cloud_accounts", "aws_instances", "aws_vpcs", "aws_subnets", "aws_databases", "assets_sync_runs", "aws_security_groups",
 		"aliyun_instances", "aliyun_vpcs", "aliyun_vswitches", "aliyun_databases", "aliyun_security_groups",
 		"gcp_instances", "gcp_networks", "gcp_subnets", "gcp_databases", "gcp_firewalls",

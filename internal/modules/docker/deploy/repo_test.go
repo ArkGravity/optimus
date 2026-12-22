@@ -30,7 +30,7 @@ func newDBFixture(t *testing.T) *dbFixture {
 	t.Helper()
 	gdb, cleanup := db.StartTestPostgres(t, filepath.Join("..", "..", "..", "..", "migrations"))
 	t.Cleanup(cleanup)
-	repo := &models.DockerGitRepo{Name: "r1", URL: "https://example.com/o/r.git", AuthType: "none"}
+	repo := &models.CredentialGitRepo{Name: "r1", URL: "https://example.com/o/r.git", AuthType: "none"}
 	require.NoError(t, gdb.Create(repo).Error)
 	root := composeRoot
 	h := &models.DockerHost{Name: "h1", Host: "10.0.0.5", Port: 22, SocketPath: "/var/run/docker.sock",

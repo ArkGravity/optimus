@@ -243,7 +243,7 @@ func TestUpdate_ComposeRootLockedOnceAppsMayHaveFiles(t *testing.T) {
 		ComposeRoot: "/srv/compose",
 	})
 	require.NoError(t, err)
-	repo := &models.DockerGitRepo{Name: "r", URL: "https://example.com/o/r.git", AuthType: "none"}
+	repo := &models.CredentialGitRepo{Name: "r", URL: "https://example.com/o/r.git", AuthType: "none"}
 	require.NoError(t, f.db.Create(repo).Error)
 	app := &models.DockerComposeApp{Name: "a", RepoID: repo.ID, Branch: "main", Path: "app", HostID: d.ID, ProjectName: "web"}
 	require.NoError(t, f.db.Create(app).Error)

@@ -7,36 +7,14 @@ import (
 	"gorm.io/gorm"
 )
 
-// DockerGitRepo stores a Git repository reference used by compose applications.
-type DockerGitRepo struct {
-	ID                 uint64 `gorm:"primaryKey"`
-	Name               string `gorm:"size:128;not null"`
-	Description        string `gorm:"type:text;not null;default:''"`
-	URL                string `gorm:"column:url;size:512;not null"`
-	AuthType           string `gorm:"column:auth_type;size:16;not null"`
-	SSHKeyID           *uint64
-	Username           string  `gorm:"size:128;not null;default:''"`
-	TokenEnc           []byte  `gorm:"column:token_enc"`
-	HostKeyFingerprint *string `gorm:"column:host_key_fingerprint;size:128"`
-	LastCheckedAt      *time.Time
-	LastCheckOK        *bool  `gorm:"column:last_check_ok"`
-	LastCheckError     string `gorm:"column:last_check_error;type:text;not null;default:''"`
-	CreatedByUserID    *uint64
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
-	DeletedAt          gorm.DeletedAt `gorm:"index"`
-
-	SSHKey *CredentialSSHKey `gorm:"foreignKey:SSHKeyID;references:ID"`
-}
-
-func (DockerGitRepo) TableName() string { return "docker_git_repos" }
-
 // DockerComposeApp binds a repository directory to a Docker host project.
 type DockerComposeApp struct {
-	ID                      uint64      `gorm:"primaryKey"`
-	Name                    string      `gorm:"size:128;not null"`
-	Description             string      `gorm:"type:text;not null;default:''"`
-	RepoID                  uint64      `gorm:"column:repo_id;not null"`
+	ID          uint64 `gorm:"primaryKey"`
+	Name        string `gorm:"size:128;not null"`
+	Description string `gorm:"type:text;not null;default:''"`
+	// RepoID is NULL in the database only for soft-deleted applications whose
+	// repository was deleted later; such rows are never loaded.
+	RepoID                  uint64      `gorm:"column:repo_id"`
 	Branch                  string      `gorm:"size:255;not null"`
 	Path                    string      `gorm:"size:512;not null;default:'.'"`
 	HostID                  uint64      `gorm:"column:host_id;not null"`
@@ -59,8 +37,8 @@ type DockerComposeApp struct {
 	UpdatedAt       time.Time
 	DeletedAt       gorm.DeletedAt `gorm:"index"`
 
-	Repo *DockerGitRepo `gorm:"foreignKey:RepoID;references:ID"`
-	Host *DockerHost    `gorm:"foreignKey:HostID;references:ID"`
+	Repo *CredentialGitRepo `gorm:"foreignKey:RepoID;references:ID"`
+	Host *DockerHost        `gorm:"foreignKey:HostID;references:ID"`
 }
 
 func (DockerComposeApp) TableName() string { return "docker_compose_apps" }

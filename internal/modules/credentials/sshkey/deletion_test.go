@@ -93,26 +93,18 @@ func TestSSHKeyDelete_RefusedByLiveGitRepo(t *testing.T) {
 	key, err := svc.Create(ctx, 0, "", "", sshkey.CreateRequest{Name: "git-key", Username: "git", PrivateKey: genTestSSHKey(t)})
 	require.NoError(t, err)
 	db := svc.Repo().DB()
-	historical := &models.DockerGitRepo{Name: "old", URL: "git@example.com:o/r.git", AuthType: "ssh_key", SSHKeyID: &key.ID}
-	live := &models.DockerGitRepo{Name: "live", URL: "git@example.com:o/r2.git", AuthType: "ssh_key", SSHKeyID: &key.ID}
-	require.NoError(t, db.Create(historical).Error)
+	live := &models.CredentialGitRepo{Name: "live", URL: "git@example.com:o/r2.git", AuthType: "ssh_key", SSHKeyID: &key.ID}
 	require.NoError(t, db.Create(live).Error)
-	require.NoError(t, db.Delete(historical).Error)
 
 	err = svc.Delete(ctx, 0, "", "", key.ID)
 	be, ok := apperr.AsBiz(err)
 	require.True(t, ok)
 	require.Equal(t, apperr.CodeDockerComposeInUse, be.Code)
 	require.Equal(t, "credentials.ssh_key.in_use_by_git_repos", be.MessageKey)
-	var kept models.DockerGitRepo
-	require.NoError(t, db.Unscoped().First(&kept, historical.ID).Error)
-	require.Equal(t, key.ID, *kept.SSHKeyID, "refusal must not detach history")
+	var kept models.CredentialGitRepo
+	require.NoError(t, db.First(&kept, live.ID).Error)
+	require.Equal(t, key.ID, *kept.SSHKeyID, "refusal must keep the reference")
 
 	require.NoError(t, db.Delete(live).Error)
 	require.NoError(t, svc.Delete(ctx, 0, "", "", key.ID))
-	var rows []models.DockerGitRepo
-	require.NoError(t, db.Unscoped().Where("id IN ?", []uint64{historical.ID, live.ID}).Find(&rows).Error)
-	for _, r := range rows {
-		require.Nil(t, r.SSHKeyID)
-	}
 }

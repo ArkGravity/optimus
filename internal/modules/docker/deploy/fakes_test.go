@@ -432,10 +432,10 @@ type fakeGit struct {
 	pins     int
 }
 
-func (g *fakeGit) Load(_ context.Context, id uint64) (*models.DockerGitRepo, error) {
+func (g *fakeGit) Load(_ context.Context, id uint64) (*models.CredentialGitRepo, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	r := &models.DockerGitRepo{ID: id, URL: "https://example.com/o/r.git", AuthType: gitsrc.AuthToken}
+	r := &models.CredentialGitRepo{ID: id, URL: "https://example.com/o/r.git", AuthType: gitsrc.AuthToken}
 	if g.pinned != "" {
 		fp := g.pinned
 		r.HostKeyFingerprint = &fp
@@ -443,11 +443,11 @@ func (g *fakeGit) Load(_ context.Context, id uint64) (*models.DockerGitRepo, err
 	return r, nil
 }
 
-func (g *fakeGit) Auth(_ context.Context, _ uint64, r *models.DockerGitRepo, _ string) (gitsrc.Auth, error) {
+func (g *fakeGit) Auth(_ context.Context, _ uint64, r *models.CredentialGitRepo, _ string) (gitsrc.Auth, error) {
 	return gitsrc.Auth{Kind: gitsrc.AuthToken, Token: []byte(tokenSecret), PinnedHostKey: r.HostKeyFingerprint}, nil
 }
 
-func (g *fakeGit) PinObserved(_ context.Context, r *models.DockerGitRepo, fp string) error {
+func (g *fakeGit) PinObserved(_ context.Context, r *models.CredentialGitRepo, fp string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if fp == "" || (r.HostKeyFingerprint != nil && *r.HostKeyFingerprint != "") || g.pinned != "" {

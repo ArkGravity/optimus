@@ -69,7 +69,7 @@ func (r *Repo) GetForUpdate(ctx context.Context, tx *gorm.DB, id uint64) (*model
 // complete while a child is being attached. A missing or deleted parent
 // yields gorm.ErrRecordNotFound.
 func (r *Repo) LockRepoShare(ctx context.Context, tx *gorm.DB, id uint64) error {
-	var m models.DockerGitRepo
+	var m models.CredentialGitRepo
 	return tx.WithContext(ctx).Clauses(clause.Locking{Strength: "SHARE"}).Select("id").First(&m, id).Error
 }
 

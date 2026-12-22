@@ -126,7 +126,7 @@ func newFixture(t *testing.T) *fixture {
 	svc.SetGit(fk.ls, fk.checkout)
 	svc.SetContainers(fk.list)
 
-	r := &models.DockerGitRepo{Name: "r1", URL: "https://example.com/o/r.git", AuthType: "none"}
+	r := &models.CredentialGitRepo{Name: "r1", URL: "https://example.com/o/r.git", AuthType: "none"}
 	require.NoError(t, gdb.Create(r).Error)
 	h := &models.DockerHost{Name: "h1", Host: "10.0.0.5", Port: 22, SocketPath: "/var/run/docker.sock", AuthType: "password", Username: "root", PasswordEnc: []byte("x")}
 	require.NoError(t, gdb.Create(h).Error)
@@ -501,7 +501,7 @@ func TestUpdate_HostChangeRefusedWhileDeploymentActive(t *testing.T) {
 
 func (f *fixture) repoFingerprint(t *testing.T, id uint64) string {
 	t.Helper()
-	var r models.DockerGitRepo
+	var r models.CredentialGitRepo
 	require.NoError(t, f.db.First(&r, id).Error)
 	if r.HostKeyFingerprint == nil {
 		return ""
@@ -522,7 +522,7 @@ func TestFiles_PinsObservedHostKeyAndRejectsMismatch(t *testing.T) {
 	f := newFixture(t)
 	d := f.create(t, "app1", "web")
 	// The repository was re-trusted: no pin.
-	require.NoError(t, f.db.Model(&models.DockerGitRepo{}).Where("id = ?", f.repoID).Update("host_key_fingerprint", nil).Error)
+	require.NoError(t, f.db.Model(&models.CredentialGitRepo{}).Where("id = ?", f.repoID).Update("host_key_fingerprint", nil).Error)
 
 	f.fk.fingerprint = "SHA256:new-server-key"
 	_, err := f.svc.Files(t.Context(), 0, d.ID, "head")
@@ -539,7 +539,7 @@ func TestStatus_PinsObservedHostKeyAndMismatchIsUnknown(t *testing.T) {
 	f := newFixture(t)
 	d := f.create(t, "app1", "web")
 	f.markDeployed(t, d.ID, headSHA, composeapp.Source{RepoID: f.repoID, Branch: "main", Path: "app"})
-	require.NoError(t, f.db.Model(&models.DockerGitRepo{}).Where("id = ?", f.repoID).Update("host_key_fingerprint", nil).Error)
+	require.NoError(t, f.db.Model(&models.CredentialGitRepo{}).Where("id = ?", f.repoID).Update("host_key_fingerprint", nil).Error)
 
 	f.fk.fingerprint = "SHA256:status-key"
 	st, err := f.svc.Status(t.Context(), 0, d.ID)
@@ -562,7 +562,7 @@ func TestFiles_DeployedReadsDeployedSource(t *testing.T) {
 	f.markDeployed(t, d.ID, deployed, composeapp.Source{RepoID: f.repoID, Branch: "main", Path: "app"})
 
 	// The binding moves to another repository, branch and directory.
-	r2 := &models.DockerGitRepo{Name: "r2", URL: "https://example.com/o/other.git", AuthType: "none"}
+	r2 := &models.CredentialGitRepo{Name: "r2", URL: "https://example.com/o/other.git", AuthType: "none"}
 	require.NoError(t, f.db.Create(r2).Error)
 	b, p := "dev", "other"
 	_, err := f.svc.Update(t.Context(), 0, "", "", d.ID, composeapp.UpdateRequest{RepoID: &r2.ID, Branch: &b, Path: &p})

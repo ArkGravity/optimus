@@ -87,7 +87,7 @@ func (s *Service) Get(ctx context.Context, id uint64) (*Detail, error) {
 
 // Load returns the stored row (including the sealed token) for in-process
 // callers such as the compose application service.
-func (s *Service) Load(ctx context.Context, id uint64) (*models.DockerGitRepo, error) {
+func (s *Service) Load(ctx context.Context, id uint64) (*models.CredentialGitRepo, error) {
 	return s.load(ctx, id)
 }
 
@@ -97,7 +97,7 @@ func (s *Service) Load(ctx context.Context, id uint64) (*models.DockerGitRepo, e
 // unauthorized repository is never saved. The pinned host key is the one the
 // probe observed, never a client-supplied value.
 func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, req CreateRequest) (*Detail, error) {
-	m := &models.DockerGitRepo{
+	m := &models.CredentialGitRepo{
 		Name:        strings.TrimSpace(req.Name),
 		Description: req.Description,
 		URL:         strings.TrimSpace(req.URL),
@@ -351,7 +351,7 @@ func (s *Service) Delete(ctx context.Context, actorID uint64, ip, ua string, id 
 			return apperr.New(apperr.CodeDockerComposeInUse, "docker.git_repo.in_use",
 				fmt.Sprintf("Git repository is referenced by %d compose application(s)", n))
 		}
-		if err := s.repo.SoftDeleteTx(ctx, tx, id); err != nil {
+		if err := s.repo.DeleteTx(ctx, tx, id); err != nil {
 			return err
 		}
 		if s.audit != nil {
@@ -372,7 +372,7 @@ func (s *Service) Delete(ctx context.Context, actorID uint64, ip, ua string, id 
 // Probe checks submitted parameters without writing rows. Remote failures are
 // reported in the result with a fixed safe message.
 func (s *Service) Probe(ctx context.Context, actorID uint64, req ProbeRequest) (*TestResult, error) {
-	m := &models.DockerGitRepo{
+	m := &models.CredentialGitRepo{
 		URL:      strings.TrimSpace(req.URL),
 		AuthType: req.AuthType,
 		Username: strings.TrimSpace(req.Username),
@@ -568,7 +568,7 @@ func (s *Service) ComposeDirs(ctx context.Context, actorID, id uint64, branch st
 }
 
 // Auth builds the Git credential material for r. The caller must Wipe it.
-func (s *Service) Auth(ctx context.Context, actorID uint64, r *models.DockerGitRepo, purpose string) (gitsrc.Auth, error) {
+func (s *Service) Auth(ctx context.Context, actorID uint64, r *models.CredentialGitRepo, purpose string) (gitsrc.Auth, error) {
 	a := gitsrc.Auth{Kind: r.AuthType, Username: r.Username, PinnedHostKey: r.HostKeyFingerprint}
 	switch r.AuthType {
 	case gitsrc.AuthSSHKey:
@@ -600,7 +600,7 @@ func (s *Service) Auth(ctx context.Context, actorID uint64, r *models.DockerGitR
 
 // --- helpers ---------------------------------------------------------------
 
-func (s *Service) lsRemote(ctx context.Context, actorID uint64, m *models.DockerGitRepo, purpose string) (*gitsrc.Remote, error) {
+func (s *Service) lsRemote(ctx context.Context, actorID uint64, m *models.CredentialGitRepo, purpose string) (*gitsrc.Remote, error) {
 	a, err := s.Auth(ctx, actorID, m, purpose)
 	if err != nil {
 		return nil, err
@@ -615,7 +615,7 @@ func (s *Service) lsRemote(ctx context.Context, actorID uint64, m *models.Docker
 
 // PinObserved pins fp (trust on first use) when the repository has no pinned
 // host key yet.
-func (s *Service) PinObserved(ctx context.Context, m *models.DockerGitRepo, fp string) error {
+func (s *Service) PinObserved(ctx context.Context, m *models.CredentialGitRepo, fp string) error {
 	if fp == "" || (m.HostKeyFingerprint != nil && *m.HostKeyFingerprint != "") {
 		return nil
 	}
@@ -629,7 +629,7 @@ func fillResult(res *TestResult, rem *gitsrc.Remote) {
 	res.HostKeyFingerprint = rem.HostKeyFingerprint
 }
 
-func (s *Service) load(ctx context.Context, id uint64) (*models.DockerGitRepo, error) {
+func (s *Service) load(ctx context.Context, id uint64) (*models.CredentialGitRepo, error) {
 	m, err := s.repo.Get(ctx, id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, notFound()
@@ -762,7 +762,7 @@ func ptrIfNonZero(v uint64) *uint64 {
 	return &v
 }
 
-func toSummary(m *models.DockerGitRepo) Summary {
+func toSummary(m *models.CredentialGitRepo) Summary {
 	out := Summary{
 		ID:             m.ID,
 		Name:           m.Name,
