@@ -19,7 +19,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/models"
 	dockerssh "github.com/ArkGravity/optimus/internal/modules/docker/client"
 	"github.com/ArkGravity/optimus/internal/modules/docker/compose"
-	"github.com/ArkGravity/optimus/internal/modules/docker/gitsrc"
+	"github.com/ArkGravity/optimus/internal/modules/docker/composefs"
 )
 
 // runLimit is the per-stream capture limit. It exceeds the persisted cap so
@@ -272,32 +272,19 @@ func (j *job) teardown(ctx context.Context, manifest []string) error {
 
 // --- step helpers ----------------------------------------------------------
 
-// fetch checks out the target commit in memory and packs the application
-// directory with the merged .env. The Git credential is wiped after checkout
-// and an unpinned SSH host key is pinned (trust on first use).
+// fetch checks out the target commit in memory through the Credentials Git
+// access service (which handles the credential, audit and host key pinning)
+// and packs the application directory with the merged .env. Git credentials
+// never reach this package or the host.
 func (j *job) fetch(ctx context.Context, env map[string]string) ([]byte, []string, error) {
-	repo, err := j.r.git.Load(ctx, j.app.RepoID)
-	if err != nil {
-		return nil, nil, err
-	}
-	auth, err := j.r.git.Auth(ctx, j.actorID, repo, "docker.compose.deploy")
-	if err != nil {
-		return nil, nil, err
-	}
-	j.addSecret(auth.Token)
-	j.addSecret(auth.Passphrase)
 	gctx, cancel := context.WithTimeout(ctx, compose.GitTimeout)
-	tree, err := j.r.checkout(gctx, repo.URL, j.app.Branch, j.d.CommitSHA, auth)
+	tree, err := j.r.git.Checkout(gctx, j.actorID, j.app.RepoID, j.app.Branch, j.d.CommitSHA, "docker.compose.deploy")
 	cancel()
-	auth.Wipe()
 	if err != nil {
-		return nil, nil, err
-	}
-	if err := j.r.git.PinObserved(ctx, repo, tree.HostKeyFingerprint); err != nil {
 		return nil, nil, err
 	}
 	j.d.CommitSHA = tree.SHA
-	return gitsrc.Pack(tree.FS, tree.Time, j.app.Path, env)
+	return composefs.Pack(tree.FS, tree.Time, j.app.Path, env)
 }
 
 // validate runs config on the staged copy. Its stdout holds interpolated

@@ -236,18 +236,18 @@ func TestEnqueue_BusyWhenActiveInMemory(t *testing.T) {
 
 func TestRedact_AppliedToPersistedOutput(t *testing.T) {
 	f := newFixture(t)
-	leak := []byte("env=" + envSecret + " token=" + tokenSecret + " ssh=" + sshPassword)
+	leak := []byte("env=" + envSecret + " ssh=" + sshPassword)
 	f.rem.results["pull"] = &dockerssh.RunResult{Stdout: leak, Stderr: append([]byte{0}, leak...)}
 	f.rem.results["up"] = &dockerssh.RunResult{ExitCode: 1, Stderr: leak}
 	s := f.enqueue(t, CreateRequest{Action: ActionUp})
 
 	d := f.store.dep(t, s.ID)
 	require.Equal(t, StatusFailed, d.Status)
-	for _, secret := range []string{envSecret, tokenSecret, sshPassword} {
+	for _, secret := range []string{envSecret, sshPassword} {
 		require.NotContains(t, d.Output, secret)
 		require.NotContains(t, d.Error, secret)
 	}
-	require.Contains(t, d.Output, "env=****** token=****** ssh=******")
+	require.Contains(t, d.Output, "env=****** ssh=******")
 	require.NotContains(t, d.Output, "\x00")
 	require.Equal(t, "docker compose up failed", d.Error)
 

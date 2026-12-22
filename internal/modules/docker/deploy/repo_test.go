@@ -30,7 +30,7 @@ func newDBFixture(t *testing.T) *dbFixture {
 	t.Helper()
 	gdb, cleanup := db.StartTestPostgres(t, filepath.Join("..", "..", "..", "..", "migrations"))
 	t.Cleanup(cleanup)
-	repo := &models.DockerGitRepo{Name: "r1", URL: "https://example.com/o/r.git", AuthType: "none"}
+	repo := &models.CredentialGitRepo{Name: "r1", URL: "https://example.com/o/r.git", AuthType: "none"}
 	require.NoError(t, gdb.Create(repo).Error)
 	root := composeRoot
 	h := &models.DockerHost{Name: "h1", Host: "10.0.0.5", Port: 22, SocketPath: "/var/run/docker.sock",
@@ -44,12 +44,11 @@ func newDBFixture(t *testing.T) *dbFixture {
 	rem.results["config"] = &dockerssh.RunResult{Stdout: []byte(okConfig)}
 	g := &fakeGit{files: map[string]string{"app/compose.yaml": "services: {}\n"}}
 	r := newRunner(deps{
-		store:    NewRepo(gdb, composeapp.NewRepo(gdb), audit.NewRecorder(gdb)),
-		connect:  rem.connect,
-		git:      g,
-		checkout: g.checkout,
-		env:      &fakeEnv{vars: map[string]string{"TAG": "1"}},
-		cipher:   plainCipher{},
+		store:   NewRepo(gdb, composeapp.NewRepo(gdb), audit.NewRecorder(gdb)),
+		connect: rem.connect,
+		git:     g,
+		env:     &fakeEnv{vars: map[string]string{"TAG": "1"}},
+		cipher:  plainCipher{},
 	})
 	return &dbFixture{db: gdb, r: r, rem: rem, app: app}
 }

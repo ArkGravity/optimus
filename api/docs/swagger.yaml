@@ -1294,6 +1294,87 @@ definitions:
       service_account_json:
         type: string
     type: object
+  internal_modules_credentials_gitrepo.CreateRequest:
+    properties:
+      auth_type:
+        enum:
+        - none
+        - ssh_key
+        - token
+        type: string
+      description:
+        maxLength: 4096
+        type: string
+      name:
+        maxLength: 128
+        type: string
+      ssh_key_id:
+        type: integer
+      token:
+        maxLength: 4096
+        type: string
+      url:
+        maxLength: 512
+        type: string
+      username:
+        maxLength: 128
+        type: string
+    required:
+    - auth_type
+    - name
+    - url
+    type: object
+  internal_modules_credentials_gitrepo.ProbeRequest:
+    properties:
+      auth_type:
+        enum:
+        - none
+        - ssh_key
+        - token
+        type: string
+      repo_id:
+        type: integer
+      ssh_key_id:
+        type: integer
+      token:
+        maxLength: 4096
+        type: string
+      url:
+        maxLength: 512
+        type: string
+      username:
+        maxLength: 128
+        type: string
+    required:
+    - auth_type
+    - url
+    type: object
+  internal_modules_credentials_gitrepo.UpdateRequest:
+    properties:
+      auth_type:
+        enum:
+        - none
+        - ssh_key
+        - token
+        type: string
+      description:
+        maxLength: 4096
+        type: string
+      name:
+        maxLength: 128
+        type: string
+      ssh_key_id:
+        type: integer
+      token:
+        maxLength: 4096
+        type: string
+      url:
+        maxLength: 512
+        type: string
+      username:
+        maxLength: 128
+        type: string
+    type: object
   internal_modules_credentials_kubeconfig.Actor:
     properties:
       display_name:
@@ -1660,87 +1741,6 @@ definitions:
         type: boolean
     required:
     - action
-    type: object
-  internal_modules_docker_gitrepo.CreateRequest:
-    properties:
-      auth_type:
-        enum:
-        - none
-        - ssh_key
-        - token
-        type: string
-      description:
-        maxLength: 4096
-        type: string
-      name:
-        maxLength: 128
-        type: string
-      ssh_key_id:
-        type: integer
-      token:
-        maxLength: 4096
-        type: string
-      url:
-        maxLength: 512
-        type: string
-      username:
-        maxLength: 128
-        type: string
-    required:
-    - auth_type
-    - name
-    - url
-    type: object
-  internal_modules_docker_gitrepo.ProbeRequest:
-    properties:
-      auth_type:
-        enum:
-        - none
-        - ssh_key
-        - token
-        type: string
-      repo_id:
-        type: integer
-      ssh_key_id:
-        type: integer
-      token:
-        maxLength: 4096
-        type: string
-      url:
-        maxLength: 512
-        type: string
-      username:
-        maxLength: 128
-        type: string
-    required:
-    - auth_type
-    - url
-    type: object
-  internal_modules_docker_gitrepo.UpdateRequest:
-    properties:
-      auth_type:
-        enum:
-        - none
-        - ssh_key
-        - token
-        type: string
-      description:
-        maxLength: 4096
-        type: string
-      name:
-        maxLength: 128
-        type: string
-      ssh_key_id:
-        type: integer
-      token:
-        maxLength: 4096
-        type: string
-      url:
-        maxLength: 512
-        type: string
-      username:
-        maxLength: 128
-        type: string
     type: object
   internal_modules_docker_host.CreateRequest:
     properties:
@@ -4104,6 +4104,204 @@ paths:
       summary: Update cloud key
       tags:
       - credentials
+  /credentials/git-repos:
+    get:
+      parameters:
+      - description: page (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: page size (default 20)
+        in: query
+        name: page_size
+        type: integer
+      - description: name / description / URL substring
+        in: query
+        name: search
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: List Git repositories
+      tags:
+      - credentials
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: repository payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_modules_credentials_gitrepo.CreateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Create Git repository
+      tags:
+      - credentials
+  /credentials/git-repos/{id}:
+    delete:
+      parameters:
+      - description: repository ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Delete Git repository
+      tags:
+      - credentials
+    get:
+      parameters:
+      - description: repository ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Get Git repository
+      tags:
+      - credentials
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: repository ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: repository payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_modules_credentials_gitrepo.UpdateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Update Git repository
+      tags:
+      - credentials
+  /credentials/git-repos/{id}/branches:
+    get:
+      parameters:
+      - description: repository ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: List Git repository branches
+      tags:
+      - credentials
+  /credentials/git-repos/{id}/retrust:
+    post:
+      parameters:
+      - description: repository ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Re-trust Git repository SSH key
+      tags:
+      - credentials
+  /credentials/git-repos/{id}/test:
+    post:
+      parameters:
+      - description: repository ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Test Git repository
+      tags:
+      - credentials
+  /credentials/git-repos/probe:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: connection parameters
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_modules_credentials_gitrepo.ProbeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Probe Git repository
+      tags:
+      - credentials
   /credentials/kubeconfigs:
     get:
       parameters:
@@ -4723,147 +4921,12 @@ paths:
       summary: Get Docker compose application status
       tags:
       - docker
-  /docker/git-repos:
+  /docker/compose-apps/repo-dirs:
     get:
       parameters:
-      - description: page (default 1)
+      - description: Git repository ID
         in: query
-        name: page
-        type: integer
-      - description: page size (default 20)
-        in: query
-        name: page_size
-        type: integer
-      - description: name / description / URL substring
-        in: query
-        name: search
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
-      security:
-      - BearerAuth: []
-      summary: List Docker Git repositories
-      tags:
-      - docker
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: repository payload
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/internal_modules_docker_gitrepo.CreateRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
-      security:
-      - BearerAuth: []
-      summary: Create Docker Git repository
-      tags:
-      - docker
-  /docker/git-repos/{id}:
-    delete:
-      parameters:
-      - description: repository ID
-        in: path
-        name: id
-        required: true
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
-      security:
-      - BearerAuth: []
-      summary: Delete Docker Git repository
-      tags:
-      - docker
-    get:
-      parameters:
-      - description: repository ID
-        in: path
-        name: id
-        required: true
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
-      security:
-      - BearerAuth: []
-      summary: Get Docker Git repository
-      tags:
-      - docker
-    put:
-      consumes:
-      - application/json
-      parameters:
-      - description: repository ID
-        in: path
-        name: id
-        required: true
-        type: integer
-      - description: repository payload
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/internal_modules_docker_gitrepo.UpdateRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
-      security:
-      - BearerAuth: []
-      summary: Update Docker Git repository
-      tags:
-      - docker
-  /docker/git-repos/{id}/branches:
-    get:
-      parameters:
-      - description: repository ID
-        in: path
-        name: id
-        required: true
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
-      security:
-      - BearerAuth: []
-      summary: List Docker Git repository branches
-      tags:
-      - docker
-  /docker/git-repos/{id}/compose-dirs:
-    get:
-      parameters:
-      - description: repository ID
-        in: path
-        name: id
+        name: repo_id
         required: true
         type: integer
       - description: branch name
@@ -4881,69 +4944,6 @@ paths:
       security:
       - BearerAuth: []
       summary: List Compose directories of a Git repository branch
-      tags:
-      - docker
-  /docker/git-repos/{id}/retrust:
-    post:
-      parameters:
-      - description: repository ID
-        in: path
-        name: id
-        required: true
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
-      security:
-      - BearerAuth: []
-      summary: Re-trust Docker Git repository SSH key
-      tags:
-      - docker
-  /docker/git-repos/{id}/test:
-    post:
-      parameters:
-      - description: repository ID
-        in: path
-        name: id
-        required: true
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
-      security:
-      - BearerAuth: []
-      summary: Test Docker Git repository
-      tags:
-      - docker
-  /docker/git-repos/probe:
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: connection parameters
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/internal_modules_docker_gitrepo.ProbeRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
-      security:
-      - BearerAuth: []
-      summary: Probe Docker Git repository
       tags:
       - docker
   /docker/hosts:

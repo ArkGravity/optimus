@@ -20,6 +20,7 @@ import { makeAuditApi } from '@/api/audit'
 import { makeSshKeyApi } from '@/api/credentials/ssh-key'
 import { makeKubeconfigApi } from '@/api/credentials/kubeconfig'
 import { makeCloudKeyApi } from '@/api/credentials/cloud-key'
+import { makeGitRepoApi } from '@/api/credentials/git-repo'
 import { makeClusterApi } from '@/api/k8s/cluster'
 import { makeK8sNamespaceApi } from '@/api/k8s/namespace'
 import { makeK8sNodeApi } from '@/api/k8s/node'
@@ -39,7 +40,6 @@ import { makeAssetsSyncApi } from '@/api/assets/sync'
 import { makeDockerHostApi } from '@/api/docker/host'
 import { makeDockerImageApi } from '@/api/docker/image'
 import { makeDockerContainerApi } from '@/api/docker/container'
-import { makeDockerGitRepoApi } from '@/api/docker/git-repo'
 import { makeDockerComposeAppApi } from '@/api/docker/compose-app'
 import { useAuthStore } from '@/stores/auth'
 import { installAuthTabSync } from '@/stores/auth-sync'
@@ -80,6 +80,7 @@ app.provide('auditApi', makeAuditApi(client))
 app.provide('sshKeyApi', makeSshKeyApi(client))
 app.provide('kubeconfigApi', makeKubeconfigApi(client))
 app.provide('cloudKeyApi', makeCloudKeyApi(client))
+app.provide('gitRepoApi', makeGitRepoApi(client))
 app.provide('clusterApi', makeClusterApi(client))
 app.provide('k8sNsApi', makeK8sNamespaceApi(client))
 app.provide('k8sNodeApi', makeK8sNodeApi(client))
@@ -99,7 +100,6 @@ app.provide('assetsSyncApi', makeAssetsSyncApi(client))
 app.provide('dockerHostApi', makeDockerHostApi(client))
 app.provide('dockerImageApi', makeDockerImageApi(client))
 app.provide('dockerContainerApi', makeDockerContainerApi(client))
-app.provide('dockerGitRepoApi', makeDockerGitRepoApi(client))
 app.provide('dockerComposeAppApi', makeDockerComposeAppApi(client))
 
 installGuards(router, meApi)

@@ -89,9 +89,3 @@ type BranchesResult struct {
 	Branches      []string `json:"branches"`
 	DefaultBranch string   `json:"default_branch"`
 }
-
-// ComposeDirsResult lists directories holding a Compose file at branch HEAD.
-type ComposeDirsResult struct {
-	Branch string   `json:"branch"`
-	Dirs   []string `json:"dirs"`
-}

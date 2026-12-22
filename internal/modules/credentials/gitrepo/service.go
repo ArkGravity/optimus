@@ -12,17 +12,13 @@ import (
 	"gorm.io/gorm"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/infra/gitsrc"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
-	"github.com/ArkGravity/optimus/internal/modules/credentials"
-	"github.com/ArkGravity/optimus/internal/modules/docker/gitsrc"
-	"github.com/ArkGravity/optimus/internal/modules/docker/host"
+	"github.com/ArkGravity/optimus/internal/modules/credentials/sshkey"
 )
 
-const (
-	maxURLLen      = 512
-	composeDirsMax = 500
-)
+const maxURLLen = 512
 
 // LsRemoteFunc and CheckoutFunc abstract the Git transport; production uses
 // gitsrc.LsRemote and gitsrc.Checkout.
@@ -31,18 +27,43 @@ type (
 	CheckoutFunc func(ctx context.Context, url, branch, sha string, a gitsrc.Auth) (*gitsrc.Tree, error)
 )
 
+// Cipher is the shared vault cipher used for the write-only token.
+type Cipher interface {
+	Seal(plaintext []byte) ([]byte, error)
+	Open(ciphertext []byte) ([]byte, error)
+}
+
+// SSHKeyConsumer decrypts an SSH key credential and audits the consumption;
+// production uses *sshkey.Service. actor nil means a system caller whose
+// purpose starts with "system:".
+type SSHKeyConsumer interface {
+	Consume(ctx context.Context, actor *uint64, id uint64, purpose string) (*sshkey.ConsumeRecord, error)
+}
+
+// InUseCounter is implemented by features that reference repositories.
+// Both methods run inside the repository delete transaction.
+type InUseCounter interface {
+	CountLiveByRepoID(ctx context.Context, tx *gorm.DB, repoID uint64) (int64, error)
+	DetachDeletedByRepoID(ctx context.Context, tx *gorm.DB, repoID uint64) error
+}
+
 type Service struct {
 	repo     *Repo
-	cipher   host.Cipher
-	consumer credentials.Consumer
+	cipher   Cipher
+	keys     SSHKeyConsumer
+	inUse    InUseCounter
 	ls       LsRemoteFunc
 	checkout CheckoutFunc
 	audit    *audit.Recorder
 }
 
-func NewService(repo *Repo, cipher host.Cipher, consumer credentials.Consumer, rec *audit.Recorder) *Service {
-	return &Service{repo: repo, cipher: cipher, consumer: consumer, ls: gitsrc.LsRemote, checkout: gitsrc.Checkout, audit: rec}
+func NewService(repo *Repo, cipher Cipher, keys SSHKeyConsumer, rec *audit.Recorder) *Service {
+	return &Service{repo: repo, cipher: cipher, keys: keys, ls: gitsrc.LsRemote, checkout: gitsrc.Checkout, audit: rec}
 }
+
+// SetInUseCounter registers the consumer reference check used by Delete.
+// Without one, deletion assumes no references.
+func (s *Service) SetInUseCounter(c InUseCounter) { s.inUse = c }
 
 // SetGit replaces the Git transport; intended for tests.
 func (s *Service) SetGit(ls LsRemoteFunc, co CheckoutFunc) {
@@ -85,19 +106,13 @@ func (s *Service) Get(ctx context.Context, id uint64) (*Detail, error) {
 	return &d, nil
 }
 
-// Load returns the stored row (including the sealed token) for in-process
-// callers such as the compose application service.
-func (s *Service) Load(ctx context.Context, id uint64) (*models.DockerGitRepo, error) {
-	return s.load(ctx, id)
-}
-
 // --- mutations -------------------------------------------------------------
 
 // Create probes the remote first and fails closed: an unreachable or
 // unauthorized repository is never saved. The pinned host key is the one the
 // probe observed, never a client-supplied value.
 func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, req CreateRequest) (*Detail, error) {
-	m := &models.DockerGitRepo{
+	m := &models.CredentialGitRepo{
 		Name:        strings.TrimSpace(req.Name),
 		Description: req.Description,
 		URL:         strings.TrimSpace(req.URL),
@@ -105,7 +120,7 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, req
 		Username:    strings.TrimSpace(req.Username),
 	}
 	if m.Name == "" {
-		return nil, validation("docker.git_repo.name_required", "name is required")
+		return nil, validation("credentials.git_repo.name_required", "name is required")
 	}
 	proto, err := validateURL(m.URL)
 	if err != nil {
@@ -117,7 +132,7 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, req
 	switch m.AuthType {
 	case gitsrc.AuthSSHKey:
 		if req.Token != "" {
-			return nil, validation("docker.git_repo.token_not_allowed", "token is only accepted for token authentication")
+			return nil, validation("credentials.git_repo.token_not_allowed", "token is only accepted for token authentication")
 		}
 		key, err := s.sshKeyMeta(ctx, req.SSHKeyID)
 		if err != nil {
@@ -127,10 +142,10 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, req
 		m.Username = ""
 	case gitsrc.AuthToken:
 		if req.SSHKeyID != nil {
-			return nil, validation("docker.git_repo.ssh_key_not_allowed", "ssh_key_id is only accepted for SSH key authentication")
+			return nil, validation("credentials.git_repo.ssh_key_not_allowed", "ssh_key_id is only accepted for SSH key authentication")
 		}
 		if req.Token == "" {
-			return nil, validation("docker.git_repo.token_required", "token is required for token authentication")
+			return nil, validation("credentials.git_repo.token_required", "token is required for token authentication")
 		}
 		enc, err := s.seal(req.Token)
 		if err != nil {
@@ -139,7 +154,7 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, req
 		m.TokenEnc = enc
 	default:
 		if req.SSHKeyID != nil || req.Token != "" {
-			return nil, validation("docker.git_repo.credentials_not_allowed", "credentials are not accepted without authentication")
+			return nil, validation("credentials.git_repo.credentials_not_allowed", "credentials are not accepted without authentication")
 		}
 		m.Username = ""
 	}
@@ -162,7 +177,7 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, req
 	if err := s.repo.Create(ctx, m); err != nil {
 		return nil, err
 	}
-	s.writeAudit(ctx, actorID, "docker.git_repo.create", m.ID, ip, ua, map[string]any{
+	s.writeAudit(ctx, actorID, "credentials.git_repo.create", m.ID, ip, ua, map[string]any{
 		"name":       m.Name,
 		"url":        m.URL,
 		"auth_type":  m.AuthType,
@@ -187,7 +202,7 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 	if req.Name != nil {
 		n := strings.TrimSpace(*req.Name)
 		if n == "" {
-			return nil, validation("docker.git_repo.name_required", "name is required")
+			return nil, validation("credentials.git_repo.name_required", "name is required")
 		}
 		if n != m.Name {
 			final.Name = n
@@ -227,7 +242,7 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 	switch final.AuthType {
 	case gitsrc.AuthSSHKey:
 		if newToken != "" {
-			return nil, validation("docker.git_repo.token_not_allowed", "token is only accepted for token authentication")
+			return nil, validation("credentials.git_repo.token_not_allowed", "token is only accepted for token authentication")
 		}
 		keyID := m.SSHKeyID
 		if req.SSHKeyID != nil {
@@ -247,10 +262,10 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 		username = ""
 	case gitsrc.AuthToken:
 		if req.SSHKeyID != nil {
-			return nil, validation("docker.git_repo.ssh_key_not_allowed", "ssh_key_id is only accepted for SSH key authentication")
+			return nil, validation("credentials.git_repo.ssh_key_not_allowed", "ssh_key_id is only accepted for SSH key authentication")
 		}
 		if newToken == "" && len(m.TokenEnc) == 0 {
-			return nil, validation("docker.git_repo.token_required", "token is required for token authentication")
+			return nil, validation("credentials.git_repo.token_required", "token is required for token authentication")
 		}
 		if newToken != "" {
 			enc, err := s.seal(newToken)
@@ -267,7 +282,7 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 		final.SSHKeyID = nil
 	default:
 		if req.SSHKeyID != nil || newToken != "" {
-			return nil, validation("docker.git_repo.credentials_not_allowed", "credentials are not accepted without authentication")
+			return nil, validation("credentials.git_repo.credentials_not_allowed", "credentials are not accepted without authentication")
 		}
 		if m.SSHKeyID != nil {
 			set("ssh_key_id", nil)
@@ -327,7 +342,7 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 			changed[i] = "token"
 		}
 	}
-	s.writeAudit(ctx, actorID, "docker.git_repo.update", id, ip, ua, map[string]any{
+	s.writeAudit(ctx, actorID, "credentials.git_repo.update", id, ip, ua, map[string]any{
 		"name":           final.Name,
 		"changed_fields": changed,
 		"secret_rotated": rotated,
@@ -335,29 +350,35 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 	return s.Get(ctx, id)
 }
 
-// Delete refuses while live compose applications use the repository and
-// discards the sealed token with the soft delete.
+// Delete refuses while live consumers reference the repository, detaches
+// references from soft-deleted consumer rows and hard-deletes the row with its
+// audit event in one transaction.
 func (s *Service) Delete(ctx context.Context, actorID uint64, ip, ua string, id uint64) error {
 	err := s.repo.Transaction(ctx, func(tx *gorm.DB) error {
 		m, err := s.repo.GetForUpdate(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		n, err := s.repo.CountLiveApps(ctx, tx, id)
-		if err != nil {
-			return err
+		if s.inUse != nil {
+			n, err := s.inUse.CountLiveByRepoID(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				return apperr.New(apperr.CodeGitRepoInUse, "credentials.git_repo.in_use",
+					fmt.Sprintf("Git repository is referenced by %d resource(s)", n))
+			}
+			if err := s.inUse.DetachDeletedByRepoID(ctx, tx, id); err != nil {
+				return err
+			}
 		}
-		if n > 0 {
-			return apperr.New(apperr.CodeDockerComposeInUse, "docker.git_repo.in_use",
-				fmt.Sprintf("Git repository is referenced by %d compose application(s)", n))
-		}
-		if err := s.repo.SoftDeleteTx(ctx, tx, id); err != nil {
+		if err := s.repo.DeleteTx(ctx, tx, id); err != nil {
 			return err
 		}
 		if s.audit != nil {
 			return s.audit.WithTx(tx).Record(ctx, audit.Event{
-				UserID: ptrIfNonZero(actorID), Action: "docker.git_repo.delete",
-				TargetType: "docker.git_repo", TargetID: strconv.FormatUint(id, 10),
+				UserID: ptrIfNonZero(actorID), Action: "credentials.git_repo.delete",
+				TargetType: "credentials.git_repo", TargetID: strconv.FormatUint(id, 10),
 				Payload: map[string]any{"name": m.Name}, IP: ip, UserAgent: ua,
 			})
 		}
@@ -372,7 +393,7 @@ func (s *Service) Delete(ctx context.Context, actorID uint64, ip, ua string, id 
 // Probe checks submitted parameters without writing rows. Remote failures are
 // reported in the result with a fixed safe message.
 func (s *Service) Probe(ctx context.Context, actorID uint64, req ProbeRequest) (*TestResult, error) {
-	m := &models.DockerGitRepo{
+	m := &models.CredentialGitRepo{
 		URL:      strings.TrimSpace(req.URL),
 		AuthType: req.AuthType,
 		Username: strings.TrimSpace(req.Username),
@@ -387,7 +408,7 @@ func (s *Service) Probe(ctx context.Context, actorID uint64, req ProbeRequest) (
 	switch m.AuthType {
 	case gitsrc.AuthSSHKey:
 		if req.Token != "" {
-			return nil, validation("docker.git_repo.token_not_allowed", "token is only accepted for token authentication")
+			return nil, validation("credentials.git_repo.token_not_allowed", "token is only accepted for token authentication")
 		}
 		key, err := s.sshKeyMeta(ctx, req.SSHKeyID)
 		if err != nil {
@@ -406,7 +427,7 @@ func (s *Service) Probe(ctx context.Context, actorID uint64, req ProbeRequest) (
 		}
 	case gitsrc.AuthToken:
 		if req.SSHKeyID != nil {
-			return nil, validation("docker.git_repo.ssh_key_not_allowed", "ssh_key_id is only accepted for SSH key authentication")
+			return nil, validation("credentials.git_repo.ssh_key_not_allowed", "ssh_key_id is only accepted for SSH key authentication")
 		}
 		switch {
 		case req.Token != "":
@@ -421,19 +442,19 @@ func (s *Service) Probe(ctx context.Context, actorID uint64, req ProbeRequest) (
 				return nil, err
 			}
 			if existing.AuthType != gitsrc.AuthToken || len(existing.TokenEnc) == 0 {
-				return nil, validation("docker.git_repo.token_required", "token is required for token authentication")
+				return nil, validation("credentials.git_repo.token_required", "token is required for token authentication")
 			}
 			// Stored secrets may only go to the saved URL.
 			if existing.URL != m.URL {
-				return nil, validation("docker.git_repo.stored_secret_url_changed", "URL changed; resubmit the token to probe the new URL")
+				return nil, validation("credentials.git_repo.stored_secret_url_changed", "URL changed; resubmit the token to probe the new URL")
 			}
 			m.TokenEnc = existing.TokenEnc
 		default:
-			return nil, validation("docker.git_repo.token_required", "token is required for token authentication")
+			return nil, validation("credentials.git_repo.token_required", "token is required for token authentication")
 		}
 	default:
 		if req.SSHKeyID != nil || req.Token != "" {
-			return nil, validation("docker.git_repo.credentials_not_allowed", "credentials are not accepted without authentication")
+			return nil, validation("credentials.git_repo.credentials_not_allowed", "credentials are not accepted without authentication")
 		}
 		m.Username = ""
 	}
@@ -478,11 +499,11 @@ func (s *Service) Test(ctx context.Context, actorID uint64, ip, ua string, id ui
 		return nil, err
 	}
 	if res.OK && res.HostKeyFingerprint != "" {
-		if err := s.PinIfUnset(persistCtx, id, res.HostKeyFingerprint); err != nil {
+		if err := s.pinIfUnset(persistCtx, id, res.HostKeyFingerprint); err != nil {
 			return nil, err
 		}
 	}
-	s.writeAudit(persistCtx, actorID, "docker.git_repo.test", id, ip, ua, map[string]any{
+	s.writeAudit(persistCtx, actorID, "credentials.git_repo.test", id, ip, ua, map[string]any{
 		"name": m.Name, "ok": res.OK, "error": res.Message,
 	})
 	return res, nil
@@ -498,16 +519,16 @@ func (s *Service) Retrust(ctx context.Context, actorID uint64, ip, ua string, id
 	if err := s.repo.ClearHostKey(ctx, id); err != nil {
 		return err
 	}
-	s.writeAudit(ctx, actorID, "docker.git_repo.retrust", id, ip, ua, map[string]any{
+	s.writeAudit(ctx, actorID, "credentials.git_repo.retrust", id, ip, ua, map[string]any{
 		"name":                 m.Name,
 		"previous_fingerprint": m.HostKeyFingerprint,
 	})
 	return nil
 }
 
-// PinIfUnset stores fp only while no fingerprint is pinned, so concurrent
+// pinIfUnset stores fp only while no fingerprint is pinned, so concurrent
 // first contacts cannot overwrite each other.
-func (s *Service) PinIfUnset(ctx context.Context, id uint64, fp string) error {
+func (s *Service) pinIfUnset(ctx context.Context, id uint64, fp string) error {
 	if fp == "" {
 		return nil
 	}
@@ -524,7 +545,7 @@ func (s *Service) Branches(ctx context.Context, actorID, id uint64) (*BranchesRe
 	if err != nil {
 		return nil, err
 	}
-	if err := s.PinObserved(ctx, m, rem.HostKeyFingerprint); err != nil {
+	if err := s.pinObserved(ctx, m, rem.HostKeyFingerprint); err != nil {
 		return nil, err
 	}
 	branches := rem.Branches
@@ -534,53 +555,19 @@ func (s *Service) Branches(ctx context.Context, actorID, id uint64) (*BranchesRe
 	return &BranchesResult{Branches: branches, DefaultBranch: rem.DefaultBranch}, nil
 }
 
-// ComposeDirs checks out the branch head and lists directories that contain a
-// Compose file.
-func (s *Service) ComposeDirs(ctx context.Context, actorID, id uint64, branch string) (*ComposeDirsResult, error) {
-	branch = strings.TrimSpace(branch)
-	if branch == "" {
-		return nil, validation("docker.git_repo.branch_required", "branch is required")
-	}
-	m, err := s.load(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	a, err := s.Auth(ctx, actorID, m, "docker.compose.git.dirs")
-	if err != nil {
-		return nil, err
-	}
-	defer a.Wipe()
-	tree, err := s.checkout(ctx, m.URL, branch, "", a)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.PinObserved(ctx, m, tree.HostKeyFingerprint); err != nil {
-		return nil, err
-	}
-	dirs, err := gitsrc.ComposeDirs(tree.FS, composeDirsMax)
-	if err != nil {
-		return nil, err
-	}
-	if dirs == nil {
-		dirs = []string{}
-	}
-	return &ComposeDirsResult{Branch: branch, Dirs: dirs}, nil
-}
-
-// Auth builds the Git credential material for r. The caller must Wipe it.
-func (s *Service) Auth(ctx context.Context, actorID uint64, r *models.DockerGitRepo, purpose string) (gitsrc.Auth, error) {
+// auth builds the Git credential material for r. The caller must Wipe it.
+func (s *Service) auth(ctx context.Context, actorID uint64, r *models.CredentialGitRepo, purpose string) (gitsrc.Auth, error) {
 	a := gitsrc.Auth{Kind: r.AuthType, Username: r.Username, PinnedHostKey: r.HostKeyFingerprint}
+	actor := ptrIfNonZero(actorID)
+	if actor == nil {
+		purpose = "system:" + purpose
+	}
 	switch r.AuthType {
 	case gitsrc.AuthSSHKey:
 		if r.SSHKeyID == nil {
 			return gitsrc.Auth{}, authInvalid()
 		}
-		if actorID != 0 {
-			ctx = credentials.WithActor(ctx, actorID)
-		} else {
-			purpose = "system:" + purpose
-		}
-		key, err := s.consumer.GetSSHKey(ctx, *r.SSHKeyID, purpose)
+		key, err := s.keys.Consume(ctx, actor, *r.SSHKeyID, purpose)
 		if err != nil {
 			return gitsrc.Auth{}, err
 		}
@@ -592,16 +579,24 @@ func (s *Service) Auth(ctx context.Context, actorID uint64, r *models.DockerGitR
 		}
 		a.Token = tok
 	case gitsrc.AuthNone:
+		return a, nil
 	default:
 		return gitsrc.Auth{}, authInvalid()
+	}
+	// Saved repositories record each use of their credential; unsaved probes
+	// have no row to attribute.
+	if r.ID != 0 {
+		s.writeAuditActor(ctx, actor, "credentials.consume", r.ID, map[string]any{
+			"name": r.Name, "purpose": purpose,
+		})
 	}
 	return a, nil
 }
 
 // --- helpers ---------------------------------------------------------------
 
-func (s *Service) lsRemote(ctx context.Context, actorID uint64, m *models.DockerGitRepo, purpose string) (*gitsrc.Remote, error) {
-	a, err := s.Auth(ctx, actorID, m, purpose)
+func (s *Service) lsRemote(ctx context.Context, actorID uint64, m *models.CredentialGitRepo, purpose string) (*gitsrc.Remote, error) {
+	a, err := s.auth(ctx, actorID, m, purpose)
 	if err != nil {
 		return nil, err
 	}
@@ -613,13 +608,13 @@ func (s *Service) lsRemote(ctx context.Context, actorID uint64, m *models.Docker
 	return rem, nil
 }
 
-// PinObserved pins fp (trust on first use) when the repository has no pinned
+// pinObserved pins fp (trust on first use) when the repository has no pinned
 // host key yet.
-func (s *Service) PinObserved(ctx context.Context, m *models.DockerGitRepo, fp string) error {
+func (s *Service) pinObserved(ctx context.Context, m *models.CredentialGitRepo, fp string) error {
 	if fp == "" || (m.HostKeyFingerprint != nil && *m.HostKeyFingerprint != "") {
 		return nil
 	}
-	return s.PinIfUnset(ctx, m.ID, fp)
+	return s.pinIfUnset(ctx, m.ID, fp)
 }
 
 func fillResult(res *TestResult, rem *gitsrc.Remote) {
@@ -629,7 +624,7 @@ func fillResult(res *TestResult, rem *gitsrc.Remote) {
 	res.HostKeyFingerprint = rem.HostKeyFingerprint
 }
 
-func (s *Service) load(ctx context.Context, id uint64) (*models.DockerGitRepo, error) {
+func (s *Service) load(ctx context.Context, id uint64) (*models.CredentialGitRepo, error) {
 	m, err := s.repo.Get(ctx, id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, notFound()
@@ -639,7 +634,7 @@ func (s *Service) load(ctx context.Context, id uint64) (*models.DockerGitRepo, e
 
 func (s *Service) sshKeyMeta(ctx context.Context, id *uint64) (*models.CredentialSSHKey, error) {
 	if id == nil || *id == 0 {
-		return nil, validation("docker.git_repo.ssh_key_required", "ssh_key_id is required for SSH key authentication")
+		return nil, validation("credentials.git_repo.ssh_key_required", "ssh_key_id is required for SSH key authentication")
 	}
 	key, err := s.repo.SSHKeyMeta(ctx, *id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -652,7 +647,7 @@ func (s *Service) ensureNameFree(ctx context.Context, name string) error {
 	_, err := s.repo.FindByName(ctx, name)
 	switch {
 	case err == nil:
-		return apperr.New(apperr.CodeConflict, "docker.git_repo.name_taken", "Git repository name already exists")
+		return apperr.New(apperr.CodeConflict, "credentials.git_repo.name_taken", "Git repository name already exists")
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		return nil
 	default:
@@ -668,6 +663,17 @@ func (s *Service) seal(token string) ([]byte, error) {
 	return enc, nil
 }
 
+// writeAuditActor records a consumption without request metadata; best effort.
+func (s *Service) writeAuditActor(ctx context.Context, actor *uint64, action string, id uint64, payload map[string]any) {
+	if s.audit == nil {
+		return
+	}
+	_ = s.audit.Record(ctx, audit.Event{
+		UserID: actor, Action: action, TargetType: "credentials.git_repo",
+		TargetID: strconv.FormatUint(id, 10), Payload: payload,
+	})
+}
+
 func (s *Service) writeAudit(ctx context.Context, actorID uint64, action string, id uint64, ip, ua string, payload map[string]any) {
 	if s.audit == nil {
 		return
@@ -675,7 +681,7 @@ func (s *Service) writeAudit(ctx context.Context, actorID uint64, action string,
 	_ = s.audit.Record(ctx, audit.Event{
 		UserID:     ptrIfNonZero(actorID),
 		Action:     action,
-		TargetType: "docker.git_repo",
+		TargetType: "credentials.git_repo",
 		TargetID:   strconv.FormatUint(id, 10),
 		Payload:    payload,
 		IP:         ip,
@@ -687,10 +693,10 @@ func (s *Service) writeAudit(ctx context.Context, actorID uint64, action string,
 // 512 characters with no embedded password, and returns the protocol.
 func validateURL(raw string) (string, error) {
 	if len(raw) > maxURLLen {
-		return "", validation("docker.git_repo.url_too_long", "URL must be at most 512 characters")
+		return "", validation("credentials.git_repo.url_too_long", "URL must be at most 512 characters")
 	}
 	if hasEmbeddedSecret(raw) {
-		return "", validation("docker.git_repo.url_credentials_not_allowed", "URL must not embed credentials; use token or SSH key authentication")
+		return "", validation("credentials.git_repo.url_credentials_not_allowed", "URL must not embed credentials; use token or SSH key authentication")
 	}
 	proto, err := gitsrc.ValidateURL(raw)
 	if err != nil {
@@ -731,7 +737,7 @@ func checkScheme(proto, authType string) error {
 		ok = authType == gitsrc.AuthNone || authType == gitsrc.AuthToken
 	}
 	if !ok {
-		return validation("docker.git_repo.auth_scheme_mismatch", "authentication type does not match the URL scheme")
+		return validation("credentials.git_repo.auth_scheme_mismatch", "authentication type does not match the URL scheme")
 	}
 	return nil
 }
@@ -748,11 +754,11 @@ func connectionChanged(fields map[string]any) bool {
 func validation(key, msg string) error { return apperr.New(apperr.CodeValidation, key, msg) }
 
 func notFound() error {
-	return apperr.New(apperr.CodeNotFound, "docker.git_repo.not_found", "Git repository not found")
+	return apperr.New(apperr.CodeNotFound, "credentials.git_repo.not_found", "Git repository not found")
 }
 
 func authInvalid() error {
-	return apperr.New(apperr.CodeDockerGitAuthFailed, "docker.git.auth_failed", "git authentication failed")
+	return apperr.New(apperr.CodeGitAuthFailed, "credentials.git_repo.auth_failed", "git authentication failed")
 }
 
 func ptrIfNonZero(v uint64) *uint64 {
@@ -762,7 +768,7 @@ func ptrIfNonZero(v uint64) *uint64 {
 	return &v
 }
 
-func toSummary(m *models.DockerGitRepo) Summary {
+func toSummary(m *models.CredentialGitRepo) Summary {
 	out := Summary{
 		ID:             m.ID,
 		Name:           m.Name,

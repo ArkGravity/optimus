@@ -273,7 +273,7 @@ func TestRun_SeedsInitialMenuTree(t *testing.T) {
 		"dashboard",
 		"assets", "assets.inventory",
 		"system", "system.users", "system.roles", "system.permissions", "system.menus", "system.audit_logs",
-		"credentials", "credentials.ssh_keys", "credentials.kubeconfigs", "credentials.cloud_keys",
+		"credentials", "credentials.ssh_keys", "credentials.kubeconfigs", "credentials.cloud_keys", "credentials.git_repos",
 		"containers", "containers.kubernetes", "containers.docker",
 		"apps", "apps.applications", "apps.chart_repos",
 		"observability", "observability.overview",
@@ -310,7 +310,16 @@ func TestRun_SeedsInitialMenuTree(t *testing.T) {
 	require.NoError(t, gdb.Where("code = ?", "credentials").First(&parent).Error)
 	var childrenCount int64
 	gdb.Model(&models.Menu{}).Where("parent_id = ?", parent.ID).Count(&childrenCount)
-	require.Equal(t, int64(3), childrenCount)
+	require.Equal(t, int64(4), childrenCount)
+	var gitMenu models.Menu
+	require.NoError(t, gdb.Where("code = ?", "credentials.git_repos").First(&gitMenu).Error)
+	require.Equal(t, "/credentials/git-repos", gitMenu.Path)
+	require.Equal(t, "credentials/git-repos/List", gitMenu.Component)
+	require.NotNil(t, gitMenu.PermissionCode)
+	require.Equal(t, "credentials:git_repo:read", *gitMenu.PermissionCode)
+	var credChildren []models.Menu
+	require.NoError(t, gdb.Where("parent_id = ?", parent.ID).Order("sort_order, id").Find(&credChildren).Error)
+	require.Equal(t, "credentials.git_repos", credChildren[len(credChildren)-1].Code, "Git repositories follow Cloud Keys")
 
 	var observability models.Menu
 	require.NoError(t, gdb.Where("code = ?", "observability").First(&observability).Error)
@@ -644,4 +653,32 @@ func TestRun_AdminAndViewerCoverAssetsPermissions(t *testing.T) {
 	}
 	require.False(t, roleHasPermission("viewer", "assets:account:write"))
 	require.False(t, roleHasPermission("viewer", "assets:account:delete"))
+}
+
+func TestRun_GitRepoPermissionsFollowBuiltinRoles(t *testing.T) {
+	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "migrations"))
+	defer teardown()
+
+	_, err := permissions.Register(context.Background(), gdb, permissions.All)
+	require.NoError(t, err)
+	_, err = seed.Run(context.Background(), gdb, seed.Options{
+		AdminUsername: "admin", AdminEmail: "admin@example.com",
+	})
+	require.NoError(t, err)
+
+	roleHasPermission := func(roleCode, permissionCode string) bool {
+		var count int64
+		require.NoError(t, gdb.Table("permissions").
+			Joins("JOIN role_permissions ON role_permissions.permission_id = permissions.id").
+			Joins("JOIN roles ON roles.id = role_permissions.role_id").
+			Where("roles.code = ? AND permissions.code = ?", roleCode, permissionCode).
+			Count(&count).Error)
+		return count == 1
+	}
+
+	for _, code := range []string{"credentials:git_repo:read", "credentials:git_repo:write", "credentials:git_repo:delete", "credentials:git_repo:use"} {
+		require.True(t, roleHasPermission("admin", code), "admin role missing %q", code)
+		require.True(t, roleHasPermission("editor", code), "editor role missing %q", code)
+	}
+	require.False(t, roleHasPermission("viewer", "credentials:git_repo:read"))
 }

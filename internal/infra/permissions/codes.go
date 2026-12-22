@@ -59,13 +59,19 @@ var All = []Permission{
 	{Code: "credentials:cloud_key:delete", Name: "perm.credentials.cloud_key.delete", Category: "credentials", Description: "Delete cloud keys"},
 	{Code: "credentials:cloud_key:use", Name: "perm.credentials.cloud_key.use", Category: "credentials", Description: "Use cloud keys"},
 
+	// credentials: git_repo
+	{Code: "credentials:git_repo:read", Name: "perm.credentials.git_repo.read", Category: "credentials", Description: "Read Git repositories"},
+	{Code: "credentials:git_repo:write", Name: "perm.credentials.git_repo.write", Category: "credentials", Description: "Create/update/test Git repositories"},
+	{Code: "credentials:git_repo:delete", Name: "perm.credentials.git_repo.delete", Category: "credentials", Description: "Delete Git repositories"},
+	{Code: "credentials:git_repo:use", Name: "perm.credentials.git_repo.use", Category: "credentials", Description: "Use Git repositories"},
+
 	// credentials: http
 
 	// Kubernetes
 	{Code: "docker:environment:read", Name: "perm.docker.environment.read", Category: "docker", Description: "Read Docker hosts, images and containers"},
 	{Code: "docker:environment:write", Name: "perm.docker.environment.write", Category: "docker", Description: "Manage Docker hosts, images and containers"},
-	{Code: "docker:compose:read", Name: "perm.docker.compose.read", Category: "docker", Description: "Read Docker compose repositories, applications and deployments"},
-	{Code: "docker:compose:write", Name: "perm.docker.compose.write", Category: "docker", Description: "Manage Docker compose repositories, applications and environment"},
+	{Code: "docker:compose:read", Name: "perm.docker.compose.read", Category: "docker", Description: "Read Docker compose applications and deployments"},
+	{Code: "docker:compose:write", Name: "perm.docker.compose.write", Category: "docker", Description: "Manage Docker compose applications and environment"},
 	{Code: "docker:compose:deploy", Name: "perm.docker.compose.deploy", Category: "docker", Description: "Deploy, pull and stop Docker compose applications"},
 	{Code: "k8s:storage:read", Name: "perm.k8s.storage.read", Category: "k8s", Description: "Read persistent volumes, claims and storage classes"},
 	{Code: "k8s:cluster:read", Name: "perm.k8s.cluster.read", Category: "k8s", Description: "Read clusters"},

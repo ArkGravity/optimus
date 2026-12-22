@@ -219,18 +219,15 @@ func (s *Service) Delete(ctx context.Context, actorID uint64, ip, ua string, id 
 			return apperr.New(apperr.CodeDockerHostInUse, "credentials.ssh_key.in_use_by_docker_hosts",
 				fmt.Sprintf("SSH key is referenced by %d Docker host(s)", n))
 		}
-		g, err := inuse.CountGitReposBySSHKeyID(ctx, tx, id)
+		g, err := s.repo.CountGitReposBySSHKeyID(ctx, tx, id)
 		if err != nil {
 			return err
 		}
 		if g > 0 {
-			return apperr.New(apperr.CodeDockerComposeInUse, "credentials.ssh_key.in_use_by_git_repos",
-				fmt.Sprintf("SSH key is referenced by %d Docker Git repositories", g))
+			return apperr.New(apperr.CodeGitRepoSSHKeyInUse, "credentials.ssh_key.in_use_by_git_repos",
+				fmt.Sprintf("SSH key is referenced by %d Git repositories", g))
 		}
 		if err := inuse.DetachDeletedBySSHKeyID(ctx, tx, id); err != nil {
-			return err
-		}
-		if err := inuse.DetachDeletedGitReposBySSHKeyID(ctx, tx, id); err != nil {
 			return err
 		}
 		if err := s.repo.DeleteTx(ctx, tx, id); err != nil {

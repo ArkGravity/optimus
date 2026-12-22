@@ -7,7 +7,7 @@ Optimus runs on Linux amd64 or arm64. Use **Docker Compose** (bundled PostgreSQL
 Pick the latest version from [GitHub Releases](https://github.com/ArkGravity/optimus/releases) and use it below:
 
 ```bash
-VERSION=v0.1.6
+VERSION=v0.1.5
 ```
 
 ## Download and verify
@@ -33,7 +33,7 @@ docker run --rm ghcr.io/arkgravity/optimus:$VERSION vault-keygen   # vault key
 
 Edit `.env`:
 
-- `COMPOSE_PROJECT_NAME=optimus-prod`, `IMAGE_REPOSITORY=ghcr.io/arkgravity` (or `docker.io/logic3579`), `OPTIMUS_VERSION=v0.1.6` (the version you chose).
+- `COMPOSE_PROJECT_NAME=optimus-prod`, `IMAGE_REPOSITORY=ghcr.io/arkgravity` (or `docker.io/logic3579`), `OPTIMUS_VERSION=v0.1.5` (the version you chose).
 - `POSTGRES_PASSWORD`: the database password; use the same user, password and database in `OPTIMUS_DATABASE_DSN` (host `postgres`).
 - `OPTIMUS_JWT_SECRET`: the JWT secret.
 - `OPTIMUS_VAULT_MASTER_KEY`: the vault key. **Back it up and never change it**; without it stored credentials cannot be decrypted.

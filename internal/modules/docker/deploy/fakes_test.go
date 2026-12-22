@@ -18,17 +18,17 @@ import (
 	"gorm.io/datatypes"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/infra/gitsrc"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
+	"github.com/ArkGravity/optimus/internal/modules/credentials/gitrepo"
 	dockerssh "github.com/ArkGravity/optimus/internal/modules/docker/client"
 	"github.com/ArkGravity/optimus/internal/modules/docker/compose"
-	"github.com/ArkGravity/optimus/internal/modules/docker/gitsrc"
 )
 
 const (
 	testSHA     = "1111111111111111111111111111111111111111"
 	envSecret   = "hunter2-env-secret"
-	tokenSecret = "ghp-token-secret-value"
 	sshPassword = "ssh-pass-word-secret"
 	project     = "demo"
 	composeRoot = "/opt/optimus/compose"
@@ -432,38 +432,25 @@ type fakeGit struct {
 	pins     int
 }
 
-func (g *fakeGit) Load(_ context.Context, id uint64) (*models.DockerGitRepo, error) {
+func (g *fakeGit) Meta(_ context.Context, id uint64) (*gitrepo.Meta, error) {
+	return &gitrepo.Meta{ID: id, Name: "r", URL: "https://example.com/o/r.git"}, nil
+}
+
+func (g *fakeGit) Remote(context.Context, uint64, uint64, string) (*gitsrc.Remote, map[string]string, error) {
+	return &gitsrc.Remote{Branches: []string{"main"}, DefaultBranch: "main"}, map[string]string{"main": testSHA}, nil
+}
+
+// Checkout pins the server key while none is pinned and fails on mismatch,
+// like gitrepo.Service.Checkout.
+func (g *fakeGit) Checkout(_ context.Context, _, _ uint64, _, sha, _ string) (*gitsrc.Tree, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	r := &models.DockerGitRepo{ID: id, URL: "https://example.com/o/r.git", AuthType: gitsrc.AuthToken}
-	if g.pinned != "" {
-		fp := g.pinned
-		r.HostKeyFingerprint = &fp
+	if g.pinned != "" && g.pinned != g.serverFP {
+		return nil, apperr.New(apperr.CodeDockerHostKeyMismatch, "credentials.git_repo.host_key_mismatch", "git host key does not match the pinned fingerprint")
 	}
-	return r, nil
-}
-
-func (g *fakeGit) Auth(_ context.Context, _ uint64, r *models.DockerGitRepo, _ string) (gitsrc.Auth, error) {
-	return gitsrc.Auth{Kind: gitsrc.AuthToken, Token: []byte(tokenSecret), PinnedHostKey: r.HostKeyFingerprint}, nil
-}
-
-func (g *fakeGit) PinObserved(_ context.Context, r *models.DockerGitRepo, fp string) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if fp == "" || (r.HostKeyFingerprint != nil && *r.HostKeyFingerprint != "") || g.pinned != "" {
-		return nil
-	}
-	g.pinned = fp
-	g.pins++
-	return nil
-}
-
-func (g *fakeGit) checkout(_ context.Context, _, _, sha string, a gitsrc.Auth) (*gitsrc.Tree, error) {
-	g.mu.Lock()
-	serverFP := g.serverFP
-	g.mu.Unlock()
-	if a.PinnedHostKey != nil && *a.PinnedHostKey != "" && *a.PinnedHostKey != serverFP {
-		return nil, apperr.New(apperr.CodeDockerHostKeyMismatch, "docker.git.host_key_mismatch", "git host key does not match the pinned fingerprint")
+	if g.pinned == "" && g.serverFP != "" {
+		g.pinned = g.serverFP
+		g.pins++
 	}
 	fs := memfs.New()
 	for p, c := range g.files {
@@ -477,7 +464,7 @@ func (g *fakeGit) checkout(_ context.Context, _, _, sha string, a gitsrc.Auth) (
 	if sha == "" {
 		sha = testSHA
 	}
-	return &gitsrc.Tree{FS: fs, SHA: sha, HostKeyFingerprint: serverFP}, nil
+	return &gitsrc.Tree{FS: fs, SHA: sha, HostKeyFingerprint: g.serverFP}, nil
 }
 
 type fakeEnv struct{ vars map[string]string }
@@ -523,12 +510,11 @@ func newFixture(t *testing.T) *fixture {
 		"app/conf/a.conf":  "x\n",
 	}}
 	r := newRunner(deps{
-		store:    st,
-		connect:  rem.connect,
-		git:      g,
-		checkout: g.checkout,
-		env:      &fakeEnv{vars: map[string]string{"TAG": "1", "DB_PASSWORD": envSecret}},
-		cipher:   plainCipher{},
+		store:   st,
+		connect: rem.connect,
+		git:     g,
+		env:     &fakeEnv{vars: map[string]string{"TAG": "1", "DB_PASSWORD": envSecret}},
+		cipher:  plainCipher{},
 	})
 	return &fixture{r: r, store: st, rem: rem, git: g, app: app}
 }

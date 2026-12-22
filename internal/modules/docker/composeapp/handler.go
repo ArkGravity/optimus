@@ -1,6 +1,8 @@
 package composeapp
 
 import (
+	"strconv"
+
 	"github.com/gin-gonic/gin"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
@@ -22,6 +24,9 @@ func (h *Handler) HandleUpdate() gin.HandlerFunc { return h.update }
 func (h *Handler) HandlePutEnv() gin.HandlerFunc { return h.putEnv }
 func (h *Handler) HandleStatus() gin.HandlerFunc { return h.status }
 func (h *Handler) HandleFiles() gin.HandlerFunc  { return h.files }
+
+// HandleRepoDirs serves Compose directory discovery for the application form.
+func (h *Handler) HandleRepoDirs() gin.HandlerFunc { return h.repoDirs }
 
 func actor(c *gin.Context) uint64 { return c.GetUint64(middleware.CtxKeyUserID) }
 
@@ -194,6 +199,30 @@ func (h *Handler) files(c *gin.Context) {
 		return
 	}
 	out, err := h.svc.Files(c.Request.Context(), actor(c), id, c.Query("ref"))
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+	response.Success(c, out)
+}
+
+// repoDirs lists directories containing a Compose file at a branch head of a
+// Credentials Git repository.
+// @Summary  List Compose directories of a Git repository branch
+// @Tags     docker
+// @Security BearerAuth
+// @Produce  json
+// @Param    repo_id query int    true "Git repository ID"
+// @Param    branch  query string true "branch name"
+// @Success  200 {object} response.Envelope
+// @Router   /docker/compose-apps/repo-dirs [get]
+func (h *Handler) repoDirs(c *gin.Context) {
+	repoID, err := strconv.ParseUint(c.Query("repo_id"), 10, 64)
+	if err != nil || repoID == 0 {
+		response.Error(c, apperr.New(apperr.CodeBadRequest, "common.bad_request", "invalid repo_id"))
+		return
+	}
+	out, err := h.svc.RepoDirs(c.Request.Context(), actor(c), repoID, c.Query("branch"))
 	if err != nil {
 		response.Error(c, err)
 		return

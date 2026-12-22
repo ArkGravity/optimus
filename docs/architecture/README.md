@@ -7,7 +7,7 @@ code does today; update them in the same change as the behaviour.
 | Area | Covers |
 | --- | --- |
 | [Platform](platform.md) | Delivery shape, backend layering, API envelope, authentication, RBAC, menus and seed, audit, web UI serving and shell |
-| [Credentials](credentials.md) | Vault, SSH keys, Kubernetes credentials, cloud keys, the credential Consumer, deletion rules |
+| [Credentials](credentials.md) | Vault, SSH keys, Kubernetes credentials, cloud keys, Git repositories and the Git access service, the credential Consumer, deletion rules |
 | [Kubernetes](kubernetes.md) | Clusters, read-only resources, secrets, pod logs, GKE authentication |
 | [Helm applications](applications.md) | Chart repositories, applications, release lifecycle |
 | [Inventory](inventory.md) | Cloud accounts, multi-cloud synchronization, resource storage and reads |

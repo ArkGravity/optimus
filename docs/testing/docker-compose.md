@@ -6,7 +6,9 @@
 > Never reuse the key, never print it, and never point this at a shared DB.
 
 The smoke is API-driven (`curl` + `jq` against `/api/v1/*`, fixed envelope).
-The same steps can be walked through the UI under Docker > Compose.
+The same steps can be walked through the UI: repositories under Credentials >
+Git Repositories, applications under Docker > Compose (the application form
+links to the repository page).
 
 ## 0. Runtime
 
@@ -67,11 +69,13 @@ The same steps can be walked through the UI under Docker > Compose.
 - [ ] `POST /docker/hosts` with that fingerprint and
   `compose_root: /opt/optimus/compose`; `POST /docker/hosts/:id/test` ->
   `ok: true`, `compose.ok: true`, `compose.root: /opt/optimus/compose`.
-- [ ] `POST /docker/git-repos/probe` and `POST /docker/git-repos` with URL
+- [ ] `POST /credentials/git-repos/probe` and `POST /credentials/git-repos` with URL
   `ssh://git@127.0.0.1:2222/srv/git/apps.git`, `auth_type: ssh_key`, the same
   key -> fingerprint pinned, `last_check_ok: true`.
-- [ ] `GET /docker/git-repos/:id/branches` -> `main`;
-  `GET .../compose-dirs?branch=main` -> `apps/web`.
+- [ ] `GET /credentials/git-repos/:id/branches` -> `main`;
+  `GET /docker/compose-apps/repo-dirs?repo_id=:id&branch=main` -> `apps/web`.
+- [ ] `DELETE /credentials/ssh-keys/:id` while the repository uses it ->
+  `45002`.
 - [ ] `POST /docker/compose-apps` (`path: apps/web`, project `smoke-web`) ->
   `runtime_state: not_deployed`.
 - [ ] `PUT /docker/compose-apps/:id/env {"set":{"SMOKE_GREETING":"<value>"}}`
@@ -102,10 +106,15 @@ The same steps can be walked through the UI under Docker > Compose.
 - [ ] Audit log has `docker.compose_app.create|env|delete`,
   `docker.compose.deploy.up|down` and `docker.compose.down_volumes`; env audits
   list key names only.
+- [ ] Audit log has `credentials.git_repo.create` and `credentials.consume`
+  rows for the repository with purposes such as `docker.compose.deploy`; no
+  row contains a token or key.
 
 ## 5. Cleanup
 
-- [ ] Delete the repository, host and SSH key through the API.
+- [ ] With the application still live, `DELETE /credentials/git-repos/:id` ->
+  `45001`. After the application is deleted, delete the repository, host and
+  SSH key through the API.
 - [ ] Stop the server; `docker rm -f -v optimus-smoke-host <db-container>`;
   remove the smoke network.
 - [ ] Remove VM paths through a throwaway container, for example

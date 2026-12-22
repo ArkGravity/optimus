@@ -24,6 +24,10 @@
           show-search
           @change="onRepoChange"
         />
+        <div v-if="reposError" class="repos-error">{{ reposError }}</div>
+        <a class="manage-git-repos hint" href="/credentials/git-repos" target="_blank" rel="noopener">
+          {{ $t('docker.compose.manage_git_repos') }}
+        </a>
       </a-form-item>
       <a-form-item :label="$t('docker.compose.branch')" name="branch">
         <a-select
@@ -77,18 +81,21 @@
 import { computed, inject, reactive, ref, watch } from 'vue'
 import { message, type FormInstance } from 'ant-design-vue'
 import { useI18n } from '@/hooks/useI18n'
+import { isBizError } from '@/utils/http-error'
 import { errorText } from '../scope'
 import type { DockerComposeAppApi } from '@/api/docker/compose-app'
-import type { DockerGitRepoApi } from '@/api/docker/git-repo'
+import type { GitRepoApi } from '@/api/credentials/git-repo'
 import type { DockerHostApi } from '@/api/docker/host'
-import type { ComposeApp, ComposeAppUpdateRequest, DockerHost, GitRepo } from '@/types/docker'
+import type { ComposeApp, ComposeAppUpdateRequest, DockerHost } from '@/types/docker'
+import type { GitRepo } from '@/types/git-repo'
 
+const FORBIDDEN = 40301
 const props = defineProps<{ open: boolean; initial?: ComposeApp | null }>()
 const emit = defineEmits<{ 'update:open': [open: boolean]; saved: [] }>()
 
 const { t } = useI18n()
 const appApi = inject<DockerComposeAppApi>('dockerComposeAppApi')!
-const repoApi = inject<DockerGitRepoApi>('dockerGitRepoApi')!
+const repoApi = inject<GitRepoApi>('gitRepoApi')!
 const hostApi = inject<DockerHostApi>('dockerHostApi')!
 const formRef = ref<FormInstance>()
 const saving = ref(false)
@@ -127,6 +134,9 @@ const hosts = ref<DockerHost[]>([])
 const branches = ref<string[]>([])
 const dirs = ref<string[]>([])
 const loadingRepos = ref(false)
+// Listing repositories needs credentials:git_repo:read; say so instead of
+// showing an empty picker.
+const reposError = ref('')
 const loadingHosts = ref(false)
 const loadingBranches = ref(false)
 const loadingDirs = ref(false)
@@ -161,7 +171,7 @@ async function loadDirs() {
   if (!repoId || !branch) return
   loadingDirs.value = true
   try {
-    const result = await repoApi.composeDirs(repoId, branch)
+    const result = await appApi.repoDirs(repoId, branch)
     if (form.repo_id === repoId && form.branch === branch) dirs.value = result.dirs
   } catch (error) {
     message.error(errorText(error, t('network.error')))
@@ -187,10 +197,14 @@ function onBranchChange() {
 async function loadOptions() {
   loadingRepos.value = true
   loadingHosts.value = true
+  reposError.value = ''
   try {
     repos.value = (await repoApi.list({ page: 1, page_size: 200 })).items
   } catch (error) {
-    message.error(errorText(error, t('network.error')))
+    repos.value = []
+    reposError.value = isBizError(error) && error.code === FORBIDDEN
+      ? t('docker.compose.git_repos_load_failed')
+      : errorText(error, t('network.error'))
   } finally {
     loadingRepos.value = false
   }
@@ -274,4 +288,6 @@ async function onOk() {
 
 <style scoped lang="scss">
 .hint { color: var(--ant-color-text-tertiary); font-size: 12px; margin-top: 4px; }
+.manage-git-repos { display: inline-block; }
+.repos-error { color: var(--ant-color-error, #ff4d4f); font-size: 12px; margin-top: 4px; }
 </style>

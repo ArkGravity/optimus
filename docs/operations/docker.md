@@ -31,8 +31,11 @@ explicit `docker:environment:*` grants; see [upgrade](recovery.md#upgrade-a-rele
 
 A compose application binds a Git repository directory to one Docker host and
 project name. Optimus clones the repository in memory, delivers the manifest
-files to the host over SSH and runs `docker compose` there. Applications and
-repositories live under Docker > Compose.
+files to the host over SSH and runs `docker compose` there. Applications live
+under Docker > Compose; repositories are shared credentials under
+Credentials > Git Repositories (the application form links there). Order of
+operations: create the SSH key or token, then the Git repository, then the
+Docker host, then the application.
 
 ### Host prerequisites
 
@@ -75,16 +78,23 @@ Each host has one compose directory; every project is delivered to
 
 Every compose route needs `docker:environment:read` plus a compose permission:
 `docker:compose:read` (lists, status, files, deployment history),
-`docker:compose:write` (repositories, applications, environment, connection
-test) and `docker:compose:deploy` (up/pull/down). Deleting an application needs
-both write and deploy. Available since v0.1.6 (migration 00022); custom roles
-need explicit grants after upgrading.
+`docker:compose:write` (applications and environment) and
+`docker:compose:deploy` (up/pull/down). Deleting an application needs both
+write and deploy. Choosing a repository and listing its compose directories in
+the application form also need `credentials:git_repo:read`; managing
+repositories needs `credentials:git_repo:write` (create, update, test,
+re-trust) or `credentials:git_repo:delete`. Built-in admin and editor roles
+have all of these; viewer has no `credentials:*` permission, so it sees
+repository names on applications but not the repository list. Custom roles
+need explicit grants.
 
 ### Repository URLs and credentials
 
 Repository URLs must be `https://` or `ssh://` (or scp-style) and must not
 embed credentials; use the SSH key or token fields instead. Tokens are stored
-encrypted in the vault and never returned.
+encrypted in the vault and never returned. A repository used by a live
+application cannot be deleted (45001), and an SSH key used by a repository
+cannot be deleted (45002).
 
 ### `.env` semantics
 
@@ -123,14 +133,14 @@ fingerprint, the first successful connection pins whatever SSH host key the
 server presents. Saving a host probes it and its first connection pins the key;
 saving an SSH repository pins the key its own probe observed. The UI does not
 ask you to confirm the fingerprint, so compare the value shown in the Hosts or
-Git repositories list with the server's key out of band (for example
+Credentials > Git Repositories list with the server's key out of band (for example
 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server).
 
 A later mismatch fails the connection (code 44106) and never reconnects
 silently. After a legitimate key change, an operator with write access uses
 **Re-trust** on the host (`/docker/hosts/:id/retrust`, requires
 `docker:environment:write`) or on the repository
-(`/docker/git-repos/:id/retrust`, requires `docker:compose:write`). Re-trust
+(`/credentials/git-repos/:id/retrust`, requires `credentials:git_repo:write`). Re-trust
 only clears the pin; the next successful connection (test, branch list,
 status, file view or deploy) pins the key presented then. Verify the new
 fingerprint in the list out of band right after re-trusting.

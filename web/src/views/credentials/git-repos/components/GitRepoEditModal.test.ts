@@ -2,7 +2,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
-import GitRepoForm from './GitRepoForm.vue'
+import GitRepoEditModal from './GitRepoEditModal.vue'
 
 vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 const { success, showError } = vi.hoisted(() => ({ success: vi.fn(), showError: vi.fn() }))
@@ -36,15 +36,15 @@ function mountForm(initial: unknown = null) {
     create: vi.fn().mockResolvedValue({ id: 1 }), update: vi.fn().mockResolvedValue({ id: 1 }),
   }
   const sshKeyApi = { list: vi.fn().mockResolvedValue(keys) }
-  const wrapper = mount(GitRepoForm, {
+  const wrapper = mount(GitRepoEditModal, {
     props: { open: true, initial: initial as never },
-    global: { provide: { dockerGitRepoApi: repoApi, sshKeyApi }, stubs, mocks: { $t: (key: string, params?: object) => key + (params ? JSON.stringify(params) : '') } },
+    global: { provide: { gitRepoApi: repoApi, sshKeyApi }, stubs, mocks: { $t: (key: string, params?: object) => key + (params ? JSON.stringify(params) : '') } },
   })
   return { wrapper, repoApi, sshKeyApi }
 }
 const auth = (w: ReturnType<typeof mountForm>['wrapper']) => w.get('.auth').attributes('data-value')
 
-describe('GitRepoForm', () => {
+describe('GitRepoEditModal', () => {
   beforeEach(() => { success.mockClear(); showError.mockClear() })
 
   it('preselects the auth type from the URL scheme', async () => {

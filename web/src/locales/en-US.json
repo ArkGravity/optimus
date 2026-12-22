@@ -138,7 +138,8 @@
     "credentials": {
       "ssh_keys": "SSH keys",
       "kubeconfigs": "Kubeconfigs",
-      "cloud_keys": "Cloud keys"
+      "cloud_keys": "Cloud keys",
+      "git_repos": "Git repositories"
     },
     "k8s": {
       "clusters": "Clusters",
@@ -216,6 +217,12 @@
         "write": "Create/update cloud keys",
         "delete": "Delete cloud keys",
         "use": "Use cloud keys"
+      },
+      "git_repo": {
+        "read": "View Git repositories",
+        "write": "Create/update/test Git repositories",
+        "delete": "Delete Git repositories",
+        "use": "Use Git repositories"
       }
     },
     "k8s": {
@@ -292,8 +299,8 @@
         "write": "Manage Docker hosts, images and containers"
       },
       "compose": {
-        "read": "View Docker compose repositories, applications and deployments",
-        "write": "Manage Docker compose repositories, applications and environment",
+        "read": "View Docker compose applications and deployments",
+        "write": "Manage Docker compose applications and environment",
         "deploy": "Deploy, pull and stop Docker compose applications"
       }
     }
@@ -848,6 +855,46 @@
     },
     "cloud_key": {
       "in_use_by_kubeconfigs": "Cloud credential is referenced by Kubernetes credentials."
+    },
+    "git_repo": {
+      "search": "Search name or URL",
+      "create": "Add repository",
+      "edit": "Edit repository",
+      "name": "Name",
+      "description": "Description",
+      "url": "Repository URL",
+      "auth": "Authentication",
+      "auth_none": "None",
+      "auth_ssh_key": "SSH key",
+      "auth_token": "HTTPS token",
+      "url_auth_mismatch": "The URL scheme does not match the authentication type.",
+      "ssh_key": "SSH key",
+      "ssh_key_manage": "Manage SSH keys",
+      "ssh_hint": "The SSH user comes from the URL; the key's stored username is ignored. Add the public key to the Git server as a read-only deploy key.",
+      "username": "Username (optional)",
+      "token": "Access token",
+      "token_keep": "Leave blank to keep the stored token",
+      "test": "Test",
+      "test_connection": "Test connection",
+      "test_ok": "Connected, {count} branches",
+      "test_failed": "Connection test failed",
+      "probe_branches": "{count} branches found",
+      "probe_default": "Default branch: {branch}",
+      "probe_fingerprint": "Server fingerprint to pin:",
+      "fingerprint": "Host key",
+      "status": "Status",
+      "reachable": "Reachable",
+      "unreachable": "Unreachable",
+      "unknown": "Unknown",
+      "last_checked_at": "Last checked",
+      "retrust": "Re-trust",
+      "confirm_retrust": "Forget the pinned host key of {name} and trust the next one presented?",
+      "retrusted": "Host key reset; it will be pinned on the next connection",
+      "confirm_delete": "Delete repository {name}?",
+      "created": "Repository added",
+      "updated": "Repository updated",
+      "deleted": "Repository deleted",
+      "title": "Git repositories"
     }
   },
   "k8s": {
@@ -1240,46 +1287,6 @@
       "env": "Environment",
       "env_count": "{count} variables"
     },
-    "git": {
-      "repos": "Git repositories",
-      "search": "Search name or URL",
-      "create": "Add repository",
-      "edit": "Edit repository",
-      "name": "Name",
-      "description": "Description",
-      "url": "Repository URL",
-      "auth": "Authentication",
-      "auth_none": "None",
-      "auth_ssh_key": "SSH key",
-      "auth_token": "HTTPS token",
-      "url_auth_mismatch": "The URL scheme does not match the authentication type.",
-      "ssh_key": "SSH key",
-      "ssh_key_manage": "Manage SSH keys",
-      "ssh_hint": "The SSH user comes from the URL; the key's stored username is ignored. Add the public key to the Git server as a read-only deploy key.",
-      "username": "Username (optional)",
-      "token": "Access token",
-      "token_keep": "Leave blank to keep the stored token",
-      "test": "Test",
-      "test_connection": "Test connection",
-      "test_ok": "Connected, {count} branches",
-      "test_failed": "Connection test failed",
-      "probe_branches": "{count} branches found",
-      "probe_default": "Default branch: {branch}",
-      "probe_fingerprint": "Server fingerprint to pin:",
-      "fingerprint": "Host key",
-      "status": "Status",
-      "reachable": "Reachable",
-      "unreachable": "Unreachable",
-      "unknown": "Unknown",
-      "last_checked_at": "Last checked",
-      "retrust": "Re-trust",
-      "confirm_retrust": "Forget the pinned host key of {name} and trust the next one presented?",
-      "retrusted": "Host key reset; it will be pinned on the next connection",
-      "confirm_delete": "Delete repository {name}?",
-      "created": "Repository added",
-      "updated": "Repository updated",
-      "deleted": "Repository deleted"
-    },
     "compose": {
       "apps": "Applications",
       "search": "Search name or project",
@@ -1380,7 +1387,9 @@
       "env_add": "Add or overwrite",
       "env_remove_confirm": "Remove variable {key}?",
       "env_invalid_key": "Names use letters, digits and underscore, and cannot start with a digit.",
-      "volumes_load_failed": "The volume list could not be loaded; the volumes to be removed cannot be shown."
+      "volumes_load_failed": "The volume list could not be loaded; the volumes to be removed cannot be shown.",
+      "manage_git_repos": "Manage Git repositories",
+      "git_repos_load_failed": "Cannot load Git repositories. Viewing them needs the Git repository read permission."
     }
   },
   "dashboard": {

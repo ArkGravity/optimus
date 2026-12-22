@@ -16,12 +16,13 @@ import (
 	"gorm.io/gorm"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/infra/gitsrc"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
+	"github.com/ArkGravity/optimus/internal/modules/credentials/gitrepo"
 	dockerssh "github.com/ArkGravity/optimus/internal/modules/docker/client"
 	"github.com/ArkGravity/optimus/internal/modules/docker/compose"
-	"github.com/ArkGravity/optimus/internal/modules/docker/gitrepo"
-	"github.com/ArkGravity/optimus/internal/modules/docker/gitsrc"
+	"github.com/ArkGravity/optimus/internal/modules/docker/composefs"
 	"github.com/ArkGravity/optimus/internal/modules/docker/host"
 )
 
@@ -49,31 +50,31 @@ type ContainerInfo struct {
 // Production uses the Engine API through the host tunnel.
 type ContainersFunc func(ctx context.Context, actorID, hostID uint64, project string) ([]ContainerInfo, error)
 
+// GitSource is the Credentials Git access service (gitrepo.Service). It
+// decrypts repository credentials per call, audits their use with purpose,
+// pins SSH host keys on first use and never returns secret material.
+type GitSource interface {
+	Meta(ctx context.Context, id uint64) (*gitrepo.Meta, error)
+	Remote(ctx context.Context, actorID, id uint64, purpose string) (*gitsrc.Remote, map[string]string, error)
+	Checkout(ctx context.Context, actorID, id uint64, branch, sha, purpose string) (*gitsrc.Tree, error)
+}
+
+// repoDirsMax caps the directories reported by RepoDirs.
+const repoDirsMax = 500
+
 type Service struct {
 	repo       *Repo
-	repos      *gitrepo.Service
+	git        GitSource
 	hosts      *host.Service
 	cipher     host.Cipher
-	ls         gitrepo.LsRemoteFunc
-	checkout   gitrepo.CheckoutFunc
 	containers ContainersFunc
 	audit      *audit.Recorder
 }
 
-func NewService(repo *Repo, repos *gitrepo.Service, hosts *host.Service, cipher host.Cipher, rec *audit.Recorder) *Service {
-	s := &Service{repo: repo, repos: repos, hosts: hosts, cipher: cipher, ls: gitsrc.LsRemote, checkout: gitsrc.Checkout, audit: rec}
+func NewService(repo *Repo, git GitSource, hosts *host.Service, cipher host.Cipher, rec *audit.Recorder) *Service {
+	s := &Service{repo: repo, git: git, hosts: hosts, cipher: cipher, audit: rec}
 	s.containers = s.engineContainers
 	return s
-}
-
-// SetGit replaces the Git transport; intended for tests.
-func (s *Service) SetGit(ls gitrepo.LsRemoteFunc, co gitrepo.CheckoutFunc) {
-	if ls != nil {
-		s.ls = ls
-	}
-	if co != nil {
-		s.checkout = co
-	}
 }
 
 // SetContainers replaces the Engine container listing; intended for tests.
@@ -142,11 +143,7 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, req
 	}
 	m.Path = p
 
-	repo, err := s.repos.Load(ctx, m.RepoID)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.verifyBranch(ctx, actorID, repo, m.Branch); err != nil {
+	if err := s.verifyBranch(ctx, actorID, m.RepoID, m.Branch); err != nil {
 		return nil, err
 	}
 	if err := s.ensureProjectFree(ctx, actorID, m.HostID, m.ProjectName); err != nil {
@@ -250,11 +247,7 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 	}
 
 	if repoChanged || branchChanged {
-		repo, err := s.repos.Load(ctx, final.RepoID)
-		if err != nil {
-			return nil, err
-		}
-		if err := s.verifyBranch(ctx, actorID, repo, final.Branch); err != nil {
+		if err := s.verifyBranch(ctx, actorID, final.RepoID, final.Branch); err != nil {
 			return nil, err
 		}
 	}
@@ -469,23 +462,11 @@ func (s *Service) Files(ctx context.Context, actorID, id uint64, ref string) (*F
 	default:
 		return nil, validation("docker.compose_app.invalid_ref", "ref must be head, deployed or a 40-character commit SHA")
 	}
-	repo, err := s.repos.Load(ctx, src.RepoID)
+	tree, err := s.git.Checkout(ctx, actorID, src.RepoID, src.Branch, sha, "docker.compose.app.files")
 	if err != nil {
 		return nil, err
 	}
-	a, err := s.repos.Auth(ctx, actorID, repo, "docker.compose.app.files")
-	if err != nil {
-		return nil, err
-	}
-	defer a.Wipe()
-	tree, err := s.checkout(ctx, repo.URL, src.Branch, sha, a)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.repos.PinObserved(ctx, repo, tree.HostKeyFingerprint); err != nil {
-		return nil, err
-	}
-	files, err := gitsrc.ComposeFiles(tree.FS, src.Path)
+	files, err := composefs.ComposeFiles(tree.FS, src.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -571,43 +552,19 @@ func (s *Service) Status(ctx context.Context, actorID, id uint64) (*StatusRespon
 // --- helpers ---------------------------------------------------------------
 
 func (s *Service) headSHA(ctx context.Context, actorID uint64, app *models.DockerComposeApp) (string, bool) {
-	repo, err := s.repos.Load(ctx, app.RepoID)
+	_, shas, err := s.git.Remote(ctx, actorID, app.RepoID, "docker.compose.app.status")
 	if err != nil {
 		return "", true
-	}
-	a, err := s.repos.Auth(ctx, actorID, repo, "docker.compose.app.status")
-	if err != nil {
-		return "", true
-	}
-	defer a.Wipe()
-	rem, shas, err := s.ls(ctx, repo.URL, a)
-	if err != nil {
-		return "", true
-	}
-	if rem != nil {
-		if err := s.repos.PinObserved(ctx, repo, rem.HostKeyFingerprint); err != nil {
-			return "", true
-		}
 	}
 	sha, ok := shas[app.Branch]
 	return sha, !ok
 }
 
 // verifyBranch confirms the branch is advertised by the remote.
-func (s *Service) verifyBranch(ctx context.Context, actorID uint64, repo *models.DockerGitRepo, branch string) error {
-	a, err := s.repos.Auth(ctx, actorID, repo, "docker.compose.app.branch")
+func (s *Service) verifyBranch(ctx context.Context, actorID, repoID uint64, branch string) error {
+	rem, shas, err := s.git.Remote(ctx, actorID, repoID, "docker.compose.app.branch")
 	if err != nil {
 		return err
-	}
-	defer a.Wipe()
-	rem, shas, err := s.ls(ctx, repo.URL, a)
-	if err != nil {
-		return err
-	}
-	if rem != nil {
-		if err := s.repos.PinObserved(ctx, repo, rem.HostKeyFingerprint); err != nil {
-			return err
-		}
 	}
 	if _, ok := shas[branch]; ok {
 		return nil
@@ -619,7 +576,7 @@ func (s *Service) verifyBranch(ctx context.Context, actorID uint64, repo *models
 			}
 		}
 	}
-	return apperr.New(apperr.CodeDockerGitRefNotFound, "docker.git.ref_not_found", "git branch or revision not found")
+	return apperr.New(apperr.CodeGitRefNotFound, "credentials.git_repo.ref_not_found", "git branch or revision not found")
 }
 
 // ensureProjectFree refuses a project name that already has containers on the
@@ -641,7 +598,7 @@ func (s *Service) lockParents(ctx context.Context, tx *gorm.DB, repoID, hostID u
 	if repoID != 0 {
 		if err := s.repo.LockRepoShare(ctx, tx, repoID); err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return apperr.New(apperr.CodeNotFound, "docker.git_repo.not_found", "Git repository not found")
+				return apperr.New(apperr.CodeNotFound, "credentials.git_repo.not_found", "Git repository not found")
 			}
 			return err
 		}
@@ -803,4 +760,31 @@ func ptrIfNonZero(v uint64) *uint64 {
 		return nil
 	}
 	return &v
+}
+
+// RepoDirsResult lists directories holding a Compose file at a branch head.
+type RepoDirsResult struct {
+	Branch string   `json:"branch"`
+	Dirs   []string `json:"dirs"`
+}
+
+// RepoDirs checks out the branch head of a Git repository and lists the
+// directories that contain a Compose file, for the application form.
+func (s *Service) RepoDirs(ctx context.Context, actorID, repoID uint64, branch string) (*RepoDirsResult, error) {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return nil, validation("docker.compose_app.branch_required", "branch is required")
+	}
+	tree, err := s.git.Checkout(ctx, actorID, repoID, branch, "", "docker.compose.repo_dirs")
+	if err != nil {
+		return nil, err
+	}
+	dirs, err := composefs.ComposeDirs(tree.FS, repoDirsMax)
+	if err != nil {
+		return nil, err
+	}
+	if dirs == nil {
+		dirs = []string{}
+	}
+	return &RepoDirsResult{Branch: branch, Dirs: dirs}, nil
 }

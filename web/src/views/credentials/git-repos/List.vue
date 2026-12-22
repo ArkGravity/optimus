@@ -5,7 +5,7 @@
         v-model:value="search"
         allow-clear
         style="width: 260px"
-        :placeholder="$t('docker.git.search')"
+        :placeholder="$t('credentials.git_repo.search')"
         @search="onSearch"
       />
       <a-button :loading="table.loading.value" @click="reload">
@@ -14,7 +14,7 @@
       </a-button>
       <a-button v-permission="WRITE" type="primary" class="create-repo" @click="openCreate">
         <template #icon><PlusOutlined /></template>
-        {{ $t('docker.git.create') }}
+        {{ $t('credentials.git_repo.create') }}
       </a-button>
     </a-space>
 
@@ -44,16 +44,16 @@
         <template v-else-if="column.key === 'actions'">
           <a-space>
             <a v-permission="WRITE" class="edit-repo" @click="openEdit(record)">{{ $t('common.edit') }}</a>
-            <a v-permission="WRITE" class="test-repo" :class="{ disabled: testing[record.id] }" @click="test(record)">{{ $t('docker.git.test') }}</a>
+            <a v-permission="WRITE" class="test-repo" :class="{ disabled: testing[record.id] }" @click="test(record)">{{ $t('credentials.git_repo.test') }}</a>
             <a-popconfirm
               v-if="record.host_key_fingerprint"
-              :title="$t('docker.git.confirm_retrust', { name: record.name })"
+              :title="$t('credentials.git_repo.confirm_retrust', { name: record.name })"
               @confirm="retrust(record)"
             >
-              <a v-permission="WRITE" class="retrust-repo">{{ $t('docker.git.retrust') }}</a>
+              <a v-permission="WRITE" class="retrust-repo">{{ $t('credentials.git_repo.retrust') }}</a>
             </a-popconfirm>
-            <a-popconfirm :title="$t('docker.git.confirm_delete', { name: record.name })" @confirm="remove(record)">
-              <a v-permission="WRITE" class="delete-repo danger">{{ $t('common.delete') }}</a>
+            <a-popconfirm :title="$t('credentials.git_repo.confirm_delete', { name: record.name })" @confirm="remove(record)">
+              <a v-permission="DELETE" class="delete-repo danger">{{ $t('common.delete') }}</a>
             </a-popconfirm>
           </a-space>
         </template>
@@ -70,7 +70,7 @@
       @show-size-change="(_: number, size: number) => table.setPageSize(size)"
     />
 
-    <GitRepoForm v-model:open="formOpen" :initial="editing" @saved="reload" />
+    <GitRepoEditModal v-model:open="formOpen" :initial="editing" @saved="reload" />
   </a-card>
 </template>
 
@@ -81,14 +81,15 @@ import { PlusOutlined, ReloadOutlined } from '@ant-design/icons-vue'
 import { useI18n } from '@/hooks/useI18n'
 import { usePageState } from '@/hooks/usePageState'
 import { useTable } from '@/hooks/useTable'
-import GitRepoForm from './GitRepoForm.vue'
-import { errorText, formatTime } from '../scope'
-import type { DockerGitRepoApi } from '@/api/docker/git-repo'
-import type { GitRepo } from '@/types/docker'
+import GitRepoEditModal from './components/GitRepoEditModal.vue'
+import { errorText, formatTime } from './format'
+import type { GitRepoApi } from '@/api/credentials/git-repo'
+import type { GitRepo } from '@/types/git-repo'
 
-const WRITE = 'docker:compose:write'
+const WRITE = 'credentials:git_repo:write'
+const DELETE = 'credentials:git_repo:delete'
 const { t } = useI18n()
-const repoApi = inject<DockerGitRepoApi>('dockerGitRepoApi')!
+const repoApi = inject<GitRepoApi>('gitRepoApi')!
 const search = ref('')
 usePageState({ search })
 
@@ -100,12 +101,12 @@ const table = useTable<GitRepo, { search?: string }>({
 })
 
 const columns = computed(() => [
-  { key: 'name', title: t('docker.git.name'), dataIndex: 'name' },
-  { key: 'url', title: t('docker.git.url'), dataIndex: 'url' },
-  { key: 'auth', title: t('docker.git.auth') },
-  { key: 'fingerprint', title: t('docker.git.fingerprint') },
-  { key: 'status', title: t('docker.git.status') },
-  { key: 'last_checked_at', title: t('docker.git.last_checked_at') },
+  { key: 'name', title: t('credentials.git_repo.name'), dataIndex: 'name' },
+  { key: 'url', title: t('credentials.git_repo.url'), dataIndex: 'url' },
+  { key: 'auth', title: t('credentials.git_repo.auth') },
+  { key: 'fingerprint', title: t('credentials.git_repo.fingerprint') },
+  { key: 'status', title: t('credentials.git_repo.status') },
+  { key: 'last_checked_at', title: t('credentials.git_repo.last_checked_at') },
   { key: 'actions', title: t('common.actions') },
 ])
 
@@ -114,14 +115,14 @@ const editing = ref<GitRepo | null>(null)
 const testing = reactive<Record<number, boolean>>({})
 
 function authLabel(repo: GitRepo) {
-  if (repo.auth_type === 'ssh_key') return repo.ssh_key_name || t('docker.git.auth_ssh_key')
-  return repo.auth_type === 'token' ? t('docker.git.auth_token') : t('docker.git.auth_none')
+  if (repo.auth_type === 'ssh_key') return repo.ssh_key_name || t('credentials.git_repo.auth_ssh_key')
+  return repo.auth_type === 'token' ? t('credentials.git_repo.auth_token') : t('credentials.git_repo.auth_none')
 }
 function statusBadge(ok?: boolean) {
   return ok === true ? 'success' : ok === false ? 'error' : 'default'
 }
 function statusLabel(ok?: boolean) {
-  return ok === true ? t('docker.git.reachable') : ok === false ? t('docker.git.unreachable') : t('docker.git.unknown')
+  return ok === true ? t('credentials.git_repo.reachable') : ok === false ? t('credentials.git_repo.unreachable') : t('credentials.git_repo.unknown')
 }
 
 function onSearch(value: string) {
@@ -147,8 +148,8 @@ async function test(repo: GitRepo) {
   testing[repo.id] = true
   try {
     const result = await repoApi.test(repo.id)
-    if (result.ok) message.success(t('docker.git.test_ok', { count: result.branches?.length ?? 0 }))
-    else message.error(result.message || t('docker.git.test_failed'))
+    if (result.ok) message.success(t('credentials.git_repo.test_ok', { count: result.branches?.length ?? 0 }))
+    else message.error(result.message || t('credentials.git_repo.test_failed'))
     reload()
   } catch (error) {
     message.error(errorText(error, t('network.error')))
@@ -160,7 +161,7 @@ async function test(repo: GitRepo) {
 async function retrust(repo: GitRepo) {
   try {
     await repoApi.retrust(repo.id)
-    message.success(t('docker.git.retrusted'))
+    message.success(t('credentials.git_repo.retrusted'))
     reload()
   } catch (error) {
     message.error(errorText(error, t('network.error')))
@@ -170,7 +171,7 @@ async function retrust(repo: GitRepo) {
 async function remove(repo: GitRepo) {
   try {
     await repoApi.remove(repo.id)
-    message.success(t('docker.git.deleted'))
+    message.success(t('credentials.git_repo.deleted'))
     reload()
   } catch (error) {
     message.error(errorText(error, t('network.error')))

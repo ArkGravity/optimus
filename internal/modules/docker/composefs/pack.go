@@ -1,4 +1,4 @@
-package gitsrc
+package composefs
 
 import (
 	"archive/tar"
@@ -22,6 +22,11 @@ var (
 	envKeyRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	envPlainRe = regexp.MustCompile(`^[A-Za-z0-9_./:@%+,=-]*$`)
 )
+
+// pathNotFound reports a compose directory missing at the checked-out commit.
+func pathNotFound() *apperr.BizError {
+	return apperr.New(apperr.CodeGitRefNotFound, "credentials.git_repo.ref_not_found", "git branch or revision not found")
+}
 
 func invalid(key, msg string) *apperr.BizError {
 	return apperr.New(apperr.CodeDockerComposeInvalid, "docker.compose.pack."+key, msg)
@@ -48,7 +53,7 @@ func Pack(fs billy.Filesystem, mtime time.Time, dir string, env map[string]strin
 	}
 	if dir != "." {
 		if fi, err := fs.Stat(dir); err != nil || !fi.IsDir() {
-			return nil, nil, refNotFound()
+			return nil, nil, pathNotFound()
 		}
 	}
 	for k := range env {

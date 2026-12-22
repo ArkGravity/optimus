@@ -18,13 +18,13 @@ import (
 
 	"github.com/ArkGravity/optimus/internal/infra/db"
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/infra/gitsrc"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	"github.com/ArkGravity/optimus/internal/modules/credentials"
+	"github.com/ArkGravity/optimus/internal/modules/credentials/gitrepo"
 	"github.com/ArkGravity/optimus/internal/modules/credentials/vault"
 	"github.com/ArkGravity/optimus/internal/modules/docker/composeapp"
-	"github.com/ArkGravity/optimus/internal/modules/docker/gitrepo"
-	"github.com/ArkGravity/optimus/internal/modules/docker/gitsrc"
 	"github.com/ArkGravity/optimus/internal/modules/docker/host"
 )
 
@@ -45,7 +45,7 @@ type fakes struct {
 // mismatch mimics gitsrc: a pinned key that differs from the server key fails.
 func (f *fakes) mismatch(a gitsrc.Auth) error {
 	if a.PinnedHostKey != nil && *a.PinnedHostKey != "" && *a.PinnedHostKey != f.fingerprint {
-		return apperr.New(apperr.CodeDockerHostKeyMismatch, "docker.git.host_key_mismatch", "git host key does not match the pinned fingerprint")
+		return apperr.New(apperr.CodeDockerHostKeyMismatch, "credentials.git_repo.host_key_mismatch", "git host key does not match the pinned fingerprint")
 	}
 	return nil
 }
@@ -118,15 +118,16 @@ func newFixture(t *testing.T) *fixture {
 	rec := audit.NewRecorder(gdb)
 	creds := credentials.New(gdb, cipher, rec)
 
-	repoSvc := gitrepo.NewService(gitrepo.NewRepo(gdb), cipher, creds.Consumer, rec)
+	repoSvc := gitrepo.NewService(gitrepo.NewRepo(gdb), cipher, creds.SSH, rec)
 	hostSvc := host.NewService(host.NewRepo(gdb), cipher, creds.Consumer, nil, rec)
 	fk := &fakes{branches: map[string]string{"main": headSHA, "dev": headSHA}}
 	repoSvc.SetGit(fk.ls, fk.checkout)
-	svc := composeapp.NewService(composeapp.NewRepo(gdb), repoSvc, hostSvc, cipher, rec)
-	svc.SetGit(fk.ls, fk.checkout)
+	appRepo := composeapp.NewRepo(gdb)
+	repoSvc.SetInUseCounter(appRepo)
+	svc := composeapp.NewService(appRepo, repoSvc, hostSvc, cipher, rec)
 	svc.SetContainers(fk.list)
 
-	r := &models.DockerGitRepo{Name: "r1", URL: "https://example.com/o/r.git", AuthType: "none"}
+	r := &models.CredentialGitRepo{Name: "r1", URL: "https://example.com/o/r.git", AuthType: "none"}
 	require.NoError(t, gdb.Create(r).Error)
 	h := &models.DockerHost{Name: "h1", Host: "10.0.0.5", Port: 22, SocketPath: "/var/run/docker.sock", AuthType: "password", Username: "root", PasswordEnc: []byte("x")}
 	require.NoError(t, gdb.Create(h).Error)
@@ -178,7 +179,7 @@ func TestCreate_RefusesUnknownBranch(t *testing.T) {
 	req := f.req("app1", "web")
 	req.Branch = "nope"
 	_, err := f.svc.Create(t.Context(), 0, "", "", req)
-	requireBiz(t, err, apperr.CodeDockerGitRefNotFound, "")
+	requireBiz(t, err, apperr.CodeGitRefNotFound, "")
 }
 
 func TestCreate_RefusesInvalidInputAndUnreachableHost(t *testing.T) {
@@ -361,7 +362,7 @@ func TestHostDelete_RefusedWhileLiveApps(t *testing.T) {
 	f := newFixture(t)
 	d := f.create(t, "app1", "web")
 	requireBiz(t, f.hosts.Delete(t.Context(), 0, "", "", f.hostID), apperr.CodeDockerComposeInUse, "docker.host.in_use")
-	requireBiz(t, f.repos.Delete(t.Context(), 0, "", "", f.repoID), apperr.CodeDockerComposeInUse, "docker.git_repo.in_use")
+	requireBiz(t, f.repos.Delete(t.Context(), 0, "", "", f.repoID), apperr.CodeGitRepoInUse, "credentials.git_repo.in_use")
 
 	require.NoError(t, f.svc.Repo().Transaction(t.Context(), func(tx *gorm.DB) error {
 		return f.svc.Repo().SoftDeleteTx(t.Context(), tx, d.ID)
@@ -501,7 +502,7 @@ func TestUpdate_HostChangeRefusedWhileDeploymentActive(t *testing.T) {
 
 func (f *fixture) repoFingerprint(t *testing.T, id uint64) string {
 	t.Helper()
-	var r models.DockerGitRepo
+	var r models.CredentialGitRepo
 	require.NoError(t, f.db.First(&r, id).Error)
 	if r.HostKeyFingerprint == nil {
 		return ""
@@ -522,7 +523,7 @@ func TestFiles_PinsObservedHostKeyAndRejectsMismatch(t *testing.T) {
 	f := newFixture(t)
 	d := f.create(t, "app1", "web")
 	// The repository was re-trusted: no pin.
-	require.NoError(t, f.db.Model(&models.DockerGitRepo{}).Where("id = ?", f.repoID).Update("host_key_fingerprint", nil).Error)
+	require.NoError(t, f.db.Model(&models.CredentialGitRepo{}).Where("id = ?", f.repoID).Update("host_key_fingerprint", nil).Error)
 
 	f.fk.fingerprint = "SHA256:new-server-key"
 	_, err := f.svc.Files(t.Context(), 0, d.ID, "head")
@@ -531,7 +532,7 @@ func TestFiles_PinsObservedHostKeyAndRejectsMismatch(t *testing.T) {
 
 	f.fk.fingerprint = "SHA256:impostor"
 	_, err = f.svc.Files(t.Context(), 0, d.ID, "head")
-	requireBiz(t, err, apperr.CodeDockerHostKeyMismatch, "docker.git.host_key_mismatch")
+	requireBiz(t, err, apperr.CodeDockerHostKeyMismatch, "credentials.git_repo.host_key_mismatch")
 	require.Equal(t, "SHA256:new-server-key", f.repoFingerprint(t, f.repoID))
 }
 
@@ -539,7 +540,7 @@ func TestStatus_PinsObservedHostKeyAndMismatchIsUnknown(t *testing.T) {
 	f := newFixture(t)
 	d := f.create(t, "app1", "web")
 	f.markDeployed(t, d.ID, headSHA, composeapp.Source{RepoID: f.repoID, Branch: "main", Path: "app"})
-	require.NoError(t, f.db.Model(&models.DockerGitRepo{}).Where("id = ?", f.repoID).Update("host_key_fingerprint", nil).Error)
+	require.NoError(t, f.db.Model(&models.CredentialGitRepo{}).Where("id = ?", f.repoID).Update("host_key_fingerprint", nil).Error)
 
 	f.fk.fingerprint = "SHA256:status-key"
 	st, err := f.svc.Status(t.Context(), 0, d.ID)
@@ -562,7 +563,7 @@ func TestFiles_DeployedReadsDeployedSource(t *testing.T) {
 	f.markDeployed(t, d.ID, deployed, composeapp.Source{RepoID: f.repoID, Branch: "main", Path: "app"})
 
 	// The binding moves to another repository, branch and directory.
-	r2 := &models.DockerGitRepo{Name: "r2", URL: "https://example.com/o/other.git", AuthType: "none"}
+	r2 := &models.CredentialGitRepo{Name: "r2", URL: "https://example.com/o/other.git", AuthType: "none"}
 	require.NoError(t, f.db.Create(r2).Error)
 	b, p := "dev", "other"
 	_, err := f.svc.Update(t.Context(), 0, "", "", d.ID, composeapp.UpdateRequest{RepoID: &r2.ID, Branch: &b, Path: &p})
@@ -603,4 +604,46 @@ func TestStatus_SourceChangedIsOutOfSync(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, composeapp.StatusOutOfSync, st.Status)
 	require.Equal(t, []string{composeapp.ReasonSourceChanged}, st.Reasons)
+}
+
+func TestCountLiveByRepoID_IgnoresDeleted(t *testing.T) {
+	f := newFixture(t)
+	live := f.create(t, "live", "live")
+	gone := f.create(t, "gone", "gone")
+	require.NoError(t, f.db.Delete(&models.DockerComposeApp{}, gone.ID).Error)
+	repo := f.svc.Repo()
+
+	n, err := repo.CountLiveByRepoID(t.Context(), f.db, f.repoID)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+	_ = live
+}
+
+func TestDetachDeleted_ListStillWorks(t *testing.T) {
+	f := newFixture(t)
+	f.create(t, "live", "live")
+	gone := f.create(t, "gone", "gone")
+	require.NoError(t, f.db.Delete(&models.DockerComposeApp{}, gone.ID).Error)
+	repo := f.svc.Repo()
+
+	require.NoError(t, repo.DetachDeletedByRepoID(t.Context(), f.db, f.repoID))
+	var nulls int64
+	require.NoError(t, f.db.Unscoped().Model(&models.DockerComposeApp{}).Where("id = ? AND repo_id IS NULL", gone.ID).Count(&nulls).Error)
+	require.EqualValues(t, 1, nulls, "soft-deleted application detached")
+	res, err := f.svc.List(t.Context(), composeapp.ListQuery{Page: 1, PageSize: 20})
+	require.NoError(t, err)
+	require.Len(t, res.Items, 1)
+	require.Equal(t, f.repoID, res.Items[0].RepoID)
+}
+
+func TestRepoDirs_ListsComposeDirectories(t *testing.T) {
+	f := newFixture(t)
+	res, err := f.svc.RepoDirs(t.Context(), 0, f.repoID, "main")
+	require.NoError(t, err)
+	require.Equal(t, &composeapp.RepoDirsResult{Branch: "main", Dirs: []string{"app", "other"}}, res)
+
+	_, err = f.svc.RepoDirs(t.Context(), 0, f.repoID, " ")
+	requireBiz(t, err, apperr.CodeValidation, "docker.compose_app.branch_required")
+	_, err = f.svc.RepoDirs(t.Context(), 0, f.repoID+100, "main")
+	requireBiz(t, err, apperr.CodeNotFound, "credentials.git_repo.not_found")
 }

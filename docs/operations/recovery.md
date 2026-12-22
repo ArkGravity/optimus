@@ -11,14 +11,21 @@ Every published release upgrades the previous one in place:
 3. Run `migrate`, then `seed`. Compose does both on `docker compose up -d --no-build`; for the binary run `optimus migrate -config <file> -dir up` and `optimus seed -config <file>`.
 4. Start the server and check sign-in and `GET /api/v1/health`.
 
-`seed` is idempotent: it adds new built-in menus and permissions and grants them to built-in roles. Custom roles keep their existing grants but must be granted new permissions explicitly (for example `k8s:storage:read`, `docker:environment:read`, `docker:environment:write`, `docker:compose:read`, `docker:compose:write`, `docker:compose:deploy`).
+`seed` is idempotent: it adds new built-in menus and permissions and grants them to built-in roles. Custom roles keep their existing grants but must be granted new permissions explicitly (for example `k8s:storage:read`, `docker:environment:read`, `docker:environment:write`, `docker:compose:read`, `docker:compose:write`, `docker:compose:deploy`,
+`credentials:git_repo:read`, `credentials:git_repo:write`,
+`credentials:git_repo:delete`).
 
 | Releases | Schema head |
 | --- | --- |
 | v0.1.0–v0.1.2 | 00019 |
 | v0.1.3 | 00020 |
 | v0.1.4–v0.1.5 | 00021 |
-| v0.1.6 and later | 00022 |
+| v0.1.7 and later | 00023 |
+
+v0.1.6 was withdrawn and its migration 00022 rewritten; a database created by
+v0.1.6 is not on the supported lineage and must be recreated (with an
+authorized backup) before installing v0.1.7. v0.1.5 databases upgrade in
+place.
 
 Keep the Compose project name and volumes stable across upgrades. Never use `docker compose down -v` to upgrade, recover or rotate passwords: it deletes the database.
 

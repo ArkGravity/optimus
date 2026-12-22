@@ -1,13 +1,13 @@
 import type { AxiosInstance } from 'axios'
 import type { Envelope } from '@/types/api'
 import type {
-  GitBranches, GitComposeDirs, GitRepo, GitRepoCreateRequest, GitRepoListQuery,
+  GitBranches, GitRepo, GitRepoCreateRequest, GitRepoListQuery,
   GitRepoListResponse, GitRepoProbeRequest, GitRepoTestResult, GitRepoUpdateRequest,
-} from '@/types/docker'
+} from '@/types/git-repo'
 
-/** Git repository client. Maps 1:1 to /api/v1/docker/git-repos. */
-export function makeDockerGitRepoApi(client: AxiosInstance) {
-  const base = '/docker/git-repos'
+/** Git repository client. Maps 1:1 to /api/v1/credentials/git-repos. */
+export function makeGitRepoApi(client: AxiosInstance) {
+  const base = '/credentials/git-repos'
   return {
     list: async (params: GitRepoListQuery = {}) => {
       const r = await client.get<Envelope<GitRepoListResponse>>(base, { params })
@@ -37,18 +37,13 @@ export function makeDockerGitRepoApi(client: AxiosInstance) {
       return r.data.data
     },
     retrust: async (id: number) => {
-      const r = await client.post<Envelope<GitRepo>>(`${base}/${id}/retrust`)
-      return r.data.data
+      await client.post<Envelope<null>>(`${base}/${id}/retrust`)
     },
     branches: async (id: number) => {
       const r = await client.get<Envelope<GitBranches>>(`${base}/${id}/branches`)
       return r.data.data
     },
-    composeDirs: async (id: number, branch: string) => {
-      const r = await client.get<Envelope<GitComposeDirs>>(`${base}/${id}/compose-dirs`, { params: { branch } })
-      return r.data.data
-    },
   }
 }
 
-export type DockerGitRepoApi = ReturnType<typeof makeDockerGitRepoApi>
+export type GitRepoApi = ReturnType<typeof makeGitRepoApi>

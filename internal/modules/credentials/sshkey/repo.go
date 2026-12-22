@@ -30,6 +30,13 @@ func (r *Repo) GetForUpdate(ctx context.Context, tx *gorm.DB, id uint64) (*model
 	return &m, nil
 }
 
+// CountGitReposBySSHKeyID counts Git repositories that reference the key.
+func (r *Repo) CountGitReposBySSHKeyID(ctx context.Context, tx *gorm.DB, id uint64) (int64, error) {
+	var n int64
+	err := tx.WithContext(ctx).Model(&models.CredentialGitRepo{}).Where("ssh_key_id = ?", id).Count(&n).Error
+	return n, err
+}
+
 func (r *Repo) DeleteTx(ctx context.Context, tx *gorm.DB, id uint64) error {
 	result := tx.WithContext(ctx).Delete(&models.CredentialSSHKey{}, id)
 	if result.Error != nil {

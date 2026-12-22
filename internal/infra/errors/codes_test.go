@@ -120,15 +120,32 @@ func TestDockerComposeCodes(t *testing.T) {
 		{apperr.CodeDockerComposeProjectExists, 44003, 409},
 		{apperr.CodeDockerDeploymentBusy, 44004, 409},
 		{apperr.CodeDockerHostKeyMismatch, 44106, 409},
-		{apperr.CodeDockerGitUnreachable, 44201, 500},
-		{apperr.CodeDockerGitAuthFailed, 44202, 500},
-		{apperr.CodeDockerGitRefNotFound, 44203, 404},
 		{apperr.CodeDockerComposeInvalid, 44204, 422},
 		{apperr.CodeDockerComposeUnavailable, 44205, 422},
 		{apperr.CodeDockerCommandFailed, 44206, 500},
 	}
 	for _, tc := range cases {
 		require.Equal(t, apperr.Code(tc.value), tc.code)
+		require.Equal(t, tc.status, apperr.HTTPStatus(tc.code), "code %d", tc.value)
+	}
+}
+
+func TestGitRepo45xxxCodes(t *testing.T) {
+	cases := []struct {
+		code   apperr.Code
+		value  int
+		status int
+	}{
+		{apperr.CodeGitRepoInUse, 45001, 409},
+		{apperr.CodeGitRepoSSHKeyInUse, 45002, 409},
+		{apperr.CodeGitUnreachable, 45201, 500},
+		{apperr.CodeGitAuthFailed, 45202, 500},
+		{apperr.CodeGitRefNotFound, 45203, 404},
+	}
+	for _, tc := range cases {
+		require.Equal(t, apperr.Code(tc.value), tc.code)
+		require.GreaterOrEqual(t, int(tc.code), 45000)
+		require.Less(t, int(tc.code), 46000)
 		require.Equal(t, tc.status, apperr.HTTPStatus(tc.code), "code %d", tc.value)
 	}
 }

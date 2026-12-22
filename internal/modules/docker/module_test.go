@@ -56,7 +56,8 @@ func setup(t *testing.T) (*gin.Engine, *audit.Recorder, uint64, uint64, func(str
 	cipher, err := vault.NewCipher(make([]byte, vault.KeyLen))
 	require.NoError(t, err)
 	rec := audit.NewRecorder(gdb)
-	mod := docker.New(gdb, cipher, credentials.New(gdb, cipher, rec).Consumer, rec)
+	creds := credentials.New(gdb, cipher, rec)
+	mod := docker.New(gdb, cipher, creds.Consumer, creds.GitRepo, rec)
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -170,11 +171,12 @@ func TestRoutes_ComposePermissionMatrix(t *testing.T) {
 	cipher, err := vault.NewCipher(make([]byte, vault.KeyLen))
 	require.NoError(t, err)
 	rec := audit.NewRecorder(gdb)
-	mod := docker.New(gdb, cipher, credentials.New(gdb, cipher, rec).Consumer, rec)
+	creds := credentials.New(gdb, cipher, rec)
+	mod := docker.New(gdb, cipher, creds.Consumer, creds.GitRepo, rec)
 	// Deployments are enqueued for real; keep their background run offline.
 	mod.Deploy.SetRemote(func(context.Context, uint64, uint64, string) (*models.DockerHost, deploy.Conn, error) {
 		return nil, nil, errors.New("offline")
-	}, nil)
+	})
 	t.Cleanup(mod.Deploy.Wait)
 
 	newUser := func(name string, codes ...string) uint64 {
@@ -195,11 +197,12 @@ func TestRoutes_ComposePermissionMatrix(t *testing.T) {
 	envReadWrite := newUser("env-rw", "docker:environment:read", "docker:compose:read", "docker:compose:write")
 	envDeploy := newUser("env-deploy", "docker:environment:read", "docker:compose:read", "docker:compose:deploy")
 	envAll := newUser("env-all", "docker:environment:read", "docker:compose:read", "docker:compose:write", "docker:compose:deploy")
+	envReadGit := newUser("env-read-git", "docker:environment:read", "docker:compose:read", "credentials:git_repo:read")
 
 	pw := []byte("x")
 	h := &models.DockerHost{Name: "h", Host: "10.0.0.1", Port: 22, AuthType: "password", Username: "u", PasswordEnc: pw}
 	require.NoError(t, gdb.Create(h).Error)
-	repo := &models.DockerGitRepo{Name: "r", URL: "https://example.test/r.git", AuthType: "none"}
+	repo := &models.CredentialGitRepo{Name: "r", URL: "https://example.test/r.git", AuthType: "none"}
 	require.NoError(t, gdb.Create(repo).Error)
 	app := &models.DockerComposeApp{Name: "a", RepoID: repo.ID, Branch: "main", Path: ".", HostID: h.ID, ProjectName: "demo"}
 	require.NoError(t, gdb.Create(app).Error)
@@ -228,16 +231,11 @@ func TestRoutes_ComposePermissionMatrix(t *testing.T) {
 	base := "/api/v1/docker/"
 	type route struct{ method, path, body string }
 	reads := []route{
-		{"GET", base + "git-repos", ""}, {"GET", base + "git-repos/" + rid, ""},
-		{"GET", base + "git-repos/" + rid + "/branches", ""}, {"GET", base + "git-repos/" + rid + "/compose-dirs", ""},
 		{"GET", base + "compose-apps", ""}, {"GET", base + "compose-apps/" + id, ""},
 		{"GET", base + "compose-apps/" + id + "/status", ""}, {"GET", base + "compose-apps/" + id + "/files", ""},
 		{"GET", base + "compose-apps/" + id + "/deployments", ""}, {"GET", base + "compose-apps/" + id + "/deployments/1", ""},
 	}
 	writes := []route{
-		{"POST", base + "git-repos", "{}"}, {"POST", base + "git-repos/probe", "{}"},
-		{"POST", base + "git-repos/" + rid + "/test", ""}, {"POST", base + "git-repos/" + rid + "/retrust", ""},
-		{"PUT", base + "git-repos/" + rid, "{}"}, {"DELETE", base + "git-repos/" + rid, ""},
 		{"POST", base + "compose-apps", "{}"}, {"PUT", base + "compose-apps/" + id, "{}"},
 		{"PUT", base + "compose-apps/" + id + "/env", "{}"},
 	}
@@ -289,6 +287,21 @@ func TestRoutes_ComposePermissionMatrix(t *testing.T) {
 	require.Equal(t, "pending", data["status"])
 	mod.Deploy.Wait()
 
+	// Git repositories are no longer served under /docker.
+	gone := httptest.NewRecorder()
+	goneReq := httptest.NewRequest("GET", base+"git-repos", nil)
+	goneReq.Header.Set("X-Test-User", strconv.FormatUint(envAll, 10))
+	r.ServeHTTP(gone, goneReq)
+	require.Equal(t, http.StatusNotFound, gone.Code)
+	// Compose directory discovery reads repository content, so it also needs
+	// credentials:git_repo:read.
+	repoDirs := base + "compose-apps/repo-dirs?repo_id=" + rid + "&branch=main"
+	status, _ = call(envAll, "GET", repoDirs, "")
+	require.Equal(t, http.StatusForbidden, status, "repo-dirs without credentials:git_repo:read")
+	status, _ = call(envReadGit, "GET", repoDirs, "")
+	require.NotEqual(t, http.StatusForbidden, status, "repo-dirs with credentials:git_repo:read")
+	require.NotEqual(t, http.StatusNotFound, status)
+
 	// envAll deleting is allowed through the gate (the app has no live
 	// deployment left to block it; detach never touches the host).
 	status, _ = call(envAll, deleteRoute.method, deleteRoute.path+"?mode=detach", "")
@@ -301,11 +314,12 @@ func TestModuleStart_FailsInterruptedDeployments(t *testing.T) {
 	cipher, err := vault.NewCipher(make([]byte, vault.KeyLen))
 	require.NoError(t, err)
 	rec := audit.NewRecorder(gdb)
-	mod := docker.New(gdb, cipher, credentials.New(gdb, cipher, rec).Consumer, rec)
+	creds := credentials.New(gdb, cipher, rec)
+	mod := docker.New(gdb, cipher, creds.Consumer, creds.GitRepo, rec)
 
 	h := &models.DockerHost{Name: "h", Host: "10.0.0.1", Port: 22, AuthType: "password", Username: "u", PasswordEnc: []byte("x")}
 	require.NoError(t, gdb.Create(h).Error)
-	repo := &models.DockerGitRepo{Name: "r", URL: "https://example.test/r.git", AuthType: "none"}
+	repo := &models.CredentialGitRepo{Name: "r", URL: "https://example.test/r.git", AuthType: "none"}
 	require.NoError(t, gdb.Create(repo).Error)
 	app := &models.DockerComposeApp{Name: "a", RepoID: repo.ID, Branch: "main", Path: ".", HostID: h.ID, ProjectName: "demo"}
 	require.NoError(t, gdb.Create(app).Error)

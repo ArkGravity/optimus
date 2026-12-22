@@ -116,11 +116,16 @@ const (
 	CodeDockerResourceConflict     Code = 44105 // Engine refused: image in use, container running, etc.
 	CodeDockerHostKeyMismatch      Code = 44106 // pinned SSH host key differs from the presented key
 
-	// 44200-44299 compose GitOps: Git access and remote compose execution.
-	CodeDockerGitUnreachable     Code = 44201 // Git remote network/TLS/SSH transport failure
-	CodeDockerGitAuthFailed      Code = 44202 // Git authentication rejected
-	CodeDockerGitRefNotFound     Code = 44203 // branch or path missing in the repository
+	// 44200-44299 compose GitOps: remote compose execution (44201-44203 retired).
 	CodeDockerComposeInvalid     Code = 44204 // compose file rejected (config error, build, unsafe path, size)
 	CodeDockerComposeUnavailable Code = 44205 // docker compose plugin missing on the host
 	CodeDockerCommandFailed      Code = 44206 // remote compose command exited non-zero
+
+	// 45xxx Git repositories (credentials). 45001-45099 metadata; 45200-45299
+	// Git access. Host key mismatch reuses CodeDockerHostKeyMismatch (44106).
+	CodeGitRepoInUse       Code = 45001 // repository delete blocked: referenced by live consumers
+	CodeGitRepoSSHKeyInUse Code = 45002 // ssh key delete blocked: referenced by Git repositories
+	CodeGitUnreachable     Code = 45201 // Git remote network/TLS/SSH transport failure
+	CodeGitAuthFailed      Code = 45202 // Git authentication rejected
+	CodeGitRefNotFound     Code = 45203 // branch or revision missing in the repository
 )

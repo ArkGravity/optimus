@@ -52,6 +52,11 @@
       "permission": "credentials:cloud_key:read"
     },
     {
+      "component": "credentials/git-repos/List",
+      "path": "/credentials/git-repos",
+      "permission": "credentials:git_repo:read"
+    },
+    {
       "component": "system/users/List",
       "path": "/system/users",
       "permission": "system:user:read"

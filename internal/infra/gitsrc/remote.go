@@ -26,7 +26,7 @@ type Remote struct {
 }
 
 func refNotFound() *apperr.BizError {
-	return apperr.New(apperr.CodeDockerGitRefNotFound, "docker.git.ref_not_found", "git branch or revision not found")
+	return apperr.New(apperr.CodeGitRefNotFound, "credentials.git_repo.ref_not_found", "git branch or revision not found")
 }
 
 // LsRemote lists the branches of a repository without cloning it.

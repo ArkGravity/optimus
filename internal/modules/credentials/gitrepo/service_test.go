@@ -6,9 +6,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 
@@ -19,13 +21,13 @@ import (
 
 	"github.com/ArkGravity/optimus/internal/infra/db"
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/infra/gitsrc"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	"github.com/ArkGravity/optimus/internal/modules/credentials"
+	"github.com/ArkGravity/optimus/internal/modules/credentials/gitrepo"
 	"github.com/ArkGravity/optimus/internal/modules/credentials/sshkey"
 	"github.com/ArkGravity/optimus/internal/modules/credentials/vault"
-	"github.com/ArkGravity/optimus/internal/modules/docker/gitrepo"
-	"github.com/ArkGravity/optimus/internal/modules/docker/gitsrc"
 )
 
 type fakeGit struct {
@@ -83,7 +85,7 @@ func newFixture(t *testing.T) *fixture {
 	rec := audit.NewRecorder(gdb)
 	creds := credentials.New(gdb, cipher, rec)
 	fg := &fakeGit{fingerprint: "SHA256:first"}
-	svc := gitrepo.NewService(gitrepo.NewRepo(gdb), cipher, creds.Consumer, rec)
+	svc := gitrepo.NewService(gitrepo.NewRepo(gdb), cipher, creds.SSH, rec)
 	svc.SetGit(fg.ls, fg.checkout)
 	return &fixture{svc: svc, keys: creds.SSH, cipher: cipher, git: fg, db: gdb}
 }
@@ -129,7 +131,7 @@ func TestCreate_InfersAuthMismatchRejected(t *testing.T) {
 		{Name: "d", URL: "ssh://git@example.com/o/r.git", AuthType: "token", Token: "t"},
 	} {
 		_, err := f.svc.Create(t.Context(), 0, "", "", c)
-		requireBiz(t, err, apperr.CodeValidation, "docker.git_repo.auth_scheme_mismatch")
+		requireBiz(t, err, apperr.CodeValidation, "credentials.git_repo.auth_scheme_mismatch")
 	}
 	require.Zero(t, f.git.calls, "mismatches are rejected before any network call")
 }
@@ -151,13 +153,13 @@ func TestCreate_RejectsUnsafeURLs(t *testing.T) {
 
 func TestCreate_ProbesAndFailsClosed(t *testing.T) {
 	f := newFixture(t)
-	f.git.err = apperr.New(apperr.CodeDockerGitUnreachable, "docker.git.unreachable", "git repository is unreachable")
+	f.git.err = apperr.New(apperr.CodeGitUnreachable, "credentials.git_repo.unreachable", "git repository is unreachable")
 	_, err := f.svc.Create(t.Context(), 0, "", "", gitrepo.CreateRequest{Name: "r", URL: "https://example.com/o/r.git", AuthType: "none"})
-	requireBiz(t, err, apperr.CodeDockerGitUnreachable, "docker.git.unreachable")
+	requireBiz(t, err, apperr.CodeGitUnreachable, "credentials.git_repo.unreachable")
 	var n int64
-	require.NoError(t, f.db.Model(&models.DockerGitRepo{}).Count(&n).Error)
+	require.NoError(t, f.db.Model(&models.CredentialGitRepo{}).Count(&n).Error)
 	require.Zero(t, n)
-	require.Zero(t, f.auditCount(t, "docker.git_repo.create"))
+	require.Zero(t, f.auditCount(t, "credentials.git_repo.create"))
 }
 
 func TestCreate_PinsFingerprintFromProbe(t *testing.T) {
@@ -173,10 +175,10 @@ func TestCreate_PinsFingerprintFromProbe(t *testing.T) {
 	require.NotNil(t, d.LastCheckOK)
 	require.True(t, *d.LastCheckOK)
 	require.NotEmpty(t, f.git.seen[0].PrivateKey, "probe receives vault key material")
-	require.Equal(t, int64(1), f.auditCount(t, "docker.git_repo.create"))
+	require.Equal(t, int64(1), f.auditCount(t, "credentials.git_repo.create"))
 
 	_, err = f.svc.Create(t.Context(), 0, "", "", gitrepo.CreateRequest{Name: "r", URL: "https://example.com/x.git", AuthType: "none"})
-	requireBiz(t, err, apperr.CodeConflict, "docker.git_repo.name_taken")
+	requireBiz(t, err, apperr.CodeConflict, "credentials.git_repo.name_taken")
 }
 
 func TestUpdate_EmptyTokenKeepsStored(t *testing.T) {
@@ -184,23 +186,23 @@ func TestUpdate_EmptyTokenKeepsStored(t *testing.T) {
 	d, err := f.svc.Create(t.Context(), 0, "", "", gitrepo.CreateRequest{Name: "r", URL: "https://example.com/o/r.git", AuthType: "token", Username: "bot", Token: "s3cret"})
 	require.NoError(t, err)
 	require.True(t, d.HasToken)
-	var before models.DockerGitRepo
+	var before models.CredentialGitRepo
 	require.NoError(t, f.db.First(&before, d.ID).Error)
 
 	d2, err := f.svc.Update(t.Context(), 0, "", "", d.ID, gitrepo.UpdateRequest{Description: sptr("hi"), Token: sptr("")})
 	require.NoError(t, err)
 	require.Equal(t, "hi", d2.Description)
 	require.True(t, d2.HasToken)
-	var after models.DockerGitRepo
+	var after models.CredentialGitRepo
 	require.NoError(t, f.db.First(&after, d.ID).Error)
 	require.Equal(t, before.TokenEnc, after.TokenEnc)
-	require.Equal(t, int64(1), f.auditCount(t, "docker.git_repo.update"))
+	require.Equal(t, int64(1), f.auditCount(t, "credentials.git_repo.update"))
 
 	// Switching to token auth from none requires a token.
 	n, err := f.svc.Create(t.Context(), 0, "", "", gitrepo.CreateRequest{Name: "n", URL: "https://example.com/n.git", AuthType: "none"})
 	require.NoError(t, err)
 	_, err = f.svc.Update(t.Context(), 0, "", "", n.ID, gitrepo.UpdateRequest{AuthType: sptr("token")})
-	requireBiz(t, err, apperr.CodeValidation, "docker.git_repo.token_required")
+	requireBiz(t, err, apperr.CodeValidation, "credentials.git_repo.token_required")
 }
 
 func TestUpdate_URLChangeRepinsFromProbe(t *testing.T) {
@@ -214,7 +216,7 @@ func TestUpdate_URLChangeRepinsFromProbe(t *testing.T) {
 	require.Equal(t, "SHA256:first", d2.HostKeyFingerprint, "re-pinned from the update probe")
 	require.True(t, *d2.LastCheckOK)
 	var ev models.AuditLog
-	require.NoError(t, f.db.Where("action = ?", "docker.git_repo.update").First(&ev).Error)
+	require.NoError(t, f.db.Where("action = ?", "credentials.git_repo.update").First(&ev).Error)
 	require.Contains(t, string(ev.Payload), "host_key_fingerprint")
 }
 
@@ -235,29 +237,73 @@ func TestGet_NeverReturnsToken(t *testing.T) {
 	require.EqualValues(t, 1, list.Total)
 }
 
-func TestDelete_RefusedWhileLiveAppsReference(t *testing.T) {
-	f := newFixture(t)
+// fakeInUse records counter calls; live is what CountLiveByRepoID returns.
+type fakeInUse struct {
+	live     int64
+	detached []uint64
+	inTx     bool
+}
+
+func (c *fakeInUse) CountLiveByRepoID(_ context.Context, tx *gorm.DB, _ uint64) (int64, error) {
+	c.inTx = tx != nil
+	return c.live, nil
+}
+
+func (c *fakeInUse) DetachDeletedByRepoID(_ context.Context, tx *gorm.DB, id uint64) error {
+	c.inTx = c.inTx && tx != nil
+	c.detached = append(c.detached, id)
+	return nil
+}
+
+func (f *fixture) createTokenRepo(t *testing.T) *gitrepo.Detail {
+	t.Helper()
 	d, err := f.svc.Create(t.Context(), 0, "", "", gitrepo.CreateRequest{Name: "r", URL: "https://example.com/o/r.git", AuthType: "token", Token: "tok"})
 	require.NoError(t, err)
-	host := &models.DockerHost{Name: "h", Host: "10.0.0.1", Port: 22, SocketPath: "/var/run/docker.sock", AuthType: "password", Username: "root", PasswordEnc: []byte("x")}
-	require.NoError(t, f.db.Create(host).Error)
-	app := &models.DockerComposeApp{Name: "a", RepoID: d.ID, Branch: "main", Path: ".", HostID: host.ID, ProjectName: "a"}
-	require.NoError(t, f.db.Create(app).Error)
+	return d
+}
 
-	err = f.svc.Delete(t.Context(), 0, "", "", d.ID)
-	requireBiz(t, err, apperr.CodeDockerComposeInUse, "docker.git_repo.in_use")
+func TestDelete_RefusedByLiveApp(t *testing.T) {
+	f := newFixture(t)
+	d := f.createTokenRepo(t)
+	counter := &fakeInUse{live: 2}
+	f.svc.SetInUseCounter(counter)
+
+	err := f.svc.Delete(t.Context(), 0, "", "", d.ID)
+	requireBiz(t, err, apperr.CodeGitRepoInUse, "credentials.git_repo.in_use")
+	require.Empty(t, counter.detached, "refusal must not detach")
 	_, err = f.svc.Get(t.Context(), d.ID)
 	require.NoError(t, err)
+	require.Zero(t, f.auditCount(t, "credentials.git_repo.delete"))
+}
 
-	require.NoError(t, f.db.Delete(app).Error)
+func TestDelete_DetachesThenDeletes(t *testing.T) {
+	f := newFixture(t)
+	d := f.createTokenRepo(t)
+	counter := &fakeInUse{}
+	f.svc.SetInUseCounter(counter)
+
 	require.NoError(t, f.svc.Delete(t.Context(), 0, "", "", d.ID))
-	var row models.DockerGitRepo
-	require.NoError(t, f.db.Unscoped().First(&row, d.ID).Error)
-	require.True(t, row.DeletedAt.Valid)
-	require.Nil(t, row.TokenEnc, "deleted rows drop sealed tokens")
-	require.Equal(t, int64(1), f.auditCount(t, "docker.git_repo.delete"))
-	_, err = f.svc.Get(t.Context(), d.ID)
-	requireBiz(t, err, apperr.CodeNotFound, "docker.git_repo.not_found")
+	require.Equal(t, []uint64{d.ID}, counter.detached)
+	require.True(t, counter.inTx, "counter calls run inside the delete transaction")
+	var n int64
+	require.NoError(t, f.db.Model(&models.CredentialGitRepo{}).Where("id = ?", d.ID).Count(&n).Error)
+	require.Zero(t, n, "repositories are hard-deleted")
+	var ev models.AuditLog
+	require.NoError(t, f.db.Where("action = ?", "credentials.git_repo.delete").First(&ev).Error)
+	require.Equal(t, "credentials.git_repo", ev.TargetType)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal(ev.Payload, &payload))
+	require.Equal(t, "r", payload["name"])
+	_, err := f.svc.Get(t.Context(), d.ID)
+	requireBiz(t, err, apperr.CodeNotFound, "credentials.git_repo.not_found")
+}
+
+func TestDelete_NilCounter(t *testing.T) {
+	f := newFixture(t)
+	d := f.createTokenRepo(t)
+	require.NoError(t, f.svc.Delete(t.Context(), 0, "", "", d.ID))
+	_, err := f.svc.Get(t.Context(), d.ID)
+	requireBiz(t, err, apperr.CodeNotFound, "credentials.git_repo.not_found")
 }
 
 func TestTest_RecordsResultAndPinsIfUnset(t *testing.T) {
@@ -265,7 +311,7 @@ func TestTest_RecordsResultAndPinsIfUnset(t *testing.T) {
 	// Insert directly so no fingerprint is pinned.
 	enc, err := f.cipher.Seal([]byte("tok"))
 	require.NoError(t, err)
-	m := &models.DockerGitRepo{Name: "r", URL: "https://example.com/o/r.git", AuthType: "token", TokenEnc: enc, Username: "bot"}
+	m := &models.CredentialGitRepo{Name: "r", URL: "https://example.com/o/r.git", AuthType: "token", TokenEnc: enc, Username: "bot"}
 	require.NoError(t, f.db.Create(m).Error)
 
 	res, err := f.svc.Test(t.Context(), 0, "", "", m.ID)
@@ -279,11 +325,14 @@ func TestTest_RecordsResultAndPinsIfUnset(t *testing.T) {
 	require.Equal(t, "SHA256:first", got.HostKeyFingerprint)
 
 	// A different observed key does not overwrite the pin.
-	require.NoError(t, f.svc.PinIfUnset(t.Context(), m.ID, "SHA256:other"))
+	f.git.fingerprint = "SHA256:other"
+	_, err = f.svc.Test(t.Context(), 0, "", "", m.ID)
+	require.NoError(t, err)
 	got, _ = f.svc.Get(t.Context(), m.ID)
 	require.Equal(t, "SHA256:first", got.HostKeyFingerprint)
+	f.git.fingerprint = "SHA256:first"
 
-	f.git.err = apperr.New(apperr.CodeDockerGitAuthFailed, "docker.git.auth_failed", "git authentication failed")
+	f.git.err = apperr.New(apperr.CodeGitAuthFailed, "credentials.git_repo.auth_failed", "git authentication failed")
 	res, err = f.svc.Test(t.Context(), 0, "", "", m.ID)
 	require.NoError(t, err)
 	require.False(t, res.OK)
@@ -307,7 +356,7 @@ func TestRetrust_ClearsPinAndAudits(t *testing.T) {
 	require.NoError(t, f.svc.Retrust(t.Context(), 0, "", "", d.ID))
 	got, _ := f.svc.Get(t.Context(), d.ID)
 	require.Empty(t, got.HostKeyFingerprint)
-	require.Equal(t, int64(1), f.auditCount(t, "docker.git_repo.retrust"))
+	require.Equal(t, int64(1), f.auditCount(t, "credentials.git_repo.retrust"))
 }
 
 func TestProbe_UsesStoredTokenOnlyForSavedURL(t *testing.T) {
@@ -320,33 +369,17 @@ func TestProbe_UsesStoredTokenOnlyForSavedURL(t *testing.T) {
 	require.True(t, res.OK)
 	require.Equal(t, "tok", string(f.git.seen[calls].Token))
 	_, err = f.svc.Probe(t.Context(), 0, gitrepo.ProbeRequest{RepoID: &d.ID, URL: "https://evil.example.com/o/r.git", AuthType: "token"})
-	requireBiz(t, err, apperr.CodeValidation, "docker.git_repo.stored_secret_url_changed")
+	requireBiz(t, err, apperr.CodeValidation, "credentials.git_repo.stored_secret_url_changed")
 }
 
-func TestBranchesAndComposeDirs(t *testing.T) {
+func TestBranches_ListsAdvertisedBranches(t *testing.T) {
 	f := newFixture(t)
 	d, err := f.svc.Create(t.Context(), 0, "", "", gitrepo.CreateRequest{Name: "r", URL: "https://example.com/o/r.git", AuthType: "none"})
 	require.NoError(t, err)
 	b, err := f.svc.Branches(t.Context(), 0, d.ID)
 	require.NoError(t, err)
 	require.Equal(t, "main", b.DefaultBranch)
-	dirs, err := f.svc.ComposeDirs(t.Context(), 0, d.ID, "main")
-	require.NoError(t, err)
-	require.Equal(t, []string{"app"}, dirs.Dirs)
-}
-
-func TestComposeDirs_PinsObservedHostKeyAfterRetrust(t *testing.T) {
-	f := newFixture(t)
-	key := f.createKey(t, "k")
-	d, err := f.svc.Create(t.Context(), 0, "", "", gitrepo.CreateRequest{Name: "r", URL: "git@a.example.com:o/r.git", AuthType: "ssh_key", SSHKeyID: uptr(key.ID)})
-	require.NoError(t, err)
-	require.NoError(t, f.svc.Retrust(t.Context(), 0, "", "", d.ID))
-	f.git.fingerprint = "SHA256:rotated"
-	_, err = f.svc.ComposeDirs(t.Context(), 0, d.ID, "main")
-	require.NoError(t, err)
-	got, err := f.svc.Get(t.Context(), d.ID)
-	require.NoError(t, err)
-	require.Equal(t, "SHA256:rotated", got.HostKeyFingerprint, "the checkout pins the observed key")
+	require.Equal(t, []string{"dev", "main"}, b.Branches)
 }
 
 func TestUpdate_ProbesAndFailsClosed(t *testing.T) {
@@ -356,9 +389,9 @@ func TestUpdate_ProbesAndFailsClosed(t *testing.T) {
 	require.NoError(t, err)
 	calls := f.git.calls
 
-	f.git.err = apperr.New(apperr.CodeDockerGitUnreachable, "docker.git.unreachable", "git repository is unreachable")
+	f.git.err = apperr.New(apperr.CodeGitUnreachable, "credentials.git_repo.unreachable", "git repository is unreachable")
 	_, err = f.svc.Update(t.Context(), 0, "", "", d.ID, gitrepo.UpdateRequest{URL: sptr("git@b.example.com:o/r.git")})
-	requireBiz(t, err, apperr.CodeDockerGitUnreachable, "docker.git.unreachable")
+	requireBiz(t, err, apperr.CodeGitUnreachable, "credentials.git_repo.unreachable")
 	require.Equal(t, calls+1, f.git.calls)
 	got, _ := f.svc.Get(t.Context(), d.ID)
 	require.Equal(t, "git@a.example.com:o/r.git", got.URL)
@@ -379,3 +412,5 @@ func TestUpdate_ProbesAndFailsClosed(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, calls, f.git.calls)
 }
+
+func uintToString(v uint64) string { return strconv.FormatUint(v, 10) }

@@ -7,7 +7,7 @@ Optimus 支持 Linux amd64 与 arm64。可使用 **Docker Compose**（自带 Pos
 从 [GitHub Releases](https://github.com/ArkGravity/optimus/releases) 选择最新版本：
 
 ```bash
-VERSION=v0.1.6
+VERSION=v0.1.5
 ```
 
 ## 下载与校验
@@ -33,7 +33,7 @@ docker run --rm ghcr.io/arkgravity/optimus:$VERSION vault-keygen   # vault 密�
 
 编辑 `.env`：
 
-- `COMPOSE_PROJECT_NAME=optimus-prod`、`IMAGE_REPOSITORY=ghcr.io/arkgravity`（或 `docker.io/logic3579`）、`OPTIMUS_VERSION=v0.1.6`（所选版本）。
+- `COMPOSE_PROJECT_NAME=optimus-prod`、`IMAGE_REPOSITORY=ghcr.io/arkgravity`（或 `docker.io/logic3579`）、`OPTIMUS_VERSION=v0.1.5`（所选版本）。
 - `POSTGRES_PASSWORD` 填数据库密码，`OPTIMUS_DATABASE_DSN` 使用相同的用户、密码和库名（主机为 `postgres`）。
 - `OPTIMUS_JWT_SECRET` 填 JWT 密钥。
 - `OPTIMUS_VAULT_MASTER_KEY` 填 vault 密钥。**务必备份且不要更换**，否则已保存的凭据无法解密。
