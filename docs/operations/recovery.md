@@ -20,12 +20,7 @@ Every published release upgrades the previous one in place:
 | v0.1.0–v0.1.2 | 00019 |
 | v0.1.3 | 00020 |
 | v0.1.4–v0.1.5 | 00021 |
-| v0.1.7 and later | 00023 |
-
-v0.1.6 was withdrawn and its migration 00022 rewritten; a database created by
-v0.1.6 is not on the supported lineage and must be recreated (with an
-authorized backup) before installing v0.1.7. v0.1.5 databases upgrade in
-place.
+| v0.1.6 and later | 00023 |
 
 Keep the Compose project name and volumes stable across upgrades. Never use `docker compose down -v` to upgrade, recover or rotate passwords: it deletes the database.
 

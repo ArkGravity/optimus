@@ -27,24 +27,19 @@ mappings for historical paths.
 
 ## Status
 
-- Latest release: **v0.1.5**; the next release is **v0.1.7** (Git
-  repositories under Credentials, Docker Compose GitOps). v0.1.6 is withdrawn
-  and never reused; see [history](docs/history.md#releases) before touching
-  releases or tags.
+- Latest release: **v0.1.5**; **v0.1.6** (Git repositories under Credentials,
+  Docker Compose GitOps) is being prepared. See
+  [history](docs/history.md#releases) before touching releases or tags.
 - Schema head: `00023_create_docker_compose.sql`; the next migration is 00024.
-  The 00001–00023 migrations are the only supported lineage (00022 and 00023
-  replaced v0.1.6's `00022_create_docker_compose.sql`).
-- Environments: Dev and Production (UAT skipped). Production ran the
-  withdrawn v0.1.6 and is rebuilt from v0.1.7 (operator decision,
-  2026-12-22). Earlier acceptance records are in
+  The published 00001–00023 migrations are the only supported lineage.
+- Environments: Dev and Production (UAT skipped). Production is installed
+  fresh from v0.1.6. Earlier acceptance records are in
   [history](docs/history.md#acceptance-records).
   Fixture and CI evidence never substitutes for real-provider or operator
   acceptance; record them separately.
 - Published migrations, version tags, images and release attachments are
   immutable; publish a new version for corrections and never move a tag. The
-  2026-12-16 removal of v0.1.0–v0.1.4 and the 2026-12-22 withdrawal of v0.1.6
-  (Release, tag and images, with its 00022 migration rewritten) were explicit
-  operator exceptions.
+  2026-12-16 removal of v0.1.0–v0.1.4 was an explicit operator exception.
 
 ## Repository Layout
 
