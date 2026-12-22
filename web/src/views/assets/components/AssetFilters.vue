@@ -3,7 +3,7 @@
     <div class="filter-row">
       <span class="filter-control">
         <a-select
-          data-testid="provider" :value="controller.filters.value.provider" :options="providers"
+          data-testid="provider" :value="controller.filters.value.provider" :options="providerOptions"
           allow-clear :placeholder="t('assets.filters.provider')" :aria-label="t('assets.filters.provider')"
           @change="setProvider"
         />
@@ -99,11 +99,11 @@ import { DownOutlined } from '@ant-design/icons-vue'
 import type { AssetFilterState, AssetFiltersController } from '@/hooks/use-asset-filters'
 import { useI18n } from '@/hooks/useI18n'
 import type { LocationType, Provider } from '@/types/assets'
+import { providerOptions } from '@/utils/cloud-provider'
 
 const props = defineProps<{ controller: AssetFiltersController; locationType?: LocationType }>()
 const emit = defineEmits<{ change: [] }>()
 const { t } = useI18n()
-const providers = [{ value: 'aws', label: 'AWS' }, { value: 'aliyun', label: 'Aliyun' }, { value: 'gcp', label: 'GCP' }]
 const scopeFields = ['project_id', 'region', 'zone'] as const
 const instanceFields = ['vpc_id', 'ip', 'tag_key', 'tag_value'] as const
 const stateOptions = ['pending', 'running', 'stopping', 'stopped', 'suspended', 'terminated', 'error', 'unknown'].map(value => ({ value, label: value }))

@@ -38,6 +38,7 @@
           </template>
           <template v-else>{{ $t('credentials.cloud_keys.access_key_auth') }}</template>
         </template>
+        <template v-else-if="column.key === 'provider'">{{ providerLabel(record.provider) }}</template>
         <template v-else-if="column.key === 'updated_at'">
           {{ formatTime(record.updated_at) }}
         </template>
@@ -84,6 +85,7 @@ import CloudKeyEditModal from './components/CloudKeyEditModal.vue'
 import type { CloudKeyApi } from '@/api/credentials/cloud-key'
 import type { CloudKeySummary, CloudKeyListQuery, CloudProvider } from '@/types/api'
 import { formatDateTime } from '@/utils/date-time'
+import { providerLabel, providerOptions as cloudProviderOptions } from '@/utils/cloud-provider'
 
 const { t } = useI18n()
 const cloudKeyApi = inject<CloudKeyApi>('cloudKeyApi')!
@@ -93,9 +95,7 @@ const providerInput = ref<'' | CloudProvider>('')
 
 const providerOptions = computed(() => [
   { value: '',      label: t('credentials.filter_provider_all') },
-  { value: 'aliyun', label: 'Aliyun' },
-  { value: 'aws',   label: 'AWS' },
-  { value: 'gcp',   label: 'GCP' },
+  ...cloudProviderOptions,
 ])
 
 const table = useTable<CloudKeySummary, CloudKeyListQuery>({

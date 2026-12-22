@@ -22,7 +22,8 @@
       :scroll="{ x: 'max-content' }"
     >
       <template #bodyCell="{ column, record }">
-        <template v-if="column.key === 'account'">{{ record.cloud_account_name || record.cloud_account_id }}</template>
+        <template v-if="column.key === 'provider'">{{ providerLabel(record.provider) }}</template>
+        <template v-else-if="column.key === 'account'">{{ record.cloud_account_name || record.cloud_account_id }}</template>
         <template v-else-if="column.key === 'location'">{{ locationLabel(record, t) }}</template>
         <template v-else-if="column.key === 'started_at'">{{ formatTime(record.started_at) }}</template>
         <template v-else-if="column.key === 'finished_at'">{{ record.finished_at ? formatTime(record.finished_at) : '—' }}</template>
@@ -66,6 +67,7 @@ import { useAssetFilters } from '@/hooks/use-asset-filters'
 import { usePageState } from '@/hooks/usePageState'
 import type { LocationType, Provider, SyncRunResourceType, SyncRunStatus, SyncRunSummary } from '@/types/assets'
 import { useListData, locationLabel } from '../components/use-asset-list'
+import { providerLabel, providerOptions } from '@/utils/cloud-provider'
 import { formatDateTime } from '@/utils/date-time'
 
 const { t } = useI18n()
@@ -84,7 +86,6 @@ const { items, total, errorMessage, reload, onPageChange } = useListData<SyncRun
   if (account_id !== undefined) params.account_id = account_id
   return api.listRuns(params)
 })
-const providerOptions = [{ value: 'aws', label: 'AWS' }, { value: 'aliyun', label: 'Aliyun' }, { value: 'gcp', label: 'GCP' }]
 const locationOptions = computed(() => (['global', 'region', 'zone'] as const).map(value => ({ value, label: t(`assets.filters.location.${value}`) })))
 const resourceTypeOptions = computed(() => (['planning', 'instance', 'network', 'subnet', 'database', 'security_group', 'firewall'] as const).map(value => ({ value, label: t(`assets.sync.resource_types.${value}`) })))
 const statusOptions = computed(() => (['running', 'success', 'failed', 'skipped'] as const).map(value => ({ value, label: t(`assets.sync.run_status.${value}`) })))

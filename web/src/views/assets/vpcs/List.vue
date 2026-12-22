@@ -5,6 +5,7 @@
     <a-table :columns="columns" :data-source="items" :loading="controller.loading.value" :pagination="false" row-key="asset_key" :scroll="{ x: 'max-content' }">
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'native_id'"><RouterLink :to="{ name: 'assets.vpcs.detail', params: { id: record.asset_key } }" @click.stop>{{ record.native_id }}</RouterLink></template>
+        <template v-else-if="column.key === 'provider'">{{ providerLabel(record.provider) }}</template>
         <template v-else-if="column.key === 'account'">{{ record.cloud_account_name || record.cloud_account_id }}</template>
         <template v-else-if="column.key === 'location'">{{ locationLabel(record, t) }}</template>
         <template v-else-if="column.key === 'cidr'">{{ record.cidr_blocks.join(', ') || '—' }}</template>
@@ -26,6 +27,7 @@ import type { VPCSummary } from '@/types/assets'
 import { useI18n } from '@/hooks/useI18n'
 import AssetFilters from '../components/AssetFilters.vue'
 import { useResourceList, scalarFact, locationLabel, booleanFact, formatTags } from '../components/use-asset-list'
+import { providerLabel } from '@/utils/cloud-provider'
 
 const { t } = useI18n()
 const api = inject<AssetsResourceApi>('assetsResourceApi')!
