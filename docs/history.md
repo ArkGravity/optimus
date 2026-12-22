@@ -22,27 +22,18 @@ Before v0.1.0, development and the first Production deployment used migrations n
 | v0.1.0–v0.1.2 | 00019 | Fresh baseline |
 | v0.1.3 | 00020 | Native GKE credential bindings |
 | v0.1.4–v0.1.5 | 00021 | Docker hosts |
-| v0.1.6 (withdrawn) | 00022 | Docker Compose GitOps (old `00022_create_docker_compose.sql`) |
-| v0.1.7 (unreleased) | 00023 | Git repositories under Credentials (`00022_create_credentials_git_repos.sql`) and Docker Compose GitOps (`00023_create_docker_compose.sql`) |
-
-v0.1.6's `00022_create_docker_compose.sql` was rewritten on 2026-12-22 at the
-operator's request: it was split into `00022_create_credentials_git_repos.sql`
-and `00023_create_docker_compose.sql`, and `docker_git_repos` became
-`credentials_git_repos`. Databases created by v0.1.6 are not on the supported
-lineage and must be recreated.
+| v0.1.6 | 00023 | Git repositories under Credentials (00022) and Docker Compose GitOps (00023) |
 
 The v0.1.0–v0.1.4 GitHub Releases, attachments and tags were removed on
 2026-12-16 at the operator's request, together with their release notes and
-records; their versioned images remain in both registries.
+records.
 
-Published migrations are immutable; the 00022 rewrite above is the only
-exception.
+Published migrations are immutable.
 
 ## Releases
 
 | Version | Date | GitHub Release | Source commit | Annotated tag object |
 | --- | --- | --- | --- | --- |
-| v0.1.6 (withdrawn) | 2026-12-15 | `483905034` | `ad71ab3e6e79356249db019a235df003877fcbed` | `742ee64648e1b49d3b9e2dcced0aa877878f789b` |
 | v0.1.5 | 2026-12-10 | `477134350` | `46019609daad5dc31a5c6ac67bc2db37dbfab4ba` | `a909d26b562d8ba0233832bd78a5baf9cc77c3d5` |
 | v0.1.4 (removed) | 2026-11-18 | `450662295` | `9fabf263003c525668fe1f4b11da46026ce0f571` | `50c0dfe94077fa40618c3299ac897f9e35a9f7c2` |
 | v0.1.3 (removed) | 2026-11-18 | `450441441` | `29a966d63a05f17894b468f5ba4cd3ea0a6bcdc4` | `80b317f9cf96a770d044a19b348ca1f68af6bc13` |
@@ -50,16 +41,14 @@ exception.
 | v0.1.1 (removed) | 2026-11-12 | `443447913` | `bdab35a1beef238f0738d66a100e54dbf6481b77` | `442c8100757b424364c5495820f13c2b00042c0c` |
 | v0.1.0 (removed) | 2026-11-06 | `437039266` | `7102a3f60b84ce9dcf978596a49e3552ea907dc5` | `f8a132fa02ee97aa1733bb055ad0c8ccb8812eb8` |
 
-Only v0.1.5 remains on GitHub, with six verified attachments and identical
-amd64/arm64 images in GHCR and Docker Hub. v0.1.6 was withdrawn on 2026-12-22
-at the operator's request: its GitHub Release, attachments, tag and versioned
-images in both registries are removed, together with its release notes and
-record (an explicit exception to tag and image immutability). The version is
-never reused; the next release is v0.1.7. The v0.1.0–v0.1.4
-Releases, attachments and tags were deleted on 2026-12-16 at the operator's
-request (an explicit exception to tag immutability; do not recreate them).
-Their source commits remain on main and their versioned images remain in both
-registries (v0.1.1 never had attachments or images). The release workflow's
+Only v0.1.5 remains on GitHub, with six verified attachments. The
+v0.1.0–v0.1.4 Releases, attachments and tags were deleted on 2026-12-16 at the
+operator's request (an explicit exception to tag immutability; do not recreate
+them); their source commits remain on main (v0.1.1 never had attachments or
+images). On 2026-12-22 every GHCR version was deleted at the operator's
+request (one untagged manifest with more than 5,000 downloads cannot be
+deleted by GitHub's policy); Docker Hub keeps its versioned tags. GHCR
+receives images again from the next release. The release workflow's
 publisher has repeatedly failed its immediate draft read-back on attempt 1;
 rerunning reuses the tested outputs and replaces nothing.
 
@@ -69,9 +58,7 @@ rerunning reuses the tested outputs and replaces nothing.
 - 2026-11-05: real AWS, Aliyun and GCP inventory accepted at `main-1bbb8fe`.
 - 2026-11-13: native GKE authentication verified in Production at `709db86`.
 - v0.1.4: published after Production acceptance of the Docker and Inventory UX revision.
-- 2026-12-15: Docker Compose GitOps (migration 00022, per-host compose directory; released in v0.1.6) accepted in Production at `main-9cdd90f`.
-- 2026-12-16: Production upgraded to the published v0.1.6 release (later
-  withdrawn; Production is rebuilt from v0.1.7).
+- 2026-12-15: Docker Compose GitOps (per-host compose directory) accepted in Production at `main-9cdd90f`.
 
 Per-release CI runs, artifact checksums and image digests are recorded in the [release records](releases/records/). Operator acceptance and automated artifact verification are recorded separately.
 
