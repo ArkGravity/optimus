@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 
@@ -424,3 +425,5 @@ func TestUpdate_ProbesAndFailsClosed(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, calls, f.git.calls)
 }
+
+func uintToString(v uint64) string { return strconv.FormatUint(v, 10) }

@@ -601,14 +601,14 @@ func (s *Service) ComposeDirs(ctx context.Context, actorID, id uint64, branch st
 // Auth builds the Git credential material for r. The caller must Wipe it.
 func (s *Service) Auth(ctx context.Context, actorID uint64, r *models.CredentialGitRepo, purpose string) (gitsrc.Auth, error) {
 	a := gitsrc.Auth{Kind: r.AuthType, Username: r.Username, PinnedHostKey: r.HostKeyFingerprint}
+	actor := ptrIfNonZero(actorID)
+	if actor == nil {
+		purpose = "system:" + purpose
+	}
 	switch r.AuthType {
 	case gitsrc.AuthSSHKey:
 		if r.SSHKeyID == nil {
 			return gitsrc.Auth{}, authInvalid()
-		}
-		actor := ptrIfNonZero(actorID)
-		if actor == nil {
-			purpose = "system:" + purpose
 		}
 		key, err := s.keys.Consume(ctx, actor, *r.SSHKeyID, purpose)
 		if err != nil {
@@ -622,8 +622,16 @@ func (s *Service) Auth(ctx context.Context, actorID uint64, r *models.Credential
 		}
 		a.Token = tok
 	case gitsrc.AuthNone:
+		return a, nil
 	default:
 		return gitsrc.Auth{}, authInvalid()
+	}
+	// Saved repositories record each use of their credential; unsaved probes
+	// have no row to attribute.
+	if r.ID != 0 {
+		s.writeAuditActor(ctx, actor, "credentials.consume", r.ID, map[string]any{
+			"name": r.Name, "purpose": purpose,
+		})
 	}
 	return a, nil
 }
@@ -696,6 +704,17 @@ func (s *Service) seal(token string) ([]byte, error) {
 		return nil, apperr.New(apperr.CodeInternal, "credentials.crypto_seal_failed", "seal failed")
 	}
 	return enc, nil
+}
+
+// writeAuditActor records a consumption without request metadata; best effort.
+func (s *Service) writeAuditActor(ctx context.Context, actor *uint64, action string, id uint64, payload map[string]any) {
+	if s.audit == nil {
+		return
+	}
+	_ = s.audit.Record(ctx, audit.Event{
+		UserID: actor, Action: action, TargetType: "credentials.git_repo",
+		TargetID: strconv.FormatUint(id, 10), Payload: payload,
+	})
 }
 
 func (s *Service) writeAudit(ctx context.Context, actorID uint64, action string, id uint64, ip, ua string, payload map[string]any) {
