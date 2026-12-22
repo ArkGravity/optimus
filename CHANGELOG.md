@@ -17,6 +17,10 @@
   while live applications use one (`45001`) and detaches deleted
   applications. Git errors move to `45201`–`45203`; `45002` reports an SSH key
   used by Git repositories.
+- CI no longer publishes `main-<short-sha>` images; GHCR and Docker Hub
+  receive images only from the release workflow (`vX.Y.Z`). Release
+  validation requires the database tests and image build to have run on the
+  tagged commit.
 - Schema: `00022_create_credentials_git_repos.sql` and
   `00023_create_docker_compose.sql` replace v0.1.6's 00022 (operator
   exception); v0.1.6 databases must be recreated.

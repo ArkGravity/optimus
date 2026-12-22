@@ -258,16 +258,19 @@ Docker [docker]:
   `postgres`, one-shot `migrate` and `seed`, and `optimus`, all from one image
   versioned by `OPTIMUS_VERSION`.
 - `.github/workflows/ci.yml` runs web, backend quality, unit, database and
-  Docker build gates; only main publishes to `ghcr.io/arkgravity/optimus` and
-  `docker.io/logic3579/optimus`, tagged `main-<short-sha>`, after every gate
-  passes. Both Docker jobs build linux/amd64 and linux/arm64. Keep QEMU setup
+  Docker build gates and publishes nothing; images reach
+  `ghcr.io/arkgravity/optimus` and `docker.io/logic3579/optimus` only through
+  the release workflow, tagged `vX.Y.Z`. The CI Docker build and the release
+  build target linux/amd64 and linux/arm64. Keep QEMU setup
   before Buildx; compile Go on BUILDPLATFORM with TARGETOS/TARGETARCH and
   CGO_ENABLED=0. CI uses one disposable PostgreSQL 17 instance via
   `OPTIMUS_TEST_POSTGRES_DSN`, with a separate migrated database per test.
   Never point this variable at an application server. Local tests default to
   dockertest. Keep `-race -count=1`. Cache `tmp/go-cache` per job. Prose-only
   changes skip database and image work; manual dispatch and unknown history run
-  full checks. See `docs/development/ci.md`.
+  full checks. Release validation requires the `Database tests` and
+  `Build dual-platform image` steps to have run; keep those step names. See
+  `docs/development/ci.md`.
 - Releases follow `docs/development/releases.md`: a release-preparation PR
   with `docs/releases/vX.Y.Z.md`, an annotated tag on the exact main revision,
   the release workflow, draft review, then publication and a release record in

@@ -24,7 +24,7 @@ Each binary archive contains `optimus`, `configs/config.yaml`, `LICENSE` and `IN
 1. Merge the release preparation PR to main. Require full CI on the exact main revision; a prose-only skipped run is insufficient. Confirm schema compatibility, license, documentation and version metadata.
 2. Create the annotated version tag on that revision. Release automation must verify tag/revision provenance and refuse existing version destinations.
 3. Build each platform's release image once, extract its binary and configuration, and package the release archives. Use native Linux amd64 and arm64 jobs to execute the exact packaged binaries, including version, fresh migrate/seed and authenticated embedded UI/API smoke. Test the actual images and deployment archive, including its secrets contract, then save those tested image outputs for publication. Cross-compilation alone is not execution evidence.
-4. Publish the saved, tested image bytes to GHCR and Docker Hub without rebuilding. Inspect both platform manifests and digests, confirm configuration/digest equality with the tested outputs and between registries, and verify anonymous reads of the published manifests. Record the final references and digests in `IMAGES.txt`. Do not substitute a different main image after testing.
+4. Publish the saved, tested image bytes to GHCR and Docker Hub without rebuilding. Inspect both platform manifests and digests, confirm configuration/digest equality with the tested outputs and between registries, and verify anonymous reads of the published manifests. Record the final references and digests in `IMAGES.txt`. Do not substitute a different image after testing; main CI publishes none.
 5. Render INSTALL, produce the three archives and checksum manifest, and verify the final exact attachments. Upload all six to a **draft** release with the reviewed notes and verification evidence.
 6. Review the draft's tag, attachments, checksums, image digests, installation instructions and database warning. Publish only after the final review. Set the actual release date in the changelog and notes after publication is confirmed.
 
@@ -43,7 +43,8 @@ gh workflow run release.yml --ref main -f version=vX.Y.Z
 
 Manual retries are main-only and must still resolve an annotated stable tag,
 select its exact source commit, verify main ancestry and require that commit's
-six successful main CI jobs. The workflow run's own main revision can be newer;
+five successful main CI jobs with the database tests and image build actually
+run. The workflow run's own main revision can be newer;
 artifact checkout, OCI revision metadata and binary verification use the selected
 tagged source, not that newer workflow revision. A missing, lightweight, arbitrary
 branch or invalid version is rejected. A defect requiring different product
