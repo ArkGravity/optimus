@@ -15,10 +15,10 @@ compose directory, permissions) are in [Docker operations](../operations/docker.
 - Optimus opens an SSH session per operation and speaks the official Docker
   Engine API over the forwarded Unix socket; no Docker TCP/TLS endpoint is
   used. Test connection and Save probe first; Save fails closed.
-- **Host key pinning** (trust on first use) applies to every Docker host and
-  SSH Git repository: the fingerprint is pinned after the first successful
-  contact while unset, a mismatch fails with `44106`, and only an explicit
-  Re-trust clears it.
+- **Host key pinning** (trust on first use) applies to every Docker host (and,
+  in Credentials, to SSH Git repositories): the fingerprint is pinned after
+  the first successful contact while unset, a mismatch fails with `44106`, and
+  only an explicit Re-trust clears it.
 - Images and containers are never stored: lists are live reads. Supported
   actions are image delete and prune, and container start, stop, restart and
   delete. The UI selects a host with `HostPicker`, which never auto-selects.
@@ -28,15 +28,18 @@ compose directory, permissions) are in [Docker operations](../operations/docker.
 
 ## Compose applications
 
-A compose application binds a Git repository directory and branch to one host
-and compose project name. Git is the only source of compose files.
+A compose application binds a directory and branch of a Git repository to one
+host and compose project name. Git is the only source of compose files.
+Repositories are managed under Credentials > Git Repositories
+([Credentials](credentials.md#git-repositories)); Compose reaches them only
+through the Credentials Git access service, so it never handles Git
+credentials itself.
 
 ### Data
 
-- `docker_git_repos`: URL (`https` or `ssh` only, no embedded credentials),
-  auth (`none`, `ssh_key` credential, or `token` stored vault-encrypted),
-  pinned SSH host key, last check result.
-- `docker_compose_apps`: repository, branch, path, host, project name (unique
+- `docker_compose_apps`: repository (`credentials_git_repos`, restrictive
+  foreign key; nullable only on soft-deleted rows, which are detached when a
+  repository is deleted), branch, path, host, project name (unique
   per live host), vault-encrypted `.env` map with plaintext key names and an
   `env_revision`, the last deployed commit/env revision/status, runtime state
   and whether it has ever been deployed. Host and project name are immutable
@@ -49,8 +52,8 @@ and compose project name. Git is the only source of compose files.
 
 ### Delivery
 
-- Optimus resolves the branch head (or a requested commit), clones it in
-  memory with go-git using the repository's credential, and packs only the
+- Optimus resolves the branch head (or a requested commit), checks it out in
+  memory through the Git access service, and packs only the
   compose files in the application directory (at most 500 files, 2 MiB each,
   10 MiB total; no symlinks or paths escaping the directory). Hosts need no Git
   client or Git credentials.
@@ -89,11 +92,16 @@ drift), `stopped` and `not_deployed`.
 
 Every compose route needs `docker:environment:read` plus
 `docker:compose:read` (lists, status, files, history), `docker:compose:write`
-(repositories, applications, environment, connection tests) or
-`docker:compose:deploy` (up, pull, down). Deleting an application needs write
-and deploy. Errors: `44001`–`44099` host metadata, `44100`–`44199`
-SSH/Engine runtime, `44200`–`44299` Git and compose execution. `.env` values
-are never returned, logged or audited; audits record key names only.
+(applications and environment) or `docker:compose:deploy` (up, pull, down).
+Deleting an application needs write and deploy. Directory discovery for the
+application form (`GET /docker/compose-apps/repo-dirs?repo_id=&branch=`) also
+needs `credentials:git_repo:read`, as does choosing a repository in the form;
+viewers without it still see the repository name on applications. A
+repository referenced by a live application cannot be deleted (`45001`).
+Errors: `44001`–`44099` host metadata, `44100`–`44199` SSH/Engine runtime,
+`44204`–`44299` compose execution; Git errors use the Credentials range
+(`452xx`). `.env` values are never returned, logged or audited; audits record
+key names only.
 
 ## Decisions
 

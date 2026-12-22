@@ -27,19 +27,24 @@ mappings for historical paths.
 
 ## Status
 
-- Latest release: **v0.1.6** (2026-12-15), Docker Compose GitOps; evidence in
-  `docs/releases/records/v0.1.6.md`. Only v0.1.5 and v0.1.6 remain on GitHub;
-  see [history](docs/history.md#releases) before touching releases or tags.
-- Schema head: `00022_create_docker_compose.sql`; the next migration is 00023.
-  The published 00001–00022 migrations are the only supported lineage.
-- Environments: Dev and Production (UAT skipped). Production runs **v0.1.6**
-  (upgrade reported by the operator on 2026-12-16). Earlier acceptance records
-  are in [history](docs/history.md#acceptance-records).
+- Latest release: **v0.1.5**; the next release is **v0.1.7** (Git
+  repositories under Credentials, Docker Compose GitOps). v0.1.6 is withdrawn
+  and never reused; see [history](docs/history.md#releases) before touching
+  releases or tags.
+- Schema head: `00023_create_docker_compose.sql`; the next migration is 00024.
+  The 00001–00023 migrations are the only supported lineage (00022 and 00023
+  replaced v0.1.6's `00022_create_docker_compose.sql`).
+- Environments: Dev and Production (UAT skipped). Production ran the
+  withdrawn v0.1.6 and is rebuilt from v0.1.7 (operator decision,
+  2026-12-22). Earlier acceptance records are in
+  [history](docs/history.md#acceptance-records).
   Fixture and CI evidence never substitutes for real-provider or operator
   acceptance; record them separately.
 - Published migrations, version tags, images and release attachments are
   immutable; publish a new version for corrections and never move a tag. The
-  2026-12-16 removal of v0.1.0–v0.1.4 was an explicit operator exception.
+  2026-12-16 removal of v0.1.0–v0.1.4 and the 2026-12-22 withdrawal of v0.1.6
+  (Release, tag and images, with its 00022 migration rewritten) were explicit
+  operator exceptions.
 
 ## Repository Layout
 
@@ -70,7 +75,7 @@ Run from the repository root:
 - `make swag` / `make swagger-diff`
 - `make dump-perms` / `make perm-check`
 - `make migrate-up` / `make migrate-down`
-- `make migrate-new name=<snake_case>` (sequential numbering, next is 00023)
+- `make migrate-new name=<snake_case>` (sequential numbering, next is 00024)
 - `make seed`
 
 Frontend commands run from `web/`: `bun install`, `bun run dev`,
@@ -172,6 +177,11 @@ Credentials [credentials]:
 - Credential deletion locks the credential, refuses live references, detaches
   only deleted references and deletes with its audit event in one
   transaction. Keep the restrictive foreign keys and check constraints.
+- Git repositories are credentials. Consumers reach them only through the
+  `credentials/gitrepo` access service (`Meta`, `Remote`, `Checkout`), which
+  owns auth, consumption audit, host-key pinning and wiping; Credentials never
+  imports a consumer module. Accept only `https` and `ssh` Git URLs without
+  embedded credentials. Git errors use `45xxx`.
 
 Kubernetes and Helm [kubernetes, applications]:
 
@@ -202,10 +212,9 @@ Docker [docker]:
   `compose_root`, never a fixed path, and keep it immutable once an
   application may have files there. Never delete the managed compose directory
   recursively; remove only manifest files and `.env`.
-- Pin SSH host keys trust-on-first-use for Docker hosts and Git SSH
-  repositories: pin while unset, fail on mismatch (44106), clear only through
-  Re-trust.
-- Accept only `https` and `ssh` Git URLs without embedded credentials.
+- Pin SSH host keys trust-on-first-use for Docker hosts and Credentials Git
+  SSH repositories: pin while unset, fail on mismatch (44106), clear only
+  through Re-trust.
 
 ## Local Gotchas
 

@@ -1,10 +1,34 @@
 # Changelog
 
-## v0.1.6 — 2026-12-15
+## Unreleased (v0.1.7)
+
+- Move Git repositories to Credentials > Git Repositories as a shared
+  repository configuration that features reference by ID. Docker Compose
+  GitOps is the first consumer and reaches repositories only through the
+  Credentials Git access service, which owns authentication, consumption
+  audit, SSH host-key pinning and wiping.
+- Add `credentials:git_repo:read|write|delete|use` permissions;
+  `docker:compose:write` no longer covers repositories. The Compose page shows
+  applications only, and the application form links to the repository page.
+- API: repositories move to `/api/v1/credentials/git-repos` (no alias for
+  `/docker/git-repos`); compose directory discovery is
+  `GET /api/v1/docker/compose-apps/repo-dirs`.
+- Repositories are hard-deleted like other credentials: deletion is refused
+  while live applications use one (`45001`) and detaches deleted
+  applications. Git errors move to `45201`–`45203`; `45002` reports an SSH key
+  used by Git repositories.
+- Schema: `00022_create_credentials_git_repos.sql` and
+  `00023_create_docker_compose.sql` replace v0.1.6's 00022 (operator
+  exception); v0.1.6 databases must be recreated.
+
+## v0.1.6 — 2026-12-15 (withdrawn)
+
+Withdrawn on 2026-12-22: the GitHub Release, tag and images were removed and
+its migration 00022 was rewritten; see [history](docs/history.md#releases).
+Its changes ship in v0.1.7.
 
 Docker Compose GitOps (PR #21, #23, #24), accepted in Production at
-`main-9cdd90f` (2026-12-15); additive migration 00022. See
-[v0.1.6 notes](docs/releases/v0.1.6.md).
+`main-9cdd90f` (2026-12-15); additive migration 00022.
 
 - Add Docker Compose GitOps: register Git repositories (SSH key, token or
   public) with host key pinning, bind a repository directory to a Docker host

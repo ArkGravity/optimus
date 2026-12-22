@@ -10,10 +10,10 @@ Optimus is a self-hosted infrastructure console: access control, an encrypted cr
 ## Features
 
 - Users, roles, menus and permissions with RBAC and audit logs.
-- Kubeconfigs, SSH keys and cloud keys in an AES-256-GCM encrypted vault.
+- Kubeconfigs, SSH keys, cloud keys and Git repositories in an AES-256-GCM encrypted vault.
 - Read-only Kubernetes inspection, including Pod logs and native GKE authentication.
 - Helm application and release management.
-- Docker hosts over SSH: image and container operations.
+- Docker hosts over SSH: image and container operations, and GitOps Docker Compose applications.
 - Read-only inventory from AWS, Aliyun and GCP (instances, VPCs/subnets, firewalls, databases).
 - English and Simplified Chinese UI with light, dark and system themes.
 
