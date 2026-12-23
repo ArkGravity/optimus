@@ -2,6 +2,7 @@ package rbac
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,6 +20,8 @@ type cacheEntry struct {
 // maxLoadAttempts bounds reloads when invalidations keep racing a load.
 const maxLoadAttempts = 3
 
+var errCacheUnstable = errors.New("permission cache: invalidated repeatedly during load")
+
 // PermissionCache caches user → permission code list and active flag with a TTL.
 // Single-process; no cross-instance invalidation. Sufficient for a single application instance.
 //
@@ -31,6 +34,9 @@ type PermissionCache struct {
 	ttl        time.Duration
 	m          sync.Map      // map[uint64]cacheEntry
 	generation atomic.Uint64 // bumped by every invalidation
+	mu         sync.Mutex    // guards compare+publish and bump+delete
+	// beforePublish is a test hook run between load and the publish critical section.
+	beforePublish func()
 	// loader is a seam for tests; defaults to the database query.
 	loader func(ctx context.Context, userID uint64) ([]string, bool, error)
 }
@@ -61,7 +67,6 @@ func (p *PermissionCache) Active(ctx context.Context, userID uint64) (bool, erro
 }
 
 func (p *PermissionCache) entry(ctx context.Context, userID uint64) (cacheEntry, error) {
-	var e cacheEntry
 	for attempt := 0; attempt < maxLoadAttempts; attempt++ {
 		gen := p.generation.Load()
 		if v, ok := p.m.Load(userID); ok {
@@ -74,32 +79,41 @@ func (p *PermissionCache) entry(ctx context.Context, userID uint64) (cacheEntry,
 		if err != nil {
 			return cacheEntry{}, err
 		}
-		e = cacheEntry{codes: codes, active: active, generation: gen, stored: time.Now()}
+		e := cacheEntry{codes: codes, active: active, generation: gen, stored: time.Now()}
+		if p.beforePublish != nil {
+			p.beforePublish()
+		}
+		// The final generation compare and the publish are one critical
+		// section, and so are "bump generation" and "delete" in the
+		// invalidators; the database load stays outside the lock.
+		p.mu.Lock()
 		if p.generation.Load() == gen {
 			p.m.Store(userID, e)
+			p.mu.Unlock()
 			return e, nil
 		}
+		p.mu.Unlock()
 		// An invalidation raced the load; discard it and reload.
 	}
-	// Invalidations kept racing: serve a fresh load once without caching it.
-	gen := p.generation.Load()
-	codes, active, err := p.loader(ctx, userID)
-	if err != nil {
-		return cacheEntry{}, err
-	}
-	return cacheEntry{codes: codes, active: active, generation: gen, stored: time.Now()}, nil
+	// Never serve data that could not be validated against the generation:
+	// callers treat an error as deny.
+	return cacheEntry{}, errCacheUnstable
 }
 
 // InvalidateUser invalidates cached permissions. Call after a role/perm/status
 // change for that user. It bumps the global generation (conservatively
 // invalidating every entry) so concurrent in-flight loads cannot refill stale data.
 func (p *PermissionCache) InvalidateUser(userID uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.generation.Add(1)
 	p.m.Delete(userID)
 }
 
 // InvalidateAll clears the entire cache.
 func (p *PermissionCache) InvalidateAll() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.generation.Add(1)
 	p.m.Range(func(k, _ any) bool { p.m.Delete(k); return true })
 }

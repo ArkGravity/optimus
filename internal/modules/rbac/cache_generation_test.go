@@ -69,3 +69,55 @@ func TestPermissionCache_InactiveUserHasNoCodes(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, active)
 }
+
+func TestPermissionCache_RepeatedInvalidationReturnsError(t *testing.T) {
+	cache := rbac.NewPermissionCache(nil, time.Minute)
+	var churn atomic.Bool
+	churn.Store(true)
+	cache.SetLoaderForTest(func(ctx context.Context, uid uint64) ([]string, bool, error) {
+		if churn.Load() {
+			cache.InvalidateAll() // revocation lands during every load
+		}
+		return []string{"revoked:code"}, true, nil
+	})
+	codes, err := cache.Get(context.Background(), 1)
+	require.Error(t, err)
+	require.Empty(t, codes)
+	active, err := cache.Active(context.Background(), 1)
+	require.Error(t, err)
+	require.False(t, active)
+
+	churn.Store(false)
+	codes, err = cache.Get(context.Background(), 1)
+	require.NoError(t, err)
+	require.Equal(t, []string{"revoked:code"}, codes)
+}
+
+func TestPermissionCache_OldLoadCannotOverwriteNewerEntry(t *testing.T) {
+	cache := rbac.NewPermissionCache(nil, time.Minute)
+	var calls atomic.Int32
+	cache.SetLoaderForTest(func(ctx context.Context, uid uint64) ([]string, bool, error) {
+		if calls.Add(1) == 1 {
+			return []string{"old"}, true, nil
+		}
+		return []string{"new"}, true, nil
+	})
+	var hooked atomic.Bool
+	cache.SetBeforePublishForTest(func() {
+		// Between the first load and its publish an invalidation lands and a
+		// newer load publishes its entry.
+		if hooked.CompareAndSwap(false, true) {
+			cache.InvalidateUser(1)
+			got, err := cache.Get(context.Background(), 1)
+			require.NoError(t, err)
+			require.Equal(t, []string{"new"}, got)
+		}
+	})
+	codes, err := cache.Get(context.Background(), 1)
+	require.NoError(t, err)
+	require.Equal(t, []string{"new"}, codes, "the old-generation load must not be returned")
+	cache.SetBeforePublishForTest(nil)
+	codes, err = cache.Get(context.Background(), 1)
+	require.NoError(t, err)
+	require.Equal(t, []string{"new"}, codes, "the old load must not have overwritten the newer entry")
+}

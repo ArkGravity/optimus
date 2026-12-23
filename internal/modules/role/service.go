@@ -107,13 +107,11 @@ func (s *Service) Delete(ctx context.Context, actorID uint64, ip, ua string, id 
 	if before.IsBuiltin {
 		return apperr.New(apperr.CodeBuiltinRoleImmutable, "role.builtin", "built-in role cannot be deleted")
 	}
-	userIDs, err := s.repo.SoftDelete(ctx, id)
-	if err != nil {
+	if _, err := s.repo.SoftDelete(ctx, id); err != nil {
 		return err
 	}
-	for _, uid := range userIDs {
-		s.cache.InvalidateUser(uid)
-	}
+	// Bump the generation even for roles without members.
+	s.cache.InvalidateAll()
 	_ = s.audit.Record(ctx, audit.Event{
 		UserID: &actorID, Action: "role.delete", TargetType: "role", TargetID: strconv.FormatUint(before.ID, 10),
 		Payload: map[string]any{"before": map[string]any{"code": before.Code}},
@@ -129,16 +127,10 @@ func (s *Service) SetPermissions(ctx context.Context, actorID uint64, ip, ua str
 		}
 		return err
 	}
-	userIDs, err := s.repo.UserIDsForRole(ctx, id)
-	if err != nil {
-		return err
-	}
 	if err := s.repo.SetPermissionsByCode(ctx, id, codes); err != nil {
 		return err
 	}
-	for _, uid := range userIDs {
-		s.cache.InvalidateUser(uid)
-	}
+	s.cache.InvalidateAll()
 	_ = s.audit.Record(ctx, audit.Event{
 		UserID: &actorID, Action: "role.set_permissions", TargetType: "role", TargetID: strconv.FormatUint(id, 10),
 		Payload: map[string]any{"codes": codes},
