@@ -18,6 +18,7 @@ import (
 
 	"github.com/ArkGravity/optimus/internal/infra/db"
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/tests/dbtest"
 )
 
@@ -42,12 +43,12 @@ func TestUnifiedResourceQueries(t *testing.T) {
 	repo := NewRepo(gdb)
 	ctx := context.Background()
 	t.Run("combined count page and stable keys", func(t *testing.T) {
-		first, total, err := repo.ListInstances(ctx, Filter{Page: 1, Size: 2, IncludeDeleted: true})
+		first, total, err := repo.ListInstances(ctx, scope.System(), Filter{Page: 1, Size: 2, IncludeDeleted: true})
 		require.NoError(t, err)
 		require.EqualValues(t, 4, total)
 		require.Len(t, first, 2)
 		require.Equal(t, []string{"aliyun:instance:42", "aws:instance:42"}, []string{first[0].AssetKey, first[1].AssetKey})
-		second, total, err := repo.ListInstances(ctx, Filter{Page: 2, Size: 2, IncludeDeleted: true})
+		second, total, err := repo.ListInstances(ctx, scope.System(), Filter{Page: 2, Size: 2, IncludeDeleted: true})
 		require.NoError(t, err)
 		require.EqualValues(t, 4, total)
 		require.Len(t, second, 2)
@@ -60,7 +61,7 @@ func TestUnifiedResourceQueries(t *testing.T) {
 	})
 	t.Run("exact all interface addresses and tags", func(t *testing.T) {
 		for _, address := range []string{"10.0.0.8", "2001:db8::8", "::ffff:10.0.0.8", "10.0.0.9", "203.0.113.8"} {
-			rows, total, err := repo.ListInstances(ctx, Filter{IP: address, Page: 1, Size: 20})
+			rows, total, err := repo.ListInstances(ctx, scope.System(), Filter{IP: address, Page: 1, Size: 20})
 			require.NoError(t, err)
 			require.NotEmpty(t, rows)
 			if address == "10.0.0.8" || address == "::ffff:10.0.0.8" {
@@ -69,18 +70,18 @@ func TestUnifiedResourceQueries(t *testing.T) {
 				require.EqualValues(t, 1, total)
 			}
 		}
-		rows, total, err := repo.ListInstances(ctx, Filter{IP: "10.0.0.80", Page: 1, Size: 20})
+		rows, total, err := repo.ListInstances(ctx, scope.System(), Filter{IP: "10.0.0.80", Page: 1, Size: 20})
 		require.NoError(t, err)
 		require.Zero(t, total)
 		require.Empty(t, rows)
-		_, total, err = repo.ListInstances(ctx, Filter{IP: "203.0.113.8", PrivateIPOnly: true, Page: 1, Size: 20})
+		_, total, err = repo.ListInstances(ctx, scope.System(), Filter{IP: "203.0.113.8", PrivateIPOnly: true, Page: 1, Size: 20})
 		require.NoError(t, err)
 		require.Zero(t, total)
-		rows, total, err = repo.ListInstances(ctx, Filter{AccountID: ali.ID, TagKey: "env", TagValue: "prod", Page: 1, Size: 20})
+		rows, total, err = repo.ListInstances(ctx, scope.System(), Filter{AccountID: ali.ID, TagKey: "env", TagValue: "prod", Page: 1, Size: 20})
 		require.NoError(t, err)
 		require.EqualValues(t, 1, total)
 		require.Len(t, rows[0].NetworkInterfaces, 2)
-		_, total, err = repo.ListInstances(ctx, Filter{TagKey: "web", Page: 1, Size: 20})
+		_, total, err = repo.ListInstances(ctx, scope.System(), Filter{TagKey: "web", Page: 1, Size: 20})
 		require.NoError(t, err)
 		require.Zero(t, total, "network tags are not labels")
 	})
@@ -95,7 +96,7 @@ func TestUnifiedResourceQueries(t *testing.T) {
 				{"network only", "projects/host/global/networks/shared", "", 1},
 				{"IP only", "", "10.0.0.8", 1},
 			} {
-				rows, total, err := repo.ListInstances(ctx, Filter{AccountID: ali.ID, NetworkRef: test.network, IP: test.address, PrivateIPOnly: privateOnly, Page: 1, Size: 20})
+				rows, total, err := repo.ListInstances(ctx, scope.System(), Filter{AccountID: ali.ID, NetworkRef: test.network, IP: test.address, PrivateIPOnly: privateOnly, Page: 1, Size: 20})
 				require.NoError(t, err, test.name)
 				require.Equal(t, test.want, total, "%s private_only=%t", test.name, privateOnly)
 				require.Len(t, rows, int(test.want), test.name)
@@ -103,7 +104,7 @@ func TestUnifiedResourceQueries(t *testing.T) {
 		}
 	})
 	t.Run("key details and allowlisted native facts", func(t *testing.T) {
-		row, err := repo.FindInstance(ctx, "gcp:instance:42", false)
+		row, err := repo.FindInstance(ctx, scope.System(), "gcp:instance:42", false)
 		require.NoError(t, err)
 		require.Equal(t, []string{"web"}, row.NativeDetails.NetworkTags)
 		rawJSON, err := json.Marshal(row)
@@ -112,17 +113,17 @@ func TestUnifiedResourceQueries(t *testing.T) {
 		require.NotContains(t, string(rawJSON), "must not be returned")
 		require.Nil(t, row.NativeDetails.CPUCount)
 		require.Nil(t, row.NativeDetails.MemoryMB)
-		raw, err := repo.FindInstance(ctx, "42", false)
+		raw, err := repo.FindInstance(ctx, scope.System(), "42", false)
 		require.NoError(t, err)
 		require.Equal(t, "aws", raw.Provider)
-		_, err = repo.FindInstance(ctx, "gcp:instance:43", false)
+		_, err = repo.FindInstance(ctx, scope.System(), "gcp:instance:43", false)
 		require.ErrorIs(t, err, gorm.ErrRecordNotFound)
-		_, err = repo.FindInstance(ctx, "gcp:instance:43", true)
+		_, err = repo.FindInstance(ctx, scope.System(), "gcp:instance:43", true)
 		require.NoError(t, err)
 	})
 	t.Run("nullable database facts", func(t *testing.T) {
 		require.NoError(t, gdb.Create(&models.GCPDatabase{ID: 42, CloudAccountID: gcp.ID, Region: "us-central1", DatabaseID: "database", LastSeenAt: now, NativeDetails: datatypes.JSON(`{"password":"hidden"}`)}).Error)
-		rows, total, err := repo.ListDatabases(ctx, Filter{Page: 1, Size: 20})
+		rows, total, err := repo.ListDatabases(ctx, scope.System(), Filter{Page: 1, Size: 20})
 		require.NoError(t, err)
 		require.EqualValues(t, 1, total)
 		require.Nil(t, rows[0].PubliclyAccessible)
@@ -137,14 +138,14 @@ func TestUnifiedResourceQueries(t *testing.T) {
 			require.NoError(t, gdb.Create(&models.GCPSubnet{ID: uint64(i + 1), CloudAccountID: gcp.ID, SubnetID: ref, NetworkRef: ref, Region: "us-central1", LastSeenAt: now}).Error)
 		}
 		require.NoError(t, gdb.Create(&models.GCPSubnet{ID: 9, CloudAccountID: aws.ID, SubnetID: "foreign", NetworkRef: network.NativeRef, Region: "us-central1", LastSeenAt: now}).Error)
-		rows, total, err := repo.ListSubnetsByVPC(ctx, "gcp:vpc:42", Filter{Page: 1, Size: 20})
+		rows, total, err := repo.ListSubnetsByVPC(ctx, scope.System(), "gcp:vpc:42", Filter{Page: 1, Size: 20})
 		require.NoError(t, err)
 		require.EqualValues(t, 1, total)
 		require.Len(t, rows, 1)
 		require.EqualValues(t, 1, rows[0].ID)
 		require.Equal(t, network.NativeRef, rows[0].NetworkRef)
 		for _, filter := range []Filter{{Provider: "aws", Page: 1, Size: 20}, {AccountID: aws.ID, Page: 1, Size: 20}, {ProjectID: "other-project", Page: 1, Size: 20}, {Region: "europe-west1", Page: 1, Size: 20}} {
-			rows, total, err := repo.ListSubnetsByVPC(ctx, "gcp:vpc:42", filter)
+			rows, total, err := repo.ListSubnetsByVPC(ctx, scope.System(), "gcp:vpc:42", filter)
 			require.NoError(t, err)
 			require.Zero(t, total)
 			require.Empty(t, rows)
@@ -158,11 +159,11 @@ func TestUnifiedResourceQueries(t *testing.T) {
 		require.NoError(t, gdb.Create(&models.AliyunVSwitch{ID: 42, CloudAccountID: ali.ID, Region: "cn-hangzhou", SubnetID: "vsw-42", NetworkRef: "vpc-ali", LastSeenAt: now}).Error)
 		require.NoError(t, gdb.Create(&models.AWSDatabase{ID: 42, CloudAccountID: aws.ID, Region: "us-east-1", DBInstanceID: "db-42", Engine: "postgres", Status: "available", Endpoint: "db.example.test", LastSeenAt: now}).Error)
 		require.NoError(t, gdb.Create(&models.AliyunDatabase{ID: 42, CloudAccountID: ali.ID, Region: "cn-hangzhou", DatabaseID: "db-ali", Engine: "mysql", NativeStatus: "Running", LastSeenAt: now}).Error)
-		networks, total, err := repo.ListVPCs(ctx, Filter{Page: 1, Size: 20})
+		networks, total, err := repo.ListVPCs(ctx, scope.System(), Filter{Page: 1, Size: 20})
 		require.NoError(t, err)
 		require.EqualValues(t, 3, total)
 		require.Equal(t, []string{"aliyun:vpc:42", "aws:vpc:42", "gcp:vpc:42"}, []string{networks[0].AssetKey, networks[1].AssetKey, networks[2].AssetKey})
-		awsNetwork, err := repo.FindVPC(ctx, "42", false)
+		awsNetwork, err := repo.FindVPC(ctx, scope.System(), "42", false)
 		require.NoError(t, err)
 		require.Equal(t, "vpc-42", awsNetwork.VPCID)
 		require.NotNil(t, awsNetwork.IsDefault)
@@ -172,42 +173,42 @@ func TestUnifiedResourceQueries(t *testing.T) {
 		require.Equal(t, "global", networks[2].LocationType)
 		require.Empty(t, networks[2].Region)
 		for _, key := range []string{"42", "aliyun:vpc:42"} {
-			children, total, err := repo.ListSubnetsByVPC(ctx, key, Filter{Page: 1, Size: 20})
+			children, total, err := repo.ListSubnetsByVPC(ctx, scope.System(), key, Filter{Page: 1, Size: 20})
 			require.NoError(t, err)
 			require.EqualValues(t, 1, total)
 			require.EqualValues(t, 42, children[0].ID)
 		}
-		subnet, err := repo.FindSubnet(ctx, "42", false)
+		subnet, err := repo.FindSubnet(ctx, scope.System(), "42", false)
 		require.NoError(t, err)
 		require.Equal(t, "subnet-42", subnet.SubnetID)
 		require.Equal(t, "vpc-42", subnet.VPCID)
 		require.Equal(t, "us-east-1a", subnet.AvailabilityZone)
-		databases, total, err := repo.ListDatabases(ctx, Filter{Page: 1, Size: 20})
+		databases, total, err := repo.ListDatabases(ctx, scope.System(), Filter{Page: 1, Size: 20})
 		require.NoError(t, err)
 		require.EqualValues(t, 3, total)
 		require.Len(t, databases, 3)
 		for _, provider := range []string{"aws", "aliyun", "gcp"} {
-			database, err := repo.FindDatabase(ctx, provider+":database:42", false)
+			database, err := repo.FindDatabase(ctx, scope.System(), provider+":database:42", false)
 			require.NoError(t, err)
 			require.Equal(t, provider, database.Provider)
 		}
-		awsDB, err := repo.FindDatabase(ctx, "42", false)
+		awsDB, err := repo.FindDatabase(ctx, scope.System(), "42", false)
 		require.NoError(t, err)
 		require.Equal(t, "db-42", awsDB.DBInstanceID)
 		require.Equal(t, "db.example.test", awsDB.Endpoint)
 		require.NotNil(t, awsDB.MultiAZ)
 		require.False(t, *awsDB.MultiAZ)
-		filtered, total, err := repo.ListDatabases(ctx, Filter{Engine: "mysql", Status: "Running", Page: 1, Size: 20})
+		filtered, total, err := repo.ListDatabases(ctx, scope.System(), Filter{Engine: "mysql", Status: "Running", Page: 1, Size: 20})
 		require.NoError(t, err)
 		require.EqualValues(t, 1, total)
 		require.Equal(t, "aliyun", filtered[0].Provider)
 		for _, filter := range []Filter{{Provider: "gcp", AccountID: aws.ID, Page: 1, Size: 20}, {Provider: "aliyun", Region: "us-east-1", Page: 1, Size: 20}, {ProjectID: "service-project", Zone: "other-zone", Page: 1, Size: 20}} {
-			rows, total, err := repo.ListInstances(ctx, filter)
+			rows, total, err := repo.ListInstances(ctx, scope.System(), filter)
 			require.NoError(t, err)
 			require.Zero(t, total)
 			require.Empty(t, rows)
 		}
-		rows, total, err := repo.ListInstances(ctx, Filter{Provider: "gcp", AccountID: gcp.ID, ProjectID: "service-project", Region: "us-central1", Zone: "us-central1-a", State: "stopped", Page: 1, Size: 20})
+		rows, total, err := repo.ListInstances(ctx, scope.System(), Filter{Provider: "gcp", AccountID: gcp.ID, ProjectID: "service-project", Region: "us-central1", Zone: "us-central1-a", State: "stopped", Page: 1, Size: 20})
 		require.NoError(t, err)
 		require.EqualValues(t, 1, total)
 		require.Equal(t, "gcp:instance:42", rows[0].AssetKey)
@@ -257,26 +258,26 @@ func TestUnifiedResourceQueries(t *testing.T) {
 	t.Run("invalid input rejected before database", func(t *testing.T) {
 		unavailable := NewRepo(nil)
 		for _, f := range []Filter{{Provider: "bogus", Page: 1, Size: 20}, {Page: 1, Size: 201}, {Page: math.MaxInt, Size: 200}, {IP: "broken", Page: 1, Size: 20}, {TagValue: "v", Page: 1, Size: 20}} {
-			_, _, err := unavailable.ListInstances(ctx, f)
+			_, _, err := unavailable.ListInstances(ctx, scope.System(), f)
 			require.Error(t, err)
 		}
-		_, err := unavailable.FindInstance(ctx, "gcp:vpc:42", false)
+		_, err := unavailable.FindInstance(ctx, scope.System(), "gcp:vpc:42", false)
 		require.Error(t, err)
 	})
 	t.Run("zoned IP rejected before database", func(t *testing.T) {
 		f := Filter{IP: "fe80::1%eth0", Page: 1, Size: 20}
 		require.Error(t, f.Validate())
-		require.NotPanics(t, func() { _, _, err := NewRepo(nil).ListInstances(ctx, f); require.Error(t, err) })
+		require.NotPanics(t, func() { _, _, err := NewRepo(nil).ListInstances(ctx, scope.System(), f); require.Error(t, err) })
 	})
 	t.Run("firewalls retain known AWS facts and rule semantics", func(t *testing.T) {
 		require.NoError(t, gdb.Create(&models.AWSSecurityGroup{ID: 42, CloudAccountID: aws.ID, Region: "us-east-1", GroupID: "sg-42", GroupName: "native-group-name", Name: "display-name", Description: "searchable-description", VPCID: "vpc-42", OwnerID: "123456789012", InboundRules: datatypes.JSON(`[{"protocol":"icmp","from_port":0,"to_port":0,"target_type":"ipv4","target":"0.0.0.0/0"},{"protocol":"tcp","from_port":443,"to_port":443,"target_type":"security_group","target":"sg-peer-in","owner_id":"210987654321","vpc_id":"vpc-peer-in","peering_id":"pcx-in","untrusted_extension":"must not be returned"}]`), OutboundRules: datatypes.JSON(`[{"protocol":"-1","target_type":"security_group","target":"sg-peer-out","owner_id":"345678901234","vpc_id":"vpc-peer-out","peering_id":"pcx-out"}]`), LastSeenAt: now}).Error)
 		require.NoError(t, gdb.Create(&models.AliyunSecurityGroup{ID: 42, CloudAccountID: ali.ID, Region: "cn-hangzhou", FirewallID: "sg-ali", NetworkRef: "vpc-ali", LastSeenAt: now}).Error)
 		require.NoError(t, gdb.Create(&models.GCPFirewall{ID: 42, CloudAccountID: gcp.ID, FirewallID: "123", NetworkRef: "projects/host/global/networks/shared", LastSeenAt: now}).Error)
-		rows, total, err := repo.ListFirewalls(ctx, Filter{Page: 1, Size: 20})
+		rows, total, err := repo.ListFirewalls(ctx, scope.System(), Filter{Page: 1, Size: 20})
 		require.NoError(t, err)
 		require.EqualValues(t, 3, total)
 		require.Len(t, rows, 3)
-		row, err := repo.FindFirewall(ctx, "42", false)
+		row, err := repo.FindFirewall(ctx, scope.System(), "42", false)
 		require.NoError(t, err)
 		raw, err := json.Marshal(row)
 		require.NoError(t, err)
@@ -303,12 +304,12 @@ func TestUnifiedResourceQueries(t *testing.T) {
 		require.Nil(t, row.InboundRules[0].Priority)
 		require.Nil(t, row.InboundRules[0].Enabled)
 		for _, term := range []string{"native-group-name", "searchable-description"} {
-			rows, total, err := repo.ListFirewalls(ctx, Filter{Q: term, Page: 1, Size: 20})
+			rows, total, err := repo.ListFirewalls(ctx, scope.System(), Filter{Q: term, Page: 1, Size: 20})
 			require.NoError(t, err)
 			require.EqualValues(t, 1, total)
 			require.Equal(t, "aws:firewall:42", rows[0].AssetKey)
 		}
-		native, err := repo.FindFirewall(ctx, "gcp:firewall:42", false)
+		native, err := repo.FindFirewall(ctx, scope.System(), "gcp:firewall:42", false)
 		require.NoError(t, err)
 		raw, err = json.Marshal(native)
 		require.NoError(t, err)

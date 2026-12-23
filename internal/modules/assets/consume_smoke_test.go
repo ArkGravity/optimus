@@ -70,8 +70,6 @@ func TestConsumerAllLookupsScopeMapOrderAndExcludeDeleted(t *testing.T) {
 	}
 	require.NoError(t, gdb.Create(&deleted).Error)
 	require.NoError(t, gdb.Delete(&deleted).Error)
-	// The account name remains useful historical metadata after account soft-delete.
-	require.NoError(t, gdb.Delete(first).Error)
 
 	c := NewConsumer(gdb)
 	ctx := context.Background()
@@ -115,6 +113,11 @@ func TestConsumerAllLookupsScopeMapOrderAndExcludeDeleted(t *testing.T) {
 	_, err = c.LookupInstanceByID(ctx, int64(first.ID), "us-east-1", "i-deleted")
 	require.ErrorIs(t, err, ErrAssetsInstanceNotFound)
 	_, err = c.LookupInstanceByPrivateIP(ctx, netip.MustParseAddr("192.0.2.99"))
+	require.ErrorIs(t, err, ErrAssetsInstanceNotFound)
+
+	// The unified projection hides every row of a soft-deleted account.
+	require.NoError(t, gdb.Delete(first).Error)
+	_, err = c.LookupInstanceByPrivateIP(ctx, netip.MustParseAddr("10.0.0.5"))
 	require.ErrorIs(t, err, ErrAssetsInstanceNotFound)
 }
 

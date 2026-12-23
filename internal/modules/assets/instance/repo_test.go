@@ -14,6 +14,7 @@ import (
 
 	"github.com/ArkGravity/optimus/internal/infra/db"
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/tests/dbtest"
 )
 
@@ -57,8 +58,6 @@ func TestRepoListFiltersSearchesMapsOrdersAndPaginates(t *testing.T) {
 	}
 	require.NoError(t, gdb.Create(&deleted).Error)
 	require.NoError(t, gdb.Delete(&deleted).Error)
-	// The account join intentionally remains readable after the parent account is soft-deleted.
-	require.NoError(t, gdb.Delete(firstAccount).Error)
 
 	repo := NewRepo(gdb)
 	filterCases := []struct {
@@ -79,7 +78,7 @@ func TestRepoListFiltersSearchesMapsOrdersAndPaginates(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			filter := test.filter
 			filter.Page, filter.Size = 1, 20
-			items, total, err := repo.List(context.Background(), filter)
+			items, total, err := repo.List(context.Background(), scope.System(), filter)
 			require.NoError(t, err)
 			require.EqualValues(t, 1, total)
 			require.Len(t, items, 1)
@@ -87,7 +86,7 @@ func TestRepoListFiltersSearchesMapsOrdersAndPaginates(t *testing.T) {
 		})
 	}
 
-	items, total, err := repo.List(context.Background(), ListFilter{AccountID: firstAccount.ID, IncludeDeleted: true, Page: 1, Size: 2})
+	items, total, err := repo.List(context.Background(), scope.System(), ListFilter{AccountID: firstAccount.ID, IncludeDeleted: true, Page: 1, Size: 2})
 	require.NoError(t, err)
 	require.EqualValues(t, 3, total)
 	require.Len(t, items, 2)
@@ -96,14 +95,14 @@ func TestRepoListFiltersSearchesMapsOrdersAndPaginates(t *testing.T) {
 	require.Equal(t, []uint64{rows[1].ID, rows[0].ID}, []uint64{items[0].ID, items[1].ID})
 	require.Equal(t, "first-account", items[0].CloudAccountName)
 
-	items, total, err = repo.List(context.Background(), ListFilter{AccountID: firstAccount.ID, IncludeDeleted: true, Page: 2, Size: 2, Offset: 2})
+	items, total, err = repo.List(context.Background(), scope.System(), ListFilter{AccountID: firstAccount.ID, IncludeDeleted: true, Page: 2, Size: 2, Offset: 2})
 	require.NoError(t, err)
 	require.EqualValues(t, 3, total)
 	require.Len(t, items, 1)
 	require.Equal(t, deleted.ID, items[0].ID)
 	require.True(t, items[0].Deleted)
 
-	items, total, err = repo.List(context.Background(), ListFilter{Q: "role", IncludeDeleted: true, Page: 1, Size: 20})
+	items, total, err = repo.List(context.Background(), scope.System(), ListFilter{Q: "role", IncludeDeleted: true, Page: 1, Size: 20})
 	require.NoError(t, err)
 	require.Zero(t, total, "q must not match tag keys")
 	require.Empty(t, items)
@@ -126,7 +125,7 @@ func TestRepoListMapsIPsTagsAndNullableFields(t *testing.T) {
 	}
 	require.NoError(t, gdb.Create(&row).Error)
 
-	items, total, err := NewRepo(gdb).List(context.Background(), ListFilter{Page: 1, Size: 20})
+	items, total, err := NewRepo(gdb).List(context.Background(), scope.System(), ListFilter{Page: 1, Size: 20})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, items, 1)

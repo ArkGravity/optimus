@@ -16,6 +16,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/infra/response"
 	"github.com/ArkGravity/optimus/internal/modules/assets/query"
 	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 type stubRepo struct {
@@ -28,12 +29,12 @@ type stubRepo struct {
 	calls   int
 }
 
-func (r *stubRepo) List(_ context.Context, f query.Filter) ([]Summary, int64, error) {
+func (r *stubRepo) List(_ context.Context, _ scope.Grants, f query.Filter) ([]Summary, int64, error) {
 	r.calls++
 	r.filter = f
 	return r.rows, int64(len(r.rows)), r.err
 }
-func (r *stubRepo) FindByKey(_ context.Context, key string, deleted bool) (*Detail, error) {
+func (r *stubRepo) FindByKey(_ context.Context, _ scope.Grants, key string, deleted bool) (*Detail, error) {
 	r.calls++
 	r.key = key
 	r.deleted = deleted

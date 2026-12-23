@@ -6,6 +6,7 @@ import (
 
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 type FirewallNativeDetails struct {
@@ -125,14 +126,14 @@ func awsRuleFacts(rows []models.SecurityGroupRule) []AWSRuleFacts {
 	}
 	return facts
 }
-func (r *Repo) ListFirewalls(ctx context.Context, f Filter) ([]Firewall, int64, error) {
+func (r *Repo) ListFirewalls(ctx context.Context, g scope.Grants, f Filter) ([]Firewall, int64, error) {
 	extra := ""
 	var args []any
 	if f.NetworkRef != "" {
 		extra = "facts->>'network_ref' = ?"
 		args = []any{f.NetworkRef}
 	}
-	rows, total, err := r.page(ctx, firewallSources, f, extra, args)
+	rows, total, err := r.page(ctx, g, scope.FamilyFirewall, firewallSources, f, extra, args)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -145,8 +146,8 @@ func (r *Repo) ListFirewalls(ctx context.Context, f Filter) ([]Firewall, int64, 
 	}
 	return items, total, nil
 }
-func (r *Repo) FindFirewall(ctx context.Context, key string, includeDeleted bool) (*Firewall, error) {
-	row, err := r.find(ctx, firewallSources, key, "firewall", includeDeleted)
+func (r *Repo) FindFirewall(ctx context.Context, g scope.Grants, key string, includeDeleted bool) (*Firewall, error) {
+	row, err := r.find(ctx, g, scope.FamilyFirewall, firewallSources, key, "firewall", includeDeleted)
 	if err != nil {
 		return nil, err
 	}

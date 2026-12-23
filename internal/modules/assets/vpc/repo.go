@@ -7,6 +7,7 @@ import (
 
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/query"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 type Repo struct {
@@ -15,8 +16,8 @@ type Repo struct {
 }
 
 func NewRepo(db *gorm.DB) *Repo { return &Repo{db: db, query: query.NewRepo(db)} }
-func (r *Repo) List(ctx context.Context, f ListFilter) ([]Summary, int64, error) {
-	rows, total, err := r.query.ListVPCs(ctx, f.queryFilter())
+func (r *Repo) List(ctx context.Context, g scope.Grants, f ListFilter) ([]Summary, int64, error) {
+	rows, total, err := r.query.ListVPCs(ctx, g, f.queryFilter())
 	if err != nil {
 		return nil, 0, err
 	}
@@ -26,8 +27,8 @@ func (r *Repo) List(ctx context.Context, f ListFilter) ([]Summary, int64, error)
 	}
 	return items, total, nil
 }
-func (r *Repo) FindByKey(ctx context.Context, key string, includeDeleted bool) (*Summary, error) {
-	row, err := r.query.FindVPC(ctx, key, includeDeleted)
+func (r *Repo) FindByKey(ctx context.Context, g scope.Grants, key string, includeDeleted bool) (*Summary, error) {
+	row, err := r.query.FindVPC(ctx, g, key, includeDeleted)
 	if err != nil {
 		return nil, err
 	}
@@ -72,8 +73,8 @@ func (r *Repo) FindByID(ctx context.Context, id uint64) (*models.AWSVPC, error) 
 	}
 	return &row, nil
 }
-func (r *Repo) ListSubnets(ctx context.Context, f SubnetListFilter) ([]SubnetSummary, int64, error) {
-	rows, total, err := r.query.ListSubnets(ctx, query.Filter{
+func (r *Repo) ListSubnets(ctx context.Context, g scope.Grants, f SubnetListFilter) ([]SubnetSummary, int64, error) {
+	rows, total, err := r.query.ListSubnets(ctx, g, query.Filter{
 		Provider:       "aws",
 		AccountID:      f.CloudAccountID,
 		Region:         f.Region,
@@ -85,8 +86,8 @@ func (r *Repo) ListSubnets(ctx context.Context, f SubnetListFilter) ([]SubnetSum
 	})
 	return subnetResults(rows, total, err)
 }
-func (r *Repo) ListSubnetsByVPC(ctx context.Context, key string, f ListFilter) ([]SubnetSummary, int64, error) {
-	rows, total, err := r.query.ListSubnetsByVPC(ctx, key, f.queryFilter())
+func (r *Repo) ListSubnetsByVPC(ctx context.Context, g scope.Grants, key string, f ListFilter) ([]SubnetSummary, int64, error) {
+	rows, total, err := r.query.ListSubnetsByVPC(ctx, g, key, f.queryFilter())
 	return subnetResults(rows, total, err)
 }
 func subnetResults(rows []query.Subnet, total int64, err error) ([]SubnetSummary, int64, error) {

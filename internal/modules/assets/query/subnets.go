@@ -3,6 +3,8 @@ package query
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 type SubnetNativeDetails struct {
@@ -42,14 +44,14 @@ func subnetFrom(row projectionRow) (Subnet, error) {
 	}
 	return item, nil
 }
-func (r *Repo) ListSubnets(ctx context.Context, f Filter) ([]Subnet, int64, error) {
+func (r *Repo) ListSubnets(ctx context.Context, g scope.Grants, f Filter) ([]Subnet, int64, error) {
 	extra := ""
 	var args []any
 	if f.NetworkRef != "" {
 		extra = "facts->>'network_ref' = ?"
 		args = []any{f.NetworkRef}
 	}
-	rows, total, err := r.page(ctx, subnetSources, f, extra, args)
+	rows, total, err := r.page(ctx, g, scope.FamilyNetwork, subnetSources, f, extra, args)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -65,11 +67,12 @@ func (r *Repo) ListSubnets(ctx context.Context, f Filter) ([]Subnet, int64, erro
 
 // ListSubnetsByVPC scopes the child relation using the selected parent's full identity.
 // Global GCP networks retain all regional children, including Shared VPC host references.
-func (r *Repo) ListSubnetsByVPC(ctx context.Context, key string, f Filter) ([]Subnet, int64, error) {
+// The parent must pass the network scope (else not found); children use the same scope.
+func (r *Repo) ListSubnetsByVPC(ctx context.Context, g scope.Grants, key string, f Filter) ([]Subnet, int64, error) {
 	if err := f.Validate(); err != nil {
 		return nil, 0, err
 	}
-	parent, err := r.FindVPC(ctx, key, f.IncludeDeleted)
+	parent, err := r.FindVPC(ctx, g, key, f.IncludeDeleted)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -86,10 +89,10 @@ func (r *Repo) ListSubnetsByVPC(ctx context.Context, key string, f Filter) ([]Su
 	if parent.LocationType != "global" {
 		f.Region = parent.Region
 	}
-	return r.ListSubnets(ctx, f)
+	return r.ListSubnets(ctx, g, f)
 }
-func (r *Repo) FindSubnet(ctx context.Context, key string, includeDeleted bool) (*Subnet, error) {
-	row, err := r.find(ctx, subnetSources, key, "subnet", includeDeleted)
+func (r *Repo) FindSubnet(ctx context.Context, g scope.Grants, key string, includeDeleted bool) (*Subnet, error) {
+	row, err := r.find(ctx, g, scope.FamilyNetwork, subnetSources, key, "subnet", includeDeleted)
 	if err != nil {
 		return nil, err
 	}

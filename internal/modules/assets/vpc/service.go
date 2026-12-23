@@ -12,6 +12,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 const (
@@ -21,9 +22,9 @@ const (
 )
 
 type repository interface {
-	List(context.Context, ListFilter) ([]Summary, int64, error)
+	List(context.Context, scope.Grants, ListFilter) ([]Summary, int64, error)
 	FindByID(context.Context, uint64) (*models.AWSVPC, error)
-	ListSubnets(context.Context, SubnetListFilter) ([]SubnetSummary, int64, error)
+	ListSubnets(context.Context, scope.Grants, SubnetListFilter) ([]SubnetSummary, int64, error)
 }
 
 type Service struct{ repo repository }
@@ -35,7 +36,7 @@ func (s *Service) List(ctx context.Context, query ListQuery) (*ListResponse, err
 	if err != nil {
 		return nil, err
 	}
-	items, total, err := s.repo.List(ctx, filter)
+	items, total, err := s.repo.List(ctx, scope.FromContext(ctx), filter)
 	if err != nil {
 		return nil, databaseError(err)
 	}
@@ -60,7 +61,7 @@ func (s *Service) ListSubnetsByVPCRowID(ctx context.Context, vpcRowID uint64, qu
 	if err != nil {
 		return nil, databaseError(err)
 	}
-	items, total, err := s.repo.ListSubnets(ctx, SubnetListFilter{
+	items, total, err := s.repo.ListSubnets(ctx, scope.FromContext(ctx), SubnetListFilter{
 		CloudAccountID: vpc.CloudAccountID, Region: vpc.Region, VPCID: vpc.VPCID,
 		Q: strings.TrimSpace(query.Q), IncludeDeleted: query.IncludeDeleted, Page: page, Size: size,
 	})
@@ -130,12 +131,12 @@ func (s *Service) FindByKey(ctx context.Context, key string, includeDeleted bool
 		return nil, validationError("invalid asset key")
 	}
 	repo, ok := s.repo.(interface {
-		FindByKey(context.Context, string, bool) (*Summary, error)
+		FindByKey(context.Context, scope.Grants, string, bool) (*Summary, error)
 	})
 	if !ok {
 		return nil, apperr.New(apperr.CodeDBError, "common.database_error", "database operation failed")
 	}
-	row, err := repo.FindByKey(ctx, key, includeDeleted)
+	row, err := repo.FindByKey(ctx, scope.FromContext(ctx), key, includeDeleted)
 	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && row == nil) {
 		return nil, apperr.New(errs.CodeAssetsVPCNotFound, errs.KeyVPCNotFound, "VPC not found")
 	}
@@ -155,12 +156,12 @@ func (s *Service) ListSubnetsByVPCKey(ctx context.Context, key string, input Lis
 		return nil, err
 	}
 	repo, ok := s.repo.(interface {
-		ListSubnetsByVPC(context.Context, string, ListFilter) ([]SubnetSummary, int64, error)
+		ListSubnetsByVPC(context.Context, scope.Grants, string, ListFilter) ([]SubnetSummary, int64, error)
 	})
 	if !ok {
 		return nil, apperr.New(apperr.CodeDBError, "common.database_error", "database operation failed")
 	}
-	rows, total, err := repo.ListSubnetsByVPC(ctx, key, filter)
+	rows, total, err := repo.ListSubnetsByVPC(ctx, scope.FromContext(ctx), key, filter)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, apperr.New(errs.CodeAssetsVPCNotFound, errs.KeyVPCNotFound, "VPC not found")
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 // InstanceNativeDetails is an allowlist; unknown native JSON fields never leave this seam.
@@ -122,12 +123,12 @@ func instanceConditions(f Filter) (string, []any) {
 	return strings.Join(clauses, " AND "), args
 }
 
-func (r *Repo) ListInstances(ctx context.Context, f Filter) ([]Instance, int64, error) {
+func (r *Repo) ListInstances(ctx context.Context, g scope.Grants, f Filter) ([]Instance, int64, error) {
 	if err := f.Validate(); err != nil {
 		return nil, 0, err
 	}
 	extra, args := instanceConditions(f)
-	rows, total, err := r.page(ctx, instanceSources, f, extra, args)
+	rows, total, err := r.page(ctx, g, scope.FamilyInstance, instanceSources, f, extra, args)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -140,8 +141,8 @@ func (r *Repo) ListInstances(ctx context.Context, f Filter) ([]Instance, int64, 
 	}
 	return items, total, nil
 }
-func (r *Repo) FindInstance(ctx context.Context, key string, includeDeleted bool) (*Instance, error) {
-	row, err := r.find(ctx, instanceSources, key, "instance", includeDeleted)
+func (r *Repo) FindInstance(ctx context.Context, g scope.Grants, key string, includeDeleted bool) (*Instance, error) {
+	row, err := r.find(ctx, g, scope.FamilyInstance, instanceSources, key, "instance", includeDeleted)
 	if err != nil {
 		return nil, err
 	}

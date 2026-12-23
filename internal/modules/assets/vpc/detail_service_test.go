@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 type keyReader interface {
@@ -22,7 +23,7 @@ type keyRepo struct {
 	findError error
 }
 
-func (r *keyRepo) FindByKey(_ context.Context, key string, deleted bool) (*Summary, error) {
+func (r *keyRepo) FindByKey(_ context.Context, _ scope.Grants, key string, deleted bool) (*Summary, error) {
 	r.calls++
 	r.key = key
 	r.deleted = deleted
@@ -75,7 +76,7 @@ type subnetKeyRepo struct {
 	err    error
 }
 
-func (r *subnetKeyRepo) ListSubnetsByVPC(_ context.Context, key string, f ListFilter) ([]SubnetSummary, int64, error) {
+func (r *subnetKeyRepo) ListSubnetsByVPC(_ context.Context, _ scope.Grants, key string, f ListFilter) ([]SubnetSummary, int64, error) {
 	r.calls++
 	r.key = key
 	r.filter = f

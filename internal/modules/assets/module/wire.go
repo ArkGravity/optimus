@@ -24,6 +24,7 @@ import (
 	aliyunprovider "github.com/ArkGravity/optimus/internal/modules/assets/providers/aliyun"
 	awsprovider "github.com/ArkGravity/optimus/internal/modules/assets/providers/aws"
 	gcpprovider "github.com/ArkGravity/optimus/internal/modules/assets/providers/gcp"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/internal/modules/assets/securitygroup"
 	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
 	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
@@ -60,6 +61,7 @@ type Module struct {
 	securityGroupHandler *securitygroup.Handler
 	databaseHandler      *assetdatabase.Handler
 	runsHandler          *runs.Handler
+	scopeResolver        *scope.Resolver
 	cancel               context.CancelFunc
 	workers              workerGroup
 }
@@ -87,6 +89,7 @@ func Wire(rootCtx context.Context, in Input) *Module {
 		securityGroupHandler: securitygroup.NewHandler(securitygroup.NewService(securitygroup.NewRepo(in.DB))),
 		databaseHandler:      assetdatabase.NewHandler(assetdatabase.NewService(assetdatabase.NewRepo(in.DB))),
 		runsHandler:          runs.NewHandler(runs.NewService(runsRepo)),
+		scopeResolver:        scope.NewResolver(in.DB),
 		cancel:               cancel,
 	}
 	module.accountHandler = account.NewHandler(accountService)
@@ -150,7 +153,9 @@ func (m *Module) Shutdown(ctx context.Context) error {
 }
 
 func (m *Module) MountRoutes(protected *gin.RouterGroup, cache *rbac.PermissionCache) {
-	group := protected.Group("/assets")
+	// protected already chains JWTAuth and RequireActiveUser; the data scope
+	// resolves per request after them and before any asset handler.
+	group := protected.Group("/assets", scope.Middleware(m.scopeResolver))
 	requirePermission := func(code string) gin.HandlerFunc {
 		return middleware.RequirePermission(cache, code)
 	}

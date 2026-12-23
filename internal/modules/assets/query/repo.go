@@ -12,6 +12,7 @@ import (
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -117,15 +118,16 @@ func (row projectionRow) base(family string) Base {
 }
 
 // All arguments here originate in static family definitions, never in request input.
-func projection(provider, table, nativeID, name, status, zone, scope, facts, details string) string {
+// Rows of a soft-deleted account are excluded for every caller, System() included.
+func projection(provider, table, nativeID, name, status, zone, locationScope, facts, details string) string {
 	locationType, location := "'region'", "r.region"
-	if scope == "global" {
+	if locationScope == "global" {
 		locationType, location = "'global'", "'global'"
 	}
-	if scope == "zone" {
+	if locationScope == "zone" {
 		locationType, location = "'zone'", zone
 	}
-	return "SELECT r.id, '" + provider + "'::text AS provider, r.cloud_account_id, COALESCE(a.name,'') AS cloud_account_name, COALESCE(a.project_id,'') AS project_id, r.region::text, " + zone + "::text AS zone, " + locationType + "::text AS location_type, " + location + "::text AS location, " + nativeID + "::text AS native_id, " + status + "::text AS native_status, " + name + "::text AS name, r.tags, r.last_seen_at, r.deleted_at, " + facts + " AS facts, " + details + " AS native_details FROM " + table + " r LEFT JOIN cloud_accounts a ON a.id = r.cloud_account_id"
+	return "SELECT r.id, '" + provider + "'::text AS provider, r.cloud_account_id, COALESCE(a.name,'') AS cloud_account_name, COALESCE(a.project_id,'') AS project_id, r.region::text, " + zone + "::text AS zone, " + locationType + "::text AS location_type, " + location + "::text AS location, " + nativeID + "::text AS native_id, " + status + "::text AS native_status, " + name + "::text AS name, r.tags, r.last_seen_at, r.deleted_at, " + facts + " AS facts, " + details + " AS native_details FROM " + table + " r LEFT JOIN cloud_accounts a ON a.id = r.cloud_account_id WHERE a.deleted_at IS NULL"
 }
 
 func union(sources map[string]string, provider string) string {
@@ -175,16 +177,44 @@ func commonWhere(f Filter) (string, []any) {
 
 const stableOrder = "(deleted_at IS NOT NULL) ASC, last_seen_at DESC, provider ASC, id DESC"
 
-func (r *Repo) page(ctx context.Context, sources map[string]string, f Filter, extra string, extraArgs []any) ([]projectionRow, int64, error) {
-	if err := f.Validate(); err != nil {
-		return nil, 0, err
+// scopedWhere ANDs the data scope with the client filters. ok is false when the
+// scope can match no row, so callers skip the query entirely. include_deleted
+// reveals deleted rows only on accounts the caller reads whole.
+func scopedWhere(g scope.Grants, fam scope.Family, f Filter, extra string, extraArgs []any) (string, []any, bool) {
+	pred, args := g.Predicate(fam)
+	if pred == "FALSE" {
+		return "", nil, false
 	}
-	relation := union(sources, f.Provider)
-	where, args := commonWhere(f)
+	where, filterArgs := commonWhere(f)
+	where = pred + " AND " + where
+	args = append(args, filterArgs...)
+	if f.IncludeDeleted {
+		whole, wholeArgs := g.WholeAccountReadPredicate("cloud_account_id")
+		switch whole {
+		case "TRUE":
+		case "FALSE":
+			where += " AND deleted_at IS NULL"
+		default:
+			where += " AND (deleted_at IS NULL OR " + whole + ")"
+			args = append(args, wholeArgs...)
+		}
+	}
 	if extra != "" {
 		where += " AND (" + extra + ")"
 		args = append(args, extraArgs...)
 	}
+	return where, args, true
+}
+
+func (r *Repo) page(ctx context.Context, g scope.Grants, fam scope.Family, sources map[string]string, f Filter, extra string, extraArgs []any) ([]projectionRow, int64, error) {
+	if err := f.Validate(); err != nil {
+		return nil, 0, err
+	}
+	where, args, ok := scopedWhere(g, fam, f, extra, extraArgs)
+	if !ok {
+		return []projectionRow{}, 0, nil
+	}
+	relation := union(sources, f.Provider)
 	var rows []projectionRow
 	var total int64
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -198,12 +228,12 @@ func (r *Repo) page(ctx context.Context, sources map[string]string, f Filter, ex
 	return rows, total, err
 }
 
-func (r *Repo) find(ctx context.Context, sources map[string]string, key, family string, includeDeleted bool) (*projectionRow, error) {
+func (r *Repo) find(ctx context.Context, g scope.Grants, fam scope.Family, sources map[string]string, key, family string, includeDeleted bool) (*projectionRow, error) {
 	parsed, err := resource.ParseAssetKey(key, family)
 	if err != nil {
 		return nil, invalid("invalid asset key")
 	}
-	rows, _, err := r.page(ctx, sources, Filter{Provider: parsed.Provider, IncludeDeleted: includeDeleted, Page: 1, Size: 1}, "id = ?", []any{parsed.ID})
+	rows, _, err := r.page(ctx, g, fam, sources, Filter{Provider: parsed.Provider, IncludeDeleted: includeDeleted, Page: 1, Size: 1}, "id = ?", []any{parsed.ID})
 	if err != nil {
 		return nil, err
 	}
@@ -211,4 +241,41 @@ func (r *Repo) find(ctx context.Context, sources map[string]string, key, family 
 		return nil, gorm.ErrRecordNotFound
 	}
 	return &rows[0], nil
+}
+
+// familySources lists the projection sources of each policy family.
+var familySources = map[scope.Family][]map[string]string{
+	scope.FamilyInstance: {instanceSources},
+	scope.FamilyNetwork:  {vpcSources, subnetSources},
+	scope.FamilyFirewall: {firewallSources},
+	scope.FamilyDatabase: {databaseSources},
+}
+
+// Count returns the active rows of a policy family that match every given
+// grant set. No grant set, or any set that matches nothing, counts zero.
+func (r *Repo) Count(ctx context.Context, fam scope.Family, gs ...scope.Grants) (int64, error) {
+	sources, ok := familySources[fam]
+	if !ok {
+		return 0, invalid("invalid asset family")
+	}
+	if len(gs) == 0 {
+		return 0, nil
+	}
+	clauses := []string{"deleted_at IS NULL"}
+	var args []any
+	for _, g := range gs {
+		pred, predArgs := g.Predicate(fam)
+		if pred == "FALSE" {
+			return 0, nil
+		}
+		clauses = append(clauses, pred)
+		args = append(args, predArgs...)
+	}
+	relations := make([]string, len(sources))
+	for i, s := range sources {
+		relations[i] = union(s, "")
+	}
+	var total int64
+	err := r.db.WithContext(ctx).Raw("SELECT count(*) FROM ("+strings.Join(relations, " UNION ALL ")+") assets WHERE "+strings.Join(clauses, " AND "), args...).Scan(&total).Error
+	return total, err
 }

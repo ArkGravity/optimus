@@ -9,10 +9,11 @@ import (
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 type listRepository interface {
-	List(context.Context, ListFilter) ([]Summary, int64, error)
+	List(context.Context, scope.Grants, ListFilter) ([]Summary, int64, error)
 }
 
 type Service struct{ repo listRepository }
@@ -24,7 +25,7 @@ func (s *Service) List(ctx context.Context, query ListQuery) (*ListResponse, err
 	if err != nil {
 		return nil, err
 	}
-	items, total, err := s.repo.List(ctx, filter)
+	items, total, err := s.repo.List(ctx, scope.FromContext(ctx), filter)
 	if err != nil {
 		return nil, apperr.Wrap(err, apperr.CodeDBError, "common.database_error", "database operation failed")
 	}
@@ -70,12 +71,12 @@ func (s *Service) FindByKey(ctx context.Context, key string, includeDeleted bool
 		return nil, validationError("invalid asset key")
 	}
 	repo, ok := s.repo.(interface {
-		FindByKey(context.Context, string, bool) (*Summary, error)
+		FindByKey(context.Context, scope.Grants, string, bool) (*Summary, error)
 	})
 	if !ok {
 		return nil, apperr.New(apperr.CodeDBError, "common.database_error", "database operation failed")
 	}
-	row, err := repo.FindByKey(ctx, key, includeDeleted)
+	row, err := repo.FindByKey(ctx, scope.FromContext(ctx), key, includeDeleted)
 	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && row == nil) {
 		return nil, apperr.New(apperr.CodeNotFound, "common.not_found", "asset not found")
 	}

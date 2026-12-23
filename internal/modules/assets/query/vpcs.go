@@ -3,6 +3,8 @@ package query
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 type VPCNativeDetails struct {
@@ -43,14 +45,14 @@ func vpcFrom(row projectionRow) (VPC, error) {
 	}
 	return item, nil
 }
-func (r *Repo) ListVPCs(ctx context.Context, f Filter) ([]VPC, int64, error) {
+func (r *Repo) ListVPCs(ctx context.Context, g scope.Grants, f Filter) ([]VPC, int64, error) {
 	extra := ""
 	var args []any
 	if f.NetworkRef != "" {
 		extra = "facts->>'network_ref' = ?"
 		args = []any{f.NetworkRef}
 	}
-	rows, total, err := r.page(ctx, vpcSources, f, extra, args)
+	rows, total, err := r.page(ctx, g, scope.FamilyNetwork, vpcSources, f, extra, args)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -63,8 +65,8 @@ func (r *Repo) ListVPCs(ctx context.Context, f Filter) ([]VPC, int64, error) {
 	}
 	return items, total, nil
 }
-func (r *Repo) FindVPC(ctx context.Context, key string, includeDeleted bool) (*VPC, error) {
-	row, err := r.find(ctx, vpcSources, key, "vpc", includeDeleted)
+func (r *Repo) FindVPC(ctx context.Context, g scope.Grants, key string, includeDeleted bool) (*VPC, error) {
+	row, err := r.find(ctx, g, scope.FamilyNetwork, vpcSources, key, "vpc", includeDeleted)
 	if err != nil {
 		return nil, err
 	}

@@ -17,6 +17,7 @@ import (
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/modules/assets/query"
 	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
+	datascope "github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 // Instance is the read-side view of a live instance snapshot.
@@ -90,7 +91,9 @@ func (c *consumer) LookupInstanceByPrivateIPScoped(ctx context.Context, ip netip
 	if err := f.Validate(); err != nil {
 		return nil, err
 	}
-	rows, _, err := query.NewRepo(c.db).ListInstances(ctx, f)
+	// The Consumer has no HTTP caller yet; it reads with the explicit
+	// unrestricted scope until callers pass their own (Task 5).
+	rows, _, err := query.NewRepo(c.db).ListInstances(ctx, datascope.System(), f)
 	if err != nil {
 		return nil, databaseError(err)
 	}

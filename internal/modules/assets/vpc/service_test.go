@@ -10,6 +10,7 @@ import (
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 var errSecretDB = errors.New("postgres password=do-not-leak")
@@ -27,7 +28,7 @@ type stubRepo struct {
 	subFilter   SubnetListFilter
 }
 
-func (r *stubRepo) List(_ context.Context, filter ListFilter) ([]Summary, int64, error) {
+func (r *stubRepo) List(_ context.Context, _ scope.Grants, filter ListFilter) ([]Summary, int64, error) {
 	r.listFilter = filter
 	return r.vpcs, r.vpcTotal, r.listErr
 }
@@ -36,7 +37,7 @@ func (r *stubRepo) FindByID(_ context.Context, _ uint64) (*models.AWSVPC, error)
 	return r.vpc, r.findErr
 }
 
-func (r *stubRepo) ListSubnets(_ context.Context, filter SubnetListFilter) ([]SubnetSummary, int64, error) {
+func (r *stubRepo) ListSubnets(_ context.Context, _ scope.Grants, filter SubnetListFilter) ([]SubnetSummary, int64, error) {
 	r.subFilter = filter
 	return r.subnets, r.subnetTotal, r.subnetErr
 }

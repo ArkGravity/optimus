@@ -55,10 +55,22 @@ func TestModuleCanonicalReadsUseJWTAndResourcePermission(t *testing.T) {
 	require.NoError(t, gdb.Create(&permission).Error)
 	require.NoError(t, gdb.Create(&models.UserRole{UserID: allowed.ID, RoleID: role.ID}).Error)
 	require.NoError(t, gdb.Create(&models.RolePermission{RoleID: role.ID, PermissionID: permission.ID}).Error)
+	// The function permission alone reads nothing; the reader also holds a
+	// whole-estate data policy, while "unscoped" holds only the permission.
+	unscoped := models.User{Username: "unscoped", Email: "unscoped@example.test", PasswordHash: "unused", Status: "enabled"}
+	require.NoError(t, gdb.Create(&unscoped).Error)
+	require.NoError(t, gdb.Create(&models.UserRole{UserID: unscoped.ID, RoleID: role.ID}).Error)
+	require.NoError(t, gdb.Create(&models.AssetAccessPolicy{
+		Name: "estate", UserID: &allowed.ID, Kind: "resource_read", AccountMode: "all",
+		Families: models.StringArray{"database", "firewall", "instance", "network"}, Regions: models.StringArray{},
+		TagPresent: models.StringArray{}, TagExact: datatypes.JSON(`{}`),
+	}).Error)
 	signer := crypto.NewJWTSigner("canonical-route-test-secret-at-least-32")
 	allowedToken, err := signer.Sign(crypto.JWTClaims{UserID: allowed.ID}, time.Hour)
 	require.NoError(t, err)
 	deniedToken, err := signer.Sign(crypto.JWTClaims{UserID: denied.ID}, time.Hour)
+	require.NoError(t, err)
+	unscopedToken, err := signer.Sign(crypto.JWTClaims{UserID: unscoped.ID}, time.Hour)
 	require.NoError(t, err)
 	m := Wire(context.Background(), Input{DB: gdb})
 	t.Cleanup(func() { require.NoError(t, m.Shutdown(context.Background())) })
@@ -91,6 +103,10 @@ func TestModuleCanonicalReadsUseJWTAndResourcePermission(t *testing.T) {
 			require.Equal(t, 200, rec.Code, rec.Body.String())
 			require.NotContains(t, rec.Body.String(), "secret-must-not-leak")
 		}
+		rec := request("/"+family.plural, unscopedToken)
+		require.Equal(t, 200, rec.Code, rec.Body.String())
+		require.EqualValues(t, 0, data(rec)["total"])
+		require.Equal(t, 404, request("/"+family.plural+"/gcp:"+family.singular+":42", unscopedToken).Code)
 		for _, asset := range []struct{ key, provider string }{{"gcp:" + family.singular + ":42", "gcp"}, {"aws:" + family.singular + ":42", "aws"}, {"42", "aws"}} {
 			rec := request("/"+family.plural+"/"+asset.key, allowedToken)
 			require.Equal(t, 200, rec.Code, rec.Body.String())
@@ -98,7 +114,7 @@ func TestModuleCanonicalReadsUseJWTAndResourcePermission(t *testing.T) {
 			require.Equal(t, asset.provider, body["provider"])
 			require.Equal(t, asset.provider+":"+family.singular+":42", body["asset_key"])
 		}
-		rec := request("/"+family.plural+"/gcp:subnet:42", allowedToken)
+		rec = request("/"+family.plural+"/gcp:subnet:42", allowedToken)
 		require.Equal(t, 400, rec.Code, rec.Body.String())
 	}
 	for _, parent := range []struct{ key, child string }{{"42", "subnet-aws"}, {"gcp:vpc:42", "subnet-gcp"}} {
@@ -110,6 +126,7 @@ func TestModuleCanonicalReadsUseJWTAndResourcePermission(t *testing.T) {
 		require.Contains(t, rec.Body.String(), parent.child)
 		require.NotContains(t, rec.Body.String(), "wrong-network")
 	}
+	require.Equal(t, 404, request("/vpcs/gcp:vpc:42/subnets", unscopedToken).Code)
 	rec := request("/firewalls/aws:firewall:42", allowedToken)
 	require.Contains(t, rec.Body.String(), `"icmp_type":0`)
 	require.Contains(t, rec.Body.String(), `"icmp_code":0`)
