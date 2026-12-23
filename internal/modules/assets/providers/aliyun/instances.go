@@ -155,7 +155,10 @@ func (p *Provider) instanceNICs(ctx context.Context, client *ecs.Client, region 
 		if err != nil {
 			return nil, safeError(err)
 		}
-		if response == nil || response.Body == nil || response.Body.NetworkInterfaceSets == nil || dara.StringValue(response.Body.NextToken) != "" {
+		// Unlike DescribeInstances, DescribeNetworkInterfaces returns a NextToken
+		// cursor even for PageNumber/PageSize requests. The cursor is ignored;
+		// completeness is enforced by the TotalCount checks in pagination.accept.
+		if response == nil || response.Body == nil || response.Body.NetworkInterfaceSets == nil {
 			return nil, configError()
 		}
 		body := response.Body
