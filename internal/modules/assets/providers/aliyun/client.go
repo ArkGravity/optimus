@@ -92,7 +92,7 @@ func (p *Provider) accountID(ctx context.Context, key *credentials.CloudKey, reg
 		return "", safeError(err)
 	}
 	if result == nil || result.Body == nil || !validAccountID(dara.StringValue(result.Body.AccountId)) {
-		return "", configError()
+		return "", unexpectedResponse()
 	}
 	return dara.StringValue(result.Body.AccountId), nil
 }
@@ -133,24 +133,24 @@ type pages struct {
 
 func (p *pages) accept(page int32, number, size, total *int32, count int) (bool, error) {
 	if number == nil || size == nil || total == nil || *number != page || *size < 1 || *size > 100 || *total < 0 || count > int(*size) || page > 10000 {
-		return false, configError()
+		return false, unexpectedResponse()
 	}
 	if page == 1 {
 		p.total = *total
 		p.size = *size
 		p.ids = map[string]bool{}
 	} else if p.total != *total || p.size != *size {
-		return false, configError()
+		return false, unexpectedResponse()
 	}
 	p.seen += int32(count)
 	if p.seen > p.total || (p.seen < p.total && count < int(p.size)) {
-		return false, configError()
+		return false, unexpectedResponse()
 	}
 	return p.seen == p.total, nil
 }
 func (p *pages) unique(id string) error {
 	if id == "" || p.ids[id] {
-		return configError()
+		return unexpectedResponse()
 	}
 	p.ids[id] = true
 	return nil

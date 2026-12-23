@@ -1,8 +1,11 @@
 package sync
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"strings"
 	"testing"
@@ -111,7 +114,7 @@ func TestSafeProviderErrorUsesFixedMessagesAndKeys(t *testing.T) {
 }
 
 func TestNeutralProviderErrorsRetainCodesWithFixedSafeRunMessages(t *testing.T) {
-	for _, code := range []apperr.Code{43201, 43202, 43203, 43204, 43207} {
+	for _, code := range []apperr.Code{43201, 43202, 43203, 43204, 43207, 43210} {
 		original := apperr.Wrap(errors.New("signed URL"), code, "untrusted", "synthetic-secret token")
 		safe := safeProviderError(original)
 		require.Equal(t, code, safe.Code)
@@ -119,4 +122,31 @@ func TestNeutralProviderErrorsRetainCodesWithFixedSafeRunMessages(t *testing.T) 
 		require.NotContains(t, safe.Message, "signed URL")
 		require.Nil(t, safe.Cause)
 	}
+}
+
+func TestUnitFailureLogCarriesOnlyFixedDiagnosis(t *testing.T) {
+	var buf bytes.Buffer
+	e := &Engine{}
+	e.SetLogger(slog.New(slog.NewJSONHandler(&buf, nil)))
+	cause := errors.Join(errs.UnexpectedResponse(), errors.New("synthetic-secret payload"))
+	e.logUnitFailure(42, safeProviderError(cause), cause)
+	var entry map[string]any
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &entry))
+	require.Equal(t, "assets.sync.unit.failed", entry["msg"])
+	require.EqualValues(t, 42, entry["run_id"])
+	require.EqualValues(t, 43210, entry["code"])
+	require.Regexp(t, `^sync/engine_unit_test\.go:\d+$`, entry["site"])
+	require.NotContains(t, buf.String(), "synthetic")
+
+	buf.Reset()
+	native := errs.WithNative(errs.ProviderError(errs.CodeAssetsConfig), "InvalidParameter", 400)
+	e.logUnitFailure(43, safeProviderError(native), native)
+	entry = map[string]any{}
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &entry))
+	require.Equal(t, "InvalidParameter", entry["native_code"])
+	require.EqualValues(t, 400, entry["status"])
+	require.NotContains(t, entry, "site")
+
+	// A nil logger must stay silent and safe.
+	(&Engine{}).logUnitFailure(44, safeProviderError(native), native)
 }

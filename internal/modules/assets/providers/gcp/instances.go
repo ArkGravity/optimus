@@ -27,7 +27,7 @@ func (p *Provider) instances(ctx context.Context, client *compute.Service, proje
 			return nil, requestError(ctx, err)
 		}
 		if page == nil {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		if page.Warning != nil {
 			if err := partialWarning(page.Warning.Code, len(page.Items)); err != nil {
@@ -36,7 +36,7 @@ func (p *Provider) instances(ctx context.Context, client *compute.Service, proje
 		}
 		for _, item := range page.Items {
 			if item == nil || item.Id == 0 || !nativeName.MatchString(item.Name) {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			id := strconv.FormatUint(item.Id, 10)
 			if err := pagination.unique(id); err != nil {
@@ -44,13 +44,13 @@ func (p *Provider) instances(ctx context.Context, client *compute.Service, proje
 			}
 			ref, err := canonicalRef(item.Zone, project, "zones")
 			if err != nil || ref != "projects/"+project+"/zones/"+zone {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			machine := ""
 			if item.MachineType != "" {
 				ref, err := canonicalRef(item.MachineType, project, "machineTypes")
 				if err != nil || !strings.HasPrefix(ref, "projects/"+project+"/zones/"+zone+"/") {
-					return nil, configError()
+					return nil, unexpectedResponse()
 				}
 				machine = ref[strings.LastIndex(ref, "/")+1:]
 			}
@@ -87,7 +87,7 @@ func addIP(nic *resource.NetworkInterface, raw string, public bool) error {
 	}
 	ip, err := netip.ParseAddr(raw)
 	if err != nil || ip.Zone() != "" {
-		return configError()
+		return unexpectedResponse()
 	}
 	ip = ip.Unmap()
 	list := &nic.PrivateIPv6
@@ -111,7 +111,7 @@ func addIP(nic *resource.NetworkInterface, raw string, public bool) error {
 }
 func prefixLength(value int64) (*int64, error) {
 	if value < 0 || value > 128 {
-		return nil, configError()
+		return nil, unexpectedResponse()
 	}
 	if value == 0 {
 		return nil, nil
@@ -122,11 +122,11 @@ func aliasRanges(items []*compute.AliasIpRange, ipv6 bool) ([]resource.GCPAliasR
 	rows := []resource.GCPAliasRange{}
 	for _, item := range items {
 		if item == nil {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		prefix, err := netip.ParsePrefix(item.IpCidrRange)
 		if err != nil || prefix.Addr().Is6() != ipv6 {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		rows = append(rows, resource.GCPAliasRange{CIDR: prefix.Masked().String(), SubnetworkRangeName: item.SubnetworkRangeName})
 	}
@@ -138,7 +138,7 @@ func instanceNICs(items []*compute.NetworkInterface, project string) ([]resource
 	names := map[string]bool{}
 	for index, item := range items {
 		if item == nil || item.Name != "" && names[item.Name] {
-			return nil, nil, configError()
+			return nil, nil, unexpectedResponse()
 		}
 		if item.Name != "" {
 			names[item.Name] = true
@@ -180,7 +180,7 @@ func instanceNICs(items []*compute.NetworkInterface, project string) ([]resource
 		}
 		for _, access := range item.AccessConfigs {
 			if access == nil {
-				return nil, nil, configError()
+				return nil, nil, unexpectedResponse()
 			}
 			if err := addIP(&nic, access.NatIP, true); err != nil {
 				return nil, nil, err
@@ -188,7 +188,7 @@ func instanceNICs(items []*compute.NetworkInterface, project string) ([]resource
 		}
 		for _, access := range item.Ipv6AccessConfigs {
 			if access == nil {
-				return nil, nil, configError()
+				return nil, nil, unexpectedResponse()
 			}
 			if err := addIP(&nic, access.ExternalIpv6, true); err != nil {
 				return nil, nil, err
@@ -196,7 +196,7 @@ func instanceNICs(items []*compute.NetworkInterface, project string) ([]resource
 			if access.ExternalIpv6 != "" {
 				address, err := netip.ParseAddr(access.ExternalIpv6)
 				if err != nil || !address.Is6() || address.Is4In6() {
-					return nil, nil, configError()
+					return nil, nil, unexpectedResponse()
 				}
 				length, err := prefixLength(access.ExternalIpv6PrefixLength)
 				if err != nil {

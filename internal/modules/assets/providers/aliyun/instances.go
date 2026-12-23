@@ -46,7 +46,7 @@ func (p *Provider) instances(ctx context.Context, key *credentials.CloudKey, reg
 			return nil, safeError(err)
 		}
 		if response == nil || response.Body == nil || response.Body.Instances == nil || dara.StringValue(response.Body.NextToken) != "" {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		body := response.Body
 		done, err := pagination.accept(page, body.PageNumber, body.PageSize, body.TotalCount, len(body.Instances.Instance))
@@ -55,14 +55,14 @@ func (p *Provider) instances(ctx context.Context, key *credentials.CloudKey, reg
 		}
 		for _, item := range body.Instances.Instance {
 			if item == nil {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			id := dara.StringValue(item.InstanceId)
 			if err := pagination.unique(id); err != nil {
 				return nil, err
 			}
 			if item.RegionId != nil && dara.StringValue(item.RegionId) != region {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			nics, err := p.instanceNICs(ctx, client, region, item)
 			if err != nil {
@@ -72,7 +72,7 @@ func (p *Provider) instances(ctx context.Context, key *credentials.CloudKey, reg
 			if item.Tags != nil {
 				for _, tag := range item.Tags.Tag {
 					if tag == nil {
-						return nil, configError()
+						return nil, unexpectedResponse()
 					}
 					tags[dara.StringValue(tag.TagKey)] = dara.StringValue(tag.TagValue)
 				}
@@ -91,7 +91,7 @@ func addIP(nic *resource.NetworkInterface, raw string, public bool) error {
 	}
 	ip, err := netip.ParseAddr(raw)
 	if err != nil || ip.Zone() != "" {
-		return configError()
+		return unexpectedResponse()
 	}
 	ip = ip.Unmap()
 	list := &nic.PrivateIPv6
@@ -122,7 +122,7 @@ func addInstanceIP(nics []resource.NetworkInterface, fallback *resource.NetworkI
 	}
 	address, err := netip.ParseAddr(raw)
 	if err != nil || address.Zone() != "" {
-		return configError()
+		return unexpectedResponse()
 	}
 	canonical := address.Unmap().String()
 	for _, nic := range nics {
@@ -159,7 +159,7 @@ func (p *Provider) instanceNICs(ctx context.Context, client *ecs.Client, region 
 		// cursor even for PageNumber/PageSize requests. The cursor is ignored;
 		// completeness is enforced by the TotalCount checks in pagination.accept.
 		if response == nil || response.Body == nil || response.Body.NetworkInterfaceSets == nil {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		body := response.Body
 		done, err := pagination.accept(page, body.PageNumber, body.PageSize, body.TotalCount, len(body.NetworkInterfaceSets.NetworkInterfaceSet))
@@ -168,7 +168,7 @@ func (p *Provider) instanceNICs(ctx context.Context, client *ecs.Client, region 
 		}
 		for _, eni := range body.NetworkInterfaceSets.NetworkInterfaceSet {
 			if eni == nil {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			if err := pagination.unique(dara.StringValue(eni.NetworkInterfaceId)); err != nil {
 				return nil, err
@@ -180,7 +180,7 @@ func (p *Provider) instanceNICs(ctx context.Context, client *ecs.Client, region 
 			}
 			nic := resource.NetworkInterface{ID: dara.StringValue(eni.NetworkInterfaceId), Name: dara.StringValue(eni.NetworkInterfaceName), NetworkRef: dara.StringValue(eni.VpcId), SubnetRef: dara.StringValue(eni.VSwitchId)}
 			if nic.NetworkRef == "" || nic.SubnetRef == "" {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			if err := addIP(&nic, dara.StringValue(eni.PrivateIpAddress), false); err != nil {
 				return nil, err
@@ -193,7 +193,7 @@ func (p *Provider) instanceNICs(ctx context.Context, client *ecs.Client, region 
 			if eni.PrivateIpSets != nil {
 				for _, ip := range eni.PrivateIpSets.PrivateIpSet {
 					if ip == nil {
-						return nil, configError()
+						return nil, unexpectedResponse()
 					}
 					if err := addIP(&nic, dara.StringValue(ip.PrivateIpAddress), false); err != nil {
 						return nil, err
@@ -210,7 +210,7 @@ func (p *Provider) instanceNICs(ctx context.Context, client *ecs.Client, region 
 			if eni.Ipv6Sets != nil {
 				for _, ip := range eni.Ipv6Sets.Ipv6Set {
 					if ip == nil {
-						return nil, configError()
+						return nil, unexpectedResponse()
 					}
 					if err := addIP(&nic, dara.StringValue(ip.Ipv6Address), false); err != nil {
 						return nil, err
@@ -219,7 +219,7 @@ func (p *Provider) instanceNICs(ctx context.Context, client *ecs.Client, region 
 			}
 			if kind == "Primary" {
 				if primary != -1 {
-					return nil, configError()
+					return nil, unexpectedResponse()
 				}
 				primary = len(nics)
 			}
@@ -233,7 +233,7 @@ func (p *Provider) instanceNICs(ctx context.Context, client *ecs.Client, region 
 	if item.NetworkInterfaces != nil {
 		for _, inline := range item.NetworkInterfaces.NetworkInterface {
 			if inline == nil {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			kind := dara.StringValue(inline.Type)
 			if kind != "Primary" && kind != "Secondary" {
@@ -241,7 +241,7 @@ func (p *Provider) instanceNICs(ctx context.Context, client *ecs.Client, region 
 			}
 			index, ok := indices[dara.StringValue(inline.NetworkInterfaceId)]
 			if !ok {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			nic := &nics[index]
 			if err := addIP(nic, dara.StringValue(inline.PrimaryIpAddress), false); err != nil {
@@ -250,7 +250,7 @@ func (p *Provider) instanceNICs(ctx context.Context, client *ecs.Client, region 
 			if inline.PrivateIpSets != nil {
 				for _, ip := range inline.PrivateIpSets.PrivateIpSet {
 					if ip == nil {
-						return nil, configError()
+						return nil, unexpectedResponse()
 					}
 					if err := addIP(nic, dara.StringValue(ip.PrivateIpAddress), false); err != nil {
 						return nil, err
@@ -260,7 +260,7 @@ func (p *Provider) instanceNICs(ctx context.Context, client *ecs.Client, region 
 			if inline.Ipv6Sets != nil {
 				for _, ip := range inline.Ipv6Sets.Ipv6Set {
 					if ip == nil {
-						return nil, configError()
+						return nil, unexpectedResponse()
 					}
 					if err := addIP(nic, dara.StringValue(ip.Ipv6Address), false); err != nil {
 						return nil, err

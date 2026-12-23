@@ -130,7 +130,7 @@ type pages struct {
 func (p *pages) next(token string) (bool, error) {
 	p.count++
 	if p.count > 10000 {
-		return false, configError()
+		return false, unexpectedResponse()
 	}
 	if token == "" {
 		return true, nil
@@ -139,7 +139,7 @@ func (p *pages) next(token string) (bool, error) {
 		p.tokens = map[string]bool{}
 	}
 	if p.tokens[token] {
-		return false, configError()
+		return false, unexpectedResponse()
 	}
 	p.tokens[token] = true
 	return false, nil
@@ -149,7 +149,7 @@ func (p *pages) unique(id string) error {
 		p.ids = map[string]bool{}
 	}
 	if id == "" || p.ids[id] {
-		return configError()
+		return unexpectedResponse()
 	}
 	p.ids[id] = true
 	return nil
@@ -180,7 +180,7 @@ func (r RegionCatalog) Regions(ctx context.Context, key *credentials.CloudKey, p
 			return nil, requestError(ctx, err)
 		}
 		if page == nil {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		if page.Warning != nil {
 			if err := partialWarning(page.Warning.Code, len(page.Items)); err != nil {
@@ -189,7 +189,7 @@ func (r RegionCatalog) Regions(ctx context.Context, key *credentials.CloudKey, p
 		}
 		for _, item := range page.Items {
 			if item == nil || !regionID.MatchString(item.Name) {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			if err := pagination.unique(item.Name); err != nil {
 				return nil, err

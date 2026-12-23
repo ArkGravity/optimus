@@ -48,3 +48,37 @@ func TestSafeErrorClassifiesStructuredFailuresAndDiscardsSecrets(t *testing.T) {
 	}
 	require.ErrorIs(t, safeError(context.Canceled), context.Canceled)
 }
+
+func TestSafeErrorKeepsDiagnosisAndNativeReason(t *testing.T) {
+	err := safeError(safeError(unexpectedResponse()))
+	biz, ok := apperr.AsBiz(err)
+	require.True(t, ok)
+	require.Equal(t, errs.CodeAssetsUnexpectedResponse, biz.Code)
+	diagnosis, ok := errs.DiagnosisOf(err)
+	require.True(t, ok)
+	require.Regexp(t, `^gcp/maperror_test\.go:\d+$`, diagnosis.Site)
+
+	err = safeError(&googleapi.Error{Code: 400, Message: "secret", Errors: []googleapi.ErrorItem{{Reason: "invalid", Message: "secret"}}})
+	biz, ok = apperr.AsBiz(err)
+	require.True(t, ok)
+	require.Equal(t, errs.CodeAssetsConfig, biz.Code)
+	require.NotContains(t, err.Error(), "secret")
+	diagnosis, ok = errs.DiagnosisOf(err)
+	require.True(t, ok)
+	require.Equal(t, errs.Diagnosis{NativeCode: "invalid", Status: 400}, diagnosis)
+}
+
+func TestPaginationValidationIsUnexpectedResponse(t *testing.T) {
+	_, err := (&pages{count: 10000}).next("token")
+	require.Equal(t, errs.CodeAssetsUnexpectedResponse, mustBiz(t, err).Code)
+	p := pages{}
+	require.NoError(t, p.unique("id"))
+	require.Equal(t, errs.CodeAssetsUnexpectedResponse, mustBiz(t, p.unique("id")).Code)
+}
+
+func mustBiz(t *testing.T, err error) *apperr.BizError {
+	t.Helper()
+	biz, ok := apperr.AsBiz(err)
+	require.True(t, ok, "err=%v", err)
+	return biz
+}

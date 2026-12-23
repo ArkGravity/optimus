@@ -76,6 +76,7 @@ func Wire(rootCtx context.Context, in Input) *Module {
 	runsRepo := runs.NewRepo(in.DB)
 	registry := providerRegistry(in, timeout)
 	engine := assetsync.NewProviderEngine(in.DB, runsRepo, registry, in.CredentialsConsumer, timeout, accountTimeout)
+	engine.SetLogger(in.Logger)
 
 	module := &Module{
 		Consumer:             assets.NewConsumer(in.DB),

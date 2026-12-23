@@ -16,7 +16,7 @@ func addCIDR(blocks *[]string, raw string) error {
 	}
 	prefix, err := netip.ParsePrefix(raw)
 	if err != nil {
-		return configError()
+		return unexpectedResponse()
 	}
 	canonical := prefix.Masked().String()
 	for _, old := range *blocks {
@@ -47,7 +47,7 @@ func (p *Provider) network(ctx context.Context, key *credentials.CloudKey, regio
 	}
 	for _, row := range switches {
 		if !parents[row.NetworkRef] {
-			return nil, nil, configError()
+			return nil, nil, unexpectedResponse()
 		}
 	}
 	return vpcs, switches, nil
@@ -65,7 +65,7 @@ func fetchVPCs(ctx context.Context, client *vpc.Client, region string) ([]models
 			return nil, safeError(err)
 		}
 		if response == nil || response.Body == nil || response.Body.Vpcs == nil {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		body := response.Body
 		done, err := pagination.accept(page, body.PageNumber, body.PageSize, body.TotalCount, len(body.Vpcs.Vpc))
@@ -74,14 +74,14 @@ func fetchVPCs(ctx context.Context, client *vpc.Client, region string) ([]models
 		}
 		for _, item := range body.Vpcs.Vpc {
 			if item == nil {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			id := dara.StringValue(item.VpcId)
 			if err := pagination.unique(id); err != nil {
 				return nil, err
 			}
 			if item.RegionId != nil && dara.StringValue(item.RegionId) != region {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			blocks := []string{}
 			for _, raw := range []*string{item.CidrBlock, item.Ipv6CidrBlock} {
@@ -92,7 +92,7 @@ func fetchVPCs(ctx context.Context, client *vpc.Client, region string) ([]models
 			if item.Ipv6CidrBlocks != nil {
 				for _, block := range item.Ipv6CidrBlocks.Ipv6CidrBlock {
 					if block == nil {
-						return nil, configError()
+						return nil, unexpectedResponse()
 					}
 					if err := addCIDR(&blocks, dara.StringValue(block.Ipv6CidrBlock)); err != nil {
 						return nil, err
@@ -110,7 +110,7 @@ func fetchVPCs(ctx context.Context, client *vpc.Client, region string) ([]models
 			if item.Tags != nil {
 				for _, tag := range item.Tags.Tag {
 					if tag == nil {
-						return nil, configError()
+						return nil, unexpectedResponse()
 					}
 					tags[dara.StringValue(tag.Key)] = dara.StringValue(tag.Value)
 				}
@@ -139,7 +139,7 @@ func fetchVSwitches(ctx context.Context, client *vpc.Client, region string) ([]m
 			return nil, safeError(err)
 		}
 		if response == nil || response.Body == nil || response.Body.VSwitches == nil {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		body := response.Body
 		done, err := pagination.accept(page, body.PageNumber, body.PageSize, body.TotalCount, len(body.VSwitches.VSwitch))
@@ -148,7 +148,7 @@ func fetchVSwitches(ctx context.Context, client *vpc.Client, region string) ([]m
 		}
 		for _, item := range body.VSwitches.VSwitch {
 			if item == nil {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			id := dara.StringValue(item.VSwitchId)
 			if err := pagination.unique(id); err != nil {
@@ -156,7 +156,7 @@ func fetchVSwitches(ctx context.Context, client *vpc.Client, region string) ([]m
 			}
 			parent := dara.StringValue(item.VpcId)
 			if parent == "" {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			blocks := []string{}
 			for _, raw := range []*string{item.CidrBlock, item.Ipv6CidrBlock} {
@@ -168,7 +168,7 @@ func fetchVSwitches(ctx context.Context, client *vpc.Client, region string) ([]m
 			if item.Tags != nil {
 				for _, tag := range item.Tags.Tag {
 					if tag == nil {
-						return nil, configError()
+						return nil, unexpectedResponse()
 					}
 					tags[dara.StringValue(tag.Key)] = dara.StringValue(tag.Value)
 				}

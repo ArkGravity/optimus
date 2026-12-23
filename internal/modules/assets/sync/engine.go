@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"sync"
 	"time"
@@ -49,7 +50,12 @@ type Engine struct {
 	locks          sync.Map
 	registry       *Registry
 	accountTimeout time.Duration
+	logger         *slog.Logger
 }
+
+// SetLogger enables operator diagnostics for failed sync units. A nil logger
+// keeps the engine silent.
+func (e *Engine) SetLogger(logger *slog.Logger) { e.logger = logger }
 
 const syncRunFinishTimeout = 5 * time.Second
 

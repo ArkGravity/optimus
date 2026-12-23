@@ -40,7 +40,7 @@ func (p *Provider) Plan(ctx context.Context, row models.CloudAccount, key *crede
 			return assetsync.Plan{}, requestError(ctx, err)
 		}
 		if page == nil {
-			return assetsync.Plan{}, configError()
+			return assetsync.Plan{}, unexpectedResponse()
 		}
 		if page.Warning != nil {
 			if err := partialWarning(page.Warning.Code, len(page.Items)); err != nil {
@@ -49,7 +49,7 @@ func (p *Provider) Plan(ctx context.Context, row models.CloudAccount, key *crede
 		}
 		for _, zone := range page.Items {
 			if zone == nil || !zoneID.MatchString(zone.Name) {
-				return assetsync.Plan{}, configError()
+				return assetsync.Plan{}, unexpectedResponse()
 			}
 			if err := pagination.unique(zone.Name); err != nil {
 				return assetsync.Plan{}, err
@@ -60,7 +60,7 @@ func (p *Provider) Plan(ctx context.Context, row models.CloudAccount, key *crede
 			}
 			segments := strings.Split(ref, "/")
 			if segments[1] != row.ProjectID || !regionID.MatchString(segments[3]) || !strings.HasPrefix(zone.Name, segments[3]+"-") {
-				return assetsync.Plan{}, configError()
+				return assetsync.Plan{}, unexpectedResponse()
 			}
 			if selected[segments[3]] {
 				zones[zone.Name] = segments[3]
