@@ -5,10 +5,13 @@ package scope_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -215,13 +218,18 @@ func TestResolve_TruthTable(t *testing.T) {
 	})
 
 	t.Run("resolves inside the caller's transaction", func(t *testing.T) {
+		errRollback := errors.New("rollback")
 		err := gdb.Transaction(func(tx *gorm.DB) error {
+			require.NoError(t, tx.Delete(&models.AssetAccessPolicy{}, direct.ID).Error)
 			g, err := r.Resolve(ctx, tx, alice.ID)
 			require.NoError(t, err)
-			require.NotEmpty(t, g.Read)
-			return nil
+			require.NotContains(t, policyIDs(g), direct.ID)
+			return errRollback
 		})
+		require.ErrorIs(t, err, errRollback)
+		g, err := r.Resolve(ctx, gdb, alice.ID)
 		require.NoError(t, err)
+		require.Contains(t, policyIDs(g), direct.ID)
 	})
 
 	t.Run("predicate executes against PostgreSQL", func(t *testing.T) {
@@ -290,15 +298,21 @@ func TestResolve_TruthTable(t *testing.T) {
 	})
 
 	t.Run("middleware stores the resolved scope", func(t *testing.T) {
+		// Own fixture: independent of the state earlier subtests leave behind.
+		mwUser := dbtest.SeedUser(t, gdb, "scope-mw")
+		mwAcct := dbtest.SeedCloudAccount(t, gdb, key.ID, "scope-mw-acct", "us-east-1")
+		mwPolicy := readPolicy(t, gdb, "mw", subject{user: &mwUser.ID}, &mwAcct.ID, all4, nil)
+
 		gin.SetMode(gin.TestMode)
 		var got scope.Grants
 		e := gin.New()
-		e.Use(func(c *gin.Context) { c.Set(middleware.CtxKeyUserID, alice.ID) }, scope.Middleware(r))
+		e.Use(func(c *gin.Context) { c.Set(middleware.CtxKeyUserID, mwUser.ID) }, scope.Middleware(r))
 		e.GET("/x", func(c *gin.Context) { got = scope.FromContext(c.Request.Context()); c.Status(http.StatusNoContent) })
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
 		require.Equal(t, http.StatusNoContent, rec.Code)
-		require.Equal(t, []uint64{direct.ID, viaGroup.ID, viaRole.ID}, policyIDs(got))
+		require.Equal(t, []uint64{mwPolicy.ID}, policyIDs(got))
+		require.True(t, got.WholeAccountRead(mwAcct.ID))
 	})
 
 	t.Run("middleware rejects missing user", func(t *testing.T) {
@@ -311,19 +325,127 @@ func TestResolve_TruthTable(t *testing.T) {
 		require.False(t, called)
 		require.Equal(t, http.StatusUnauthorized, rec.Code)
 	})
+}
 
-	// Runs last: it weakens a CHECK to plant a row the Go decoder must reject.
-	t.Run("malformed policy fails closed", func(t *testing.T) {
-		require.NoError(t, gdb.Exec(`ALTER TABLE asset_access_policies DROP CONSTRAINT chk_aap_resource_read`).Error)
-		readPolicy(t, gdb, "malformed", subject{user: &alice.ID}, nil, []string{"vpc"}, nil)
+// TestResolve_MalformedRowsFailClosed plants rows that bypass the schema CHECKs
+// (dropped inside the disposable test database) and asserts that Resolve
+// errors with zero grants instead of reading them as weaker or wider grants.
+func TestResolve_MalformedRowsFailClosed(t *testing.T) {
+	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "..", "..", "migrations"))
+	t.Cleanup(teardown)
+	ctx := context.Background()
+	r := scope.NewResolver(gdb)
 
-		g, err := r.Resolve(ctx, gdb, alice.ID)
-		require.Error(t, err)
-		require.Empty(t, policyIDs(g))
+	key := dbtest.SeedCloudKey(t, gdb, "bad-key")
+	acct := dbtest.SeedCloudAccount(t, gdb, key.ID, "bad-acct", "us-east-1")
+	userA := dbtest.SeedUser(t, gdb, "bad-a")
+	userB := dbtest.SeedUser(t, gdb, "bad-b")
+	group := models.UserGroup{Code: "bad-group", Name: "Bad"}
+	require.NoError(t, gdb.Create(&group).Error)
+	require.NoError(t, gdb.Create(&models.UserGroupMember{GroupID: group.ID, UserID: userB.ID}).Error)
+	role := models.Role{Code: "bad-role", Name: "Bad"}
+	require.NoError(t, gdb.Create(&role).Error)
+	require.NoError(t, gdb.Create(&models.UserRole{UserID: userA.ID, RoleID: role.ID}).Error)
 
+	// Valid rows that must never be partially returned next to a bad one.
+	readPolicy(t, gdb, "valid-a", subject{user: &userA.ID}, &acct.ID, []string{"instance"}, nil)
+	readPolicy(t, gdb, "valid-b", subject{user: &userB.ID}, &acct.ID, []string{"instance"}, nil)
+
+	for _, c := range []string{"chk_aap_tag_exact_valid", "chk_aap_one_subject", "chk_aap_account_action", "chk_aap_resource_read"} {
+		require.NoError(t, gdb.Exec("ALTER TABLE asset_access_policies DROP CONSTRAINT "+c).Error)
+	}
+
+	// plant inserts a bad row inside a rolled-back transaction and asserts that
+	// each user resolves to an error with zero grants (valid rows included).
+	plant := func(t *testing.T, sql string, users []uint64) {
+		t.Helper()
+		errRollback := errors.New("rollback")
+		err := gdb.Transaction(func(tx *gorm.DB) error {
+			require.NoError(t, tx.Exec(sql).Error)
+			for _, uid := range users {
+				g, err := r.Resolve(ctx, tx, uid)
+				require.Error(t, err, "user %d", uid)
+				require.Empty(t, policyIDs(g), "user %d", uid)
+			}
+			return errRollback
+		})
+		require.ErrorIs(t, err, errRollback)
+	}
+	ins := func(subject, kind, mode, families, tagExact, action string) string {
+		acctCol := "NULL"
+		if mode == "one" {
+			acctCol = fmt.Sprint(acct.ID)
+		}
+		col, val, ok := strings.Cut(subject, "=")
+		require.True(t, ok)
+		return fmt.Sprintf(`INSERT INTO asset_access_policies (name, %s, kind, account_mode, cloud_account_id, families, tag_exact, action)
+			VALUES ('bad', %s, '%s', '%s', %s, '%s', '%s'::jsonb, %s)`,
+			col, val, kind, mode, acctCol, families, tagExact, action)
+	}
+	a, b, gID, rID := userA.ID, userB.ID, group.ID, role.ID
+
+	t.Run("tag_exact top-level null", func(t *testing.T) {
+		plant(t, ins(fmt.Sprintf("user_id=%d", a), "resource_read", "all", "{database}", "null", "NULL"), []uint64{a})
+	})
+	t.Run("tag_exact null value", func(t *testing.T) {
+		plant(t, ins(fmt.Sprintf("user_id=%d", a), "resource_read", "all", "{database}", `{"env":null}`, "NULL"), []uint64{a})
+	})
+	t.Run("tag_exact empty key", func(t *testing.T) {
+		plant(t, ins(fmt.Sprintf("user_id=%d", a), "resource_read", "all", "{database}", `{"":"x"}`, "NULL"), []uint64{a})
+	})
+	t.Run("tag_exact non-string value", func(t *testing.T) {
+		plant(t, ins(fmt.Sprintf("user_id=%d", a), "resource_read", "all", "{database}", `{"env":1}`, "NULL"), []uint64{a})
+	})
+	t.Run("tag_exact too many pairs", func(t *testing.T) {
+		pairs := make([]string, 11)
+		for i := range pairs {
+			pairs[i] = fmt.Sprintf(`"k%d":"v"`, i)
+		}
+		plant(t, ins(fmt.Sprintf("user_id=%d", a), "resource_read", "all", "{database}", "{"+strings.Join(pairs, ",")+"}", "NULL"), []uint64{a})
+	})
+	t.Run("tag_exact value too long", func(t *testing.T) {
+		plant(t, ins(fmt.Sprintf("user_id=%d", a), "resource_read", "all", "{database}", `{"env":"`+strings.Repeat("v", 129)+`"}`, "NULL"), []uint64{a})
+	})
+	t.Run("account_action with null tag_exact", func(t *testing.T) {
+		plant(t, ins(fmt.Sprintf("user_id=%d", a), "account_action", "all", "{}", "null", "'manage'"), []uint64{a})
+	})
+	t.Run("control: empty-string tag value is legitimate", func(t *testing.T) {
+		sql := ins(fmt.Sprintf("user_id=%d", a), "resource_read", "one", "{database}", `{"env":""}`, "NULL")
+		errRollback := errors.New("rollback")
+		err := gdb.Transaction(func(tx *gorm.DB) error {
+			require.NoError(t, tx.Exec(sql).Error)
+			g, err := r.Resolve(ctx, tx, a)
+			require.NoError(t, err)
+			require.Len(t, g.Read, 2)
+			found := false
+			for _, rg := range g.Read {
+				if rg.TagExact != nil {
+					found = true
+					require.Equal(t, map[string]string{"env": ""}, rg.TagExact)
+				}
+			}
+			require.True(t, found)
+			return errRollback
+		})
+		require.ErrorIs(t, err, errRollback)
+	})
+	t.Run("user and group subjects", func(t *testing.T) {
+		plant(t, fmt.Sprintf(`INSERT INTO asset_access_policies (name, user_id, group_id, kind, account_mode, action)
+			VALUES ('bad', %d, %d, 'account_action', 'all', 'manage')`, a, gID), []uint64{a, b})
+	})
+	t.Run("group and role subjects", func(t *testing.T) {
+		plant(t, fmt.Sprintf(`INSERT INTO asset_access_policies (name, group_id, role_id, kind, account_mode, action)
+			VALUES ('bad', %d, %d, 'account_action', 'all', 'manage')`, gID, rID), []uint64{a, b})
+	})
+
+	t.Run("middleware aborts without calling the handler", func(t *testing.T) {
+		require.NoError(t, gdb.Exec(ins(fmt.Sprintf("user_id=%d", a), "resource_read", "all", "{vpc}", "{}", "NULL")).Error)
+		t.Cleanup(func() { gdb.Exec(`DELETE FROM asset_access_policies WHERE name = 'bad'`) })
+
+		gin.SetMode(gin.TestMode)
 		e := gin.New()
 		called := false
-		e.Use(func(c *gin.Context) { c.Set(middleware.CtxKeyUserID, alice.ID) }, scope.Middleware(r))
+		e.Use(func(c *gin.Context) { c.Set(middleware.CtxKeyUserID, a) }, scope.Middleware(r))
 		e.GET("/x", func(_ *gin.Context) { called = true })
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
@@ -332,6 +454,7 @@ func TestResolve_TruthTable(t *testing.T) {
 		var body map[string]any
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 		require.Equal(t, float64(apperr.CodeInternal), body["code"])
-		require.NotContains(t, rec.Body.String(), "vpc")
+		require.NotContains(t, rec.Body.String(), "malformed")
+		require.NotContains(t, rec.Body.String(), "scope:")
 	})
 }

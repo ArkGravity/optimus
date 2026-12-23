@@ -2,7 +2,6 @@ package scope
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -226,5 +225,4 @@ func TestFromContext_AbsentDenies(t *testing.T) {
 	ctx := WithGrants(context.Background(), System())
 	sql, _ = FromContext(ctx).Predicate(FamilyInstance)
 	require.Equal(t, "TRUE", sql)
-	require.True(t, strings.EqualFold(sql, "true"))
 }

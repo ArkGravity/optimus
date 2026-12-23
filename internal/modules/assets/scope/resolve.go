@@ -1,10 +1,13 @@
 package scope
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -31,6 +34,7 @@ func NewResolver(db *gorm.DB) *Resolver { return &Resolver{db: db} }
 const resolveSQL = `
 SELECT p.id, p.kind, p.account_mode, p.cloud_account_id, p.families, p.regions,
        p.name_pattern, p.tag_exact::text AS tag_exact, p.tag_present, p.action,
+       num_nonnulls(p.user_id, p.group_id, p.role_id) AS subject_count,
        (a.id IS NOT NULL) AS account_live,
        COALESCE(a.enabled_regions, '{}') AS account_regions
 FROM asset_access_policies p
@@ -60,6 +64,7 @@ type policyRow struct {
 	TagExact       string
 	TagPresent     models.StringArray `gorm:"type:text[]"`
 	Action         *string
+	SubjectCount   int
 	AccountLive    bool
 	AccountRegions models.StringArray `gorm:"type:text[]"`
 }
@@ -88,10 +93,17 @@ func (r *Resolver) Resolve(ctx context.Context, db *gorm.DB, userID uint64) (Gra
 }
 
 // add decodes and validates one row, appending its grant unless the grant can
-// no longer match anything (deleted account, all regions removed).
+// no longer match anything (deleted account, all regions removed). The row is
+// validated in full before it may be dropped, so a malformed row always fails
+// the whole Resolve.
 func (g *Grants) add(row policyRow) error {
 	bad := func(reason string) error {
 		return fmt.Errorf("scope: policy %d malformed: %s", row.ID, reason)
+	}
+	// The subject branches are ORed in SQL; a row with several subjects
+	// would grant every one of them, so it is rejected rather than filtered.
+	if row.SubjectCount != 1 {
+		return bad("policy must have exactly one subject")
 	}
 	var all bool
 	var accountID uint64
@@ -109,10 +121,8 @@ func (g *Grants) add(row policyRow) error {
 	default:
 		return bad("unknown account mode")
 	}
-	// A policy on a soft-deleted account grants nothing.
-	if !all && !row.AccountLive {
-		return nil
-	}
+	// A policy on a soft-deleted account grants nothing (after validation).
+	dead := !all && !row.AccountLive
 
 	switch row.Kind {
 	case "account_action":
@@ -123,9 +133,16 @@ func (g *Grants) add(row policyRow) error {
 		if a != ActionOperate && a != ActionManage {
 			return bad("unknown action")
 		}
+		tagExact, err := decodeTagExact(row.TagExact)
+		if err != nil {
+			return bad(err.Error())
+		}
 		if len(row.Families) > 0 || len(row.Regions) > 0 || row.NamePattern != nil ||
-			len(row.TagPresent) > 0 || !emptyJSONObject(row.TagExact) {
+			len(row.TagPresent) > 0 || len(tagExact) > 0 {
 			return bad("account action with read columns")
+		}
+		if dead {
+			return nil
 		}
 		g.Actions = append(g.Actions, ActionGrant{PolicyID: row.ID, AllAccounts: all, AccountID: accountID, Action: a})
 		return nil
@@ -154,12 +171,9 @@ func (g *Grants) add(row policyRow) error {
 	}
 	slices.Sort(families)
 
-	tagExact := map[string]string{}
-	if err := json.Unmarshal([]byte(row.TagExact), &tagExact); err != nil {
-		return bad("tag_exact is not a string map")
-	}
-	if len(tagExact) == 0 {
-		tagExact = nil
+	tagExact, err := decodeTagExact(row.TagExact)
+	if err != nil {
+		return bad(err.Error())
 	}
 	var pattern string
 	if row.NamePattern != nil {
@@ -186,6 +200,9 @@ func (g *Grants) add(row policyRow) error {
 		return bad("regions on an all-accounts policy")
 	}
 
+	if dead {
+		return nil
+	}
 	var regions []string
 	if len(row.Regions) > 0 {
 		// Keep only regions still enabled on the account; a region-limited
@@ -211,9 +228,49 @@ func (g *Grants) add(row policyRow) error {
 	return nil
 }
 
-func emptyJSONObject(raw string) bool {
-	var m map[string]any
-	return json.Unmarshal([]byte(raw), &m) == nil && len(m) == 0
+// Limits mirrored from the schema CHECKs (aap_valid_tag_exact).
+const (
+	maxTagPairs  = 10
+	maxTagLength = 128
+)
+
+// decodeTagExact strictly decodes tag_exact: the top level must be a JSON
+// object (not null), every key non-empty, every value a JSON string (null is
+// rejected, "" is allowed), within the pair and length limits. An empty
+// object decodes to a nil map.
+func decodeTagExact(raw string) (map[string]string, error) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+		return nil, errors.New("tag_exact is not a JSON object")
+	}
+	if obj == nil {
+		return nil, errors.New("tag_exact is null")
+	}
+	if len(obj) > maxTagPairs {
+		return nil, errors.New("tag_exact has too many pairs")
+	}
+	if len(obj) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]string, len(obj))
+	for k, v := range obj {
+		if k == "" || utf8.RuneCountInString(k) > maxTagLength {
+			return nil, errors.New("tag_exact key empty or too long")
+		}
+		v = bytes.TrimSpace(v)
+		if len(v) == 0 || v[0] != '"' {
+			return nil, errors.New("tag_exact value is not a string")
+		}
+		var str string
+		if err := json.Unmarshal(v, &str); err != nil {
+			return nil, errors.New("tag_exact value is not a string")
+		}
+		if utf8.RuneCountInString(str) > maxTagLength {
+			return nil, errors.New("tag_exact value too long")
+		}
+		out[k] = str
+	}
+	return out, nil
 }
 
 type ctxKey struct{}
