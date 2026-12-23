@@ -1,4 +1,36 @@
 -- +goose Up
+-- Array shape guard: NULL-free, one-dimensional with lower bound 1 (or empty),
+-- every element at most max_len characters. When must_be_canonical is true the
+-- array must also be duplicate-free and sorted in byte order (COLLATE "C"), the
+-- canonical form services must write (families: database, firewall, instance,
+-- network).
+-- +goose StatementBegin
+CREATE FUNCTION aap_valid_text_array(a TEXT[], max_len INT, must_be_canonical BOOLEAN)
+RETURNS BOOLEAN LANGUAGE sql IMMUTABLE AS $$
+    SELECT a IS NOT NULL
+        AND (cardinality(a) = 0 OR (array_ndims(a) = 1 AND array_lower(a, 1) = 1))
+        AND array_position(a, NULL) IS NULL
+        AND NOT EXISTS (SELECT 1 FROM unnest(a) AS e WHERE char_length(e) > max_len)
+        AND (NOT must_be_canonical
+             OR a = ARRAY(SELECT e FROM unnest(a) AS e GROUP BY e ORDER BY e COLLATE "C"))
+$$;
+-- +goose StatementEnd
+
+-- tag_exact must be a JSON object of at most 10 pairs whose values are all
+-- strings; keys and values are at most 128 characters.
+-- +goose StatementBegin
+CREATE FUNCTION aap_valid_tag_exact(t JSONB)
+RETURNS BOOLEAN LANGUAGE sql IMMUTABLE AS $$
+    SELECT CASE WHEN t IS NOT NULL AND jsonb_typeof(t) = 'object' THEN
+        (SELECT count(*) FROM jsonb_each(t)) <= 10
+        AND NOT EXISTS (
+            SELECT 1 FROM jsonb_each(t) AS kv
+            WHERE jsonb_typeof(kv.value) <> 'string'
+               OR char_length(kv.key) > 128
+               OR char_length(kv.value #>> '{}') > 128)
+    ELSE FALSE END
+$$;
+-- +goose StatementEnd
 CREATE TABLE asset_access_policies (
     id               BIGSERIAL PRIMARY KEY,
     name             VARCHAR(128) NOT NULL,
@@ -44,7 +76,10 @@ CREATE TABLE asset_access_policies (
         OR families <@ ARRAY['instance', 'database']::TEXT[]
     ),
     CONSTRAINT chk_aap_regions_need_account CHECK (regions = '{}' OR account_mode = 'one'),
-    CONSTRAINT chk_aap_tag_exact_object CHECK (jsonb_typeof(tag_exact) = 'object'),
+    CONSTRAINT chk_aap_tag_exact_valid CHECK (aap_valid_tag_exact(tag_exact)),
+    CONSTRAINT chk_aap_families_shape CHECK (aap_valid_text_array(families, 16, TRUE)),
+    CONSTRAINT chk_aap_regions_shape CHECK (aap_valid_text_array(regions, 128, FALSE)),
+    CONSTRAINT chk_aap_tag_present_shape CHECK (aap_valid_text_array(tag_present, 128, FALSE)),
     CONSTRAINT chk_aap_limits CHECK (
         cardinality(regions) <= 50
         AND cardinality(tag_present) <= 10
@@ -59,3 +94,5 @@ CREATE INDEX idx_aap_cloud_account_id ON asset_access_policies (cloud_account_id
 
 -- +goose Down
 DROP TABLE asset_access_policies;
+DROP FUNCTION aap_valid_tag_exact(JSONB);
+DROP FUNCTION aap_valid_text_array(TEXT[], INT, BOOLEAN);
