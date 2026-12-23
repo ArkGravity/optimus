@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -182,7 +183,7 @@ func firewallRules(item *compute.Firewall, priority int32) ([]resource.Rule, str
 		if raw == "" {
 			return nil, "", configError()
 		}
-		if err := appendCIDR(&sources, raw); err != nil {
+		if err := appendFirewallRange(&sources, raw); err != nil {
 			return nil, "", err
 		}
 	}
@@ -190,7 +191,7 @@ func firewallRules(item *compute.Firewall, priority int32) ([]resource.Rule, str
 		if raw == "" {
 			return nil, "", configError()
 		}
-		if err := appendCIDR(&destinations, raw); err != nil {
+		if err := appendFirewallRange(&destinations, raw); err != nil {
 			return nil, "", err
 		}
 	}
@@ -262,6 +263,19 @@ func firewallRules(item *compute.Firewall, priority int32) ([]resource.Rule, str
 		}
 	}
 	return rules, direction, nil
+}
+
+// Firewall ranges accept a bare host address (GKE-managed rules return them),
+// which the API treats as a single-host prefix. Subnet CIDRs stay strict.
+func appendFirewallRange(rows *[]string, raw string) error {
+	if !strings.Contains(raw, "/") {
+		addr, err := netip.ParseAddr(raw)
+		if err != nil || addr.Zone() != "" {
+			return configError()
+		}
+		raw = netip.PrefixFrom(addr, addr.BitLen()).String()
+	}
+	return appendCIDR(rows, raw)
 }
 
 func validProtocol(value string) bool {
