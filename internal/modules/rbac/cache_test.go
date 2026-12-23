@@ -132,3 +132,33 @@ func TestCache_InvalidateForUser(t *testing.T) {
 	require.NotEqual(t, len(first), len(fresh))
 	require.Contains(t, fresh, "system:user:write")
 }
+
+func TestPermissionCache_DisabledUserHasNoCodes(t *testing.T) {
+	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "..", "migrations"))
+	defer teardown()
+	setupSeed(t, gdb)
+	uid := seedUserWithRole(t, gdb, "bob", "admin")
+	cache := rbac.NewPermissionCache(gdb, time.Minute)
+
+	active, err := cache.Active(context.Background(), uid)
+	require.NoError(t, err)
+	require.True(t, active)
+
+	require.NoError(t, gdb.Model(&models.User{}).Where("id = ?", uid).Update("status", "disabled").Error)
+	cache.InvalidateUser(uid)
+
+	codes, err := cache.Get(context.Background(), uid)
+	require.NoError(t, err)
+	require.Empty(t, codes)
+	active, err = cache.Active(context.Background(), uid)
+	require.NoError(t, err)
+	require.False(t, active)
+
+	// A deleted user is inactive too.
+	require.NoError(t, gdb.Model(&models.User{}).Where("id = ?", uid).Update("status", "enabled").Error)
+	require.NoError(t, gdb.Delete(&models.User{}, uid).Error)
+	cache.InvalidateAll()
+	active, err = cache.Active(context.Background(), uid)
+	require.NoError(t, err)
+	require.False(t, active)
+}

@@ -91,3 +91,25 @@ func TestRBAC_RejectsAnonymous(t *testing.T) {
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/u", nil))
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
 }
+
+func TestRequireActiveUser_RejectsDisabled(t *testing.T) {
+	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "..", "migrations"))
+	defer teardown()
+	adminUID, viewerUID := setupRBACSeed(t, gdb)
+	require.NoError(t, gdb.Model(&models.User{}).Where("id = ?", viewerUID).Update("status", "disabled").Error)
+
+	cache := rbac.NewPermissionCache(gdb, 0)
+	gin.SetMode(gin.TestMode)
+	for uid, want := range map[uint64]int{adminUID: http.StatusOK, viewerUID: http.StatusUnauthorized} {
+		uid := uid
+		r := gin.New()
+		r.Use(func(c *gin.Context) { c.Set(middleware.CtxKeyUserID, uid); c.Next() })
+		r.GET("/u", middleware.RequireActiveUser(cache), func(c *gin.Context) { c.Status(200) })
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/u", nil))
+		require.Equal(t, want, rec.Code)
+		if want != http.StatusOK {
+			require.Contains(t, rec.Body.String(), `"code":40105`)
+		}
+	}
+}

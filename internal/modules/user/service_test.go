@@ -276,3 +276,27 @@ func TestService_Get_NotFound(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, apperr.CodeNotFound, be.Code)
 }
+
+func TestService_SetStatusInvalidatesCache(t *testing.T) {
+	svc, td, cache := newSvc(t)
+	defer td()
+	ctx := context.Background()
+	out, err := svc.Create(ctx, 1, "", "", user.CreateRequest{
+		Username: "carol", Email: "carol@x", Password: "Pass1234",
+	})
+	require.NoError(t, err)
+
+	active, err := cache.Active(ctx, out.ID)
+	require.NoError(t, err)
+	require.True(t, active)
+
+	require.NoError(t, svc.SetStatus(ctx, 1, "", "", out.ID, "disabled"))
+	active, err = cache.Active(ctx, out.ID)
+	require.NoError(t, err)
+	require.False(t, active, "disabling must take effect immediately despite the TTL")
+
+	require.NoError(t, svc.SetStatus(ctx, 1, "", "", out.ID, "enabled"))
+	active, err = cache.Active(ctx, out.ID)
+	require.NoError(t, err)
+	require.True(t, active)
+}

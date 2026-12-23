@@ -169,7 +169,7 @@ func runServer(args []string) {
 
 	// authenticated
 	protected := api.Group("")
-	protected.Use(middleware.JWTAuth(signer))
+	protected.Use(middleware.JWTAuth(signer), middleware.RequireActiveUser(permCache))
 	meHandler.RegisterMe(protected)
 
 	// module wiring: per-route RequirePermission via nested sub-groups so the

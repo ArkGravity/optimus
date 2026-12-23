@@ -37,3 +37,28 @@ func RequirePermission(cache *rbac.PermissionCache, code string) gin.HandlerFunc
 		c.Abort()
 	}
 }
+
+// RequireActiveUser rejects requests from users that are disabled or deleted,
+// even when their JWT is still valid. Must come AFTER JWTAuth.
+func RequireActiveUser(cache *rbac.PermissionCache) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		uid := c.GetUint64(CtxKeyUserID)
+		if uid == 0 {
+			response.Error(c, apperr.New(apperr.CodeTokenInvalid, "auth.unauthenticated", "authentication required"))
+			c.Abort()
+			return
+		}
+		active, err := cache.Active(c.Request.Context(), uid)
+		if err != nil {
+			response.Error(c, apperr.Wrap(err, apperr.CodeInternal, "common.internal", "user status lookup failed"))
+			c.Abort()
+			return
+		}
+		if !active {
+			response.Error(c, apperr.New(apperr.CodeAccountDisabled, "auth.account_disabled", "account is disabled"))
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}

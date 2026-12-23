@@ -197,6 +197,7 @@ func (s *Service) SetStatus(ctx context.Context, actorID uint64, ip, ua string, 
 	if err := s.repo.Update(ctx, id, map[string]any{"status": status}); err != nil {
 		return err
 	}
+	s.cache.InvalidateUser(id)
 	_ = s.audit.Record(ctx, audit.Event{
 		UserID: &actorID, Action: "user.set_status", TargetType: "user", TargetID: uintToStr(id),
 		Payload: map[string]any{"status": status},
