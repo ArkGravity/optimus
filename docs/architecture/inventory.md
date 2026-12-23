@@ -73,6 +73,9 @@ Runs. Optimus never creates, changes or deletes cloud resources.
   static `UNION ALL` over the provider tables. Public identifiers are
   `provider:family:rowID` asset keys (`/assets/<family>/:asset_key`).
   GCP networks and firewalls are global and appear once per project.
+  GCP firewall source/destination ranges accept a bare host address (as
+  GKE-managed rules return them) and store it as `/32` or `/128`; subnet
+  CIDRs still require an explicit prefix length.
 - Network interfaces keep all private/public IPv4/IPv6 addresses; IP search
   uses address equality, not substring matching.
 - `assets.Consumer` is the non-HTTP lookup seam for other modules
