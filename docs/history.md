@@ -34,6 +34,7 @@ Published migrations are immutable.
 
 | Version | Date | GitHub Release | Source commit | Annotated tag object |
 | --- | --- | --- | --- | --- |
+| v0.1.6 | 2026-12-23 | `493707983` | `b75cf04286a13361309121afed95a863155fac91` | `bd80f98e541649eb66026c44f475749e8a249b6d` |
 | v0.1.5 | 2026-12-10 | `477134350` | `46019609daad5dc31a5c6ac67bc2db37dbfab4ba` | `a909d26b562d8ba0233832bd78a5baf9cc77c3d5` |
 | v0.1.4 (removed) | 2026-11-18 | `450662295` | `9fabf263003c525668fe1f4b11da46026ce0f571` | `50c0dfe94077fa40618c3299ac897f9e35a9f7c2` |
 | v0.1.3 (removed) | 2026-11-18 | `450441441` | `29a966d63a05f17894b468f5ba4cd3ea0a6bcdc4` | `80b317f9cf96a770d044a19b348ca1f68af6bc13` |
@@ -41,14 +42,14 @@ Published migrations are immutable.
 | v0.1.1 (removed) | 2026-11-12 | `443447913` | `bdab35a1beef238f0738d66a100e54dbf6481b77` | `442c8100757b424364c5495820f13c2b00042c0c` |
 | v0.1.0 (removed) | 2026-11-06 | `437039266` | `7102a3f60b84ce9dcf978596a49e3552ea907dc5` | `f8a132fa02ee97aa1733bb055ad0c8ccb8812eb8` |
 
-Only v0.1.5 remains on GitHub, with six verified attachments. The
+Only v0.1.5 and v0.1.6 remain on GitHub; each has six verified attachments. The
 v0.1.0–v0.1.4 Releases, attachments and tags were deleted on 2026-12-16 at the
 operator's request (an explicit exception to tag immutability; do not recreate
 them); their source commits remain on main (v0.1.1 never had attachments or
 images). On 2026-12-22 every GHCR version was deleted at the operator's
 request (one untagged manifest with more than 5,000 downloads cannot be
-deleted by GitHub's policy); Docker Hub keeps its versioned tags. GHCR
-receives images again from the next release. The release workflow's
+deleted by GitHub's policy); Docker Hub keeps its versioned tags. Since
+then GHCR holds only images published by releases, starting with v0.1.6. The release workflow's
 publisher has repeatedly failed its immediate draft read-back on attempt 1;
 rerunning reuses the tested outputs and replaces nothing.
 
