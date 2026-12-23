@@ -14,13 +14,22 @@ import (
 
 func configError() *apperr.BizError { return errs.ProviderError(errs.CodeAssetsConfig) }
 
+// unexpectedResponse reports a cloud response that failed local validation; the
+// diagnosis records the validating call site for operator logs.
+var unexpectedResponse = errs.UnexpectedResponse
+
 // SDK errors can contain signed URLs, keys and API bodies. Retain only fixed text.
 func safeError(err error) error {
 	code := errs.CodeAssetsOther
+	native, status := "", 0
+	var diagnosed *errs.Diagnosed
+	if errors.As(err, &diagnosed) {
+		// Already fixed text plus a payload-free diagnosis: keep both.
+		return withContext(diagnosed, err)
+	}
 	if biz, ok := apperr.AsBiz(err); ok {
 		code = biz.Code
 	} else {
-		native, status := "", 0
 		var response dara.ResponseError
 		var sdk *dara.SDKError
 		var legacy *tea.SDKError
@@ -54,11 +63,18 @@ func safeError(err error) error {
 			code = errs.CodeAssetsUnreachable
 		}
 	}
-	safe := errs.ProviderError(code)
-	if errors.Is(err, context.Canceled) {
+	var safe error = errs.ProviderError(code)
+	if native != "" || status != 0 {
+		safe = errs.WithNative(errs.ProviderError(code), native, status)
+	}
+	return withContext(safe, err)
+}
+
+func withContext(safe, cause error) error {
+	if errors.Is(cause, context.Canceled) {
 		return errors.Join(safe, context.Canceled)
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(cause, context.DeadlineExceeded) {
 		return errors.Join(safe, context.DeadlineExceeded)
 	}
 	return safe

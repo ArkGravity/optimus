@@ -119,7 +119,8 @@
     "43206": "Asset snapshot is incomplete",
     "43207": "Cloud API is not enabled",
     "43208": "Asset collection failed",
-    "43209": "Verified provider identity does not match this cloud account"
+    "43209": "Verified provider identity does not match this cloud account",
+    "43210": "Cloud API returned an unexpected response"
   },
   "network": {
     "error": "Network error, please try again later"

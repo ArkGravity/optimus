@@ -18,17 +18,17 @@ import (
 // References to Shared VPC host projects deliberately retain that project.
 func canonicalRef(raw, project, kind string) (string, error) {
 	if raw == "" || strings.ContainsAny(raw, "?#%\\") {
-		return "", configError()
+		return "", unexpectedResponse()
 	}
 	value := raw
 	if strings.Contains(raw, "://") {
 		u, err := url.Parse(raw)
 		if err != nil || u.Scheme != "https" || u.User != nil || (u.Host != "www.googleapis.com" && u.Host != "compute.googleapis.com") {
-			return "", configError()
+			return "", unexpectedResponse()
 		}
 		value = strings.TrimPrefix(u.Path, "/compute/v1/")
 		if value == u.Path {
-			return "", configError()
+			return "", unexpectedResponse()
 		}
 	}
 	if !strings.HasPrefix(value, "projects/") {
@@ -36,32 +36,32 @@ func canonicalRef(raw, project, kind string) (string, error) {
 	}
 	parts := strings.Split(value, "/")
 	if len(parts) < 4 || parts[0] != "projects" || !projectID.MatchString(parts[1]) {
-		return "", configError()
+		return "", unexpectedResponse()
 	}
 	for _, part := range parts {
 		if !nativeName.MatchString(part) && part != parts[1] {
-			return "", configError()
+			return "", unexpectedResponse()
 		}
 	}
 	switch kind {
 	case "regions", "zones":
 		if len(parts) != 4 || parts[2] != kind {
-			return "", configError()
+			return "", unexpectedResponse()
 		}
 	case "networks", "firewalls":
 		if len(parts) != 5 || parts[2] != "global" || parts[3] != kind {
-			return "", configError()
+			return "", unexpectedResponse()
 		}
 	case "machineTypes":
 		if len(parts) != 6 || parts[2] != "zones" || parts[4] != kind || !zoneID.MatchString(parts[3]) {
-			return "", configError()
+			return "", unexpectedResponse()
 		}
 	case "subnetworks":
 		if len(parts) != 6 || parts[2] != "regions" || parts[4] != kind || !regionID.MatchString(parts[3]) {
-			return "", configError()
+			return "", unexpectedResponse()
 		}
 	default:
-		return "", configError()
+		return "", unexpectedResponse()
 	}
 	return value, nil
 }
@@ -79,7 +79,7 @@ func appendCIDR(rows *[]string, raw string) error {
 	}
 	prefix, err := netip.ParsePrefix(raw)
 	if err != nil || prefix.Addr().Zone() != "" {
-		return configError()
+		return unexpectedResponse()
 	}
 	value := prefix.Masked().String()
 	for _, old := range *rows {
@@ -107,7 +107,7 @@ func (p *Provider) networks(ctx context.Context, client *compute.Service, projec
 			return nil, requestError(ctx, err)
 		}
 		if page == nil {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		if page.Warning != nil {
 			if err := partialWarning(page.Warning.Code, len(page.Items)); err != nil {
@@ -116,7 +116,7 @@ func (p *Provider) networks(ctx context.Context, client *compute.Service, projec
 		}
 		for _, item := range page.Items {
 			if item == nil || item.Id == 0 || !nativeName.MatchString(item.Name) {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			id := strconv.FormatUint(item.Id, 10)
 			if err := pagination.unique(id); err != nil {
@@ -128,7 +128,7 @@ func (p *Provider) networks(ctx context.Context, client *compute.Service, projec
 			}
 			ref, err = canonicalRef(ref, project, "networks")
 			if err != nil || ref != "projects/"+project+"/global/networks/"+item.Name {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			cidrs := []string{}
 			if err := appendCIDR(&cidrs, item.IPv4Range); err != nil {
@@ -169,7 +169,7 @@ func (p *Provider) subnets(ctx context.Context, client *compute.Service, project
 			return nil, requestError(ctx, err)
 		}
 		if page == nil {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		if page.Warning != nil {
 			if err := partialWarning(page.Warning.Code, len(page.Items)); err != nil {
@@ -178,7 +178,7 @@ func (p *Provider) subnets(ctx context.Context, client *compute.Service, project
 		}
 		for _, item := range page.Items {
 			if item == nil || item.Id == 0 || !nativeName.MatchString(item.Name) {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			id := strconv.FormatUint(item.Id, 10)
 			if err := pagination.unique(id); err != nil {
@@ -186,7 +186,7 @@ func (p *Provider) subnets(ctx context.Context, client *compute.Service, project
 			}
 			ref, err := canonicalRef(item.Region, project, "regions")
 			if err != nil || ref != "projects/"+project+"/regions/"+region {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			network, err := canonicalRef(item.Network, project, "networks")
 			if err != nil {
@@ -200,7 +200,7 @@ func (p *Provider) subnets(ctx context.Context, client *compute.Service, project
 			}
 			for _, secondary := range item.SecondaryIpRanges {
 				if secondary == nil {
-					return nil, configError()
+					return nil, unexpectedResponse()
 				}
 				if err := appendCIDR(&cidrs, secondary.IpCidrRange); err != nil {
 					return nil, err

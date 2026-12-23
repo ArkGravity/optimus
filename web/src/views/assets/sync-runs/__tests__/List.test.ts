@@ -5,7 +5,7 @@ import { Input, InputNumber, Pagination, Select } from 'ant-design-vue'
 import List from '../List.vue'
 import { choose, listStubs, pending, permission } from '../../components/__tests__/resource-list-contract'
 import type { SyncRunSummary } from '@/types/assets'
-vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key, te: (key: string) => key === 'error.43210' }) }))
 vi.mock('@/hooks/usePermission', () => ({ usePermission: () => ({ has: () => permission.allowed }) }))
 const datePicker = defineComponent({ emits: ['change'], setup(_, { emit }) { return () => h('button', { class: 'started-after', onClick: () => emit('change', { toDate: () => new Date('2026-07-15T12:34:56.000Z') }) }) } })
 const row: SyncRunSummary = { id: 42, provider: 'gcp', cloud_account_id: 9, location_type: 'global', location: '', scope_revision: 3, region: '', resource_type: 'planning', started_at: '2026-07-15T12:00:00Z', finished_at: '2026-07-15T12:00:01.500Z', status: 'failed', items_seen: 0, items_softdeleted: 0, error: 'Asset collection failed', error_code: 50001, trigger: 'cron' }
@@ -27,6 +27,11 @@ describe('multi-cloud sync run inventory', () => {
     expect(wrapper.get('[data-column="account"]').text()).toBe('9')
     expect(wrapper.get('.tooltip').attributes('data-title')).toBe(row.error)
     expect(wrapper.text()).not.toContain(row.error)
+  })
+  it('prefers the localized error-code text in the tooltip and falls back to the stored message', async () => {
+    const { wrapper } = setup(vi.fn().mockResolvedValue({ items: [{ ...row, error: 'cloud API returned an unexpected response', error_code: 43210 }, { ...row, id: 43 }], total: 2 }))
+    await flushPromises()
+    expect(wrapper.findAll('.tooltip').map(node => node.attributes('data-title'))).toEqual(['error.43210', row.error])
   })
   it('sends only supported sync provider/location/account/unit/status/time/paging filters', async () => {
     const { wrapper, load, accountApi } = setup(); await flushPromises()

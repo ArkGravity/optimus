@@ -81,6 +81,36 @@ func TestInstancesAllStatusesPagesNativeFactsAndExactNICAssociations(t *testing.
 	}
 }
 
+// DescribeNetworkInterfaces returns a NextToken cursor even when the request is
+// paged by PageNumber/PageSize and every result is already on the page (observed
+// against cn-shenzhen). Page-number pagination is validated by TotalCount, so the
+// cursor must not fail the sweep.
+func TestInstancesAcceptNICCursorAlongsidePageNumberPagination(t *testing.T) {
+	transport := instanceFixture(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Header.Get("x-acs-action") != "DescribeNetworkInterfaces" {
+			return false
+		}
+		if r.FormValue("NextToken") != "" {
+			t.Error("page-number pagination must not send the cursor back")
+		}
+		payload := `{"PageNumber":1,"PageSize":2,"TotalCount":0,"NextToken":"AAAAAsynthetic","NetworkInterfaceSets":{"NetworkInterfaceSet":[]}}`
+		if r.FormValue("InstanceId") == "i-a" {
+			payload = strings.Replace(firstNICs, `"PageNumber":1`, `"PageNumber":1,"NextToken":"AAAAAsynthetic"`, 1)
+		}
+		_, _ = w.Write([]byte(payload))
+		return true
+	})
+	p := New(Options{Transport: transport})
+	rows, err := p.instances(context.Background(), fixtureKey(), "cn-hangzhou")
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("rows=%+v err=%v", rows, err)
+	}
+	var nics []resource.NetworkInterface
+	if err := json.Unmarshal(rows[0].NetworkInterfaces, &nics); err != nil || len(nics) != 2 || nics[0].ID != "eni-a" || nics[1].ID != "eni-b" {
+		t.Fatalf("nics=%+v err=%v", nics, err)
+	}
+}
+
 func TestInstancesRejectPartialPaginationAndNICFailures(t *testing.T) {
 	for _, mode := range []string{"page-two-forbidden", "page-two-throttled", "repeated-page", "duplicate-id", "unexpected-token", "changed-total", "truncated-total", "malformed", "nic-forbidden", "missing-nic", "bad-ip"} {
 		t.Run(mode, func(t *testing.T) {

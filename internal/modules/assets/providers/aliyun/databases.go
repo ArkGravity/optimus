@@ -67,28 +67,28 @@ func (p *Provider) databases(ctx context.Context, key *credentials.CloudKey, reg
 			return nil, err
 		}
 		if response == nil || response.Body == nil || response.Body.Items == nil {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		body := response.Body
 		count := len(body.Items.DBInstance)
 		if body.PageNumber == nil || *body.PageNumber != page || body.PageRecordCount == nil || int(*body.PageRecordCount) != count || count > 100 || body.TotalRecordCount == nil || *body.TotalRecordCount < 0 || dara.StringValue(body.NextToken) != "" || page > 10000 {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		if page == 1 {
 			total = *body.TotalRecordCount
 		} else if total != *body.TotalRecordCount {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		if len(ids)+count > int(total) || (count == 0 && len(ids) < int(total)) {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		for _, item := range body.Items.DBInstance {
 			if item == nil {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			id := dara.StringValue(item.DBInstanceId)
 			if id == "" || seen[id] || (item.RegionId != nil && *item.RegionId != region) {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			seen[id] = true
 			ids = append(ids, id)
@@ -121,28 +121,28 @@ func (p *Provider) databaseDetail(ctx context.Context, key *credentials.CloudKey
 		return row, err
 	}
 	if response == nil || response.Body == nil || response.Body.Items == nil || len(response.Body.Items.DBInstanceAttribute) != 1 {
-		return row, configError()
+		return row, unexpectedResponse()
 	}
 	item := response.Body.Items.DBInstanceAttribute[0]
 	if item == nil || dara.StringValue(item.DBInstanceId) != id || (item.RegionId != nil && *item.RegionId != region) {
-		return row, configError()
+		return row, unexpectedResponse()
 	}
 	details := query.DatabaseNativeDetails{Category: dara.StringValue(item.Category), InstanceType: dara.StringValue(item.DBInstanceType), StorageType: dara.StringValue(item.DBInstanceStorageType), MemoryMB: item.DBInstanceMemory}
 	if item.DBInstanceCPU != nil && *item.DBInstanceCPU != "" {
 		n, err := strconv.ParseInt(*item.DBInstanceCPU, 10, 64)
 		if err != nil || n < 0 {
-			return row, configError()
+			return row, unexpectedResponse()
 		}
 		details.CPUCount = &n
 	}
 	if details.MemoryMB != nil && *details.MemoryMB < 0 {
-		return row, configError()
+		return row, unexpectedResponse()
 	}
 	row = models.AliyunDatabase{DatabaseID: id, Name: dara.StringValue(item.DBInstanceDescription), Product: "rds", Engine: dara.StringValue(item.Engine), EngineVersion: dara.StringValue(item.EngineVersion), InstanceClass: dara.StringValue(item.DBInstanceClass), NativeStatus: dara.StringValue(item.DBInstanceStatus), Region: region, Zone: dara.StringValue(item.ZoneId), Tags: jsonValue(map[string]string{}), NativeDetails: jsonValue(details)}
 	if item.DBInstanceStorage != nil {
 		n := int64(*item.DBInstanceStorage)
 		if n < 0 {
-			return row, configError()
+			return row, unexpectedResponse()
 		}
 		row.StorageGB = &n
 	}
@@ -157,7 +157,7 @@ func (p *Provider) databaseDetail(ctx context.Context, key *credentials.CloudKey
 		return row, err
 	}
 	if net == nil || net.Body == nil || net.Body.DBInstanceNetInfos == nil {
-		return row, configError()
+		return row, unexpectedResponse()
 	}
 	endpoints := []resource.DatabaseEndpoint{}
 	seen := map[string]bool{}
@@ -165,14 +165,14 @@ func (p *Provider) databaseDetail(ctx context.Context, key *credentials.CloudKey
 	public := false
 	for _, endpoint := range net.Body.DBInstanceNetInfos.DBInstanceNetInfo {
 		if endpoint == nil {
-			return row, configError()
+			return row, unexpectedResponse()
 		}
 		address := dara.StringValue(endpoint.ConnectionString)
 		if address == "" {
 			address = dara.StringValue(endpoint.IPAddress)
 		}
 		if address == "" {
-			return row, configError()
+			return row, unexpectedResponse()
 		}
 		port, err := endpointPort(endpoint.Port)
 		if err != nil {
@@ -181,7 +181,7 @@ func (p *Provider) databaseDetail(ctx context.Context, key *credentials.CloudKey
 		nativeType := dara.StringValue(endpoint.IPType)
 		identity := address + "/" + dara.StringValue(endpoint.Port) + "/" + nativeType
 		if seen[identity] {
-			return row, configError()
+			return row, unexpectedResponse()
 		}
 		seen[identity] = true
 		endpoints = append(endpoints, resource.DatabaseEndpoint{Address: address, Port: port, Type: nativeType})
@@ -206,7 +206,7 @@ func endpointPort(raw *string) (*int32, error) {
 	}
 	n, err := strconv.ParseInt(*raw, 10, 32)
 	if err != nil || n < 1 || n > 65535 {
-		return nil, configError()
+		return nil, unexpectedResponse()
 	}
 	v := int32(n)
 	return &v, nil

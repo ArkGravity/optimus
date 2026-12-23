@@ -34,7 +34,7 @@
         </template>
         <template v-else-if="column.key === 'trigger'">{{ t(`assets.sync.triggers.${record.trigger}`) }}</template>
         <template v-else-if="column.key === 'error'">
-          <a-tooltip v-if="record.error" :title="record.error">
+          <a-tooltip v-if="record.error" :title="errorText(record)">
             <button type="button" class="error-code" :aria-label="t('assets.sync.error')">
               {{ record.error_code ?? '—' }}
             </button>
@@ -70,7 +70,13 @@ import { useListData, locationLabel } from '../components/use-asset-list'
 import { providerLabel, providerOptions } from '@/utils/cloud-provider'
 import { formatDateTime } from '@/utils/date-time'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
+
+// Stored run messages are fixed English text; prefer the localized code text.
+function errorText(record: SyncRunSummary): string {
+  const key = `error.${record.error_code}`
+  return record.error_code && te(key) ? t(key) : record.error ?? ''
+}
 const { has } = usePermission()
 const api = inject<AssetsSyncApi>('assetsSyncApi')!
 const controller = useAssetFilters({ family: 'instance', canReadAccounts: () => has('assets:account:read'), accountApi: inject<AssetsAccountApi>('assetsAccountApi') })
