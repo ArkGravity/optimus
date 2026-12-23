@@ -27,13 +27,14 @@ mappings for historical paths.
 
 ## Status
 
-- Latest release: **v0.1.5**; **v0.1.6** (Git repositories under Credentials,
-  Docker Compose GitOps) is being prepared. See
+- Latest release: **v0.1.6** (2026-12-23), Git repositories under Credentials
+  and Docker Compose GitOps; evidence in `docs/releases/records/v0.1.6.md`.
+  Only v0.1.5 and v0.1.6 remain on GitHub; see
   [history](docs/history.md#releases) before touching releases or tags.
 - Schema head: `00023_create_docker_compose.sql`; the next migration is 00024.
   The published 00001–00023 migrations are the only supported lineage.
-- Environments: Dev and Production (UAT skipped). Production is installed
-  fresh from v0.1.6. Earlier acceptance records are in
+- Environments: Dev and Production (UAT skipped). Production is being
+  installed fresh from v0.1.6 by the operator. Earlier acceptance records are in
   [history](docs/history.md#acceptance-records).
   Fixture and CI evidence never substitutes for real-provider or operator
   acceptance; record them separately.

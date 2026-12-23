@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.1.6 — Unreleased
+## v0.1.6 — 2026-12-23
 
 Docker Compose GitOps with Git repositories as shared credentials; additive
 migrations 00022 and 00023. See [v0.1.6 notes](docs/releases/v0.1.6.md).
