@@ -2,9 +2,19 @@ export type Provider = 'aws' | 'aliyun' | 'gcp'
 export type AssetFamily = 'instance' | 'vpc' | 'subnet' | 'database' | 'firewall'
 export type AssetKey = `${Provider}:${AssetFamily}:${number}`
 export type LocationType = 'global' | 'region' | 'zone'
+// Tag filter operators; an absent operator keeps the legacy matching.
+export type TagOp = 'exists' | 'equals' | 'empty' | 'missing'
+// Per-row tag status: observed or unknown evidence, else the provider capability.
+export type TagStatus = 'observed' | 'unknown' | 'not_collected' | 'not_applicable'
+
+// Tag evidence carried by every resource row.
+export interface TagEvidence {
+  tags_observed_at: string | null
+  tag_status: TagStatus
+}
 
 // Use the server key for row identity and links; numeric IDs are legacy aliases.
-export interface AssetIdentity {
+export interface AssetIdentity extends TagEvidence {
   asset_key: AssetKey
   provider: Provider
   project_id: string
@@ -286,7 +296,7 @@ export interface ListResponse<T> {
   total: number
 }
 
-export interface SecurityGroupSummary {
+export interface SecurityGroupSummary extends TagEvidence {
   id: number
   cloud_account_id: number
   cloud_account_name: string

@@ -33,6 +33,7 @@ func (s *Service) List(ctx context.Context, input ListQuery) (*ListResponse, err
 		ProjectID: strings.TrimSpace(input.ProjectID), Region: strings.TrimSpace(input.Region),
 		Zone: strings.TrimSpace(input.Zone), Q: strings.TrimSpace(input.Q),
 		NetworkRef: strings.TrimSpace(input.NetworkRef), IncludeDeleted: input.IncludeDeleted,
+		TagKey: strings.TrimSpace(input.TagKey), TagOp: strings.TrimSpace(input.TagOp), TagValue: strings.TrimSpace(input.TagValue),
 		Page: input.Page, Size: input.Size,
 	}
 	if err := f.Validate(); err != nil {

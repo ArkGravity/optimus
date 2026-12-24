@@ -13,6 +13,7 @@
         <template v-else-if="column.key === 'engine'">{{ record.engine }} {{ record.engine_version }}</template>
         <template v-else-if="column.key === 'multi_az' || column.key === 'publicly_accessible'">{{ booleanFact(record[column.key], t) }}</template>
         <template v-else-if="column.key === 'storage_gb'">{{ record.storage_gb ?? t('assets.detail.not_applicable') }}</template>
+        <template v-else-if="column.key === 'tags'"><TagsCell :tags="record.tags" :tag-status="record.tag_status" /></template>
         <template v-else-if="column.key === 'deleted'"><a-tag v-if="record.deleted" color="red">{{ t('assets.resource.common.deleted_badge') }}</a-tag></template>
         <template v-else>{{ scalarFact(record[column.dataIndex], t) }}</template>
       </template>
@@ -28,6 +29,7 @@ import type { AssetsResourceApi } from '@/api/assets/resource'
 import type { DatabaseSummary } from '@/types/assets'
 import { useI18n } from '@/hooks/useI18n'
 import AssetFilters from '../components/AssetFilters.vue'
+import TagsCell from '../components/TagsCell.vue'
 import { useResourceList, scalarFact, locationLabel, booleanFact, formatEndpoints, accountIdentity } from '../components/use-asset-list'
 import { providerLabel } from '@/utils/cloud-provider'
 
@@ -54,6 +56,7 @@ const columns = computed(() => [
   { key: 'multi_az', title: t('assets.resource.database.multi_az') },
   { key: 'publicly_accessible', title: t('assets.resource.database.publicly_accessible') },
   { key: 'storage_gb', title: t('assets.resource.database.storage_gb') },
+  { key: 'tags', title: t('assets.resource.common.tags') },
   { key: 'last_seen_at', title: t('assets.resource.common.last_seen_at'), dataIndex: 'last_seen_at' },
   { key: 'deleted', title: '' },
 ])

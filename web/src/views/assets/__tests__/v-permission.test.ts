@@ -21,6 +21,7 @@ const expectedGates: Record<string, string[]> = {
   'components/AssetDetail.vue': [],
   'components/DetailSections.vue': [],
   'components/FirewallRules.vue': [],
+  'components/TagsCell.vue': [],
   'components/VPCSubnets.vue': [],
   'cloud-accounts/List.vue': [
     'assets:account:write',

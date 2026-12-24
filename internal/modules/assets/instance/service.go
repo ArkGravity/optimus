@@ -56,6 +56,7 @@ func validateListQuery(input ListQuery) (ListFilter, error) {
 		VPCID:          strings.TrimSpace(input.VPCID),
 		IP:             strings.TrimSpace(input.IP),
 		TagKey:         strings.TrimSpace(input.TagKey),
+		TagOp:          strings.TrimSpace(input.TagOp),
 		TagValue:       strings.TrimSpace(input.TagValue),
 	}
 	if err := f.queryFilter().Validate(); err != nil {

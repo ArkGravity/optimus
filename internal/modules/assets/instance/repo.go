@@ -63,6 +63,8 @@ func fromProjection(row query.Instance) Summary {
 		AvailabilityZone:  row.AvailabilityZone,
 		LaunchTime:        row.LaunchTime,
 		Tags:              row.Tags,
+		TagsObservedAt:    row.TagsObservedAt,
+		TagStatus:         row.TagStatus,
 		LastSeenAt:        row.LastSeenAt,
 		Deleted:           row.Deleted,
 	}
@@ -112,6 +114,7 @@ func (f ListFilter) queryFilter() query.Filter {
 		State:          f.State,
 		IP:             f.IP,
 		TagKey:         f.TagKey,
+		TagOp:          f.TagOp,
 		TagValue:       f.TagValue,
 		NetworkRef:     f.VPCID,
 	}

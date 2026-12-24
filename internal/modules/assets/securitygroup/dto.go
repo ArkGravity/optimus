@@ -23,6 +23,10 @@ type Summary struct {
 	OutboundRuleCount int       `json:"outbound_rule_count"`
 	LastSeenAt        time.Time `json:"last_seen_at"`
 	Deleted           bool      `json:"deleted"`
+	// TagsObservedAt is when the tags were last read; null means never.
+	TagsObservedAt *time.Time `json:"tags_observed_at" extensions:"x-nullable"`
+	// TagStatus is derived from the AWS firewall tag capability.
+	TagStatus string `json:"tag_status" enums:"observed,unknown,not_collected,not_applicable" gorm:"-"`
 }
 
 type Detail struct {

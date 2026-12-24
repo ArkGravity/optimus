@@ -699,10 +699,20 @@ definitions:
         format: int64
         type: integer
         x-nullable: true
+      tag_status:
+        enum:
+        - observed
+        - unknown
+        - not_collected
+        - not_applicable
+        type: string
       tags:
         additionalProperties:
           type: string
         type: object
+      tags_observed_at:
+        type: string
+        x-nullable: true
       zone:
         type: string
     type: object
@@ -761,6 +771,11 @@ definitions:
       region:
         type: string
       tag_status:
+        enum:
+        - observed
+        - unknown
+        - not_collected
+        - not_applicable
         type: string
       tags:
         additionalProperties:
@@ -768,6 +783,7 @@ definitions:
         type: object
       tags_observed_at:
         type: string
+        x-nullable: true
       vpc_id:
         type: string
       zone:
@@ -838,6 +854,11 @@ definitions:
       region:
         type: string
       tag_status:
+        enum:
+        - observed
+        - unknown
+        - not_collected
+        - not_applicable
         type: string
       tags:
         additionalProperties:
@@ -845,6 +866,7 @@ definitions:
         type: object
       tags_observed_at:
         type: string
+        x-nullable: true
       vpc_id:
         type: string
       zone:
@@ -911,10 +933,20 @@ definitions:
         type: string
       subnet_id:
         type: string
+      tag_status:
+        enum:
+        - observed
+        - unknown
+        - not_collected
+        - not_applicable
+        type: string
       tags:
         additionalProperties:
           type: string
         type: object
+      tags_observed_at:
+        type: string
+        x-nullable: true
       vpc_id:
         type: string
       zone:
@@ -967,10 +999,22 @@ definitions:
         type: string
       region:
         type: string
+      tag_status:
+        description: TagStatus is derived from the AWS firewall tag capability.
+        enum:
+        - observed
+        - unknown
+        - not_collected
+        - not_applicable
+        type: string
       tags:
         additionalProperties:
           type: string
         type: object
+      tags_observed_at:
+        description: TagsObservedAt is when the tags were last read; null means never.
+        type: string
+        x-nullable: true
       vpc_id:
         type: string
     type: object
@@ -1032,6 +1076,18 @@ definitions:
         type: string
       region:
         type: string
+      tag_status:
+        description: TagStatus is derived from the AWS firewall tag capability.
+        enum:
+        - observed
+        - unknown
+        - not_collected
+        - not_applicable
+        type: string
+      tags_observed_at:
+        description: TagsObservedAt is when the tags were last read; null means never.
+        type: string
+        x-nullable: true
       vpc_id:
         type: string
     type: object
@@ -1145,10 +1201,20 @@ definitions:
         type: string
       subnet_id:
         type: string
+      tag_status:
+        enum:
+        - observed
+        - unknown
+        - not_collected
+        - not_applicable
+        type: string
       tags:
         additionalProperties:
           type: string
         type: object
+      tags_observed_at:
+        type: string
+        x-nullable: true
       vpc_id:
         type: string
       zone:
@@ -1199,10 +1265,20 @@ definitions:
         type: string
       state:
         type: string
+      tag_status:
+        enum:
+        - observed
+        - unknown
+        - not_collected
+        - not_applicable
+        type: string
       tags:
         additionalProperties:
           type: string
         type: object
+      tags_observed_at:
+        type: string
+        x-nullable: true
       vpc_id:
         type: string
       zone:
@@ -3350,6 +3426,25 @@ paths:
         in: query
         name: status
         type: string
+      - description: tag key
+        in: query
+        name: tag_key
+        type: string
+      - description: tag operator; absent keeps legacy matching (empty value tests
+          key existence). empty and missing match only rows whose tags were observed
+        enum:
+        - exists
+        - equals
+        - empty
+        - missing
+        in: query
+        name: tag_op
+        type: string
+      - description: tag value (requires tag_key; required by equals, refused by exists,
+          empty and missing)
+        in: query
+        name: tag_value
+        type: string
       - description: search database ID or endpoint
         in: query
         name: q
@@ -3482,6 +3577,25 @@ paths:
       - description: full native network reference
         in: query
         name: network_ref
+        type: string
+      - description: tag key
+        in: query
+        name: tag_key
+        type: string
+      - description: tag operator; absent keeps legacy matching (empty value tests
+          key existence). empty and missing match only rows whose tags were observed
+        enum:
+        - exists
+        - equals
+        - empty
+        - missing
+        in: query
+        name: tag_op
+        type: string
+      - description: tag value (requires tag_key; required by equals, refused by exists,
+          empty and missing)
+        in: query
+        name: tag_value
         type: string
       - description: search name, native ID, description or tags
         in: query
@@ -3629,7 +3743,18 @@ paths:
         in: query
         name: tag_key
         type: string
-      - description: tag value (requires tag_key)
+      - description: tag operator; absent keeps legacy matching (empty value tests
+          key existence). empty and missing match only rows whose tags were observed
+        enum:
+        - exists
+        - equals
+        - empty
+        - missing
+        in: query
+        name: tag_op
+        type: string
+      - description: tag value (requires tag_key; required by equals, refused by exists,
+          empty and missing)
         in: query
         name: tag_value
         type: string
@@ -3970,6 +4095,25 @@ paths:
       - description: filter by region
         in: query
         name: region
+        type: string
+      - description: tag key
+        in: query
+        name: tag_key
+        type: string
+      - description: tag operator; absent keeps legacy matching (empty value tests
+          key existence). empty and missing match only rows whose tags were observed
+        enum:
+        - exists
+        - equals
+        - empty
+        - missing
+        in: query
+        name: tag_op
+        type: string
+      - description: tag value (requires tag_key; required by equals, refused by exists,
+          empty and missing)
+        in: query
+        name: tag_value
         type: string
       - description: match VPC name or native ID
         in: query

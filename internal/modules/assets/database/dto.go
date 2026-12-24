@@ -41,6 +41,8 @@ type Summary struct {
 	PubliclyAccessible bool              `json:"publicly_accessible" extensions:"x-nullable"`
 	StorageGB          *int32            `json:"storage_gb,omitempty" extensions:"x-nullable" format:"int64"`
 	Tags               map[string]string `json:"tags"`
+	TagsObservedAt     *time.Time        `json:"tags_observed_at" extensions:"x-nullable"`
+	TagStatus          string            `json:"tag_status" enums:"observed,unknown,not_collected,not_applicable"`
 	LastSeenAt         time.Time         `json:"last_seen_at"`
 	Deleted            bool              `json:"deleted"`
 }
@@ -54,6 +56,9 @@ type ListQuery struct {
 	Region         string `form:"region"`
 	Engine         string `form:"engine"`
 	Status         string `form:"status"`
+	TagKey         string `form:"tag_key"`
+	TagOp          string `form:"tag_op"`
+	TagValue       string `form:"tag_value"`
 	Q              string `form:"q"`
 	IncludeDeleted bool   `form:"include_deleted"`
 	Page           int    `form:"page,default=1" binding:"min=1"`
@@ -69,6 +74,9 @@ type ListFilter struct {
 	Region         string
 	Engine         string
 	Status         string
+	TagKey         string
+	TagOp          string
+	TagValue       string
 	Q              string
 	IncludeDeleted bool
 	Page           int

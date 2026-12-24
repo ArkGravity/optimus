@@ -57,6 +57,8 @@ func fromProjection(row query.VPC) Summary {
 		CIDRBlock:        row.CIDRBlock,
 		State:            row.State,
 		Tags:             row.Tags,
+		TagsObservedAt:   row.TagsObservedAt,
+		TagStatus:        row.TagStatus,
 		LastSeenAt:       row.LastSeenAt,
 		Deleted:          row.Deleted,
 	}
@@ -140,6 +142,8 @@ func subnetFromProjection(row query.Subnet) SubnetSummary {
 		CIDRBlock:        row.CIDRBlock,
 		AvailabilityZone: row.AvailabilityZone,
 		Tags:             row.Tags,
+		TagsObservedAt:   row.TagsObservedAt,
+		TagStatus:        row.TagStatus,
 		LastSeenAt:       row.LastSeenAt,
 		Deleted:          row.Deleted,
 	}
@@ -155,5 +159,8 @@ func (f ListFilter) queryFilter() query.Filter {
 		IncludeDeleted: f.IncludeDeleted,
 		Page:           f.Page,
 		Size:           f.Size,
+		TagKey:         f.TagKey,
+		TagOp:          f.TagOp,
+		TagValue:       f.TagValue,
 	}
 }

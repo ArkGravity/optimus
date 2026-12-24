@@ -12,7 +12,7 @@
         <template v-else-if="column.key === 'private_ip'">{{ observedAddresses(record.network_interfaces, 'private') || record.private_ip || '—' }}</template>
         <template v-else-if="column.key === 'public_ip'">{{ observedAddresses(record.network_interfaces, 'public') || record.public_ip || '—' }}</template>
         <template v-else-if="column.key === 'vpc'">{{ observedNetworks(record.network_interfaces) || record.vpc_id || '—' }}</template>
-        <template v-else-if="column.key === 'tags'">{{ formatTags(record.tags) }}</template>
+        <template v-else-if="column.key === 'tags'"><TagsCell :tags="record.tags" :tag-status="record.tag_status" /></template>
         <template v-else-if="column.key === 'deleted'"><a-tag v-if="record.deleted" color="red">{{ t('assets.resource.common.deleted_badge') }}</a-tag></template>
         <template v-else>{{ scalarFact(record[column.dataIndex], t) }}</template>
       </template>
@@ -28,12 +28,13 @@ import type { AssetsResourceApi } from '@/api/assets/resource'
 import type { InstanceSummary } from '@/types/assets'
 import { useI18n } from '@/hooks/useI18n'
 import AssetFilters from '../components/AssetFilters.vue'
-import { useResourceList, scalarFact, locationLabel, formatTags, observedAddresses, observedNetworks, accountIdentity } from '../components/use-asset-list'
+import TagsCell from '../components/TagsCell.vue'
+import { useResourceList, scalarFact, locationLabel, observedAddresses, observedNetworks, accountIdentity } from '../components/use-asset-list'
 import { providerLabel } from '@/utils/cloud-provider'
 
 const { t } = useI18n()
 const api = inject<AssetsResourceApi>('assetsResourceApi')!
-const { controller, items, total, errorMessage, emptyText, reload, onPageChange } = useResourceList<InstanceSummary>('instance', params => api.listInstances(params), ['state', 'vpc_id', 'ip', 'tag_key', 'tag_value'])
+const { controller, items, total, errorMessage, emptyText, reload, onPageChange } = useResourceList<InstanceSummary>('instance', params => api.listInstances(params), ['state', 'vpc_id', 'ip'])
 const columns = computed(() => [
   { key: 'provider', title: t('assets.filters.provider'), dataIndex: 'provider' },
   { key: 'account', title: t('assets.account.title') },

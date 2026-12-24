@@ -200,6 +200,22 @@ nothing. Role grants apply even when that role carries no asset function code.
   matches only such accounts. The dashboard uses API totals
   only. `GET /assets/scope` returns `{has_read_grant, families,
   can_create_account}` for the UI without exposing policy detail.
+- **Tag filters.** The instance, database, VPC and firewall lists accept
+  `tag_key`, `tag_op` and `tag_value` (shared `query.Filter`, trimmed by the
+  services). Without `tag_op` matching is the legacy one, unchanged: an empty
+  value tests `jsonb_exists`, otherwise `tags @>` the exact pair, with no new
+  length limit. `exists` (no value) and `equals` (value required) also match
+  historic tags; `empty` (`tags @> {k:""}`) and `missing`
+  (`NOT jsonb_exists`) take no value and additionally require
+  `tags_observed_at IS NOT NULL`, so `unknown` and `not_applicable` rows
+  never match them. `tag_op`/`tag_value` need `tag_key`; an unknown operator
+  is `CodeValidation` (`common.validation`). The nested
+  `GET /vpcs/:asset_key/subnets` shares `ListQuery` but refuses any of the
+  three parameters, even empty, with `CodeValidation`. Every resource row,
+  including legacy security groups, returns `tags_observed_at` and
+  `tag_status`; tag cells show "Tags not yet observed" for `unknown` (historic
+  pairs stay visible beside it), "—" with a tooltip for `not_applicable` and
+  "Not collected" for `not_collected`.
 - **UI states.** Without any read grant the resource sections show "no asset
   scope" (the account list stays, with limited rows, for action-only users).
   A resource section whose family the summary leaves out shows "scope does

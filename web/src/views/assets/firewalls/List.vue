@@ -12,7 +12,7 @@
         <template v-else-if="column.key === 'location'">{{ locationLabel(record, t) }}</template>
         <template v-else-if="column.key === 'priority'">{{ record.native_details.priority ?? t('assets.detail.not_applicable') }}</template>
         <template v-else-if="column.key === 'disabled'">{{ booleanFact(record.native_details.disabled, t) }}</template>
-        <template v-else-if="column.key === 'tags'">{{ formatTags(record.tags) }}</template>
+        <template v-else-if="column.key === 'tags'"><TagsCell :tags="record.tags" :tag-status="record.tag_status" /></template>
         <template v-else-if="column.key === 'deleted'"><a-tag v-if="record.deleted" color="red">{{ t('assets.resource.common.deleted_badge') }}</a-tag></template>
         <template v-else>{{ scalarFact(record[column.dataIndex], t) }}</template>
       </template>
@@ -28,7 +28,8 @@ import type { AssetsResourceApi } from '@/api/assets/resource'
 import type { FirewallSummary } from '@/types/assets'
 import { useI18n } from '@/hooks/useI18n'
 import AssetFilters from '../components/AssetFilters.vue'
-import { useResourceList, scalarFact, locationLabel, formatTags, booleanFact, accountIdentity } from '../components/use-asset-list'
+import TagsCell from '../components/TagsCell.vue'
+import { useResourceList, scalarFact, locationLabel, booleanFact, accountIdentity } from '../components/use-asset-list'
 import { providerLabel } from '@/utils/cloud-provider'
 
 const { t } = useI18n()

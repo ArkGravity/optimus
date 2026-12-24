@@ -11,6 +11,7 @@ import type {
   VPCSummary,
   AssetKey,
   Provider,
+  TagOp,
   FirewallSummary,
   FirewallDetail,
 } from '@/types/assets'
@@ -29,18 +30,25 @@ export interface ResourceListParams {
 
 export interface SecurityGroupListParams extends ResourceListParams { vpc_id?: string }
 
-export interface InstanceListParams extends ResourceListParams {
-  ip?: string
+// Tag filters of the four family lists; the nested subnet list refuses them.
+export interface TagFilterParams {
   tag_key?: string
+  tag_op?: TagOp
   tag_value?: string
+}
+
+export interface InstanceListParams extends ResourceListParams, TagFilterParams {
+  ip?: string
   state?: string
   vpc_id?: string
 }
 
-export interface FirewallListParams extends ResourceListParams { network_ref?: string }
+export interface VPCListParams extends ResourceListParams, TagFilterParams {}
+
+export interface FirewallListParams extends ResourceListParams, TagFilterParams { network_ref?: string }
 export interface ResourceDetailParams { include_deleted?: boolean }
 
-export interface DatabaseListParams extends ResourceListParams {
+export interface DatabaseListParams extends ResourceListParams, TagFilterParams {
   engine?: string
   status?: string
 }
@@ -81,7 +89,7 @@ export function makeAssetsResourceApi(client: AxiosInstance) {
       const response = await client.get<Envelope<ListResponse<InstanceSummary>>>('/assets/instances', { params })
       return response.data.data
     },
-    listVPCs: async (params: ResourceListParams = {}) => {
+    listVPCs: async (params: VPCListParams = {}) => {
       const response = await client.get<Envelope<ListResponse<VPCSummary>>>('/assets/vpcs', { params })
       return response.data.data
     },

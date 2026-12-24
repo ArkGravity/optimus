@@ -34,6 +34,8 @@ type Summary struct {
 	AvailabilityZone string            `json:"availability_zone,omitempty"`
 	LaunchTime       *time.Time        `json:"launch_time,omitempty"`
 	Tags             map[string]string `json:"tags"`
+	TagsObservedAt   *time.Time        `json:"tags_observed_at" extensions:"x-nullable"`
+	TagStatus        string            `json:"tag_status" enums:"observed,unknown,not_collected,not_applicable"`
 	LastSeenAt       time.Time         `json:"last_seen_at"`
 	Deleted          bool              `json:"deleted"`
 }
@@ -41,6 +43,7 @@ type Summary struct {
 type ListQuery struct {
 	IP        string `form:"ip"`
 	TagKey    string `form:"tag_key"`
+	TagOp     string `form:"tag_op"`
 	TagValue  string `form:"tag_value"`
 	Provider  string `form:"provider"`
 	ProjectID string `form:"project_id"`
@@ -60,6 +63,7 @@ type ListQuery struct {
 type ListFilter struct {
 	IP        string
 	TagKey    string
+	TagOp     string
 	TagValue  string
 	Provider  string
 	ProjectID string

@@ -78,7 +78,8 @@ export function useResourceList<T>(family: Exclude<AssetFamily, 'subnet'>, fetch
   }
   const data = useListData(controller, () => {
     const params: AssetFilterState & ResourceListParams = { page: controller.page.value, size: controller.pageSize.value }
-    for (const key of ['provider', 'account_id', 'project_id', 'region', 'zone', 'q', 'include_deleted', ...extraFields] as Array<keyof AssetFilterState>) {
+    // Every family list accepts the tag trio; only the nested subnet list refuses it.
+    for (const key of ['provider', 'account_id', 'project_id', 'region', 'zone', 'q', 'include_deleted', 'tag_key', 'tag_op', 'tag_value', ...extraFields] as Array<keyof AssetFilterState>) {
       const value = controller.filters.value[key]
       if (value !== undefined && value !== '') Object.assign(params, { [key]: value })
     }
@@ -91,7 +92,6 @@ export function locationLabel(record: { location_type: LocationType; location: s
   const type = t(`assets.filters.location.${record.location_type}`)
   return record.location_type === 'global' ? type : `${type}: ${record.location || '—'}`
 }
-export function formatTags(tags: Record<string, string>) { return Object.entries(tags).map(([key, value]) => `${key}=${value}`).join(', ') || '—' }
 export function booleanFact(value: boolean | null | undefined, t: (key: string) => string) { return t(value == null ? 'assets.detail.not_applicable' : value ? 'assets.detail.yes' : 'assets.detail.no') }
 
 export function observedAddresses(nics: NetworkInterface[], visibility: 'private' | 'public') {

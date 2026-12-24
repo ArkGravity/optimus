@@ -1452,6 +1452,30 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "description": "tag key",
+                        "name": "tag_key",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "exists",
+                            "equals",
+                            "empty",
+                            "missing"
+                        ],
+                        "type": "string",
+                        "description": "tag operator; absent keeps legacy matching (empty value tests key existence). empty and missing match only rows whose tags were observed",
+                        "name": "tag_op",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag value (requires tag_key; required by equals, refused by exists, empty and missing)",
+                        "name": "tag_value",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "search database ID or endpoint",
                         "name": "q",
                         "in": "query"
@@ -1660,6 +1684,30 @@ const docTemplate = `{
                         "type": "string",
                         "description": "full native network reference",
                         "name": "network_ref",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag key",
+                        "name": "tag_key",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "exists",
+                            "equals",
+                            "empty",
+                            "missing"
+                        ],
+                        "type": "string",
+                        "description": "tag operator; absent keeps legacy matching (empty value tests key existence). empty and missing match only rows whose tags were observed",
+                        "name": "tag_op",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag value (requires tag_key; required by equals, refused by exists, empty and missing)",
+                        "name": "tag_value",
                         "in": "query"
                     },
                     {
@@ -1894,8 +1942,20 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "exists",
+                            "equals",
+                            "empty",
+                            "missing"
+                        ],
                         "type": "string",
-                        "description": "tag value (requires tag_key)",
+                        "description": "tag operator; absent keeps legacy matching (empty value tests key existence). empty and missing match only rows whose tags were observed",
+                        "name": "tag_op",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag value (requires tag_key; required by equals, refused by exists, empty and missing)",
                         "name": "tag_value",
                         "in": "query"
                     },
@@ -2442,6 +2502,30 @@ const docTemplate = `{
                         "type": "string",
                         "description": "filter by region",
                         "name": "region",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag key",
+                        "name": "tag_key",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "exists",
+                            "equals",
+                            "empty",
+                            "missing"
+                        ],
+                        "type": "string",
+                        "description": "tag operator; absent keeps legacy matching (empty value tests key existence). empty and missing match only rows whose tags were observed",
+                        "name": "tag_op",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag value (requires tag_key; required by equals, refused by exists, empty and missing)",
+                        "name": "tag_value",
                         "in": "query"
                     },
                     {
@@ -8918,11 +9002,24 @@ const docTemplate = `{
                     "format": "int64",
                     "x-nullable": true
                 },
+                "tag_status": {
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
                 "tags": {
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "tags_observed_at": {
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "zone": {
                     "type": "string"
@@ -9011,7 +9108,13 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "tag_status": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
                 },
                 "tags": {
                     "type": "object",
@@ -9020,7 +9123,8 @@ const docTemplate = `{
                     }
                 },
                 "tags_observed_at": {
-                    "type": "string"
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "vpc_id": {
                     "type": "string"
@@ -9128,7 +9232,13 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "tag_status": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
                 },
                 "tags": {
                     "type": "object",
@@ -9137,7 +9247,8 @@ const docTemplate = `{
                     }
                 },
                 "tags_observed_at": {
-                    "type": "string"
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "vpc_id": {
                     "type": "string"
@@ -9239,11 +9350,24 @@ const docTemplate = `{
                 "subnet_id": {
                     "type": "string"
                 },
+                "tag_status": {
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
                 "tags": {
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "tags_observed_at": {
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "vpc_id": {
                     "type": "string"
@@ -9324,11 +9448,26 @@ const docTemplate = `{
                 "region": {
                     "type": "string"
                 },
+                "tag_status": {
+                    "description": "TagStatus is derived from the AWS firewall tag capability.",
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
                 "tags": {
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "tags_observed_at": {
+                    "description": "TagsObservedAt is when the tags were last read; null means never.",
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "vpc_id": {
                     "type": "string"
@@ -9422,6 +9561,21 @@ const docTemplate = `{
                 },
                 "region": {
                     "type": "string"
+                },
+                "tag_status": {
+                    "description": "TagStatus is derived from the AWS firewall tag capability.",
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
+                "tags_observed_at": {
+                    "description": "TagsObservedAt is when the tags were last read; null means never.",
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "vpc_id": {
                     "type": "string"
@@ -9595,11 +9749,24 @@ const docTemplate = `{
                 "subnet_id": {
                     "type": "string"
                 },
+                "tag_status": {
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
                 "tags": {
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "tags_observed_at": {
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "vpc_id": {
                     "type": "string"
@@ -9676,11 +9843,24 @@ const docTemplate = `{
                 "state": {
                     "type": "string"
                 },
+                "tag_status": {
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
                 "tags": {
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "tags_observed_at": {
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "vpc_id": {
                     "type": "string"

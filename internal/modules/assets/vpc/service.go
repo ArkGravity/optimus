@@ -115,6 +115,9 @@ func validateListQuery(input ListQuery) (ListFilter, error) {
 		ProjectID:      strings.TrimSpace(input.ProjectID),
 		Region:         strings.TrimSpace(input.Region),
 		Zone:           strings.TrimSpace(input.Zone),
+		TagKey:         strings.TrimSpace(input.TagKey),
+		TagOp:          strings.TrimSpace(input.TagOp),
+		TagValue:       strings.TrimSpace(input.TagValue),
 		Q:              strings.TrimSpace(input.Q),
 		IncludeDeleted: input.IncludeDeleted,
 		Page:           input.Page,
@@ -152,6 +155,9 @@ func (s *Service) ListSubnetsByVPCKey(ctx context.Context, key string, input Lis
 	if _, err := resource.ParseAssetKey(key, "vpc"); err != nil {
 		return nil, validationError("invalid asset key")
 	}
+	if err := rejectSubnetTagParams(input); err != nil {
+		return nil, err
+	}
 	filter, err := validateListQuery(input)
 	if err != nil {
 		return nil, err
@@ -173,4 +179,13 @@ func (s *Service) ListSubnetsByVPCKey(ctx context.Context, key string, input Lis
 		rows = []SubnetSummary{}
 	}
 	return &SubnetListResponse{Items: rows, Total: total}, nil
+}
+
+// rejectSubnetTagParams refuses the tag trio on the nested subnet list, which
+// shares ListQuery with the VPC list; subnets filter tags only in search.
+func rejectSubnetTagParams(input ListQuery) error {
+	if input.TagKey != "" || input.TagOp != "" || input.TagValue != "" {
+		return validationError("tag filters are not supported on nested subnet lists")
+	}
+	return nil
 }

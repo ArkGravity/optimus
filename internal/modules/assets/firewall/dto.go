@@ -30,6 +30,9 @@ type ListQuery struct {
 	Region         string `form:"region"`
 	Zone           string `form:"zone"`
 	NetworkRef     string `form:"network_ref"`
+	TagKey         string `form:"tag_key"`
+	TagOp          string `form:"tag_op"`
+	TagValue       string `form:"tag_value"`
 	Q              string `form:"q"`
 	IncludeDeleted bool   `form:"include_deleted"`
 	Page           int    `form:"page,default=1" binding:"min=1"`

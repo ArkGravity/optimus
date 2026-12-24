@@ -54,6 +54,9 @@ func validateListQuery(input ListQuery) (ListFilter, error) {
 		Q:              strings.TrimSpace(input.Q),
 		Engine:         strings.TrimSpace(input.Engine),
 		Status:         strings.TrimSpace(input.Status),
+		TagKey:         strings.TrimSpace(input.TagKey),
+		TagOp:          strings.TrimSpace(input.TagOp),
+		TagValue:       strings.TrimSpace(input.TagValue),
 	}
 	if err := f.queryFilter().Validate(); err != nil {
 		return ListFilter{}, err

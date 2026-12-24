@@ -1,6 +1,6 @@
 import type { DatabaseSummary, FirewallDetail, FirewallRule, InstanceSummary, VPCSummary } from '@/types/assets'
 
-const common = { id: 42, cloud_account_id: 7, cloud_account_name: 'inventory-account', project_id: 'target-project', location_type: 'zone' as const, location: 'europe-west4-a', zone: 'europe-west4-a', region: 'europe-west4', native_id: '9223372036854775807', native_status: 'READY', name: 'observed-resource', tags: { label: 'value' }, last_seen_at: '2026-11-04T12:00:00Z', deleted: false }
+const common = { id: 42, cloud_account_id: 7, cloud_account_name: 'inventory-account', project_id: 'target-project', location_type: 'zone' as const, location: 'europe-west4-a', zone: 'europe-west4-a', region: 'europe-west4', native_id: '9223372036854775807', native_status: 'READY', name: 'observed-resource', tags: { label: 'value' }, tags_observed_at: '2026-11-04T12:00:00Z', tag_status: 'observed' as const, last_seen_at: '2026-11-04T12:00:00Z', deleted: false }
 export const instance: InstanceSummary = {
   ...common, asset_key: 'gcp:instance:42', provider: 'gcp', instance_id: '9223372036854775807', instance_type: 'custom', state: 'running',
   network_interfaces: [

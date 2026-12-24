@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
 	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"gorm.io/gorm"
 )
@@ -17,7 +18,8 @@ func NewRepo(db *gorm.DB) *Repo { return &Repo{db: db} }
 const projection = `aws_security_groups.id, aws_security_groups.cloud_account_id, cloud_accounts.name AS cloud_account_name,
 aws_security_groups.region, group_id, group_name, aws_security_groups.name, aws_security_groups.description,
 vpc_id, owner_id, jsonb_array_length(inbound_rules) AS inbound_rule_count,
-jsonb_array_length(outbound_rules) AS outbound_rule_count, last_seen_at, aws_security_groups.deleted_at IS NOT NULL AS deleted`
+jsonb_array_length(outbound_rules) AS outbound_rule_count, last_seen_at, aws_security_groups.deleted_at IS NOT NULL AS deleted,
+aws_security_groups.tags_observed_at`
 
 // columns names the legacy table's columns for the firewall predicate; the
 // name column matches the unified firewall projection (ruling R1: AWS only, so
@@ -80,6 +82,7 @@ func (r *Repo) List(ctx context.Context, g scope.Grants, q ListQuery) ([]Summary
 	}
 	for i := range items {
 		hideOwner(g, &items[i])
+		withTagStatus(&items[i])
 	}
 	return items, total, nil
 }
@@ -90,6 +93,11 @@ func hideOwner(g scope.Grants, item *Summary) {
 	if !g.ReadsAccountDetail(item.CloudAccountID) {
 		item.OwnerID = ""
 	}
+}
+
+// withTagStatus derives the row tag status from the AWS firewall capability.
+func withTagStatus(item *Summary) {
+	item.TagStatus = string(resource.RowTagStatus("aws", "firewall", item.TagsObservedAt))
 }
 
 func listFilters(query *gorm.DB, q ListQuery) *gorm.DB {
@@ -131,6 +139,7 @@ func (r *Repo) Get(ctx context.Context, g scope.Grants, id uint64) (*Detail, err
 		return nil, gorm.ErrRecordNotFound
 	}
 	hideOwner(g, &row.Summary)
+	withTagStatus(&row.Summary)
 	detail := &Detail{Summary: row.Summary, Tags: map[string]string{}, InboundRules: []Rule{}, OutboundRules: []Rule{}}
 	for _, field := range []struct {
 		raw []byte

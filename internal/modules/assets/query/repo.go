@@ -39,8 +39,19 @@ type Filter struct {
 	IP             string
 	PrivateIPOnly  bool
 	TagKey         string
-	TagValue       string
+	// TagOp is "" (legacy matching), "exists", "equals", "empty" or "missing".
+	TagOp    string
+	TagValue string
 }
+
+// Tag filter operators. The absent operator keeps the legacy matching:
+// an empty value tests key existence, otherwise the exact pair.
+const (
+	TagOpExists  = "exists"
+	TagOpEquals  = "equals"
+	TagOpEmpty   = "empty"
+	TagOpMissing = "missing"
+)
 
 func (f Filter) Validate() error {
 	if f.Provider != "" && f.Provider != "aws" && f.Provider != "aliyun" && f.Provider != "gcp" {
@@ -55,8 +66,8 @@ func (f Filter) Validate() error {
 	if f.Page-1 > math.MaxInt/f.Size {
 		return invalid("pagination offset exceeds supported range")
 	}
-	if f.TagValue != "" && f.TagKey == "" {
-		return invalid("tag_value requires tag_key")
+	if err := f.validateTag(); err != nil {
+		return err
 	}
 	if f.IP != "" {
 		if address, err := netip.ParseAddr(f.IP); err != nil || address.Zone() != "" {
@@ -65,6 +76,29 @@ func (f Filter) Validate() error {
 	}
 	return nil
 }
+
+// validateTag applies the operator value rules. Values arrive trimmed from
+// the services; the absent operator adds no new rule (no length limit).
+func (f Filter) validateTag() error {
+	if (f.TagValue != "" || f.TagOp != "") && f.TagKey == "" {
+		return invalid("tag_op and tag_value require tag_key")
+	}
+	switch f.TagOp {
+	case "":
+	case TagOpEquals:
+		if strings.TrimSpace(f.TagValue) == "" {
+			return invalid("tag_op equals requires tag_value")
+		}
+	case TagOpExists, TagOpEmpty, TagOpMissing:
+		if f.TagValue != "" {
+			return invalid("tag_op " + f.TagOp + " does not accept tag_value")
+		}
+	default:
+		return invalid("invalid tag_op")
+	}
+	return nil
+}
+
 func invalid(message string) error {
 	return apperr.New(apperr.CodeValidation, "common.validation", message)
 }
@@ -84,8 +118,8 @@ type Base struct {
 	NativeStatus     string            `json:"native_status"`
 	Name             string            `json:"name"`
 	Tags             map[string]string `json:"tags"`
-	TagsObservedAt   *time.Time        `json:"tags_observed_at"`
-	TagStatus        string            `json:"tag_status"`
+	TagsObservedAt   *time.Time        `json:"tags_observed_at" extensions:"x-nullable"`
+	TagStatus        string            `json:"tag_status" enums:"observed,unknown,not_collected,not_applicable"`
 	LastSeenAt       time.Time         `json:"last_seen_at"`
 	Deleted          bool              `json:"deleted"`
 }
@@ -179,11 +213,28 @@ func commonWhere(f Filter) (string, []any) {
 		args = append(args, term, term, term, term, term, term, term)
 	}
 	if f.TagKey != "" {
-		if f.TagValue == "" {
+		pair := func(value string) string {
+			raw, _ := json.Marshal(map[string]string{f.TagKey: value})
+			return string(raw)
+		}
+		switch f.TagOp {
+		case TagOpExists:
 			add("jsonb_exists(tags, ?)", f.TagKey)
-		} else {
-			raw, _ := json.Marshal(map[string]string{f.TagKey: f.TagValue})
-			add("tags @> ?::jsonb", string(raw))
+		case TagOpEquals:
+			add("tags @> ?::jsonb", pair(f.TagValue))
+		case TagOpEmpty:
+			// Governance operators need evidence: rows whose tags were never
+			// observed, or whose provider has no tags (NULL), never match.
+			add("(tags_observed_at IS NOT NULL AND tags @> ?::jsonb)", pair(""))
+		case TagOpMissing:
+			add("(tags_observed_at IS NOT NULL AND NOT jsonb_exists(tags, ?))", f.TagKey)
+		default:
+			// Legacy matching, unchanged.
+			if f.TagValue == "" {
+				add("jsonb_exists(tags, ?)", f.TagKey)
+			} else {
+				add("tags @> ?::jsonb", pair(f.TagValue))
+			}
 		}
 	}
 	return strings.Join(clauses, " AND "), args

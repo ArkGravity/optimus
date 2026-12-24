@@ -665,6 +665,21 @@
       "none": "No resources of this type in your data scope",
       "no_match": "No resources match the filters",
       "sync_failed": "The latest visible inventory sync failed; this list may be incomplete"
+    },
+    "tags": {
+      "status": {
+        "unknown": "Tags not yet observed",
+        "not_applicable": "This provider has no key-value tags for this resource type",
+        "not_collected": "Not collected"
+      },
+      "op": {
+        "label": "Tag operator",
+        "exists": "Exists",
+        "equals": "Equals",
+        "empty": "Empty",
+        "missing": "Missing",
+        "help": "Without an operator, a value matches the exact pair and no value matches the key. Rows whose tags were not yet observed, or whose provider has no tags, never match Empty or Missing."
+      }
     }
   },
   "form": {
