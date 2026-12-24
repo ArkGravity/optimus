@@ -24,6 +24,9 @@
           <a-space>
             <a v-permission="'system:role:write'" @click="openEdit(record)">{{ $t('system.roles.action_edit') }}</a>
             <a v-permission="'system:role:write'" @click="openPermissions(record)">{{ $t('system.roles.action_permissions') }}</a>
+            <a v-permission="'system:data_policy:read'" class="policies-role" @click="openPolicies(record)">
+              {{ $t('system.roles.action_policies') }}
+            </a>
             <a-popconfirm
               :title="$t('confirm.delete_title')"
               :description="$t('confirm.delete_desc')"
@@ -46,6 +49,7 @@
 
 <script setup lang="ts">
 import { computed, inject, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { useI18n } from '@/hooks/useI18n'
 import { isBizError } from '@/utils/http-error'
@@ -57,6 +61,7 @@ import { formatDateTime } from '@/utils/date-time'
 
 const { t } = useI18n()
 const roleApi = inject<RoleApi>('roleApi')!
+const router = useRouter()
 
 const roles = ref<RoleSummary[]>([])
 const loading = ref(false)
@@ -72,7 +77,7 @@ const columns = computed(() => [
   { key: 'description', title: t('system.roles.col_description'),dataIndex: 'description' },
   { key: 'is_builtin',  title: t('system.roles.col_is_builtin') },
   { key: 'created_at',  title: t('system.roles.col_created_at') },
-  { key: 'actions',     title: t('system.roles.col_actions'), width: 240 }
+  { key: 'actions',     title: t('system.roles.col_actions'), width: 300 }
 ])
 
 async function reload() {
@@ -97,6 +102,13 @@ function openEdit(r: RoleSummary) {
 function openPermissions(r: RoleSummary) {
   permRole.value = r
   permOpen.value = true
+}
+
+function openPolicies(r: RoleSummary) {
+  void router.push({
+    path: '/system/data-policies',
+    query: { subject_type: 'role', subject_id: String(r.id), subject_name: r.name }
+  })
 }
 
 async function remove(r: RoleSummary) {

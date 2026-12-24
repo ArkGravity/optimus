@@ -35,6 +35,8 @@ import { makeAppsRepoApi } from '@/api/apps/repo'
 import { makeAppsApplicationApi } from '@/api/apps/application'
 import { makeAppsReleaseApi } from '@/api/apps/release'
 import { makeAssetsAccountApi } from '@/api/assets/account'
+import { makeUserGroupApi } from '@/api/user-group'
+import { makeDataPolicyApi } from '@/api/data-policy'
 import { makeAssetsResourceApi } from '@/api/assets/resource'
 import { makeAssetsSyncApi } from '@/api/assets/sync'
 import { makeDockerHostApi } from '@/api/docker/host'
@@ -74,6 +76,8 @@ app.provide('authApi', authApi)
 app.provide('meApi', meApi)
 app.provide('userApi', makeUserApi(client))
 app.provide('roleApi', makeRoleApi(client))
+app.provide('userGroupApi', makeUserGroupApi(client))
+app.provide('dataPolicyApi', makeDataPolicyApi(client))
 app.provide('menuApi', makeMenuApi(client))
 app.provide('permissionApi', makePermissionApi(client))
 app.provide('auditApi', makeAuditApi(client))
