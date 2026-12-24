@@ -169,7 +169,14 @@ nothing. Role grants apply even when that role carries no asset function code.
   (mapped to `firewall`), numeric AWS VPC lookups, VPC subnets (the parent
   must be visible, otherwise not found), firewall rules (inside the parent
   detail; peer group names and owner accounts are stripped), accounts, sync
-  runs and `assets.Consumer` all take the scope. The dashboard uses API totals
+  runs and `assets.Consumer` all take the scope. Resource rows carry the
+  account identifiers (`project_id`, the AWS `owner_id` of security groups and
+  firewalls, unified and legacy) only when the caller has detail access to the
+  row's account (whole-account read or `manage`); otherwise `project_id` and
+  the legacy security-group `owner_id` stay in the JSON as empty strings, the
+  unified firewall omits its empty `owner_id`, the UI shows "—", and the
+  `project_id` filter
+  matches only such accounts. The dashboard uses API totals
   only. `GET /assets/scope` returns `{has_read_grant, families,
   can_create_account}` for the UI without exposing policy detail.
 - **UI states.** Without any read grant the resource sections show "no asset
@@ -194,7 +201,11 @@ nothing. Role grants apply even when that role carries no asset function code.
   visible account is 403, on an invisible one not found. Region options for
   an existing account use the stored key, provider and project, never the
   request's. Create and update return the detail only to callers holding
-  `assets:account:read` and a detail grant, otherwise `{id}`.
+  `assets:account:read` and a detail grant, otherwise `{id}`. Manual sync
+  tells only detail readers why it was not queued (`43006` disabled, `43101`
+  running); callers without detail access get `409 43010` ("sync unavailable
+  for this account right now") for both, so the trigger never reveals the
+  enabled or running state. Neither outcome writes an audit row.
 - **Deleted rows.** Soft-deleted accounts, their resource rows and their sync
   runs are hidden for every caller, `System()` included; the account list
   never shows deleted accounts. `include_deleted` applies to resource rows and

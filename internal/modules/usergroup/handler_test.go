@@ -28,7 +28,10 @@ type envelope struct {
 func TestHandler_UserGroupRoutes(t *testing.T) {
 	svc, gdb, actor := newSvc(t)
 	member := dbtest.SeedUser(t, gdb, "frank")
-	h := usergroup.NewHandler(svc, func(context.Context, uint64) ([]string, error) { return []string{"system:user_group:read"}, nil })
+	// Member additions need system:user:read (see the route tests).
+	h := usergroup.NewHandler(svc, func(context.Context, uint64) ([]string, error) {
+		return []string{"system:user_group:read", "system:user:read"}, nil
+	})
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	g := r.Group("/system/user-groups", func(c *gin.Context) { c.Set(middleware.CtxKeyUserID, actor) })

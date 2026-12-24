@@ -274,3 +274,32 @@ func TestPolicyGrants(t *testing.T) {
 	_, err = PolicyGrants(p, true, []string{"r1"})
 	require.Error(t, err)
 }
+
+func TestAccountDetailPredicate_MatchesReadsAccountDetail(t *testing.T) {
+	whole := ReadGrant{AccountID: acctA, Families: familiesSorted}
+	partial := ReadGrant{AccountID: acctB, Families: []Family{FamilyInstance}}
+	cases := []struct {
+		name string
+		g    Grants
+		sql  string
+		args []any
+	}{
+		{"zero", Grants{}, "FALSE", nil},
+		{"partialOnly", Grants{Read: []ReadGrant{partial}, Actions: []ActionGrant{{AccountID: acctB, Action: ActionOperate}}}, "FALSE", nil},
+		{"wholeOnly", Grants{Read: []ReadGrant{whole, partial}}, "id IN (?)", []any{acctA}},
+		{"manageOnly", Grants{Actions: []ActionGrant{{AccountID: acctB, Action: ActionManage}}}, "id IN (?)", []any{acctB}},
+		{"both", Grants{Read: []ReadGrant{whole}, Actions: []ActionGrant{{AccountID: acctB, Action: ActionManage}}}, "(id IN (?) OR id IN (?))", []any{acctA, acctB}},
+		{"manageAll", Grants{Read: []ReadGrant{whole}, Actions: []ActionGrant{{AllAccounts: true, Action: ActionManage}}}, "TRUE", nil},
+		{"system", System(), "TRUE", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sql, args := tc.g.AccountDetailPredicate("id")
+			require.Equal(t, tc.sql, sql)
+			require.Equal(t, tc.args, args)
+		})
+	}
+	g := Grants{Read: []ReadGrant{whole, partial}, Actions: []ActionGrant{{AccountID: acctB, Action: ActionOperate}}}
+	require.True(t, g.ReadsAccountDetail(acctA))
+	require.False(t, g.ReadsAccountDetail(acctB))
+}

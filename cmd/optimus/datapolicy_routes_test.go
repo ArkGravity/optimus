@@ -39,6 +39,7 @@ func TestDataPolicyRoutes_Gates(t *testing.T) {
 	require.NoError(t, err)
 	reader := userWithCodes(t, gdb, "reader", "system:data_policy:read")
 	writer := userWithCodes(t, gdb, "writer", "system:data_policy:write")
+	directory := userWithCodes(t, gdb, "directory", "system:data_policy:read", "system:user:read", "system:role:read")
 	admin := userWithCodes(t, gdb, "admin", "system:data_policy:read", "system:data_policy:write", "system:data_policy:delete")
 	key := &models.CredentialCloudKey{Name: "k", Provider: "aws", AccessKeyIDEnc: []byte("a"), SecretAccessKeyEnc: []byte("s")}
 	require.NoError(t, gdb.Create(key).Error)
@@ -93,7 +94,20 @@ func TestDataPolicyRoutes_Gates(t *testing.T) {
 	status, _, data = do(reader, http.MethodGet, base+"/options/accounts", ``)
 	require.Equal(t, http.StatusOK, status)
 	require.Contains(t, string(data), `"enabled_regions":["us-east-1"]`)
-	status, _, data = do(reader, http.MethodGet, base+"/options/subjects?type=user&q=read", ``)
+	// User and role subjects are directory reads with their own codes.
+	status, code, _ := do(reader, http.MethodGet, base+"/options/subjects?type=user&q=read", ``)
+	require.Equal(t, http.StatusForbidden, status)
+	require.Equal(t, 40302, code)
+	status, code, _ = do(reader, http.MethodGet, base+"/options/subjects?type=role", ``)
+	require.Equal(t, http.StatusForbidden, status)
+	require.Equal(t, 40302, code)
+	status, _, data = do(reader, http.MethodGet, base+"/options/subjects?type=group", ``)
+	require.Equal(t, http.StatusOK, status)
+	require.JSONEq(t, `[]`, string(data))
+	status, _, data = do(directory, http.MethodGet, base+"/options/subjects?type=user&q=read", ``)
+	require.Equal(t, http.StatusOK, status)
+	require.Contains(t, string(data), `"name":"reader"`)
+	status, _, data = do(directory, http.MethodGet, base+"/options/subjects?type=role&q=r-reader", ``)
 	require.Equal(t, http.StatusOK, status)
 	require.Contains(t, string(data), `"name":"reader"`)
 	status, _, data = do(reader, http.MethodGet, base+"/effective?user_id="+strconv.FormatUint(reader, 10), ``)
@@ -104,7 +118,7 @@ func TestDataPolicyRoutes_Gates(t *testing.T) {
 	require.Contains(t, string(data), `"id":`+id)
 
 	// Invalid subject is 422 / 46102; delete needs its own permission.
-	status, code, _ := do(admin, http.MethodPost, base, `{"name":"p","subject_type":"group","subject_id":999,"kind":"account_action","account_mode":"all","confirm_all_accounts":true,"action":"operate"}`)
+	status, code, _ = do(admin, http.MethodPost, base, `{"name":"p","subject_type":"group","subject_id":999,"kind":"account_action","account_mode":"all","confirm_all_accounts":true,"action":"operate"}`)
 	require.Equal(t, http.StatusUnprocessableEntity, status)
 	require.Equal(t, 46102, code)
 	status, _, _ = do(writer, http.MethodDelete, base+"/"+id, ``)

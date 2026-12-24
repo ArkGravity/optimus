@@ -6,6 +6,7 @@
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'native_id'"><RouterLink :to="{ name: 'assets.instances.detail', params: { id: record.asset_key } }" @click.stop>{{ record.native_id }}</RouterLink></template>
         <template v-else-if="column.key === 'provider'">{{ providerLabel(record.provider) }}</template>
+        <template v-else-if="column.key === 'project_id'">{{ scalarFact(accountIdentity(record.provider, 'project_id', record.project_id), t) }}</template>
         <template v-else-if="column.key === 'account'">{{ record.cloud_account_name || record.cloud_account_id }}</template>
         <template v-else-if="column.key === 'location'">{{ locationLabel(record, t) }}</template>
         <template v-else-if="column.key === 'private_ip'">{{ observedAddresses(record.network_interfaces, 'private') || record.private_ip || '—' }}</template>
@@ -27,7 +28,7 @@ import type { AssetsResourceApi } from '@/api/assets/resource'
 import type { InstanceSummary } from '@/types/assets'
 import { useI18n } from '@/hooks/useI18n'
 import AssetFilters from '../components/AssetFilters.vue'
-import { useResourceList, scalarFact, locationLabel, formatTags, observedAddresses, observedNetworks } from '../components/use-asset-list'
+import { useResourceList, scalarFact, locationLabel, formatTags, observedAddresses, observedNetworks, accountIdentity } from '../components/use-asset-list'
 import { providerLabel } from '@/utils/cloud-provider'
 
 const { t } = useI18n()

@@ -14,6 +14,7 @@
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'group_id'"><a-button type="link" @click.stop="openDetails(record)">{{ record.group_id }}</a-button></template>
         <template v-else-if="column.key === 'deleted'"><a-tag v-if="record.deleted" color="red">{{ t('assets.resource.common.deleted_badge') }}</a-tag></template>
+        <template v-else-if="column.key === 'owner'">{{ record.owner_id || '—' }}</template>
         <template v-else>{{ record[column.dataIndex] ?? '—' }}</template>
       </template>
     </a-table>

@@ -2,12 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { Form as AForm, FormItem as AFormItem } from 'ant-design-vue'
 import type * as AntDesignVue from 'ant-design-vue'
 import type { PolicyView } from '@/api/data-policy'
 import zhCN from '@/locales/zh-CN.json'
 import enUS from '@/locales/en-US.json'
 import { BizError } from '@/utils/http-error'
+import { useAuthStore } from '@/stores/auth'
 import PolicyForm from './PolicyForm.vue'
 
 vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
@@ -138,7 +140,11 @@ async function fillBasics(wrapper: VueWrapper) {
 }
 
 describe('PolicyForm', () => {
-  beforeEach(() => { confirm.mockReset(); success.mockReset(); showError.mockReset() })
+  beforeEach(() => {
+    confirm.mockReset(); success.mockReset(); showError.mockReset()
+    setActivePinia(createPinia())
+    useAuthStore().setPermissions(['system:data_policy:read', 'system:data_policy:write', 'system:user:read', 'system:role:read'])
+  })
   afterEach(() => { while (wrappers.length) wrappers.pop()?.unmount() })
 
   it('hides condition fields unless families are a subset of instance and database', async () => {
@@ -429,5 +435,34 @@ describe('PolicyForm', () => {
     await ok(wrapper)
     expect(api.create).toHaveBeenCalledTimes(1)
     vi.unstubAllGlobals()
+  })
+})
+
+describe('PolicyForm subject directory permissions', () => {
+  beforeEach(() => { setActivePinia(createPinia()); showError.mockReset() })
+  afterEach(() => { while (wrappers.length) wrappers.pop()?.unmount() })
+
+  it('offers user and role subjects only with their read permissions', async () => {
+    useAuthStore().setPermissions(['system:data_policy:read', 'system:data_policy:write'])
+    const { wrapper } = setup()
+    await flushPromises()
+    expect(options(wrapper, 'subject-type-select')).toEqual(['group'])
+    useAuthStore().setPermissions(['system:data_policy:write', 'system:user:read', 'system:role:read'])
+    await flushPromises()
+    expect(options(wrapper, 'subject-type-select')).toEqual(['user', 'group', 'role'])
+  })
+
+  it('keeps an existing user subject without searching the directory', async () => {
+    useAuthStore().setPermissions(['system:data_policy:read', 'system:data_policy:write'])
+    const { api, wrapper } = setup(policy({ subject_type: 'user', subject_id: 5, subject_name: 'alice' }))
+    await flushPromises()
+    expect(api.subjectOptions).not.toHaveBeenCalled()
+    expect(picker(wrapper, 'subject-select').props('options')).toEqual([{ value: 5, label: 'alice (#5)' }])
+    expect(picker(wrapper, 'subject-select').props('disabled')).toBe(true)
+    expect(picker(wrapper, 'subject-type-select').props('options')).toEqual([
+      { value: 'user', label: 'system.data_policies.subject_user', disabled: true },
+      { value: 'group', label: 'system.data_policies.subject_group', disabled: false },
+    ])
+    expect(showError).not.toHaveBeenCalled()
   })
 })

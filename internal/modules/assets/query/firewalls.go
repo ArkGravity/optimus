@@ -99,6 +99,10 @@ func firewallFrom(row projectionRow) (Firewall, error) {
 		item.NativeDetails.AWSOutboundRuleFacts = awsRuleFacts(legacy.Outbound)
 	}
 	stripPeerIdentity(&item.NativeDetails)
+	if row.identityHidden {
+		// On AWS the owner is the account itself.
+		item.OwnerID = ""
+	}
 	item.InboundRuleCount = len(item.InboundRules)
 	item.OutboundRuleCount = len(item.OutboundRules)
 	return item, nil

@@ -22,6 +22,7 @@ const (
 	CodeAssetsCloudKeyNotFound         = infraerrors.CodeAssetsCloudKeyNotFound
 	CodeAssetsVPCNotFound              = infraerrors.CodeAssetsVPCNotFound
 	CodeAssetsSyncBusy                 = infraerrors.CodeAssetsSyncBusy
+	CodeAssetsSyncUnavailable          = infraerrors.CodeAssetsSyncUnavailable
 	CodeAssetsAWSUnauthorized          = infraerrors.CodeAssetsAWSUnauthorized
 	CodeAssetsAWSForbidden             = infraerrors.CodeAssetsAWSForbidden
 	CodeAssetsAWSUnreachable           = infraerrors.CodeAssetsAWSUnreachable
@@ -50,6 +51,7 @@ const (
 	KeyCloudKeyNotFound         = "assets.cloudkey.not_found"
 	KeyVPCNotFound              = "assets.vpc.not_found"
 	KeySyncBusy                 = "assets.sync.busy"
+	KeySyncUnavailable          = "assets.sync.unavailable"
 	KeyAWSUnauthorized          = "assets.aws.unauthorized"
 	KeyAWSForbidden             = "assets.aws.forbidden"
 	KeyAWSUnreachable           = "assets.aws.unreachable"

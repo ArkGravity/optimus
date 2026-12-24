@@ -64,7 +64,7 @@ func AuthorizeAction(ctx context.Context, id uint64, action scope.Action) error 
 // CanReadDetail reports whether g may read the full account detail: a
 // whole-account read grant or manage on the account.
 func CanReadDetail(g scope.Grants, id uint64) bool {
-	return g.WholeAccountRead(id) || g.Can(scope.ActionManage, id)
+	return g.ReadsAccountDetail(id)
 }
 
 // setFlags computes the per-account capability flags; list and detail share it.

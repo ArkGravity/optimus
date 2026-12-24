@@ -21,6 +21,13 @@ type PermissionLookup func(ctx context.Context, userID uint64) ([]string, error)
 // response.
 const readCode = "system:data_policy:read"
 
+// subjectReadCodes are the extra permissions needed to list subject options
+// of a type: listing users or roles reads their directory.
+var subjectReadCodes = map[string]string{
+	SubjectUser: "system:user:read",
+	SubjectRole: "system:role:read",
+}
+
 type Handler struct {
 	svc         *Service
 	permissions PermissionLookup
@@ -272,9 +279,24 @@ func (h *Handler) accountOptions(c *gin.Context) {
 // @Failure  400 {object} response.Envelope
 // @Failure  401 {object} response.Envelope
 // @Failure  403 {object} response.Envelope
+// @Description type=user also needs system:user:read and type=role system:role:read (403 otherwise).
 // @Router   /system/data-policies/options/subjects [get]
 func (h *Handler) subjectOptions(c *gin.Context) {
-	out, err := h.svc.SubjectOptions(c.Request.Context(), c.Query("type"), c.Query("q"))
+	subjectType := c.Query("type")
+	// Users and roles are directory reads with their own codes; groups are
+	// covered by system:data_policy:read. A lookup error fails closed.
+	if code, gated := subjectReadCodes[subjectType]; gated {
+		ok, err := h.hasCode(c, code)
+		if err != nil {
+			response.Error(c, apperr.Wrap(err, apperr.CodeInternal, "common.internal", "permission lookup failed"))
+			return
+		}
+		if !ok {
+			response.Error(c, apperr.New(apperr.CodePermissionDenied, "auth.permission_denied", "permission denied"))
+			return
+		}
+	}
+	out, err := h.svc.SubjectOptions(c.Request.Context(), subjectType, c.Query("q"))
 	if err != nil {
 		response.Error(c, err)
 		return

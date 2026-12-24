@@ -1,5 +1,6 @@
 import type { AssetKey, DatabaseSummary, FirewallDetail, InstanceSummary, SubnetSummary, VPCSummary } from '@/types/assets'
 import { providerLabel } from '@/utils/cloud-provider'
+import { accountIdentity } from './use-asset-list'
 
 export type DetailFamily = 'instance' | 'vpc' | 'database' | 'firewall'
 export type DetailRecord = { family: 'instance'; data: InstanceSummary } | { family: 'vpc'; data: VPCSummary } | { family: 'database'; data: DatabaseSummary } | { family: 'firewall'; data: FirewallDetail }
@@ -26,7 +27,7 @@ export function parseDetailKey(raw: string | number | undefined, family: DetailF
 export function detailSections(detail: DetailRecord): DetailSection[] {
   const data = detail.data
   const sections = [section('common', 'common', [
-    field('asset_key', data.asset_key), field('provider', providerLabel(data.provider)), field('account', data.cloud_account_name || data.cloud_account_id), field('project_id', data.project_id),
+    field('asset_key', data.asset_key), field('provider', providerLabel(data.provider)), field('account', data.cloud_account_name || data.cloud_account_id), field('project_id', accountIdentity(data.provider, 'project_id', data.project_id)),
     field('name', data.name), field('native_id', data.native_id), field('native_status', data.native_status), field('location_type', data.location_type), field('location', data.location), field('region', data.region), field('zone', data.zone),
     field('last_seen_at', data.last_seen_at), field('deleted', data.deleted), field(data.provider === 'gcp' ? 'labels' : 'tags', pairs(data.tags)),
   ])]
@@ -58,11 +59,11 @@ export function detailSections(detail: DetailRecord): DetailSection[] {
     native.gcp_ip_addresses?.forEach((address, index) => sections.push(section(`database-provenance-ip-${index}`, 'database_provenance_ip', [field('address', address.address), field('type', address.type)])))
   } else {
     const data = detail.data
-    sections.push(section('firewall', 'firewall', [field('network_ref', data.network_ref), field('description', data.description), field('group_id', data.group_id), field('group_name', data.group_name), field('vpc_id', data.vpc_id), field('owner_id', data.owner_id), field('inbound_rule_count', data.inbound_rule_count), field('outbound_rule_count', data.outbound_rule_count), field('priority', data.native_details.priority), field('enabled', data.native_details.disabled == null ? undefined : !data.native_details.disabled), field('direction', data.native_details.direction), field('security_group_type', data.native_details.security_group_type), field('inner_access_policy', data.native_details.inner_access_policy)]))
+    sections.push(section('firewall', 'firewall', [field('network_ref', data.network_ref), field('description', data.description), field('group_id', data.group_id), field('group_name', data.group_name), field('vpc_id', data.vpc_id), field('owner_id', accountIdentity(data.provider, 'owner_id', data.owner_id)), field('inbound_rule_count', data.inbound_rule_count), field('outbound_rule_count', data.outbound_rule_count), field('priority', data.native_details.priority), field('enabled', data.native_details.disabled == null ? undefined : !data.native_details.disabled), field('direction', data.native_details.direction), field('security_group_type', data.native_details.security_group_type), field('inner_access_policy', data.native_details.inner_access_policy)]))
   }
   return sections
 }
 
 export function subnetSection(data: SubnetSummary): DetailSection {
-  return section(data.asset_key, 'subnet', [field('asset_key', data.asset_key), field('native_id', data.native_id), field('name', data.name), field('provider', providerLabel(data.provider)), field('account', data.cloud_account_name || data.cloud_account_id), field('project_id', data.project_id), field('location_type', data.location_type), field('location', data.location), field('region', data.region), field('zone', data.zone), field('network_ref', data.network_ref), field('cidr_blocks', data.cidr_blocks), field('available_ip_count', data.native_details.available_ip_count), field('purpose', data.native_details.purpose), field('private_ip_google_access', data.native_details.private_ip_google_access), field(data.provider === 'gcp' ? 'labels' : 'tags', pairs(data.tags)), field('last_seen_at', data.last_seen_at), field('deleted', data.deleted)])
+  return section(data.asset_key, 'subnet', [field('asset_key', data.asset_key), field('native_id', data.native_id), field('name', data.name), field('provider', providerLabel(data.provider)), field('account', data.cloud_account_name || data.cloud_account_id), field('project_id', accountIdentity(data.provider, 'project_id', data.project_id)), field('location_type', data.location_type), field('location', data.location), field('region', data.region), field('zone', data.zone), field('network_ref', data.network_ref), field('cidr_blocks', data.cidr_blocks), field('available_ip_count', data.native_details.available_ip_count), field('purpose', data.native_details.purpose), field('private_ip_google_access', data.native_details.private_ip_google_access), field(data.provider === 'gcp' ? 'labels' : 'tags', pairs(data.tags)), field('last_seen_at', data.last_seen_at), field('deleted', data.deleted)])
 }

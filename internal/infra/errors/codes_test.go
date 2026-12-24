@@ -68,6 +68,7 @@ func TestAssets43xxxCodesDistinct(t *testing.T) {
 		{"CodeAssetsCloudAccountDisabled", apperr.CodeAssetsCloudAccountDisabled, 43006},
 		{"CodeAssetsCloudKeyNotFound", apperr.CodeAssetsCloudKeyNotFound, 43008},
 		{"CodeAssetsVPCNotFound", apperr.CodeAssetsVPCNotFound, 43009},
+		{"CodeAssetsSyncUnavailable", apperr.CodeAssetsSyncUnavailable, 43010},
 		{"CodeAssetsSyncBusy", apperr.CodeAssetsSyncBusy, 43101},
 		{"CodeAssetsAWSUnauthorized", apperr.CodeAssetsAWSUnauthorized, 43102},
 		{"CodeAssetsAWSForbidden", apperr.CodeAssetsAWSForbidden, 43103},
@@ -92,8 +93,8 @@ func TestAssets43xxxCodesDistinct(t *testing.T) {
 		}
 		seen[tc.code] = true
 	}
-	if len(codes) != 15 {
-		t.Errorf("expected 15 inventory codes, got %d", len(codes))
+	if len(codes) != 16 {
+		t.Errorf("expected 16 inventory codes, got %d", len(codes))
 	}
 }
 

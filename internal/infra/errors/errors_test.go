@@ -56,6 +56,7 @@ func TestHTTPStatus_AssetsDomainCodes(t *testing.T) {
 		{"cloud key not found", apperr.CodeAssetsCloudKeyNotFound, 422},
 		{"VPC not found", apperr.CodeAssetsVPCNotFound, 404},
 		{"sync busy", apperr.CodeAssetsSyncBusy, 409},
+		{"sync unavailable", apperr.CodeAssetsSyncUnavailable, 409},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

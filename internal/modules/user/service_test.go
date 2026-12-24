@@ -416,3 +416,47 @@ func TestService_SetStatusDisabledRevokesRefreshTokens(t *testing.T) {
 		Order("id DESC").First(&ev).Error)
 	require.Contains(t, string(ev.Payload), "disabled")
 }
+
+// TestDisableAtomicity: when the audit write of a disable fails, the status
+// change, the refresh-token revocation and the audit event all roll back.
+func TestDisableAtomicity(t *testing.T) {
+	svc, td, cache := newSvc(t)
+	defer td()
+	ctx := context.Background()
+	gdb := svc.Repo().DB()
+	out, err := svc.Create(ctx, 1, "", "", user.CreateRequest{Username: "frank", Email: "f@x", Password: "Pass1234"})
+	require.NoError(t, err)
+	exp := time.Now().Add(time.Hour)
+	for _, h := range []string{"hash-frank-1", "hash-frank-2"} {
+		require.NoError(t, gdb.Create(&models.RefreshToken{UserID: out.ID, TokenHash: h, ExpiresAt: exp}).Error)
+	}
+	countAudits := func() int64 {
+		var n int64
+		require.NoError(t, gdb.Model(&models.AuditLog{}).Where("action = ? AND target_id = ?", "user.set_status", strconv.FormatUint(out.ID, 10)).Count(&n).Error)
+		return n
+	}
+	auditsBefore := countAudits()
+
+	require.NoError(t, gdb.Exec(`ALTER TABLE audit_logs ADD CONSTRAINT t_block_status CHECK (action <> 'user.set_status')`).Error)
+	require.Error(t, svc.SetStatus(ctx, 1, "", "", out.ID, "disabled"))
+
+	var stored models.User
+	require.NoError(t, gdb.First(&stored, out.ID).Error)
+	require.Equal(t, "enabled", stored.Status)
+	var live int64
+	require.NoError(t, gdb.Model(&models.RefreshToken{}).Where("user_id = ? AND revoked_at IS NULL", out.ID).Count(&live).Error)
+	require.EqualValues(t, 2, live)
+	require.Equal(t, auditsBefore, countAudits())
+	active, err := cache.Active(ctx, out.ID)
+	require.NoError(t, err)
+	require.True(t, active, "a rolled-back disable leaves the user active")
+
+	// Once audit works again the same disable commits all three together.
+	require.NoError(t, gdb.Exec(`ALTER TABLE audit_logs DROP CONSTRAINT t_block_status`).Error)
+	require.NoError(t, svc.SetStatus(ctx, 1, "", "", out.ID, "disabled"))
+	require.NoError(t, gdb.First(&stored, out.ID).Error)
+	require.Equal(t, "disabled", stored.Status)
+	require.NoError(t, gdb.Model(&models.RefreshToken{}).Where("user_id = ? AND revoked_at IS NULL", out.ID).Count(&live).Error)
+	require.Zero(t, live)
+	require.Equal(t, auditsBefore+1, countAudits())
+}

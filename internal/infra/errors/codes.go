@@ -95,6 +95,9 @@ const (
 	CodeAssetsCloudAccountDisabled     Code = 43006 // manual sync on enabled=false account
 	CodeAssetsCloudKeyNotFound         Code = 43008 // Create/Update references missing cloudkey_id
 	CodeAssetsVPCNotFound              Code = 43009 // /vpcs/{id}/subnets row lookup miss
+	// Manual sync not queued for a caller without account detail access: the
+	// account is disabled or a sync is running, deliberately not distinguished.
+	CodeAssetsSyncUnavailable Code = 43010
 	// (43007 reserved)
 
 	// 43100-43199 sync / AWS

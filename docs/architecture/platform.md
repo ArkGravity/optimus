@@ -108,8 +108,13 @@ Feature areas are described in the other [architecture](README.md) documents.
 - User groups (`user_groups`, `user_group_members`) carry data policies only:
   membership never grants roles or function permissions and does not touch
   the permission cache. Codes are unique among live groups (`46001`).
-  Adding members also needs `system:user:read`, because the member picker
-  searches `/users`; removing members does not.
+  Adding members also needs `system:user:read`, and the server enforces it:
+  a `PUT /system/user-groups/:id/members` whose set contains any user who is
+  not already a member is refused with `403` (`40302`) under the group lock,
+  before user IDs are checked, so it writes nothing, records no audit event
+  and never reveals usernames or whether an ID exists. Removing members, or
+  resubmitting the current set, needs only `system:user_group:write`. The
+  member picker hides additions without `system:user:read`.
 - `asset_access_policies` rows name exactly one subject (user, group or role,
   three nullable foreign keys with a check) and one target (one account or all
   accounts). Missing or deleted targets fail with `46101`, subjects with
@@ -122,7 +127,12 @@ Feature areas are described in the other [architecture](README.md) documents.
   (required, `40002` when missing). After locking the policy row a different
   stored value fails with `46103`; the form keeps the draft and asks the
   administrator to reload. Account and subject pickers have their own minimal option
-  endpoints and do not depend on the caller's asset scope. Preview counts the
+  endpoints and do not depend on the caller's asset scope. Subject options of
+  type `user` also need `system:user:read` and of type `role`
+  `system:role:read` (`403` otherwise); groups need only
+  `system:data_policy:read`. The form offers only the subject types the
+  editor may list; an edited policy keeps its current subject shown without
+  searching. Preview counts the
   draft per family intersected with the editor's own read grants and returns
   zero for every family without `assets:resource:read`.
   `/system/data-policies/effective?user_id=` lists, with source (direct, group

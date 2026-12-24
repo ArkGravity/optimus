@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -108,4 +109,72 @@ func TestHandler_StrictDecoding(t *testing.T) {
 	status, code, _ = do(http.MethodGet, "/p/9223372036854775808", ``)
 	require.Equal(t, http.StatusBadRequest, status)
 	require.Equal(t, 40001, code)
+}
+
+// TestPolicyUpdateStrictFields isolates the strict decoder on update: a body
+// that carries a valid expected_updated_at succeeds (baseline), and the same
+// body with one field renamed to an unknown key fails with 40002 while the
+// stored row and its version stay unchanged.
+func TestPolicyUpdateStrictFields(t *testing.T) {
+	e := newEnv(t)
+	acc := dbtest.SeedCloudAccount(t, e.gdb, e.key, "acc", "us-east-1", "eu-west-1")
+	alice := dbtest.SeedUser(t, e.gdb, "alice")
+	h := datapolicy.NewHandler(e.svc, func(context.Context, uint64) ([]string, error) {
+		return []string{"system:data_policy:read"}, nil
+	})
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	g := r.Group("/p", func(c *gin.Context) { c.Set(middleware.CtxKeyUserID, e.actor) })
+	g.POST("", h.HandleCreate())
+	g.PUT("/:id", h.HandleUpdate())
+	do := func(method, path, body string) (int, int, json.RawMessage) {
+		req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		var env struct {
+			Code int             `json:"code"`
+			Data json.RawMessage `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env), w.Body.String())
+		return w.Code, env.Code, env.Data
+	}
+	body := func(name, regionsKey, version string) string {
+		b := `{"name":"` + name + `","subject_type":"user","subject_id":` + strconv.FormatUint(alice.ID, 10) +
+			`,"kind":"resource_read","account_mode":"one","cloud_account_id":` + strconv.FormatUint(acc.ID, 10) +
+			`,"families":["instance"],"` + regionsKey + `":["eu-west-1"]`
+		if version != "" {
+			b += `,"expected_updated_at":"` + version + `"`
+		}
+		return b + `}`
+	}
+	stored := func(id uint64) models.AssetAccessPolicy {
+		var p models.AssetAccessPolicy
+		require.NoError(t, e.gdb.First(&p, id).Error)
+		return p
+	}
+
+	status, _, data := do(http.MethodPost, "/p", body("p", "regions", ""))
+	require.Equal(t, http.StatusOK, status, string(data))
+	var created datapolicy.PolicyView
+	require.NoError(t, json.Unmarshal(data, &created))
+	path := "/p/" + strconv.FormatUint(created.ID, 10)
+
+	// Baseline: the valid body with the opened version succeeds.
+	status, code, data := do(http.MethodPut, path, body("baseline", "regions", created.UpdatedAt.Format(time.RFC3339Nano)))
+	require.Equal(t, http.StatusOK, status, string(data))
+	require.Zero(t, code)
+	var updated datapolicy.PolicyView
+	require.NoError(t, json.Unmarshal(data, &updated))
+	before := stored(created.ID)
+	require.Equal(t, "baseline", before.Name)
+
+	// Only the regions key changes (to an unknown one); the version is valid.
+	status, code, _ = do(http.MethodPut, path, body("renamed", "region", updated.UpdatedAt.Format(time.RFC3339Nano)))
+	require.Equal(t, http.StatusBadRequest, status)
+	require.Equal(t, 40002, code)
+	after := stored(created.ID)
+	require.Equal(t, before.Name, after.Name)
+	require.Equal(t, before.Regions, after.Regions)
+	require.True(t, before.UpdatedAt.Equal(after.UpdatedAt), "version unchanged")
 }

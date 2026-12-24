@@ -19,6 +19,10 @@ type PermissionLookup func(ctx context.Context, userID uint64) ([]string, error)
 // readCode is the permission a caller needs to see a group's detail.
 const readCode = "system:user_group:read"
 
+// userReadCode is the permission a caller needs to add members: member
+// additions name users, so they are a user directory read.
+const userReadCode = "system:user:read"
+
 type Handler struct {
 	svc         *Service
 	permissions PermissionLookup
@@ -57,11 +61,17 @@ func (h *Handler) responseOptions(read bool) []WriteOption {
 }
 
 func (h *Handler) canRead(c *gin.Context) bool {
+	return h.holds(c, readCode)
+}
+
+// holds reports whether the caller holds code. A nil lookup or a lookup
+// error holds nothing, so callers fail closed.
+func (h *Handler) holds(c *gin.Context, code string) bool {
 	if h.permissions == nil {
 		return false
 	}
 	codes, err := h.permissions(c.Request.Context(), h.actor(c))
-	return err == nil && slices.Contains(codes, readCode)
+	return err == nil && slices.Contains(codes, code)
 }
 
 // Public wrappers used by server.go to register handlers under nested groups
@@ -207,7 +217,7 @@ func (h *Handler) update(c *gin.Context) {
 // @Failure  401  {object} response.Envelope
 // @Failure  403  {object} response.Envelope
 // @Failure  404  {object} response.Envelope
-// @Description Returns the full detail only to callers holding system:user_group:read; otherwise data is {id}.
+// @Description Returns the full detail only to callers holding system:user_group:read; otherwise data is {id}. Adding any user who is not already a member needs system:user:read (403 otherwise, nothing written); removals need only system:user_group:write.
 // @Router   /system/user-groups/{id}/members [put]
 func (h *Handler) setMembers(c *gin.Context) {
 	id, ok := h.parseID(c)
@@ -220,7 +230,11 @@ func (h *Handler) setMembers(c *gin.Context) {
 		return
 	}
 	read := h.canRead(c)
-	out, err := h.svc.SetMembers(c.Request.Context(), h.actor(c), c.ClientIP(), c.Request.UserAgent(), id, req.UserIDs, h.responseOptions(read)...)
+	opts := h.responseOptions(read)
+	if !h.holds(c, userReadCode) {
+		opts = append(opts, ForbidMemberAdditions())
+	}
+	out, err := h.svc.SetMembers(c.Request.Context(), h.actor(c), c.ClientIP(), c.Request.UserAgent(), id, req.UserIDs, opts...)
 	if err != nil {
 		response.Error(c, err)
 		return

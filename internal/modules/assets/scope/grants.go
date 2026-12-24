@@ -318,6 +318,29 @@ func (g Grants) WholeAccountRead(accountID uint64) bool {
 	return false
 }
 
+// ReadsAccountDetail reports whether g may read the account's detail and its
+// identifiers (external account ID, project ID, resource owner IDs): one
+// whole-account read grant or manage on the account.
+func (g Grants) ReadsAccountDetail(accountID uint64) bool {
+	return g.WholeAccountRead(accountID) || g.Can(ActionManage, accountID)
+}
+
+// AccountDetailPredicate matches the accounts for which ReadsAccountDetail
+// holds. It returns "TRUE" or "FALSE" when the answer does not depend on col.
+func (g Grants) AccountDetailPredicate(col string) (string, []any) {
+	whole, wholeArgs := g.WholeAccountReadPredicate(col)
+	manage, manageArgs := g.ActionPredicate(col, ActionManage)
+	switch {
+	case whole == "TRUE" || manage == "TRUE":
+		return "TRUE", nil
+	case whole == "FALSE":
+		return manage, manageArgs
+	case manage == "FALSE":
+		return whole, wholeArgs
+	}
+	return "(" + whole + " OR " + manage + ")", append(append([]any{}, wholeArgs...), manageArgs...)
+}
+
 // CanSeeAccount reports whether any read or action grant covers the account.
 func (g Grants) CanSeeAccount(accountID uint64) bool {
 	if g.system {
