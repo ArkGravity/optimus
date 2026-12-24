@@ -88,6 +88,13 @@
       :width="760"
       @close="closeGrants"
     >
+      <a-alert
+        v-if="grantsUser?.status === 'disabled'"
+        class="grants-disabled-hint u-mb-16"
+        type="warning"
+        show-icon
+        :message="$t('system.users.grants_disabled_hint')"
+      />
       <div v-if="grantsUser" class="u-mb-16">
         <a class="grants-direct-link" @click="openDirectPolicies">{{ $t('system.users.grants_direct_link') }}</a>
       </div>

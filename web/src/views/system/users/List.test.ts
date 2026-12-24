@@ -40,15 +40,16 @@ const stubs = {
   'a-button': { template: '<button><slot/></button>' },
   'a-popconfirm': { template: '<span><slot/></span>' },
   'a-badge': true, 'a-input-search': true, 'a-select': true, 'a-pagination': true,
+  'a-alert': { props: ['message'], template: '<div class="alert">{{ message }}</div>' },
   'a-drawer': { props: ['open'], template: '<div v-if="open" class="drawer"><slot/></div>' },
   'a-table': ATable,
   UserEditModal: true, UserRolesModal: true, UserResetPasswordModal: true,
 }
 
 const wrappers: VueWrapper[] = []
-function mountList(permissions: string[]) {
+function mountList(permissions: string[], row: typeof user = user) {
   useAuthStore().setPermissions(permissions)
-  const userApi = { list: vi.fn().mockResolvedValue({ items: [user], total: 1, page: 1, page_size: 20 }) }
+  const userApi = { list: vi.fn().mockResolvedValue({ items: [row], total: 1, page: 1, page_size: 20 }) }
   const dataPolicyApi = {
     effective: vi.fn().mockResolvedValue([grant(1, 'direct', 'carol'), grant(2, 'group', 'Ops')]),
   }
@@ -85,6 +86,7 @@ describe('Users list effective data policies', () => {
     expect(rows[1]).toContain('system.data_policies.source_group · Ops')
     expect(rows[1]).toContain('system.data_policies.all_accounts')
     expect(rows[1]).toContain('web-*')
+    expect(wrapper.find('.grants-disabled-hint').exists()).toBe(false)
 
     await wrapper.get('.grants-direct-link').trigger('click')
     expect(push).toHaveBeenCalledWith({
@@ -93,5 +95,13 @@ describe('Users list effective data policies', () => {
     })
     await flushPromises()
     expect(wrapper.find('.drawer').exists()).toBe(false)
+  })
+
+  it('warns that a disabled user has no effective grants', async () => {
+    const { wrapper } = mountList(['system:user:read', 'system:data_policy:read'], { ...user, status: 'disabled' })
+    await flushPromises()
+    await wrapper.get('.grants-user').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.drawer .grants-disabled-hint').text()).toBe('system.users.grants_disabled_hint')
   })
 })

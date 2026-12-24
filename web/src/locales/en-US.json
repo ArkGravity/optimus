@@ -712,6 +712,7 @@
       "action_grants": "Data access",
       "grants_title": "Effective data policies",
       "grants_empty": "This user has no data policies",
+      "grants_disabled_hint": "This user is disabled, so none of these policies take effect until the account is enabled again",
       "grants_col_source": "Source",
       "grants_direct_link": "View direct policies"
     },

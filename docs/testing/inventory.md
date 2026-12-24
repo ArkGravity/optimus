@@ -152,10 +152,10 @@ Run as the admin unless noted; use a disposable database.
    enabled regions; conditions are refused for network and firewall.
 2. Sign in as the dba user. Cloud Accounts shows that account as a limited
    summary (name and provider only, no key, project, regions or last sync;
-   no row actions). Databases show only rows of that account and region, and
-   totals match the rows. Instances, VPCs and Firewalls are empty with the
-   "no asset scope granted" state (no "configure data policies" link); Sync
-   Runs are empty. The dashboard counts match these lists.
+   no row actions without an action grant). Databases show only rows of that
+   account and region, and totals match the rows. Instances, VPCs and
+   Firewalls are empty with the "no asset scope granted" state (no "configure
+   data policies" link); Sync Runs are empty. The dashboard counts match these lists.
 3. Detail URLs of out-of-scope rows (other account, other region, other
    family, including legacy security group and numeric VPC URLs) return not
    found, never 403 with details. **Include deleted** shows no deleted rows
@@ -169,7 +169,8 @@ Run as the admin unless noted; use a disposable database.
    delete stay forbidden (403 on a visible account, not found on an invisible
    one).
 6. Disable the dba user while it holds a valid token: the next request returns
-   `40105`. Remove the role from the user: access ends on the next request.
+   `40105`, its refresh token is refused and the SPA returns to sign-in.
+   Remove the role from the user: access ends on the next request.
 7. Delete the account as admin: the policies naming it are deleted in the same
    transaction; all-accounts policies remain.
 
