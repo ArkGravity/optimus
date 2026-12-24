@@ -33,7 +33,13 @@ const targetType = "user_group"
 // WriteOption tunes the response of a write.
 type WriteOption func(*writeOptions)
 
-type writeOptions struct{ idOnly bool }
+type writeOptions struct{ idOnly, noAdditions bool }
+
+// ForbidMemberAdditions tells SetMembers that its caller may not add members
+// (the caller lacks system:user:read): a replacement that contains any user
+// who is not already a member fails with 403 before user IDs are checked, so
+// neither usernames nor user-ID existence leak. Removals stay allowed.
+func ForbidMemberAdditions() WriteOption { return func(o *writeOptions) { o.noAdditions = true } }
 
 // IDOnlyResponse tells a write that its caller receives only {id}: the
 // detail is not read, so a failing detail read cannot roll the write back.
@@ -203,6 +209,17 @@ func (s *Service) SetMembers(ctx context.Context, actorID uint64, ip, ua string,
 	err := s.repo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := LockTx(tx, id); err != nil {
 			return err
+		}
+		if o.noAdditions {
+			var current []uint64
+			if err := tx.Model(&models.UserGroupMember{}).Where("group_id = ?", id).Pluck("user_id", &current).Error; err != nil {
+				return err
+			}
+			for _, uid := range want {
+				if !slices.Contains(current, uid) {
+					return apperr.New(apperr.CodePermissionDenied, "auth.permission_denied", "permission denied")
+				}
+			}
 		}
 		live, err := LiveUserIDsTx(tx, want)
 		if err != nil {

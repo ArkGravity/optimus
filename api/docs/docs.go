@@ -6621,6 +6621,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
+                "description": "type=user also needs system:user:read and type=role system:role:read (403 otherwise).",
                 "produces": [
                     "application/json"
                 ],
@@ -7312,7 +7313,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Returns the full detail only to callers holding system:user_group:read; otherwise data is {id}.",
+                "description": "Returns the full detail only to callers holding system:user_group:read; otherwise data is {id}. Adding any user who is not already a member needs system:user:read (403 otherwise, nothing written); removals need only system:user_group:write.",
                 "consumes": [
                     "application/json"
                 ],

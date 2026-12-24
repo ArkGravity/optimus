@@ -31,7 +31,7 @@
             v-model:value="form.subjectId"
             class="subject-select"
             :options="subjectSelectOptions"
-            :disabled="!form.subjectType"
+            :disabled="!form.subjectType || !subjectTypeAllowed(form.subjectType)"
             :filter-option="false"
             :placeholder="$t('system.data_policies.form_subject_placeholder')"
             show-search
@@ -145,6 +145,7 @@
 import { computed, inject, reactive, ref, watch } from 'vue'
 import { Modal, message, type FormInstance } from 'ant-design-vue'
 import { useI18n } from '@/hooks/useI18n'
+import { usePermission } from '@/hooks/usePermission'
 import { isBizError } from '@/utils/http-error'
 import {
   CONDITION_FAMILIES, POLICY_FAMILIES,
@@ -232,7 +233,18 @@ const rules = computed(() => ({
   }]
 }))
 
-const subjectTypeOptions = computed(() => (['user', 'group', 'role'] as const).map(v => ({ value: v, label: subjectTypeLabel(v) })))
+// Listing users or roles reads their directory, which needs its own code.
+// A subject type the editor may not list is offered only when the edited
+// policy already uses it, disabled, so the current subject stays shown.
+const { has } = usePermission()
+const SUBJECT_READ_CODES: Partial<Record<PolicySubjectType, string>> = { user: 'system:user:read', role: 'system:role:read' }
+function subjectTypeAllowed(v: PolicySubjectType) {
+  const code = SUBJECT_READ_CODES[v]
+  return !code || has(code)
+}
+const subjectTypeOptions = computed(() => (['user', 'group', 'role'] as const)
+  .filter(v => subjectTypeAllowed(v) || v === form.subjectType)
+  .map(v => ({ value: v, label: subjectTypeLabel(v), disabled: !subjectTypeAllowed(v) })))
 // The ID disambiguates groups or roles that share a name.
 const subjectSelectOptions = computed(() => subjects.value.map(s => ({ value: s.id, label: `${s.name} (#${s.id})` })))
 const kindOptions = computed(() => (['resource_read', 'account_action'] as const).map(v => ({ value: v, label: kindLabel(v) })))
@@ -383,7 +395,7 @@ async function onAccountChange(v: AccountValue) {
 
 async function loadSubjects(q = '') {
   const type = form.subjectType
-  if (!type) return
+  if (!type || !subjectTypeAllowed(type)) return
   const seq = ++subjectSeq
   try {
     const list = await api.subjectOptions(type, q)

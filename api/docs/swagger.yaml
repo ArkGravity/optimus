@@ -6671,6 +6671,8 @@ paths:
       - data-policies
   /system/data-policies/options/subjects:
     get:
+      description: type=user also needs system:user:read and type=role system:role:read
+        (403 otherwise).
       parameters:
       - description: user, group or role
         in: query
@@ -6964,7 +6966,8 @@ paths:
       consumes:
       - application/json
       description: Returns the full detail only to callers holding system:user_group:read;
-        otherwise data is {id}.
+        otherwise data is {id}. Adding any user who is not already a member needs
+        system:user:read (403 otherwise, nothing written); removals need only system:user_group:write.
       parameters:
       - description: user group ID
         in: path
