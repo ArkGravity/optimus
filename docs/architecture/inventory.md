@@ -27,11 +27,15 @@ Runs. Optimus never creates, changes or deletes cloud resources.
   the sync without publishing or pruning anything.
 - Removing a region soft-deletes that region's resources and increments
   `scope_revision`, so in-flight work for the old scope cannot revive them.
-  Deleting an account cascades soft-deletes to its resources; sync history
-  remains.
+  Deleting an account cascades soft-deletes to its resources and deletes the
+  data policies that name it (all-accounts policies are untouched) in one
+  transaction with its audit event (`WithTx`). The response is `{id}`; the
+  cascade counts live only in the audit event. Sync history stays in the
+  database but is no longer listed.
 - Accounts are created and deleted under the cloud key's advisory lock; a key
-  referenced by a live account (enabled or disabled) cannot be deleted
-  (`43001`).
+  referenced by a live account (enabled or disabled, visible to the caller or
+  not) cannot be deleted (`43001`, generic "referenced by cloud accounts"
+  without a count).
 
 ## Synchronization
 
@@ -92,6 +96,86 @@ Runs. Optimus never creates, changes or deletes cloud resources.
 `assets:account:read|write|delete` (write also triggers sync and lists region
 options), `assets:resource:read` for all resource families and
 `assets:sync:read` for sync runs. Cloud keys use `credentials:cloud_key:*`.
+Function permissions decide *what* a user may do; data policies (below) decide
+*which* accounts and rows. Both must hold.
+
+## Data scope
+
+Data policies (`asset_access_policies`, administered under System, see
+[platform](platform.md#user-groups-and-data-policies)) grant asset scope to a
+user, a user group or a role. A user's grants are the policies of the user,
+of each live group the user belongs to and of each live role the user holds;
+disabled or deleted users, deleted groups and deleted roles contribute
+nothing. Role grants apply even when that role carries no asset function code.
+
+- **Two grant kinds.** `resource_read` names families (`instance`, `network`
+  = VPCs and subnets, `firewall` = security groups and firewall rules,
+  `database`) and optional conditions: regions, a `*`-only name glob, exact
+  tag pairs and present tag keys. Conditions are allowed only when the
+  families are a subset of {instance, database}; regions need a single
+  account and must be enabled on it. `account_action` is `operate` (manual
+  sync) or `manage` (sync, edit, delete; with all accounts also create). An
+  action grant never yields data read, and data read never yields actions.
+- **Target.** One account, or explicitly all accounts including future ones
+  (`account_mode = all`, confirmed in the request); a missing ID is never
+  "all". Disabled (not deleted) accounts still yield grants and are valid
+  targets. A policy whose region list loses all enabled regions matches
+  nothing; it never widens to all regions.
+- **Grants are never merged.** A request is allowed only when the function
+  permission holds and one single grant covers the target: read on A plus
+  manage on B is not manage on A, and two regional grants are not a whole
+  account.
+- **One SQL predicate.** `internal/modules/assets/scope` resolves grants per
+  request (no cache; `scope.Middleware` after JWT) and compiles
+  `Grants.Predicate(family)` into `FALSE`, `TRUE` (all accounts, no
+  conditions) or an `OR` of per-grant `AND`s over `cloud_account_id`,
+  `region = ANY(...)` (global rows have an empty region and never match a
+  region list), `name ILIKE ... ESCAPE` on the projected name and
+  `tags @> ...`/`jsonb_exists`. A tag condition never matches a family or
+  provider that does not collect tags (Aliyun databases). List, count and
+  detail share the predicate, so totals equal the readable set; client
+  filters are ANDed outside it and only narrow. The scope is a required
+  argument of every read; the zero value denies. `scope.System()` is the
+  explicit unrestricted scope for sync, cron and integrity work.
+- **Read paths.** Projections (lists and details), legacy security groups
+  (mapped to `firewall`), numeric AWS VPC lookups, VPC subnets (the parent
+  must be visible, otherwise not found), firewall rules (inside the parent
+  detail; peer group names and owner accounts are stripped), accounts, sync
+  runs and `assets.Consumer` all take the scope. The dashboard uses API totals
+  only. `GET /assets/scope` returns `{has_read_grant, families,
+  can_create_account}` for the UI without exposing policy detail.
+- **Accounts.** The list shows accounts with any grant. Rows without detail
+  access (a `resource_read` grant on all four families with no conditions,
+  "whole-account read", or `manage`) are limited summaries carrying only
+  `id`, `name`, `provider`, `limited`, `can_sync` and `can_manage`; the
+  `enabled` filter matches only rows whose state the caller may read. Writes
+  check the grant before reading names, keys or state: a missing grant on a
+  visible account is 403, on an invisible one not found. Region options for
+  an existing account use the stored key, provider and project, never the
+  request's. Create and update return the detail only to callers holding
+  `assets:account:read` and a detail grant, otherwise `{id}`.
+- **Deleted rows.** Soft-deleted accounts, their resource rows and their sync
+  runs are hidden for every caller, `System()` included; the account list
+  never shows deleted accounts. `include_deleted` applies to resource rows and
+  reveals deleted rows only on accounts the caller reads whole.
+- **Sync runs** (`assets:sync:read` + `assets:resource:read`) list only runs
+  of accounts the caller reads whole; the account last-sync status is part of
+  the full detail only. Manual sync checks the grant when queuing; the worker
+  then scans the account's full configured scope.
+- **Locking.** Creating or retargeting a policy locks its subject `FOR SHARE`
+  and its target account(s) `FOR UPDATE` in ascending ID order, so it
+  serialises with account deletion; a recreated account with the same name
+  inherits nothing. Subject deletes take `FOR NO KEY UPDATE` and remove the
+  subject's policies (and group memberships) in the same transaction.
+
+Deliberate exceptions to the scope:
+
+- **Audit logs** (`system:audit:read`) still show every asset event; audit
+  readers are trusted administrators.
+- **Cloud-key in-use checks** count every account, including invisible and
+  disabled ones; the `43001` text carries no count.
+- **Account name uniqueness** may reveal that a name is taken; a duplicate
+  returns the generic "cloud account name unavailable" without details.
 
 ## Decisions
 
@@ -102,6 +186,13 @@ options), `assets:resource:read` for all resource families and
   endpoints and rejects `GOOGLE_API_USE_CLIENT_CERTIFICATE=true`.
 - **Conservative deletion**: a resource disappears only after a successful
   full sweep or an explicit scope change.
+- **Data policies compiled to SQL** instead of a policy engine (per-object
+  decisions break page totals) or a precomputed user-to-asset table (grows
+  with users times assets and goes stale on cascades). Two grant kinds instead
+  of one read/operate/manage axis, so an action grant cannot open data.
+- **Scope out of reach:** hand-picked assets, conditions on network and
+  firewall families, delegated policy administration, and scoping of
+  Credentials, Kubernetes, Docker, Apps or audit logs.
 - **Out of scope:** any cloud write or manage API, SQL logins or SSH into
   resources, PolarDB/Spanner/AlloyDB, WAF and dedicated firewall products,
   effective-policy evaluation, organization discovery, GCP hierarchical

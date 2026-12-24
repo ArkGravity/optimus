@@ -31,8 +31,10 @@ mappings for historical paths.
   and Docker Compose GitOps; evidence in `docs/releases/records/v0.1.6.md`.
   Only v0.1.5 and v0.1.6 remain on GitHub; see
   [history](docs/history.md#releases) before touching releases or tags.
-- Schema head: `00023_create_docker_compose.sql`; the next migration is 00024.
-  The published 00001–00023 migrations are the only supported lineage.
+- Schema head: `00025_create_asset_access_policies.sql`; the next migration is
+  00026. The published 00001–00023 migrations are the only supported lineage;
+  00024–00025 (user groups, asset data policies) are unreleased on
+  `feature/assets-explore`.
 - Environments: Dev and Production (UAT skipped). Production is being
   installed fresh from v0.1.6 by the operator. Earlier acceptance records are in
   [history](docs/history.md#acceptance-records).
@@ -71,7 +73,7 @@ Run from the repository root:
 - `make swag` / `make swagger-diff`
 - `make dump-perms` / `make perm-check`
 - `make migrate-up` / `make migrate-down`
-- `make migrate-new name=<snake_case>` (sequential numbering, next is 00024)
+- `make migrate-new name=<snake_case>` (sequential numbering, next is 00026)
 - `make seed`
 
 Frontend commands run from `web/`: `bun install`, `bun run dev`,
@@ -145,7 +147,8 @@ Backend [platform]:
 - Every mutating service path records through the one shared audit recorder.
 - Mount protected routes through nested `Group("", RequirePermission(...))`
   groups, not variadic route middleware. Services that change roles, user
-  roles or role permissions invalidate the shared permission cache.
+  roles, role permissions or user status invalidate the shared permission
+  cache; protected routes keep `RequireActiveUser` after JWT authentication.
 - `server.trusted_proxies` stays empty unless fronted by a TLS proxy; never
   trust all proxies. CORS environment values are comma-separated.
 
@@ -193,6 +196,13 @@ Inventory [inventory]:
 
 - No cloud write or manage APIs. Only authoritative, successful full sweeps
   soft-delete missing resources; removing a region soft-deletes its resources.
+- Every asset read (lists, counts, details, nested reads, accounts, sync runs,
+  `assets.Consumer`) takes a required `scope.Grants`; the zero value denies
+  and only background work uses `scope.System()`. Grants are evaluated one at
+  a time, never merged; account actions never imply data read. Soft-deleted
+  accounts and their rows are hidden for everyone. Audit logs, cloud-key
+  in-use checks and account name uniqueness are the only documented
+  exceptions.
 - Manual sync returns immediately; the worker owns the account lock. Cron
   writes sync runs, not audit rows.
 - Cloud-key deletion refuses live (including disabled) account references with

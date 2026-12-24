@@ -43,7 +43,7 @@ Feature areas are described in the other [architecture](README.md) documents.
   plus an i18n `message_key`. Raw upstream or SDK error text never reaches the
   client. Codes live in `internal/infra/errors/codes.go`: `40xxx` generic,
   `41xxx` Kubernetes, `42xxx` Helm applications, `43xxx` inventory, `44xxx`
-  Docker. See [troubleshooting](../operations/troubleshooting.md).
+  Docker, `45xxx` Git, `46xxx` user groups and data policies. See [troubleshooting](../operations/troubleshooting.md).
 - Unknown `/api*` and `/swagger*` paths return the envelope with `40401`,
   never the SPA shell.
 
@@ -70,8 +70,16 @@ Feature areas are described in the other [architecture](README.md) documents.
   `internal/infra/permissions/codes.go`, registered into the database at
   startup and listed in [permissions](../permissions.md) (`make dump-perms`).
 - Users have roles; roles have permissions. Resolution excludes soft-deleted
-  users and roles and is cached in a shared permission cache that services
-  invalidate when roles, user roles or role permissions change.
+  users and roles and is cached in a shared permission cache (TTL 60 s, single
+  process) that services invalidate when roles, user roles, role permissions
+  or user status change.
+- The cache carries a global generation counter. Every invalidation bumps it;
+  an entry is served only if it was loaded under the current generation, and
+  a load that raced an invalidation is neither stored nor served, so a late
+  load cannot refill revoked codes.
+- `RequireActiveUser` runs after JWT authentication on protected routes and
+  rejects disabled or deleted users with `40105` even while their access token
+  is unexpired.
 - Routes are protected by nesting `Group("", RequirePermission(...))`; passing
   middleware as variadic route arguments is not equivalent.
 - Built-in roles, re-applied by every `seed`:
@@ -84,16 +92,56 @@ Feature areas are described in the other [architecture](README.md) documents.
   authorized by the feature permission of the caller (for example deploying a
   compose app), not by `:use`.
 
+## User groups and data policies
+
+- Function permissions say what a user may do; data policies say which asset
+  data. Data policies currently scope Inventory only; the rules are in
+  [inventory](inventory.md#data-scope).
+- User groups (`user_groups`, `user_group_members`) carry data policies only:
+  membership never grants roles or function permissions and does not touch
+  the permission cache. Codes are unique among live groups (`46001`).
+  Adding members also needs `system:user:read`, because the member picker
+  searches `/users`; removing members does not.
+- `asset_access_policies` rows name exactly one subject (user, group or role,
+  three nullable foreign keys with a check) and one target (one account or all
+  accounts). Missing or deleted targets fail with `46101`, subjects with
+  `46102`. Limits (names, regions, patterns, tag pairs and keys) are enforced
+  by the service and by named check constraints.
+- The policy API (`/system/data-policies`) uses a strict decoder: unknown
+  fields and non-string tag values fail with `40002`. Update is a full
+  replace. Account and subject pickers have their own minimal option
+  endpoints and do not depend on the caller's asset scope. Preview counts the
+  draft per family intersected with the editor's own read grants and returns
+  zero for every family without `assets:resource:read`.
+  `/system/data-policies/effective?user_id=` lists, with source (direct, group
+  or role), only the grants the resolver would apply.
+- Write responses for cloud accounts, user groups and data policies are `{id}`
+  unless the caller holds the matching read code.
+- Deleting a user, group or role takes `FOR NO KEY UPDATE` on the subject and
+  deletes its policies (and memberships) in the same transaction with audit;
+  policy writes lock the subject `FOR SHARE`. Group, membership and policy
+  mutations are audited with summaries (IDs, kind, target), not full
+  conditions.
+- Codes: `system:user_group:read|write|delete` and
+  `system:data_policy:read|write|delete`, held by `admin` only. There is no
+  delegated administration.
+
 ## Menus and seed
 
 - `seed` is idempotent: it creates the first administrator (password printed
   once, never reset), the built-in roles and their grants, and the menu tree.
+- Only a completely fresh install (no users, no roles including soft-deleted
+  ones, no earlier initialisation event) also gets two admin-role data
+  policies, created under an advisory lock with an initialisation audit event:
+  read on every family of all accounts, and manage on all accounts. Upgrades,
+  reruns, restored backups and repaired roles never get them; the operator
+  creates them by hand (see the [inventory checklist](../testing/inventory.md)).
   Menu codes are stable; renames happen in place so menu IDs and custom grants
   survive.
 - Top-level menus: Dashboard, Assets (Inventory), Containers (Kubernetes,
   Docker), Applications (Apps, Chart Repos), Observability (Coming Soon page),
-  Credentials (SSH Keys, Kubeconfigs, Cloud Keys) and System (Users, Roles,
-  Permissions, Menus, Audit Logs). Menu names are locale keys, so wording
+  Credentials (SSH Keys, Kubeconfigs, Cloud Keys) and System (Users, Roles, User
+  Groups, Data Policies, Permissions, Menus, Audit Logs). Menu names are locale keys, so wording
   changes need no reseed.
 - `web/src/test/fixtures/menu-contract.json` is the reviewed snapshot of the
   seed menus used by frontend route tests.
