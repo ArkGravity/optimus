@@ -33,8 +33,8 @@ mappings for historical paths.
   [history](docs/history.md#releases) before touching releases or tags.
 - Schema head: `00025_create_asset_access_policies.sql`; the next migration is
   00026. The published 00001–00023 migrations are the only supported lineage;
-  00024–00025 (user groups, asset data policies) are unreleased on
-  `feature/assets-explore`.
+  00024–00025 (user groups, asset data policies) are merged to main but
+  unreleased.
 - Environments: Dev and Production (UAT skipped). Production is being
   installed fresh from v0.1.6 by the operator. Earlier acceptance records are in
   [history](docs/history.md#acceptance-records).
