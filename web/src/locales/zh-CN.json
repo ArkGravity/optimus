@@ -119,7 +119,10 @@
     "43206": "资产快照不完整",
     "43207": "云 API 未启用",
     "43208": "资产采集失败",
-    "43209": "已验证的云身份与此云账号不匹配"
+    "43209": "已验证的云身份与此云账号不匹配",
+    "46001": "该编码的用户组已存在",
+    "46101": "数据策略的目标云账号不存在",
+    "46102": "数据策略的授权对象不存在"
   },
   "network": {
     "error": "网络错误，请稍后再试"
@@ -131,6 +134,8 @@
     "system": {
       "users": "用户管理",
       "roles": "角色管理",
+      "user_groups": "用户组",
+      "data_policies": "数据权限",
       "permissions": "权限列表",
       "menus": "菜单管理",
       "audit_logs": "操作审计"
@@ -186,6 +191,16 @@
         "read": "查看角色",
         "write": "新建/修改角色及绑权",
         "delete": "删除角色"
+      },
+      "user_group": {
+        "read": "查看用户组",
+        "write": "创建/更新用户组及成员",
+        "delete": "删除用户组"
+      },
+      "data_policy": {
+        "read": "查看数据权限策略",
+        "write": "创建/更新/预览数据权限策略",
+        "delete": "删除数据权限策略"
       },
       "permission": {
         "read": "查看权限注册表"
@@ -1471,5 +1486,41 @@
         "system": "系统"
       }
     }
+  },
+  "user_group": {
+    "exists": "该编码的用户组已存在。",
+    "invalid_members": "所选用户中有不存在的用户。"
+  },
+  "data_policy": {
+    "invalid": "数据策略无效。",
+    "name_required": "请填写策略名称。",
+    "name_invalid": "策略名称最多 128 个字符，且须为有效文本。",
+    "description_invalid": "描述最多 512 个字符，且须为有效文本。",
+    "subject_required": "请选择用户、用户组或角色。",
+    "subject_type_required": "请选择授权对象类型。",
+    "subject_type_invalid": "授权对象类型必须是用户、用户组或角色。",
+    "subject_invalid_id": "授权对象 ID 超出范围。",
+    "subject_invalid": "所选用户、用户组或角色已不存在。",
+    "account_required": "请选择云账号。",
+    "account_conflict": "适用于全部账号的策略不能指定单个账号。",
+    "account_invalid_id": "云账号 ID 超出范围。",
+    "account_mode_invalid": "账号范围必须是单个账号或全部账号。",
+    "confirm_all_accounts": "请确认该策略适用于全部云账号。",
+    "target_invalid": "所选云账号已不存在。",
+    "families_required": "请至少选择一种资源类型。",
+    "families_invalid": "资源类型必须是实例、网络、防火墙或数据库。",
+    "regions_invalid": "地域无效（最多 50 个，每个最多 128 个字符）。",
+    "regions_need_account": "地域条件只能用于单个云账号。",
+    "region_not_enabled": "所选地域未在该云账号上启用。",
+    "name_pattern_invalid": "名称匹配最多 128 个字符。",
+    "tag_exact_invalid": "标签条件无效（最多 10 对，键和值最多 128 个字符）。",
+    "tag_present_invalid": "标签键条件无效（最多 10 个键，每个最多 128 个字符）。",
+    "conditions_not_allowed": "条件仅适用于实例和数据库。",
+    "kind_invalid": "策略类型必须是资源读取或账号操作。",
+    "action_invalid": "操作必须是 operate 或 manage。",
+    "action_not_allowed": "资源读取策略不能设置操作。",
+    "action_with_read_fields": "账号操作策略不能设置资源类型或条件。",
+    "query_invalid": "筛选条件无效。",
+    "id_out_of_range": "ID 超出范围。"
   }
 }

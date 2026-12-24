@@ -249,3 +249,47 @@ func TestManualSync_DeniedBeforeAuditAndLock(t *testing.T) {
 	workers.wg.Wait()
 	require.Equal(t, 1, svc.auditCalls)
 }
+
+func TestScopeSummary(t *testing.T) {
+	cases := map[string]struct {
+		grants scope.Grants
+		want   string
+	}{
+		"absent": {scope.Grants{}, `{"has_read_grant":false,"families":[],"can_create_account":false}`},
+		"system": {scope.System(), `{"has_read_grant":true,"families":["database","firewall","instance","network"],"can_create_account":true}`},
+		"read": {scope.Grants{Read: []scope.ReadGrant{
+			{AccountID: 3, Families: []scope.Family{scope.FamilyNetwork}},
+			{AllAccounts: true, Families: []scope.Family{scope.FamilyDatabase, scope.FamilyInstance}},
+		}}, `{"has_read_grant":true,"families":["database","instance","network"],"can_create_account":false}`},
+		"actionOnly": {scope.Grants{Actions: []scope.ActionGrant{{AllAccounts: true, Action: scope.ActionManage}}}, `{"has_read_grant":false,"families":[],"can_create_account":true}`},
+		"operateAll": {scope.Grants{Actions: []scope.ActionGrant{{AllAccounts: true, Action: scope.ActionOperate}}}, `{"has_read_grant":false,"families":[],"can_create_account":false}`},
+		"manageOne":  {scope.Grants{Actions: []scope.ActionGrant{{AccountID: 9, Action: scope.ActionManage}}}, `{"has_read_grant":false,"families":[],"can_create_account":false}`},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodGet, "/", nil).WithContext(scope.WithGrants(context.Background(), tc.grants))
+			handleScopeSummary(c)
+			require.Equal(t, http.StatusOK, rec.Code)
+			var env struct {
+				Code int             `json:"code"`
+				Data json.RawMessage `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &env))
+			require.Zero(t, env.Code)
+			require.JSONEq(t, tc.want, string(env.Data))
+		})
+	}
+
+	// The route is mounted under /assets behind authentication.
+	m := Wire(context.Background(), Input{})
+	t.Cleanup(func() { require.NoError(t, m.Shutdown(context.Background())) })
+	router := gin.New()
+	m.MountRoutes(router.Group("/api/v1", middleware.JWTAuth(crypto.NewJWTSigner("module-routing-test-secret-32-bytes"))), nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assets/scope", nil))
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+	require.Equal(t, int(apperr.CodeTokenInvalid), envelopeCode(t, rec))
+}

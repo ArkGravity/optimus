@@ -159,6 +159,8 @@ func (m *Module) MountRoutes(protected *gin.RouterGroup, cache *rbac.PermissionC
 	requirePermission := func(code string) gin.HandlerFunc {
 		return middleware.RequirePermission(cache, code)
 	}
+	// Authenticated callers read their own scope summary; no extra code.
+	group.GET("/scope", handleScopeSummary)
 	m.accountHandler.SetPermissionLookup(cache.Get)
 	m.accountHandler.Mount(group, requirePermission)
 	m.instanceHandler.Mount(group, requirePermission)
@@ -167,6 +169,34 @@ func (m *Module) MountRoutes(protected *gin.RouterGroup, cache *rbac.PermissionC
 	m.securityGroupHandler.Mount(group, requirePermission)
 	m.databaseHandler.Mount(group, requirePermission)
 	m.runsHandler.Mount(group, requirePermission)
+}
+
+// ScopeSummary tells the UI which asset surfaces the caller's data scope
+// opens, without exposing any policy detail.
+type ScopeSummary struct {
+	HasReadGrant     bool     `json:"has_read_grant"`
+	Families         []string `json:"families"`
+	CanCreateAccount bool     `json:"can_create_account"`
+}
+
+// handleScopeSummary godoc
+// @Summary      Current user's asset data scope summary
+// @Tags         assets
+// @Security     BearerAuth
+// @Produce      json
+// @Success      200 {object} response.Envelope{data=ScopeSummary}
+// @Router       /assets/scope [get]
+func handleScopeSummary(c *gin.Context) {
+	g := scope.FromContext(c.Request.Context())
+	families := make([]string, 0, 4)
+	for _, f := range g.ReadFamilies() {
+		families = append(families, string(f))
+	}
+	response.Success(c, ScopeSummary{
+		HasReadGrant:     g.HasRead(),
+		Families:         families,
+		CanCreateAccount: g.CanCreateAccount(),
+	})
 }
 
 type accountSyncService interface {

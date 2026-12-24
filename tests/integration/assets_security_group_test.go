@@ -30,6 +30,12 @@ func TestAssetsSecurityGroupHTTPReadPermissionAndRules(t *testing.T) {
 	var viewer models.Role
 	require.NoError(t, gdb.Where("code = ?", "viewer").First(&viewer).Error)
 	require.NoError(t, gdb.Create(&models.UserRole{UserID: user.ID, RoleID: viewer.ID}).Error)
+	// The viewer role grants the read code; the data scope comes from a policy.
+	require.NoError(t, gdb.Create(&models.AssetAccessPolicy{
+		Name: "sg reader firewall", UserID: &user.ID, Kind: "resource_read", AccountMode: "one",
+		CloudAccountID: &account.ID, Families: models.StringArray{"firewall"},
+		Regions: models.StringArray{}, TagPresent: models.StringArray{}, TagExact: datatypes.JSON("{}"),
+	}).Error)
 	token := login(t, router, user.Username, "Viewer-Pass!")
 	paths := []string{"/api/v1/assets/security-groups?account_id=" + fmt.Sprint(account.ID) + "&vpc_id=vpc-1", fmt.Sprintf("/api/v1/assets/security-groups/%d", group.ID)}
 	for _, path := range paths {

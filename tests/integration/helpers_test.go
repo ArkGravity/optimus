@@ -35,7 +35,6 @@ import (
 	"github.com/ArkGravity/optimus/internal/infra/ratelimit"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/account"
-	"github.com/ArkGravity/optimus/internal/modules/assets/account/inuse"
 	assetsmodule "github.com/ArkGravity/optimus/internal/modules/assets/module"
 	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
@@ -90,10 +89,9 @@ type assetsTestWiring struct {
 	AfterWire func(*assetsmodule.Module)
 }
 
-// setupServerWithAssetsWiring mounts the production assets module when test
-// provider dependencies are supplied. An omitted Consumer uses the real vault.
-// The nil path keeps the lighter account-only
-// surface used by unrelated integration tests and account CRUD coverage.
+// setupServerWithAssetsWiring mounts the production assets module, with test
+// provider dependencies when supplied. An omitted Consumer uses the real vault.
+// The admin role holds the initial data policies created by the real seed.
 func setupServerWithAssetsWiring(t *testing.T, assetsDeps *assetsTestWiring) (*gin.Engine, *gorm.DB) {
 	t.Helper()
 	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "migrations"))
@@ -152,44 +150,40 @@ func setupServerWithAssetsWiring(t *testing.T, assetsDeps *assetsTestWiring) (*g
 	credentialsModule := credentials.New(gdb, cipher, auditRec)
 	credentialsModule.MountRoutes(protected, cache)
 
+	// Every server mounts the production assets module, so /assets always runs
+	// behind scope.Middleware exactly like cmd/optimus. A nil wiring uses the
+	// real providers and vault-backed consumer; nothing triggers a sync then.
 	if assetsDeps == nil {
-		accountService := account.NewService(account.NewRepo(gdb), auditRec, credentialsModule.Consumer)
-		accountHandler := account.NewHandler(accountService)
-		accountHandler.SetPermissionLookup(cache.Get)
-		accountHandler.Mount(protected.Group("/assets"), func(code string) gin.HandlerFunc {
-			return middleware.RequirePermission(cache, code)
-		})
-		credentialsModule.CloudKey.SetAccountsInUseCounter(inuse.New(gdb))
-	} else {
-		assetsCtx, cancelAssets := context.WithCancel(context.Background())
-		consumer := assetsDeps.Consumer
-		if consumer == nil {
-			consumer = credentialsModule.Consumer
-		}
-		assetsModule := assetsmodule.Wire(assetsCtx, assetsmodule.Input{
-			DB:                  gdb,
-			Config:              config.AssetsConfig{SyncCron: "0 0 1 1 *", SyncStartupDelay: time.Hour, SyncRunRetentionDays: 90, AWSRequestTimeout: time.Second},
-			Audit:               auditRec,
-			CredentialsConsumer: consumer,
-			ProviderRegistry:    assetsDeps.Registry,
-			RegionCatalogs:      assetsDeps.Catalogs,
-			Logger:              logger,
-			ClientFactory:       assetsDeps.Factory,
-			AWSIdentity:         integrationAWSIdentity{},
-			Fetcher:             assetsDeps.Fetcher,
-		})
-		if assetsDeps.AfterWire != nil {
-			assetsDeps.AfterWire(assetsModule)
-		}
-		credentialsModule.CloudKey.SetAccountsInUseCounter(assetsModule.InUseCounter)
-		assetsModule.MountRoutes(protected, cache)
-		t.Cleanup(func() {
-			cancelAssets()
-			shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), time.Second)
-			defer cancelShutdown()
-			require.NoError(t, assetsModule.Shutdown(shutdownCtx))
-		})
+		assetsDeps = &assetsTestWiring{}
 	}
+	assetsCtx, cancelAssets := context.WithCancel(context.Background())
+	consumer := assetsDeps.Consumer
+	if consumer == nil {
+		consumer = credentialsModule.Consumer
+	}
+	assetsModule := assetsmodule.Wire(assetsCtx, assetsmodule.Input{
+		DB:                  gdb,
+		Config:              config.AssetsConfig{SyncCron: "0 0 1 1 *", SyncStartupDelay: time.Hour, SyncRunRetentionDays: 90, AWSRequestTimeout: time.Second},
+		Audit:               auditRec,
+		CredentialsConsumer: consumer,
+		ProviderRegistry:    assetsDeps.Registry,
+		RegionCatalogs:      assetsDeps.Catalogs,
+		Logger:              logger,
+		ClientFactory:       assetsDeps.Factory,
+		AWSIdentity:         integrationAWSIdentity{},
+		Fetcher:             assetsDeps.Fetcher,
+	})
+	if assetsDeps.AfterWire != nil {
+		assetsDeps.AfterWire(assetsModule)
+	}
+	credentialsModule.CloudKey.SetAccountsInUseCounter(assetsModule.InUseCounter)
+	assetsModule.MountRoutes(protected, cache)
+	t.Cleanup(func() {
+		cancelAssets()
+		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), time.Second)
+		defer cancelShutdown()
+		require.NoError(t, assetsModule.Shutdown(shutdownCtx))
+	})
 
 	return r, gdb
 }

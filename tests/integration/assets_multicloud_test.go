@@ -292,8 +292,13 @@ func TestAssetsMulticloudHTTPLifecycle(t *testing.T) {
 			require.NoError(t, gdb.Unscoped().First(&detached, accountID).Error)
 			require.True(t, detached.DeletedAt.Valid)
 			require.Zero(t, detached.CloudKeyID)
+			// Deletion keeps the run history rows, but the API hides runs of a
+			// soft-deleted account from every caller.
+			var afterHistory int64
+			require.NoError(t, gdb.Model(&models.AssetsSyncRun{}).Where("cloud_account_id = ?", accountID).Count(&afterHistory).Error)
+			require.Equal(t, beforeHistory, afterHistory)
 			history := request(http.MethodGet, fmt.Sprintf("/api/v1/assets/sync-runs?account_id=%d&size=200", accountID), nil)["data"].(map[string]any)
-			require.EqualValues(t, beforeHistory, history["total"])
+			require.EqualValues(t, 0, history["total"])
 			for _, family := range []string{"instances", "vpcs", "databases", "firewalls"} {
 				data := request(http.MethodGet, fmt.Sprintf("/api/v1/assets/%s?account_id=%d", family, accountID), nil)["data"].(map[string]any)
 				require.EqualValues(t, 0, data["total"])
