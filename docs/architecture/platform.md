@@ -43,7 +43,8 @@ Feature areas are described in the other [architecture](README.md) documents.
   plus an i18n `message_key`. Raw upstream or SDK error text never reaches the
   client. Codes live in `internal/infra/errors/codes.go`: `40xxx` generic,
   `41xxx` Kubernetes, `42xxx` Helm applications, `43xxx` inventory, `44xxx`
-  Docker, `45xxx` Git, `46xxx` user groups and data policies. See [troubleshooting](../operations/troubleshooting.md).
+  Docker, `45xxx` Git, `46xxx` user groups and data policies. See
+  [troubleshooting](../operations/troubleshooting.md).
 - Unknown `/api*` and `/swagger*` paths return the envelope with `40401`,
   never the SPA shell.
 
@@ -55,6 +56,12 @@ Feature areas are described in the other [architecture](README.md) documents.
 - Refresh tokens are stored hashed and **rotated** on every refresh. Presenting
   a revoked refresh token is treated as replay: all of the user's refresh
   tokens are revoked and `auth.refresh.replay` is audited.
+- Refresh also requires the token's user to exist and be enabled. A disabled
+  user's refresh is refused with `40105`, all of their refresh tokens are
+  revoked and `auth.refresh.failed` (`account_disabled`) is audited; a deleted
+  user's refresh returns `40102`. Disabling a user through the user service
+  revokes their refresh tokens in the same transaction as the status change
+  and its audit event.
 - Login is rate-limited per IP and per username (default 5 per minute, 1 minute
   block); rate-limited attempts are audited.
 - The browser keeps tokens in the persisted auth store. Refresh is
@@ -76,7 +83,8 @@ Feature areas are described in the other [architecture](README.md) documents.
 - The cache carries a global generation counter. Every invalidation bumps it;
   an entry is served only if it was loaded under the current generation, and
   a load that raced an invalidation is neither stored nor served, so a late
-  load cannot refill revoked codes.
+  load cannot refill revoked codes. `InvalidateUser` also bumps the global
+  generation, so every cached entry (not only that user's) reloads.
 - `RequireActiveUser` runs after JWT authentication on protected routes and
   rejects disabled or deleted users with `40105` even while their access token
   is unexpired.
@@ -130,19 +138,19 @@ Feature areas are described in the other [architecture](README.md) documents.
 
 - `seed` is idempotent: it creates the first administrator (password printed
   once, never reset), the built-in roles and their grants, and the menu tree.
+  Menu codes are stable; renames happen in place so menu IDs and custom grants
+  survive.
 - Only a completely fresh install (no users, no roles including soft-deleted
   ones, no earlier initialisation event) also gets two admin-role data
   policies, created under an advisory lock with an initialisation audit event:
   read on every family of all accounts, and manage on all accounts. Upgrades,
   reruns, restored backups and repaired roles never get them; the operator
   creates them by hand (see the [inventory checklist](../testing/inventory.md)).
-  Menu codes are stable; renames happen in place so menu IDs and custom grants
-  survive.
 - Top-level menus: Dashboard, Assets (Inventory), Containers (Kubernetes,
   Docker), Applications (Apps, Chart Repos), Observability (Coming Soon page),
   Credentials (SSH Keys, Kubeconfigs, Cloud Keys) and System (Users, Roles, User
-  Groups, Data Policies, Permissions, Menus, Audit Logs). Menu names are locale keys, so wording
-  changes need no reseed.
+  Groups, Data Policies, Permissions, Menus, Audit Logs). Menu names are locale
+  keys, so wording changes need no reseed.
 - `web/src/test/fixtures/menu-contract.json` is the reviewed snapshot of the
   seed menus used by frontend route tests.
 

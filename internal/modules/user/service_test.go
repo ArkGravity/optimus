@@ -382,3 +382,37 @@ func TestUserDelete_RollsBackWhenAuditFails(t *testing.T) {
 	require.NoError(t, gdb.Model(&models.AuditLog{}).Where("action = ?", "user.delete").Count(&audits).Error)
 	require.Zero(t, audits)
 }
+
+func TestService_SetStatusDisabledRevokesRefreshTokens(t *testing.T) {
+	svc, td, _ := newSvc(t)
+	defer td()
+	ctx := context.Background()
+	out, err := svc.Create(ctx, 1, "", "", user.CreateRequest{
+		Username: "dave", Email: "dave@x", Password: "Pass1234",
+	})
+	require.NoError(t, err)
+	gdb := svc.Repo().DB()
+	exp := time.Now().Add(time.Hour)
+	for _, h := range []string{"hash-dave-1", "hash-dave-2"} {
+		require.NoError(t, gdb.Create(&models.RefreshToken{UserID: out.ID, TokenHash: h, ExpiresAt: exp}).Error)
+	}
+	// Another user's token must stay active.
+	require.NoError(t, gdb.Create(&models.RefreshToken{UserID: 1, TokenHash: "hash-admin", ExpiresAt: exp}).Error)
+
+	// Enabling does not revoke anything.
+	require.NoError(t, svc.SetStatus(ctx, 1, "", "", out.ID, "enabled"))
+	var active int64
+	require.NoError(t, gdb.Model(&models.RefreshToken{}).Where("user_id = ? AND revoked_at IS NULL", out.ID).Count(&active).Error)
+	require.Equal(t, int64(2), active)
+
+	require.NoError(t, svc.SetStatus(ctx, 1, "", "", out.ID, "disabled"))
+	require.NoError(t, gdb.Model(&models.RefreshToken{}).Where("user_id = ? AND revoked_at IS NULL", out.ID).Count(&active).Error)
+	require.Equal(t, int64(0), active)
+	require.NoError(t, gdb.Model(&models.RefreshToken{}).Where("user_id = ? AND revoked_at IS NULL", 1).Count(&active).Error)
+	require.Equal(t, int64(1), active)
+
+	var ev models.AuditLog
+	require.NoError(t, gdb.Where("action = ? AND target_id = ?", "user.set_status", strconv.FormatUint(out.ID, 10)).
+		Order("id DESC").First(&ev).Error)
+	require.Contains(t, string(ev.Payload), "disabled")
+}

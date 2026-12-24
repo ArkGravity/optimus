@@ -125,8 +125,10 @@ func mustJSON(v any) []byte {
 }
 
 // Refresh validates the refresh token, rotates the pair, and detects replay.
-// If the supplied refresh token is already revoked, ALL of the user's refresh
-// tokens are revoked and an audit row is written.
+// The token's user must exist and be enabled; otherwise all of the user's
+// refresh tokens are revoked. If the supplied refresh token is already
+// revoked, ALL of the user's refresh tokens are revoked and an audit row is
+// written.
 func (s *Service) Refresh(ctx context.Context, refresh, ip, ua string) (*TokenPair, error) {
 	hash := sha256Hex(refresh)
 	row, err := s.repo.FindRefreshTokenByHash(ctx, hash)
@@ -135,6 +137,23 @@ func (s *Service) Refresh(ctx context.Context, refresh, ip, ua string) (*TokenPa
 			return nil, apperr.New(apperr.CodeTokenInvalid, "auth.token_invalid", "refresh token not recognized")
 		}
 		return nil, err
+	}
+	// The account must still exist and be enabled. A disabled or deleted
+	// user's refresh tokens are all revoked so no session can mint new
+	// access tokens, mirroring the disabled-account handling of Login.
+	u, err := s.repo.FindUserByID(ctx, row.UserID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			_ = s.repo.RevokeAllRefreshTokensForUser(ctx, row.UserID)
+			return nil, apperr.New(apperr.CodeTokenInvalid, "auth.token_invalid", "refresh token not recognized")
+		}
+		return nil, err
+	}
+	if u.Status != "enabled" {
+		_ = s.repo.RevokeAllRefreshTokensForUser(ctx, u.ID)
+		uid := u.ID
+		_ = s.repo.InsertAuditLog(ctx, &uid, "auth.refresh.failed", ip, ua, mustJSON(map[string]any{"reason": "account_disabled"}))
+		return nil, apperr.New(apperr.CodeAccountDisabled, "auth.account_disabled", "account is disabled")
 	}
 	if row.RevokedAt != nil {
 		_ = s.repo.RevokeAllRefreshTokensForUser(ctx, row.UserID)
