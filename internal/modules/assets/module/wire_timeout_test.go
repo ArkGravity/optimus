@@ -25,6 +25,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/infra/db"
 	"github.com/ArkGravity/optimus/internal/modules/assets/account"
 	awsprovider "github.com/ArkGravity/optimus/internal/modules/assets/providers/aws"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
 	"github.com/ArkGravity/optimus/internal/modules/credentials"
 	"github.com/ArkGravity/optimus/tests/dbtest"
@@ -99,6 +100,7 @@ func TestAWSOverrideSurvivesSharedPlanningCatalogAndResourceBudgets(t *testing.T
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodGet, "/?provider=aws&cloudkey_id="+strconv.FormatUint(key.ID, 10), nil)
+	c.Request = c.Request.WithContext(scope.WithGrants(c.Request.Context(), scope.System()))
 	m.accountHandler.RegionOptions(c)
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.Equal(t, 1, catalogCalls)

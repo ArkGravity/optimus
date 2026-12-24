@@ -13,6 +13,7 @@ import (
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	"github.com/ArkGravity/optimus/internal/modules/credentials"
 )
@@ -36,7 +37,37 @@ func NewService(repo *Repo, recorder AuditRecorder, consumer CloudKeyConsumer) *
 	return &Service{repo: repo, audit: recorder, consumer: consumer}
 }
 
+// authorizeAction runs before any name, key or state lookup: an account no
+// grant covers is not-found, a visible one without the action is denied.
+func authorizeAction(g scope.Grants, id uint64, action scope.Action) error {
+	if !g.CanSeeAccount(id) {
+		return accountNotFoundError()
+	}
+	if !g.Can(action, id) {
+		return permissionDeniedError()
+	}
+	return nil
+}
+
+// AuthorizeAction checks the request scope in ctx for action on the account.
+func AuthorizeAction(ctx context.Context, id uint64, action scope.Action) error {
+	return authorizeAction(scope.FromContext(ctx), id, action)
+}
+
+// CanReadDetail reports whether g may read the full account detail: a
+// whole-account read grant or manage on the account.
+func CanReadDetail(g scope.Grants, id uint64) bool {
+	return g.WholeAccountRead(id) || g.Can(scope.ActionManage, id)
+}
+
+func permissionDeniedError() error {
+	return apperr.New(apperr.CodePermissionDenied, "auth.permission_denied", "permission denied")
+}
+
 func (s *Service) Create(ctx context.Context, actorID uint64, ip, userAgent string, req CreateRequest) (*Detail, error) {
+	if !scope.FromContext(ctx).CanCreateAccount() {
+		return nil, permissionDeniedError()
+	}
 	name, err := normalizeName(req.Name)
 	if err != nil {
 		return nil, err
@@ -89,11 +120,26 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, userAgent stri
 	return s.detail(ctx, row.ID)
 }
 
+// Get returns the full detail when the request scope may read it; otherwise
+// the account is reported as not found.
 func (s *Service) Get(ctx context.Context, id uint64) (*Detail, error) {
+	if !CanReadDetail(scope.FromContext(ctx), id) {
+		return nil, accountNotFoundError()
+	}
+	return s.detail(ctx, id)
+}
+
+// GetForSync loads the account for the manual sync trigger without a scope
+// check; the caller must authorize ActionOperate first. The result is never
+// serialised to the caller.
+func (s *Service) GetForSync(ctx context.Context, id uint64) (*Detail, error) {
 	return s.detail(ctx, id)
 }
 
 func (s *Service) Update(ctx context.Context, actorID uint64, ip, userAgent string, id uint64, req UpdateRequest) (*Detail, error) {
+	if err := AuthorizeAction(ctx, id, scope.ActionManage); err != nil {
+		return nil, err
+	}
 	if req.Name != nil {
 		name, err := normalizeName(*req.Name)
 		if err != nil {
@@ -191,12 +237,16 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, userAgent stri
 	return s.detail(ctx, id)
 }
 
+// Delete locks the account, cascades its resources, removes the policies
+// that name it, soft-deletes it and records the audit event in one
+// transaction; an audit failure rolls everything back.
 func (s *Service) Delete(ctx context.Context, actorID uint64, ip, userAgent string, id uint64) (int64, error) {
-	var row *models.CloudAccount
+	if err := AuthorizeAction(ctx, id, scope.ActionManage); err != nil {
+		return 0, err
+	}
 	var cascaded int64
 	err := s.repo.Transaction(ctx, func(tx *gorm.DB) error {
-		var err error
-		row, err = s.repo.FindByIDForUpdate(ctx, tx, id)
+		row, err := s.repo.FindByIDForUpdate(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -205,6 +255,10 @@ func (s *Service) Delete(ctx context.Context, actorID uint64, ip, userAgent stri
 			return err
 		}
 		cascaded = count
+		policyIDs, err := s.repo.DeletePoliciesForAccountTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
 		rows, err := s.repo.SoftDeleteTx(ctx, tx, id)
 		if err != nil {
 			return err
@@ -212,15 +266,15 @@ func (s *Service) Delete(ctx context.Context, actorID uint64, ip, userAgent stri
 		if rows != 1 {
 			return accountNotFoundError()
 		}
-		return nil
+		return s.recordTx(ctx, tx, s.auditEvent(actorIDOrNil(actorID), "assets.cloud_account.delete", id, ip, userAgent, map[string]any{
+			"name":                     row.Name,
+			"cascaded_resources_count": cascaded,
+			"deleted_policy_ids":       policyIDs,
+		}))
 	})
 	if err != nil {
 		return 0, err
 	}
-	s.writeAudit(ctx, actorIDOrNil(actorID), "assets.cloud_account.delete", id, ip, userAgent, map[string]any{
-		"name":                     row.Name,
-		"cascaded_resources_count": cascaded,
-	})
 	return cascaded, nil
 }
 
@@ -229,12 +283,19 @@ func accountNotFoundError() error {
 }
 
 func (s *Service) List(ctx context.Context, query ListQuery) (*ListResponse, error) {
-	items, total, err := s.repo.List(ctx, query)
+	grants := scope.FromContext(ctx)
+	items, total, err := s.repo.List(ctx, query, grants)
 	if err != nil {
 		return nil, err
 	}
 	cloudKeyIDs := make([]uint64, 0, len(items))
 	for i := range items {
+		items[i].CanSync = grants.Can(scope.ActionOperate, items[i].ID)
+		items[i].CanManage = grants.Can(scope.ActionManage, items[i].ID)
+		if !CanReadDetail(grants, items[i].ID) {
+			items[i].limit()
+			continue
+		}
 		cloudKeyIDs = append(cloudKeyIDs, items[i].CloudKeyID)
 	}
 	names, err := s.repo.CloudKeyNames(ctx, cloudKeyIDs)
@@ -242,7 +303,9 @@ func (s *Service) List(ctx context.Context, query ListQuery) (*ListResponse, err
 		return nil, err
 	}
 	for i := range items {
-		items[i].CloudKeyName = names[items[i].CloudKeyID]
+		if !items[i].Limited {
+			items[i].CloudKeyName = names[items[i].CloudKeyID]
+		}
 	}
 	return &ListResponse{Items: items, Total: total}, nil
 }
@@ -285,12 +348,31 @@ func normalizeName(name string) (string, error) {
 	return name, nil
 }
 
-func (s *Service) writeAudit(ctx context.Context, actor *uint64, action string, id uint64, ip, userAgent string, payload map[string]any) {
-	_ = s.audit.Record(ctx, audit.Event{
+func (s *Service) auditEvent(actor *uint64, action string, id uint64, ip, userAgent string, payload map[string]any) audit.Event {
+	return audit.Event{
 		UserID: actor, Action: action, TargetType: "cloud_account",
 		TargetID: strconv.FormatUint(id, 10), Payload: payload,
 		IP: ip, UserAgent: userAgent,
-	})
+	}
+}
+
+// writeAudit records after commit and ignores errors (create, update, sync
+// trigger). Delete records inside its transaction through recordTx.
+func (s *Service) writeAudit(ctx context.Context, actor *uint64, action string, id uint64, ip, userAgent string, payload map[string]any) {
+	_ = s.audit.Record(ctx, s.auditEvent(actor, action, id, ip, userAgent, payload))
+}
+
+type txAuditRecorder interface {
+	WithTx(tx *gorm.DB) *audit.Recorder
+}
+
+// recordTx binds the shared recorder to tx so the event commits or rolls back
+// with the change; recorders without WithTx (test doubles) record directly.
+func (s *Service) recordTx(ctx context.Context, tx *gorm.DB, event audit.Event) error {
+	if recorder, ok := s.audit.(txAuditRecorder); ok {
+		return recorder.WithTx(tx).Record(ctx, event)
+	}
+	return s.audit.Record(ctx, event)
 }
 
 func actorIDOrNil(id uint64) *uint64 {

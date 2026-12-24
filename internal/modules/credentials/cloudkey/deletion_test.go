@@ -16,6 +16,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/account"
 	"github.com/ArkGravity/optimus/internal/modules/assets/account/inuse"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	"github.com/ArkGravity/optimus/internal/modules/credentials/cloudkey"
 )
@@ -23,7 +24,9 @@ import (
 func TestDeleteAfterCloudAccountCleanupPreservesHistory(t *testing.T) {
 	svc, db, cleanup := newSvcWithDB(t)
 	t.Cleanup(cleanup)
-	ctx := t.Context()
+	// Account operations run under the unrestricted scope; this test is about
+	// credential lifecycle, not data scope.
+	ctx := scope.WithGrants(t.Context(), scope.System())
 	svc.SetAccountsInUseCounter(inuse.New(db))
 	key, err := svc.Create(ctx, 0, "", "", newReq())
 	require.NoError(t, err)

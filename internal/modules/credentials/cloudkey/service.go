@@ -3,7 +3,6 @@ package cloudkey
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -249,7 +248,7 @@ func (s *Service) Delete(ctx context.Context, actorID uint64, ip, ua string, id 
 				return apperr.New(
 					apperr.CodeAssetsCloudAccountInUse,
 					"assets.cloud_account.in_use",
-					fmt.Sprintf("cloud key referenced by %d cloud account(s)", n),
+					"cloud key is referenced by cloud accounts",
 				)
 			}
 			if err := inuse.DetachDeletedByCloudKeyID(ctx, tx, id); err != nil {
@@ -378,7 +377,7 @@ func (s *Service) checkConversionReferences(ctx context.Context, tx *gorm.DB, id
 		return err
 	}
 	if count > 0 {
-		return apperr.New(apperr.CodeAssetsCloudAccountInUse, "assets.cloud_account.in_use", fmt.Sprintf("cloud key referenced by %d cloud account(s)", count))
+		return apperr.New(apperr.CodeAssetsCloudAccountInUse, "assets.cloud_account.in_use", "cloud key is referenced by cloud accounts")
 	}
 	return nil
 }

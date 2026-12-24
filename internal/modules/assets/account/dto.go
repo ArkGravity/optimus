@@ -17,6 +17,24 @@ type Summary struct {
 	LastSyncStatus    string     `json:"last_sync_status,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
+	// Limited marks a summary for a caller without detail access; the cloud
+	// key, external identity, project, regions and sync status are zeroed.
+	Limited   bool `json:"limited"`
+	CanSync   bool `json:"can_sync"`
+	CanManage bool `json:"can_manage"`
+}
+
+// limit zeroes every field reserved for full detail readers.
+func (s *Summary) limit() {
+	s.Limited = true
+	s.ProjectID = ""
+	s.ExternalAccountID = ""
+	s.CloudKeyID = 0
+	s.CloudKeyName = ""
+	s.RegionsCount = 0
+	s.LastSyncAt = nil
+	s.LastSyncStatus = ""
+	s.ScopeRevision = 0
 }
 
 type Detail struct {

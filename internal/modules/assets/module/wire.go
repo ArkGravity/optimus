@@ -169,7 +169,7 @@ func (m *Module) MountRoutes(protected *gin.RouterGroup, cache *rbac.PermissionC
 }
 
 type accountSyncService interface {
-	Get(context.Context, uint64) (*account.Detail, error)
+	GetForSync(context.Context, uint64) (*account.Detail, error)
 	RecordSyncTrigger(context.Context, *uint64, string, string, uint64)
 }
 
@@ -187,7 +187,13 @@ func newManualSyncTrigger(rootCtx context.Context, service accountSyncService, e
 		logger = slog.Default()
 	}
 	return func(c *gin.Context, accountID uint64) {
-		detail, err := service.Get(c.Request.Context(), accountID)
+		// The operate grant is checked before the account lookup, the disabled
+		// and busy checks, the lock and the trigger audit.
+		if err := account.AuthorizeAction(c.Request.Context(), accountID, scope.ActionOperate); err != nil {
+			response.Error(c, err)
+			return
+		}
+		detail, err := service.GetForSync(c.Request.Context(), accountID)
 		if err != nil {
 			response.Error(c, err)
 			return

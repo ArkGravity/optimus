@@ -9,6 +9,7 @@ import (
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/infra/middleware"
 	"github.com/ArkGravity/optimus/internal/infra/response"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 type Handler struct {
@@ -39,18 +40,23 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(code stri
 	remove.DELETE("/cloud-accounts/:id", h.Delete)
 }
 
-// RegionOptions lists selectable provider regions for an explicit credential and target.
+// RegionOptions lists selectable provider regions. With account_id the stored
+// account's cloud key, provider and project are used (manage on the account
+// required); without it an explicit credential and target are required (manage
+// on all accounts required).
 // @Summary List cloud account region options
 // @Tags assets
 // @Security BearerAuth
 // @Produce json
-// @Param provider query string true "cloud provider" Enums(aws,aliyun,gcp)
-// @Param cloudkey_id query int true "cloud key ID"
+// @Param account_id query int false "existing cloud account ID; provider, cloudkey_id and project_id are then ignored"
+// @Param provider query string false "cloud provider, required without account_id" Enums(aws,aliyun,gcp)
+// @Param cloudkey_id query int false "cloud key ID, required without account_id"
 // @Param project_id query string false "Explicit GCP target Project ID, independent from credential home project"
 // @Success 200 {object} response.Envelope{data=RegionOptionsResponse}
 // @Failure 400 {object} response.Envelope
 // @Failure 401 {object} response.Envelope
 // @Failure 403 {object} response.Envelope
+// @Failure 404 {object} response.Envelope
 // @Failure 422 {object} response.Envelope
 // @Failure 500 {object} response.Envelope
 // @Router /assets/cloud-accounts/region-options [get]
@@ -165,6 +171,16 @@ func (h *Handler) Create(c *gin.Context) {
 		response.Error(c, err)
 		return
 	}
+	writeDetail(c, detail)
+}
+
+// writeDetail trims a write response to {id} unless the caller may read the
+// full detail.
+func writeDetail(c *gin.Context, detail *Detail) {
+	if !CanReadDetail(scope.FromContext(c.Request.Context()), detail.ID) {
+		response.Success(c, gin.H{"id": detail.ID})
+		return
+	}
 	response.Success(c, detail)
 }
 
@@ -206,7 +222,7 @@ func (h *Handler) Update(c *gin.Context) {
 		response.Error(c, err)
 		return
 	}
-	response.Success(c, detail)
+	writeDetail(c, detail)
 }
 
 // Delete soft-deletes a cloud account and its discovered resources.

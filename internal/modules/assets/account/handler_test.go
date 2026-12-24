@@ -4,7 +4,6 @@ package account
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/ArkGravity/optimus/internal/infra/middleware"
 	"github.com/ArkGravity/optimus/internal/infra/response"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 func TestHandler_Create_Returns200(t *testing.T) {
@@ -89,15 +89,15 @@ func TestHandler_MountRegistersPermissionRoutes(t *testing.T) {
 
 func TestHandler_ListGetUpdateDelete(t *testing.T) {
 	svc, _, _, cloudKey := setupSvc(t)
-	detail, err := svc.Create(context.Background(), 7, "", "", CreateRequest{
+	detail, err := svc.Create(sysCtx(), 7, "", "", CreateRequest{
 		Name: "before", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"},
 	})
 	require.NoError(t, err)
 	handler := NewHandler(svc)
 	id := strconv.FormatUint(detail.ID, 10)
 	router := gin.New()
-	router.GET("/accounts", handler.List)
-	router.GET("/accounts/:id", handler.Get)
+	router.GET("/accounts", testActor(7), handler.List)
+	router.GET("/accounts/:id", testActor(7), handler.Get)
 	router.PUT("/accounts/:id", testActor(7), handler.Update)
 	router.DELETE("/accounts/:id", testActor(7), handler.Delete)
 
@@ -195,6 +195,7 @@ func assertErrorEnvelope(t *testing.T, recorder *httptest.ResponseRecorder) {
 func testActor(userID uint64) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Set(middleware.CtxKeyUserID, userID)
+		c.Request = c.Request.WithContext(scope.WithGrants(c.Request.Context(), scope.System()))
 		c.Next()
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 type Repo struct {
@@ -119,14 +121,19 @@ func (r *Repo) Transaction(ctx context.Context, fn func(tx *gorm.DB) error) erro
 	return r.db.WithContext(ctx).Transaction(fn)
 }
 
-func (r *Repo) List(ctx context.Context, q ListQuery) ([]Summary, int64, error) {
+// List returns the accounts visible under g. Soft-deleted rows appear with
+// IncludeDeleted only where g reads the whole account.
+func (r *Repo) List(ctx context.Context, q ListQuery, g scope.Grants) ([]Summary, int64, error) {
 	_, size, offset, err := paginationOffset(q.Page, q.Size)
 	if err != nil {
 		return nil, 0, err
 	}
 	tx := r.db.WithContext(ctx).Model(&models.CloudAccount{})
+	visible, visibleArgs := g.AccountVisiblePredicate("id")
+	tx = tx.Where(visible, visibleArgs...)
 	if q.IncludeDeleted {
-		tx = tx.Unscoped()
+		whole, wholeArgs := g.WholeAccountReadPredicate("id")
+		tx = tx.Unscoped().Where("(deleted_at IS NULL OR "+whole+")", wholeArgs...)
 	}
 	if value := strings.TrimSpace(q.Q); value != "" {
 		tx = tx.Where("name ILIKE ?", "%"+value+"%")
@@ -194,6 +201,20 @@ func findNameAlive(ctx context.Context, db *gorm.DB, name string, excludeID uint
 		return false, err
 	}
 	return count > 0, nil
+}
+
+// DeletePoliciesForAccountTx removes the access policies that name the
+// account and returns their IDs in ascending order. All-accounts policies
+// carry no account ID and are untouched.
+func (r *Repo) DeletePoliciesForAccountTx(ctx context.Context, tx *gorm.DB, accountID uint64) ([]uint64, error) {
+	ids := []uint64{}
+	if err := tx.WithContext(ctx).
+		Raw("DELETE FROM asset_access_policies WHERE cloud_account_id = ? RETURNING id", accountID).
+		Scan(&ids).Error; err != nil {
+		return nil, err
+	}
+	slices.Sort(ids)
+	return ids, nil
 }
 
 func (r *Repo) CountByCloudKeyID(ctx context.Context, cloudKeyID uint64) (int64, error) {

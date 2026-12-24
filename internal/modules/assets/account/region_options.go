@@ -10,6 +10,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/infra/advisorylock"
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/internal/modules/credentials"
 )
 
@@ -18,9 +19,13 @@ type RegionOption struct {
 	Name string `json:"name"`
 }
 
+// RegionOptionsQuery selects either an existing account (AccountID, whose
+// stored cloud key, provider and project are used; request values are
+// ignored) or an explicit credential and target for a new account.
 type RegionOptionsQuery struct {
-	Provider   string `form:"provider" binding:"required"`
-	CloudKeyID uint64 `form:"cloudkey_id" binding:"required"`
+	AccountID  uint64 `form:"account_id"`
+	Provider   string `form:"provider"`
+	CloudKeyID uint64 `form:"cloudkey_id"`
 	ProjectID  string `form:"project_id"`
 }
 
@@ -44,6 +49,24 @@ func (s *Service) SetRegionCatalogs(catalogs map[string]RegionCatalog) {
 }
 
 func (s *Service) RegionOptions(ctx context.Context, actorID uint64, query RegionOptionsQuery) (*RegionOptionsResponse, error) {
+	grants := scope.FromContext(ctx)
+	if query.AccountID != 0 {
+		if err := authorizeAction(grants, query.AccountID, scope.ActionManage); err != nil {
+			return nil, err
+		}
+		row, err := s.repo.FindByID(ctx, query.AccountID)
+		if err != nil {
+			return nil, err
+		}
+		query = RegionOptionsQuery{AccountID: row.ID, Provider: row.Provider, CloudKeyID: row.CloudKeyID, ProjectID: row.ProjectID}
+	} else {
+		if !grants.CanCreateAccount() {
+			return nil, permissionDeniedError()
+		}
+		if query.Provider == "" || query.CloudKeyID == 0 {
+			return nil, apperr.New(apperr.CodeValidation, "common.validation", "provider and cloudkey_id are required without account_id")
+		}
+	}
 	if err := validateTarget(query.Provider, query.ProjectID); err != nil {
 		return nil, err
 	}
