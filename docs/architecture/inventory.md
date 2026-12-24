@@ -172,8 +172,10 @@ nothing. Role grants apply even when that role carries no asset function code.
   runs and `assets.Consumer` all take the scope. Resource rows carry the
   account identifiers (`project_id`, the AWS `owner_id` of security groups and
   firewalls, unified and legacy) only when the caller has detail access to the
-  row's account (whole-account read or `manage`); otherwise the keys stay in
-  the JSON with empty values (the UI shows "—") and the `project_id` filter
+  row's account (whole-account read or `manage`); otherwise `project_id` and
+  the legacy security-group `owner_id` stay in the JSON as empty strings, the
+  unified firewall omits its empty `owner_id`, the UI shows "—", and the
+  `project_id` filter
   matches only such accounts. The dashboard uses API totals
   only. `GET /assets/scope` returns `{has_read_grant, families,
   can_create_account}` for the UI without exposing policy detail.
