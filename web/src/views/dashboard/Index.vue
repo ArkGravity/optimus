@@ -37,17 +37,20 @@
             v-for="key in column"
             :key="key"
             class="node"
-            :class="`node--${nodeState(lane.columns, index, key, counts)}`"
+            :class="`node--${nodeState(lane.columns, index, key, counts, families)}`"
             :to="nodes[key].route"
           >
             <component :is="nodeIcons[key]" class="node-icon" />
             <span class="node-text">
               <span class="node-label">{{ $t(`dashboard.nodes.${key}.label`) }}</span>
-              <span v-if="nodeState(lane.columns, index, key, counts) === 'next'" class="node-hint node-hint--next">
+              <span v-if="nodeState(lane.columns, index, key, counts, families) === 'next'" class="node-hint node-hint--next">
                 <PlusOutlined /> {{ $t(`dashboard.nodes.${key}.action`) }}
               </span>
-              <span v-else-if="nodeState(lane.columns, index, key, counts) === 'waiting'" class="node-hint">
+              <span v-else-if="nodeState(lane.columns, index, key, counts, families) === 'waiting'" class="node-hint">
                 {{ $t('dashboard.map.waiting') }}
+              </span>
+              <span v-else-if="nodeState(lane.columns, index, key, counts, families) === 'out_of_scope'" class="node-hint">
+                {{ $t('dashboard.map.out_of_scope') }}
               </span>
             </span>
             <span
@@ -114,6 +117,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import { useI18n } from '@/hooks/useI18n'
 import { relativeTime } from '@/utils/relative-time'
+import type { AssetsScopeApi } from '@/api/assets/scope'
 import type { AssetsSyncApi } from '@/api/assets/sync'
 import type { AuditApi } from '@/api/audit'
 import type { AuditLogEntry } from '@/types/api'
@@ -142,6 +146,7 @@ const apis: EstateApis = {
   appsApplicationApi: inject('appsApplicationApi')!,
 }
 const syncApi = inject<AssetsSyncApi>('assetsSyncApi')!
+const scopeApi = inject<AssetsScopeApi>('assetsScopeApi')!
 const auditApi = inject<AuditApi>('auditApi')!
 
 const columnKeys = ['credentials', 'connections', 'resources'] as const
@@ -166,6 +171,9 @@ const counts = ref<Counts>({})
 // undefined = loading; null = the request failed.
 const runs = ref<SyncRunSummary[] | null>()
 const activity = ref<AuditLogEntry[] | null>()
+// The caller's asset data-scope families; null while unknown (not needed,
+// loading or failed), which keeps the default hints.
+const families = ref<string[] | null>(null)
 
 // The page title greets the signed-in user; the header already names the page.
 const greeting = computed(() => {
@@ -210,6 +218,13 @@ async function loadRuns() {
     runs.value = null
   }
 }
+async function loadScope() {
+  try {
+    families.value = (await scopeApi.get()).families
+  } catch {
+    families.value = null
+  }
+}
 async function loadActivity() {
   try {
     activity.value = (await auditApi.list({ page: 1, page_size: FEED_SIZE })).items
@@ -221,6 +236,7 @@ async function loadActivity() {
 onMounted(() => {
   const keys = mapLanes.value.flatMap(lane => lane.columns.flat())
   void loadCounts(keys, apis).then(result => { counts.value = result })
+  if (keys.some(key => nodes[key].family)) void loadScope()
   if (showRuns.value) void loadRuns()
   if (showActivity.value) void loadActivity()
 })
@@ -416,6 +432,11 @@ onMounted(() => {
   .node-count { color: var(--ant-color-text-disabled); }
 }
 .node--unknown .node-count { color: var(--ant-color-text-disabled); }
+.node--out_of_scope {
+  background: transparent;
+  color: var(--ant-color-text-secondary);
+  .node-count { color: var(--ant-color-text-disabled); }
+}
 
 // Recent sync runs and audit activity.
 .feeds {

@@ -64,3 +64,23 @@ describe('dashboard estate map', () => {
     expect(keys).toHaveLength(9)
   })
 })
+
+describe('nodeState with a data scope', () => {
+  const columns = [['cloud_key'], ['cloud_account'], ['instance', 'database']] as Parameters<typeof nodeState>[0]
+  const counts = { cloud_key: 1, cloud_account: 1, instance: 0, database: 2 }
+
+  it('marks an empty resource node outside the caller\'s families', () => {
+    expect(nodeState(columns, 2, 'instance', counts, ['database'])).toBe('out_of_scope')
+    expect(nodeState(columns, 2, 'database', counts, ['database'])).toBe('active')
+  })
+
+  it('keeps the next step when the family is in scope or the scope is unknown', () => {
+    expect(nodeState(columns, 2, 'instance', counts, ['instance'])).toBe('next')
+    expect(nodeState(columns, 2, 'instance', counts, null)).toBe('next')
+    expect(nodeState(columns, 2, 'instance', counts)).toBe('next')
+  })
+
+  it('never marks nodes without a family', () => {
+    expect(nodeState(columns, 1, 'cloud_account', { ...counts, cloud_account: 0 }, [])).toBe('next')
+  })
+})

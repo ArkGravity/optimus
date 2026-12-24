@@ -9,11 +9,14 @@ vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key })
 
 const page = () => vi.fn().mockResolvedValue({ items: [], total: 0 })
 
-function mountDashboard(permissions: string[], runs: SyncRunSummary[] = []) {
+function mountDashboard(permissions: string[], runs: SyncRunSummary[] = [], families: string[] | Error = ['instance', 'database']) {
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuthStore().setPermissions(permissions)
   const listRuns = vi.fn().mockResolvedValue({ items: runs, total: runs.length })
+  const getScope = families instanceof Error
+    ? vi.fn().mockRejectedValue(families)
+    : vi.fn().mockResolvedValue({ has_read_grant: families.length > 0, families, can_create_account: false })
   const wrapper = mount(Index, { global: {
     plugins: [pinia],
     mocks: { $t: (key: string) => key },
@@ -22,10 +25,10 @@ function mountDashboard(permissions: string[], runs: SyncRunSummary[] = []) {
       cloudKeyApi: { list: page() }, kubeconfigApi: { list: page() }, sshKeyApi: { list: page() },
       assetsAccountApi: { list: page() }, assetsResourceApi: { listInstances: page(), listDatabases: page() },
       clusterApi: { list: page() }, dockerHostApi: { list: page() }, appsApplicationApi: { list: page() },
-      assetsSyncApi: { listRuns }, auditApi: { list: page() },
+      assetsSyncApi: { listRuns }, auditApi: { list: page() }, assetsScopeApi: { get: getScope },
     },
   } })
-  return { wrapper, listRuns }
+  return { wrapper, listRuns, getScope }
 }
 
 beforeEach(() => setActivePinia(createPinia()))
@@ -49,6 +52,33 @@ describe('dashboard sync runs', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('dashboard.summary.no_visible_runs')
     expect(wrapper.text()).not.toContain('dashboard.summary.never')
+    wrapper.unmount()
+  })
+})
+
+describe('dashboard data scope hints', () => {
+  const reader = ['credentials:cloud_key:read', 'assets:account:read', 'assets:resource:read']
+
+  it('says a resource node is outside the data scope instead of asking for a sync', async () => {
+    const { wrapper } = mountDashboard(reader, [], ['database'])
+    await flushPromises()
+    const instance = wrapper.findAll('.node').find(node => node.text().includes('dashboard.nodes.instance.label'))
+    expect(instance?.text()).toContain('dashboard.map.out_of_scope')
+    expect(instance?.text()).not.toContain('dashboard.nodes.instance.action')
+    wrapper.unmount()
+  })
+
+  it('keeps the sync hint when the scope is unknown', async () => {
+    const { wrapper } = mountDashboard(reader, [], new Error('down'))
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('dashboard.map.out_of_scope')
+    wrapper.unmount()
+  })
+
+  it('does not request the scope without a resource node', async () => {
+    const { wrapper, getScope } = mountDashboard(['credentials:cloud_key:read'])
+    await flushPromises()
+    expect(getScope).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

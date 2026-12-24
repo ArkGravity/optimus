@@ -157,7 +157,8 @@ Run as the admin unless noted; use a disposable database.
    Firewalls show the "scope does not include this resource type" state (no
    "configure data policies" link) instead of an empty table; Sync Runs are
    empty. The dashboard counts match these lists and its sync line reads "No
-   visible sync runs", never "never synced". An unfiltered empty database list
+   visible sync runs", never "never synced"; its Instances node reads
+   "Outside your data scope" rather than offering a sync. An unfiltered empty database list
    says the scope holds no such resources; with a filter it says nothing
    matches.
 3. Detail URLs of out-of-scope rows (other account, other region, other

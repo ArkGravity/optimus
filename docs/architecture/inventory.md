@@ -165,6 +165,9 @@ nothing. Role grants apply even when that role carries no asset function code.
   the newest sync run the caller may see failed, and otherwise that the scope
   holds no such resources. With no visible sync runs the dashboard says "No
   visible sync runs", never that no sync has run: runs are filtered by scope.
+  An empty dashboard Instances or Databases node outside the summary's
+  families reads "Outside your data scope" instead of suggesting a sync; an
+  unknown summary keeps the default hint.
   The Sync Runs section, its legacy URL and the dashboard sync feed require
   both `assets:sync:read` and `assets:resource:read`.
 - **Accounts.** The list shows accounts with any grant. Rows without detail

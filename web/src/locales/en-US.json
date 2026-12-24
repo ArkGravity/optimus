@@ -1537,6 +1537,7 @@
       "title": "Infrastructure map",
       "desc": "Each row links credentials to what they unlock. Dashed boxes show what to add next.",
       "waiting": "Add the previous item first",
+      "out_of_scope": "Outside your data scope",
       "columns": {
         "credentials": "Credentials",
         "connections": "Connections",

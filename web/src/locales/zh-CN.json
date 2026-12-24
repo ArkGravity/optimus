@@ -1537,6 +1537,7 @@
       "title": "基础设施地图",
       "desc": "每一行把凭据和它能连接的资源串起来，虚线框是下一步要添加的内容。",
       "waiting": "请先完成前一项",
+      "out_of_scope": "不在你的数据范围内",
       "columns": {
         "credentials": "凭据",
         "connections": "连接",
