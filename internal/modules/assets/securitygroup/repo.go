@@ -2,6 +2,7 @@ package securitygroup
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 
 	"github.com/ArkGravity/optimus/internal/models"
@@ -31,15 +32,17 @@ var columns = scope.Columns{
 // scoped applies the firewall read scope, hides rows of soft-deleted accounts
 // and, when deleted snapshots are requested, reveals them only on accounts the
 // caller reads whole. ok is false when the scope matches nothing.
-func (r *Repo) scoped(ctx context.Context, g scope.Grants, includeDeleted bool) (*gorm.DB, bool) {
+func scoped(db *gorm.DB, g scope.Grants, includeDeleted bool) (*gorm.DB, bool) {
 	pred, args := g.PredicateCols(scope.FamilyFirewall, columns)
 	if pred == "FALSE" {
 		return nil, false
 	}
-	query := r.db.WithContext(ctx).Model(&models.AWSSecurityGroup{}).
+	query := db.Model(&models.AWSSecurityGroup{}).
 		Joins("JOIN cloud_accounts ON cloud_accounts.id = aws_security_groups.cloud_account_id AND cloud_accounts.deleted_at IS NULL").
 		Where(pred, args...)
 	if includeDeleted {
+		// Unscoped only lifts GORM's implicit deleted_at filter; the explicit
+		// clause below re-applies it for every account not read whole.
 		query = query.Unscoped()
 		whole, wholeArgs := g.WholeAccountReadPredicate("aws_security_groups.cloud_account_id")
 		switch whole {
@@ -57,10 +60,28 @@ func (r *Repo) scoped(ctx context.Context, g scope.Grants, includeDeleted bool) 
 
 func (r *Repo) List(ctx context.Context, g scope.Grants, q ListQuery) ([]Summary, int64, error) {
 	items := make([]Summary, 0)
-	query, ok := r.scoped(ctx, g, q.IncludeDeleted)
-	if !ok {
+	if pred, _ := g.PredicateCols(scope.FamilyFirewall, columns); pred == "FALSE" {
 		return items, 0, nil
 	}
+	var total int64
+	// Count and page read one snapshot so the total matches the items.
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		query, _ := scoped(tx, g, q.IncludeDeleted)
+		query = listFilters(query, q)
+		if err := query.Count(&total).Error; err != nil {
+			return err
+		}
+		return query.Select(projection).
+			Order("aws_security_groups.deleted_at IS NULL DESC, last_seen_at DESC, aws_security_groups.id DESC").
+			Offset((q.Page - 1) * q.Size).Limit(q.Size).Scan(&items).Error
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
+}
+
+func listFilters(query *gorm.DB, q ListQuery) *gorm.DB {
 	if q.AccountID != 0 {
 		query = query.Where("aws_security_groups.cloud_account_id = ?", q.AccountID)
 	}
@@ -74,14 +95,7 @@ func (r *Repo) List(ctx context.Context, g scope.Grants, q ListQuery) ([]Summary
 		term := "%" + q.Q + "%"
 		query = query.Where("aws_security_groups.name ILIKE ? OR group_name ILIKE ? OR group_id ILIKE ? OR aws_security_groups.description ILIKE ?", term, term, term, term)
 	}
-	var total int64
-	if err := query.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-	err := query.Select(projection).
-		Order("aws_security_groups.deleted_at IS NULL DESC, last_seen_at DESC, aws_security_groups.id DESC").
-		Offset((q.Page - 1) * q.Size).Limit(q.Size).Scan(&items).Error
-	return items, total, err
+	return query
 }
 
 // Get returns one snapshot, including a deleted one only when the caller reads
@@ -93,7 +107,7 @@ func (r *Repo) Get(ctx context.Context, g scope.Grants, id uint64) (*Detail, err
 		RawInbound  []byte `gorm:"column:inbound_rules"`
 		RawOutbound []byte `gorm:"column:outbound_rules"`
 	}
-	query, ok := r.scoped(ctx, g, true)
+	query, ok := scoped(r.db.WithContext(ctx), g, true)
 	if !ok {
 		return nil, gorm.ErrRecordNotFound
 	}

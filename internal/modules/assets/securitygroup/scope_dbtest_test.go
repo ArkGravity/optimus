@@ -105,3 +105,59 @@ func TestLegacySecurityGroups_Scoped(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, res.Total)
 }
+
+// One Grants value holding several policies: grants are never merged, so the
+// whole-account reveal of deleted rows applies to A only.
+func TestLegacySecurityGroups_ScopedMixedGrants(t *testing.T) {
+	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "..", "..", "migrations"))
+	t.Cleanup(teardown)
+	key := dbtest.SeedCloudKey(t, gdb, "sg-mixed-key")
+	a := dbtest.SeedCloudAccount(t, gdb, key.ID, "sg-mixed-a", "us-east-1")
+	b := dbtest.SeedCloudAccount(t, gdb, key.ID, "sg-mixed-b", "us-east-1")
+	now := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	ids := map[string]uint64{}
+	for _, row := range []models.AWSSecurityGroup{
+		{CloudAccountID: a.ID, Region: "us-east-1", GroupID: "sg-a", Name: "a-live", LastSeenAt: now},
+		{CloudAccountID: a.ID, Region: "us-east-1", GroupID: "sg-a-gone", Name: "a-gone", LastSeenAt: now},
+		{CloudAccountID: b.ID, Region: "us-east-1", GroupID: "sg-b", Name: "b-live", LastSeenAt: now},
+		{CloudAccountID: b.ID, Region: "us-east-1", GroupID: "sg-b-gone", Name: "b-gone", LastSeenAt: now},
+	} {
+		require.NoError(t, gdb.Create(&row).Error)
+		ids[row.Name] = row.ID
+	}
+	require.NoError(t, gdb.Exec("UPDATE aws_security_groups SET deleted_at = now() WHERE id IN (?, ?)", ids["a-gone"], ids["b-gone"]).Error)
+
+	g := scope.Grants{Read: []scope.ReadGrant{
+		{PolicyID: 1, AccountID: a.ID, Families: allFamilies},
+		{PolicyID: 2, AccountID: b.ID, Families: []scope.Family{scope.FamilyFirewall}},
+	}}
+	ctx := scope.WithGrants(context.Background(), g)
+	svc := NewService(NewRepo(gdb))
+
+	res, err := svc.List(ctx, ListQuery{IncludeDeleted: true})
+	require.NoError(t, err)
+	require.EqualValues(t, 3, res.Total)
+	names := make([]string, 0, len(res.Items))
+	for _, item := range res.Items {
+		names = append(names, item.Name)
+	}
+	sort.Strings(names)
+	require.Equal(t, []string{"a-gone", "a-live", "b-live"}, names)
+
+	// Pagination keeps the total of the whole filtered set.
+	res, err = svc.List(ctx, ListQuery{IncludeDeleted: true, Page: 2, Size: 2})
+	require.NoError(t, err)
+	require.EqualValues(t, 3, res.Total)
+	require.Len(t, res.Items, 1)
+
+	for name, want := range map[string]bool{"a-live": true, "a-gone": true, "b-live": true, "b-gone": false} {
+		_, err := svc.Get(ctx, ids[name])
+		if want {
+			require.NoError(t, err, name)
+			continue
+		}
+		var biz *apperr.BizError
+		require.ErrorAs(t, err, &biz, name)
+		require.Equal(t, apperr.CodeNotFound, biz.Code, name)
+	}
+}
