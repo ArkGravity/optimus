@@ -772,3 +772,44 @@ func TestPolicy_ViewReadOnlyWhenNeeded(t *testing.T) {
 	require.NoError(t, e.gdb.Model(&models.AuditLog{}).Where("target_type = ?", "data_policy").Count(&n).Error)
 	require.Equal(t, int64(2), n)
 }
+
+// TestPolicyUpdateViewRollback: when the full-view read inside an update
+// fails, the update rolls back entirely: the name, the version (updated_at)
+// and the audit trail stay as they were.
+func TestPolicyUpdateViewRollback(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	acc := dbtest.SeedCloudAccount(t, e.gdb, e.key, "acc", "us-east-1")
+	alice := dbtest.SeedUser(t, e.gdb, "alice")
+	created, err := e.svc.Create(ctx, e.actor, "", "", readInput("user", alice.ID, acc.ID))
+	require.NoError(t, err)
+	var before models.AssetAccessPolicy
+	require.NoError(t, e.gdb.First(&before, created.ID).Error)
+	audits := func() int64 {
+		var n int64
+		require.NoError(t, e.gdb.Model(&models.AuditLog{}).Where("target_type = ?", "data_policy").Count(&n).Error)
+		return n
+	}
+	auditsBefore := audits()
+
+	fail := failViewReads(t, e.gdb)
+	fail.Store(true)
+	upd := readInput("user", alice.ID, acc.ID)
+	upd.Name = "renamed"
+	upd.ExpectedUpdatedAt = &before.UpdatedAt
+	_, err = e.svc.Update(ctx, e.actor, "", "", created.ID, upd)
+	require.Error(t, err)
+	fail.Store(false)
+
+	var after models.AssetAccessPolicy
+	require.NoError(t, e.gdb.First(&after, created.ID).Error)
+	require.Equal(t, before.Name, after.Name)
+	require.True(t, before.UpdatedAt.Equal(after.UpdatedAt), "version unchanged")
+	require.Equal(t, auditsBefore, audits())
+
+	// The editor's version is still current, so a retry succeeds.
+	updated, err := e.svc.Update(ctx, e.actor, "", "", created.ID, upd)
+	require.NoError(t, err)
+	require.Equal(t, "renamed", updated.Name)
+	require.Equal(t, auditsBefore+1, audits())
+}
