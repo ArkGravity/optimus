@@ -16,7 +16,7 @@ import (
 
 func TestLockScopeTx(t *testing.T) {
 	repo, db := setupRepo(t)
-	ctx := context.Background()
+	ctx := sysCtx()
 	key := dbtest.SeedCloudKey(t, db, "publish-scope")
 	row := dbtest.SeedCloudAccount(t, db, key.ID, "scope", "us-east-1")
 	loc := resource.Location{Type: "region", Name: "us-east-1", Region: "us-east-1"}
@@ -60,7 +60,7 @@ func TestLockScopeTx(t *testing.T) {
 
 func TestLockScopeTxGlobalAndZonal(t *testing.T) {
 	_, db := setupRepo(t)
-	ctx := context.Background()
+	ctx := sysCtx()
 	key := &models.CredentialCloudKey{Name: "gcp-scope", Provider: "gcp", AuthType: "service_account_json", ServiceAccountJSONEnc: []byte("sealed"), ServiceAccountEmail: "reader@example.test", CredentialProjectID: "home-project"}
 	require.NoError(t, db.Create(key).Error)
 	row := &models.CloudAccount{Name: "gcp", Provider: "gcp", ProjectID: "target-project", CloudKeyID: key.ID, Enabled: true, EnabledRegions: models.StringArray{"us-central1"}}
@@ -81,7 +81,7 @@ func TestLockScopeTxGlobalAndZonal(t *testing.T) {
 
 func TestLockScopeTxWaitsAndRechecksAccount(t *testing.T) {
 	_, db := setupRepo(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(sysCtx(), 10*time.Second)
 	defer cancel()
 	key := dbtest.SeedCloudKey(t, db, "waiting-scope")
 	row := dbtest.SeedCloudAccount(t, db, key.ID, "waiting", "us-east-1")
@@ -106,7 +106,7 @@ func TestLockScopeTxWaitsAndRechecksAccount(t *testing.T) {
 
 func TestLockScopeTxAcceptsAWSZoneName(t *testing.T) {
 	repo, db := setupRepo(t)
-	ctx := context.Background()
+	ctx := sysCtx()
 	key := dbtest.SeedCloudKey(t, db, "aws-zone")
 	row := dbtest.SeedCloudAccount(t, db, key.ID, "aws-zone", "us-east-1")
 	loc := resource.Location{Type: "zone", Name: "us-east-1a", Region: "us-east-1", Zone: "us-east-1a"}

@@ -491,6 +491,10 @@ definitions:
     type: object
   internal_modules_assets_account.Detail:
     properties:
+      can_manage:
+        type: boolean
+      can_sync:
+        type: boolean
       cloudkey_id:
         type: integer
       cloudkey_name:
@@ -513,6 +517,11 @@ definitions:
         type: string
       last_sync_status:
         type: string
+      limited:
+        description: |-
+          Limited marks a summary for a caller without detail access. Limited rows
+          serialise only id, name, provider and the three flags.
+        type: boolean
       name:
         type: string
       project_id:
@@ -525,6 +534,11 @@ definitions:
         type: integer
       updated_at:
         type: string
+    type: object
+  internal_modules_assets_account.IDResponse:
+    properties:
+      id:
+        type: integer
     type: object
   internal_modules_assets_account.ListResponse:
     properties:
@@ -551,6 +565,10 @@ definitions:
     type: object
   internal_modules_assets_account.Summary:
     properties:
+      can_manage:
+        type: boolean
+      can_sync:
+        type: boolean
       cloudkey_id:
         type: integer
       cloudkey_name:
@@ -567,6 +585,11 @@ definitions:
         type: string
       last_sync_status:
         type: string
+      limited:
+        description: |-
+          Limited marks a summary for a caller without detail access. Limited rows
+          serialise only id, name, provider and the three flags.
+        type: boolean
       name:
         type: string
       project_id:
@@ -888,6 +911,17 @@ definitions:
         type: string
       zone:
         type: string
+    type: object
+  internal_modules_assets_module.ScopeSummary:
+    properties:
+      can_create_account:
+        type: boolean
+      families:
+        items:
+          type: string
+        type: array
+      has_read_grant:
+        type: boolean
     type: object
   internal_modules_assets_securitygroup.Detail:
     properties:
@@ -1526,6 +1560,153 @@ definitions:
         type: string
       username:
         maxLength: 64
+        type: string
+    type: object
+  internal_modules_datapolicy.AccountOption:
+    properties:
+      enabled_regions:
+        items:
+          type: string
+        type: array
+      id:
+        type: integer
+      name:
+        type: string
+      provider:
+        type: string
+    type: object
+  internal_modules_datapolicy.EffectiveGrant:
+    properties:
+      policy:
+        $ref: '#/definitions/internal_modules_datapolicy.PolicyView'
+      source:
+        description: Source is direct, group or role.
+        type: string
+      source_name:
+        type: string
+    type: object
+  internal_modules_datapolicy.PolicyInput:
+    properties:
+      account_mode:
+        description: |-
+          AccountMode is one (CloudAccountID required) or all (every account,
+          including accounts added later; requires ConfirmAllAccounts).
+        type: string
+      action:
+        description: Action is operate or manage (account_action only).
+        type: string
+      cloud_account_id:
+        type: integer
+      confirm_all_accounts:
+        type: boolean
+      description:
+        type: string
+      expected_updated_at:
+        description: |-
+          ExpectedUpdatedAt is the updated_at of the version the editor opened.
+          Update requires it and refuses a stale value with 46103, so a full
+          save never overwrites a change committed after the form was opened.
+          Create and preview ignore it.
+        type: string
+      families:
+        items:
+          type: string
+        type: array
+      kind:
+        description: Kind is resource_read or account_action.
+        type: string
+      name:
+        type: string
+      name_pattern:
+        type: string
+      regions:
+        items:
+          type: string
+        type: array
+      subject_id:
+        type: integer
+      subject_type:
+        description: SubjectType is user, group or role.
+        type: string
+      tag_exact:
+        additionalProperties:
+          type: string
+        type: object
+      tag_present:
+        items:
+          type: string
+        type: array
+    type: object
+  internal_modules_datapolicy.PolicyView:
+    properties:
+      account_mode:
+        type: string
+      account_name:
+        type: string
+      action:
+        type: string
+      cloud_account_id:
+        type: integer
+      created_at:
+        type: string
+      created_by:
+        type: integer
+      description:
+        type: string
+      families:
+        items:
+          type: string
+        type: array
+      id:
+        type: integer
+      kind:
+        type: string
+      name:
+        type: string
+      name_pattern:
+        type: string
+      regions:
+        items:
+          type: string
+        type: array
+      subject_id:
+        type: integer
+      subject_name:
+        type: string
+      subject_type:
+        type: string
+      tag_exact:
+        additionalProperties:
+          type: string
+        type: object
+      tag_present:
+        items:
+          type: string
+        type: array
+      updated_at:
+        type: string
+    type: object
+  internal_modules_datapolicy.PreviewCounts:
+    properties:
+      database:
+        type: integer
+      firewall:
+        type: integer
+      instance:
+        type: integer
+      network:
+        type: integer
+    type: object
+  internal_modules_datapolicy.PreviewResult:
+    properties:
+      counts:
+        $ref: '#/definitions/internal_modules_datapolicy.PreviewCounts'
+    type: object
+  internal_modules_datapolicy.SubjectOption:
+    properties:
+      id:
+        type: integer
+      name:
         type: string
     type: object
   internal_modules_docker_composeapp.CreateRequest:
@@ -2177,6 +2358,89 @@ definitions:
         maxLength: 128
         type: string
     type: object
+  internal_modules_usergroup.CreateRequest:
+    properties:
+      code:
+        maxLength: 64
+        minLength: 2
+        type: string
+      description:
+        maxLength: 512
+        type: string
+      name:
+        maxLength: 128
+        type: string
+    required:
+    - code
+    - name
+    type: object
+  internal_modules_usergroup.Detail:
+    properties:
+      code:
+        type: string
+      created_at:
+        type: string
+      description:
+        type: string
+      id:
+        type: integer
+      member_count:
+        type: integer
+      members:
+        items:
+          $ref: '#/definitions/internal_modules_usergroup.Member'
+        type: array
+      name:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  internal_modules_usergroup.Member:
+    properties:
+      display_name:
+        type: string
+      id:
+        type: integer
+      username:
+        type: string
+    type: object
+  internal_modules_usergroup.SetMembersRequest:
+    properties:
+      user_ids:
+        items:
+          type: integer
+        maxItems: 1000
+        type: array
+    required:
+    - user_ids
+    type: object
+  internal_modules_usergroup.Summary:
+    properties:
+      code:
+        type: string
+      created_at:
+        type: string
+      description:
+        type: string
+      id:
+        type: integer
+      member_count:
+        type: integer
+      name:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  internal_modules_usergroup.UpdateRequest:
+    properties:
+      description:
+        maxLength: 512
+        type: string
+      name:
+        maxLength: 128
+        minLength: 1
+        type: string
+    type: object
 host: localhost:8080
 info:
   contact: {}
@@ -2664,6 +2928,9 @@ paths:
       - apps
   /assets/cloud-accounts:
     get:
+      description: Lists accounts the caller has any grant on; soft-deleted accounts
+        are never listed. Rows without detail access are limited summaries carrying
+        only id, name, provider, limited, can_sync and can_manage.
       parameters:
       - description: search by name
         in: query
@@ -2680,10 +2947,6 @@ paths:
       - description: enabled filter
         in: query
         name: enabled
-        type: boolean
-      - description: include soft-deleted accounts
-        in: query
-        name: include_deleted
         type: boolean
       - default: 1
         description: page
@@ -2731,6 +2994,8 @@ paths:
     post:
       consumes:
       - application/json
+      description: Returns the full detail only to callers holding assets:account:read
+        and a detail grant; otherwise data is {id}.
       parameters:
       - description: cloud account payload
         in: body
@@ -2789,7 +3054,12 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_account.IDResponse'
+              type: object
         "400":
           description: Bad Request
           schema:
@@ -2862,6 +3132,8 @@ paths:
     put:
       consumes:
       - application/json
+      description: Returns the full detail only to callers holding assets:account:read
+        and a detail grant; otherwise data is {id}.
       parameters:
       - description: cloud account ID
         in: path
@@ -2972,19 +3244,22 @@ paths:
   /assets/cloud-accounts/region-options:
     get:
       parameters:
-      - description: cloud provider
+      - description: existing cloud account ID; provider, cloudkey_id and project_id
+          are then ignored
+        in: query
+        name: account_id
+        type: integer
+      - description: cloud provider, required without account_id
         enum:
         - aws
         - aliyun
         - gcp
         in: query
         name: provider
-        required: true
         type: string
-      - description: cloud key ID
+      - description: cloud key ID, required without account_id
         in: query
         name: cloudkey_id
-        required: true
         type: integer
       - description: Explicit GCP target Project ID, independent from credential home
           project
@@ -3013,6 +3288,10 @@ paths:
             $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
         "403":
           description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
           schema:
             $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
         "422":
@@ -3449,6 +3728,25 @@ paths:
       summary: Get instance
       tags:
       - assets
+  /assets/scope:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_module.ScopeSummary'
+              type: object
+      security:
+      - BearerAuth: []
+      summary: Current user's asset data scope summary
+      tags:
+      - assets
   /assets/security-groups:
     get:
       parameters:
@@ -3563,6 +3861,8 @@ paths:
       - assets
   /assets/sync-runs:
     get:
+      description: Lists only runs of accounts the caller reads whole (every family,
+        region, name and tag); runs of soft-deleted accounts are never listed.
       parameters:
       - description: filter by cloud account
         in: query
@@ -6064,6 +6364,652 @@ paths:
       summary: Set role permissions
       tags:
       - roles
+  /system/data-policies:
+    get:
+      parameters:
+      - description: user, group or role
+        in: query
+        name: subject_type
+        type: string
+      - description: subject ID (requires subject_type)
+        in: query
+        name: subject_id
+        type: integer
+      - description: cloud account ID
+        in: query
+        name: account_id
+        type: integer
+      - description: resource_read or account_action
+        in: query
+        name: kind
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/internal_modules_datapolicy.PolicyView'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: List data policies
+      tags:
+      - data-policies
+    post:
+      consumes:
+      - application/json
+      description: account_mode=all requires confirm_all_accounts=true. Unknown fields
+        and non-string tag values are rejected (40002). Returns the full policy only
+        to callers holding system:data_policy:read; otherwise data is {id}.
+      parameters:
+      - description: data policy
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_modules_datapolicy.PolicyInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_datapolicy.PolicyView'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "422":
+          description: 46101 target account invalid, 46102 subject invalid
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Create data policy
+      tags:
+      - data-policies
+  /system/data-policies/{id}:
+    delete:
+      parameters:
+      - description: data policy ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Delete data policy
+      tags:
+      - data-policies
+    get:
+      parameters:
+      - description: data policy ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_datapolicy.PolicyView'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Get data policy
+      tags:
+      - data-policies
+    put:
+      consumes:
+      - application/json
+      description: Replaces the whole policy. expected_updated_at (the updated_at
+        of the version being edited) is required; a stale value fails with 46103 and
+        nothing changes. Unknown fields and non-string tag values are rejected (40002).
+        Returns the full policy only to callers holding system:data_policy:read; otherwise
+        data is {id}.
+      parameters:
+      - description: data policy ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: data policy
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_modules_datapolicy.PolicyInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_datapolicy.PolicyView'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "409":
+          description: 46103 policy changed since it was opened (stale expected_updated_at)
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "422":
+          description: 46101 target account invalid, 46102 subject invalid
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Update data policy
+      tags:
+      - data-policies
+  /system/data-policies/effective:
+    get:
+      parameters:
+      - description: user ID
+        in: query
+        name: user_id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/internal_modules_datapolicy.EffectiveGrant'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Effective data policies of a user
+      tags:
+      - data-policies
+  /system/data-policies/options/accounts:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/internal_modules_datapolicy.AccountOption'
+                  type: array
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Data policy account options
+      tags:
+      - data-policies
+  /system/data-policies/options/subjects:
+    get:
+      parameters:
+      - description: user, group or role
+        in: query
+        name: type
+        required: true
+        type: string
+      - description: case-insensitive name search
+        in: query
+        name: q
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/internal_modules_datapolicy.SubjectOption'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Data policy subject options
+      tags:
+      - data-policies
+  /system/data-policies/preview:
+    post:
+      consumes:
+      - application/json
+      description: Counts per family of the draft, intersected with the caller's own
+        resource read grants. Callers without assets:resource:read get zero for every
+        family. Unknown fields and non-string tag values are rejected (40002).
+      parameters:
+      - description: draft policy (subject and confirmation optional)
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_modules_datapolicy.PolicyInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_datapolicy.PreviewResult'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "422":
+          description: 46101 target account invalid
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Preview data policy matches
+      tags:
+      - data-policies
+  /system/user-groups:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/internal_modules_usergroup.Summary'
+                  type: array
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: List user groups
+      tags:
+      - user-groups
+    post:
+      consumes:
+      - application/json
+      description: Returns the full detail only to callers holding system:user_group:read;
+        otherwise data is {id}.
+      parameters:
+      - description: user group payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_modules_usergroup.CreateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_usergroup.Detail'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Create user group
+      tags:
+      - user-groups
+  /system/user-groups/{id}:
+    delete:
+      parameters:
+      - description: user group ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Delete user group
+      tags:
+      - user-groups
+    get:
+      parameters:
+      - description: user group ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_usergroup.Detail'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Get user group
+      tags:
+      - user-groups
+    put:
+      consumes:
+      - application/json
+      description: Returns the full detail only to callers holding system:user_group:read;
+        otherwise data is {id}.
+      parameters:
+      - description: user group ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: user group payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_modules_usergroup.UpdateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_usergroup.Detail'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Update user group
+      tags:
+      - user-groups
+  /system/user-groups/{id}/members:
+    put:
+      consumes:
+      - application/json
+      description: Returns the full detail only to callers holding system:user_group:read;
+        otherwise data is {id}.
+      parameters:
+      - description: user group ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: member user IDs
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_modules_usergroup.SetMembersRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_usergroup.Detail'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Set user group members
+      tags:
+      - user-groups
   /users:
     get:
       parameters:

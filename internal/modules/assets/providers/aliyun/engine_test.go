@@ -15,6 +15,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/modules/assets/account"
 	assetdatabase "github.com/ArkGravity/optimus/internal/modules/assets/database"
 	assetfirewall "github.com/ArkGravity/optimus/internal/modules/assets/firewall"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
 	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
 	"github.com/ArkGravity/optimus/internal/modules/credentials"
@@ -309,16 +310,16 @@ func TestDatabaseAndFirewallSnapshotsPruneOnlyOwnUnitAndReviveStableIDs(t *testi
 			var originalSG models.AliyunSecurityGroup
 			require.NoError(t, gdb.Where("database_id = ?", "rm-a").First(&originalDB).Error)
 			require.NoError(t, gdb.Where("firewall_id = ?", "sg-a").First(&originalSG).Error)
-			databaseDetail, err := assetdatabase.NewRepo(gdb).FindByKey(context.Background(), fmt.Sprintf("aliyun:database:%d", originalDB.ID), false)
+			databaseDetail, err := assetdatabase.NewRepo(gdb).FindByKey(context.Background(), scope.System(), fmt.Sprintf("aliyun:database:%d", originalDB.ID), false)
 			require.NoError(t, err)
 			rawDatabase, err := json.Marshal(databaseDetail)
 			require.NoError(t, err)
 			require.Contains(t, string(rawDatabase), `"memory_mb":8589934592`)
 			require.Contains(t, string(rawDatabase), `"cpu_count":8`)
 			require.NotContains(t, string(rawDatabase), "discard-me")
-			firewallDetail, err := assetfirewall.NewRepo(gdb).FindByKey(context.Background(), fmt.Sprintf("aliyun:firewall:%d", originalSG.ID), false)
+			firewallDetail, err := assetfirewall.NewRepo(gdb).FindByKey(context.Background(), scope.System(), fmt.Sprintf("aliyun:firewall:%d", originalSG.ID), false)
 			require.NoError(t, err)
-			require.Equal(t, "owner@example.invalid", firewallDetail.NativeDetails.AliyunOutboundRuleFacts[0].DestinationGroupOwnerAccount)
+			require.Empty(t, firewallDetail.NativeDetails.AliyunOutboundRuleFacts[0].DestinationGroupOwnerAccount, "peer owner accounts never leave the read seam")
 			require.Equal(t, "sg-other", firewallDetail.NativeDetails.AliyunOutboundRuleFacts[0].DestinationGroupID)
 
 			empty := New(Options{Transport: allFamiliesFixture(t, func(w http.ResponseWriter, r *http.Request) bool {

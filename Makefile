@@ -9,6 +9,8 @@ export TMPDIR := $(BACKEND_TMP)/work
 export GOCACHE := $(BACKEND_TMP)/go-cache
 export GOLANGCI_LINT_CACHE := $(BACKEND_TMP)/golangci-lint-cache
 SWAG_DIFF_TMP := $(BACKEND_TMP)/swagger-diff
+# Keep scratch and generated Go files under tmp/ out of swag's source scan.
+SWAG_FLAGS := -g cmd/optimus/server.go --parseDependency --parseInternal --exclude tmp
 PERMS_DIFF_TMP := $(BACKEND_TMP)/permissions-diff.md
 
 .PHONY: help backend-cache deps run build test test-int lint swag swagger-diff \
@@ -60,11 +62,11 @@ lint: ## Run golangci-lint
 	golangci-lint run
 
 swag: ## Regenerate Swagger artifacts
-	swag init -g cmd/optimus/server.go -o api/docs --parseDependency --parseInternal
+	swag init $(SWAG_FLAGS) -o api/docs
 	cp api/docs/swagger.json docs/api/swagger.json
 
 swagger-diff: ## Fail when committed Swagger artifacts are stale
-	@swag init -g cmd/optimus/server.go -o "$(SWAG_DIFF_TMP)" --parseDependency --parseInternal >/dev/null
+	@swag init $(SWAG_FLAGS) -o "$(SWAG_DIFF_TMP)" >/dev/null
 	@diff -q "$(SWAG_DIFF_TMP)/swagger.json" api/docs/swagger.json || \
 	  (echo "embedded swagger.json is stale — run 'make swag' and commit"; exit 1)
 	@diff -q "$(SWAG_DIFF_TMP)/swagger.json" docs/api/swagger.json || \

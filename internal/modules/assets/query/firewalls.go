@@ -6,6 +6,7 @@ import (
 
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 type FirewallNativeDetails struct {
@@ -97,6 +98,7 @@ func firewallFrom(row projectionRow) (Firewall, error) {
 		item.NativeDetails.AWSInboundRuleFacts = awsRuleFacts(legacy.Inbound)
 		item.NativeDetails.AWSOutboundRuleFacts = awsRuleFacts(legacy.Outbound)
 	}
+	stripPeerIdentity(&item.NativeDetails)
 	item.InboundRuleCount = len(item.InboundRules)
 	item.OutboundRuleCount = len(item.OutboundRules)
 	return item, nil
@@ -115,24 +117,26 @@ func awsRules(rows []models.SecurityGroupRule, direction string) []resource.Rule
 	}
 	return rules
 }
+
+// awsRuleFacts omits the peer group's owner account; see stripPeerIdentity.
 func awsRuleFacts(rows []models.SecurityGroupRule) []AWSRuleFacts {
 	var facts []AWSRuleFacts
 	for i, row := range rows {
-		if row.OwnerID == "" && row.VPCID == "" && row.PeeringID == "" {
+		if row.VPCID == "" && row.PeeringID == "" {
 			continue
 		}
-		facts = append(facts, AWSRuleFacts{RuleIndex: i, OwnerID: row.OwnerID, VPCID: row.VPCID, PeeringID: row.PeeringID})
+		facts = append(facts, AWSRuleFacts{RuleIndex: i, VPCID: row.VPCID, PeeringID: row.PeeringID})
 	}
 	return facts
 }
-func (r *Repo) ListFirewalls(ctx context.Context, f Filter) ([]Firewall, int64, error) {
+func (r *Repo) ListFirewalls(ctx context.Context, g scope.Grants, f Filter) ([]Firewall, int64, error) {
 	extra := ""
 	var args []any
 	if f.NetworkRef != "" {
 		extra = "facts->>'network_ref' = ?"
 		args = []any{f.NetworkRef}
 	}
-	rows, total, err := r.page(ctx, firewallSources, f, extra, args)
+	rows, total, err := r.page(ctx, g, scope.FamilyFirewall, firewallSources, f, extra, args)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -145,11 +149,31 @@ func (r *Repo) ListFirewalls(ctx context.Context, f Filter) ([]Firewall, int64, 
 	}
 	return items, total, nil
 }
-func (r *Repo) FindFirewall(ctx context.Context, key string, includeDeleted bool) (*Firewall, error) {
-	row, err := r.find(ctx, firewallSources, key, "firewall", includeDeleted)
+func (r *Repo) FindFirewall(ctx context.Context, g scope.Grants, key string, includeDeleted bool) (*Firewall, error) {
+	row, err := r.find(ctx, g, scope.FamilyFirewall, firewallSources, key, "firewall", includeDeleted)
 	if err != nil {
 		return nil, err
 	}
 	item, err := firewallFrom(*row)
 	return &item, err
+}
+
+// stripPeerIdentity removes the names and owner accounts of peer security
+// groups referenced by rules. A peer group may be outside the caller's data
+// scope (or deleted or unmanaged), so only its native ID reference is kept.
+// Peer resolution against the caller's scope is out of scope for this phase.
+func stripPeerIdentity(details *FirewallNativeDetails) {
+	for _, facts := range [][]AliyunRuleFacts{details.AliyunInboundRuleFacts, details.AliyunOutboundRuleFacts} {
+		for i := range facts {
+			facts[i].SourceGroupName = ""
+			facts[i].SourceGroupOwnerAccount = ""
+			facts[i].DestinationGroupName = ""
+			facts[i].DestinationGroupOwnerAccount = ""
+		}
+	}
+	for _, facts := range [][]AWSRuleFacts{details.AWSInboundRuleFacts, details.AWSOutboundRuleFacts} {
+		for i := range facts {
+			facts[i].OwnerID = ""
+		}
+	}
 }

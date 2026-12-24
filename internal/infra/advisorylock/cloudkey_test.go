@@ -19,3 +19,10 @@ func TestApplicationLockKeyIsDeterministicDistinctAndSignedSafe(t *testing.T) {
 	require.NotEqual(t, applicationLockKey(42), cloudKeyLockKey(42))
 	require.GreaterOrEqual(t, applicationLockKey(math.MaxUint64), int64(0))
 }
+
+func TestSeedLockKeyIsDeterministicDistinctAndSignedSafe(t *testing.T) {
+	require.Equal(t, seedLockKey(), seedLockKey())
+	require.NotEqual(t, seedLockKey(), cloudKeyLockKey(0))
+	require.NotEqual(t, seedLockKey(), applicationLockKey(0))
+	require.GreaterOrEqual(t, seedLockKey(), int64(0))
+}

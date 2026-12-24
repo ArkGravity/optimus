@@ -5,12 +5,16 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"strconv"
 	"strings"
 
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
+	"github.com/ArkGravity/optimus/internal/infra/advisorylock"
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/audit"
 )
 
 type Options struct {
@@ -30,11 +34,31 @@ func Run(ctx context.Context, gdb *gorm.DB, opts Options) (*Result, error) {
 	result := &Result{}
 
 	if err := gdb.Transaction(func(tx *gorm.DB) error {
-		if err := ensureBuiltinRoles(ctx, tx); err != nil {
+		// Concurrent seeds run one after the other.
+		if err := advisorylock.LockSeed(ctx, tx); err != nil {
+			return err
+		}
+		// Decide before creating anything whether this is a fresh install.
+		fresh, err := isFreshInstall(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if afterFreshCheck != nil {
+			afterFreshCheck()
+		}
+		adminCreated, err := ensureBuiltinRoles(ctx, tx)
+		if err != nil {
 			return err
 		}
 		if err := bindAdminPermissions(ctx, tx); err != nil {
 			return err
+		}
+		// Initialise only when this transaction itself created the admin role
+		// of a fresh install; a role another run committed meanwhile does not count.
+		if fresh && adminCreated {
+			if err := ensureInitialAdminPolicies(ctx, tx); err != nil {
+				return err
+			}
 		}
 		if err := bindViewerPermissions(ctx, tx); err != nil {
 			return err
@@ -57,31 +81,114 @@ func Run(ctx context.Context, gdb *gorm.DB, opts Options) (*Result, error) {
 	return result, nil
 }
 
-func ensureBuiltinRoles(ctx context.Context, tx *gorm.DB) error {
+// initialPoliciesAction is the audit action of the one-time policy setup.
+const initialPoliciesAction = "seed.initial_data_policies"
+
+// isFreshInstall reports whether the database shows no trace of an earlier
+// installation: no user and no role row (soft-deleted rows included), and no
+// earlier initial-policy event. Anything else is a repair or an upgrade, which
+// never receives the initial data policies.
+func isFreshInstall(ctx context.Context, tx *gorm.DB) (bool, error) {
+	var n int64
+	if err := tx.WithContext(ctx).Unscoped().Model(&models.User{}).Count(&n).Error; err != nil || n > 0 {
+		return false, err
+	}
+	if err := tx.WithContext(ctx).Unscoped().Model(&models.Role{}).Count(&n).Error; err != nil || n > 0 {
+		return false, err
+	}
+	if err := tx.WithContext(ctx).Model(&models.AuditLog{}).Where("action = ?", initialPoliciesAction).Count(&n).Error; err != nil || n > 0 {
+		return false, err
+	}
+	return true, nil
+}
+
+// afterFreshCheck is a test hook that runs between the fresh-install check and
+// role creation; nil in production.
+var afterFreshCheck func()
+
+// ensureBuiltinRoles creates or repairs the builtin roles and reports whether
+// this transaction inserted the admin role.
+func ensureBuiltinRoles(ctx context.Context, tx *gorm.DB) (bool, error) {
 	roles := []models.Role{
 		{Code: "admin", Name: "role.admin", Description: "Full access", IsBuiltin: true},
 		{Code: "viewer", Name: "role.viewer", Description: "Read-only", IsBuiltin: true},
 		{Code: "editor", Name: "role.editor", Description: "Full access except system administration", IsBuiltin: true},
 	}
+	adminCreated := false
 	for i := range roles {
 		var existing models.Role
 		err := tx.WithContext(ctx).Where("code = ?", roles[i].Code).First(&existing).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			if err := tx.Create(&roles[i]).Error; err != nil {
-				return err
+				return false, err
 			}
+			adminCreated = adminCreated || roles[i].Code == "admin"
 			continue
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
 		if err := tx.WithContext(ctx).Model(&existing).Updates(map[string]any{
 			"name": roles[i].Name, "description": roles[i].Description, "is_builtin": true,
 		}).Error; err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return adminCreated, nil
+}
+
+// ensureInitialAdminPolicies gives the admin role of a fresh install full asset
+// data scope: read on every family of every account, and manage on every
+// account. It runs only when isFreshInstall held and this run created the
+// admin role, so a rerun, a restored
+// backup or a repaired role never re-adds deleted policies, and an upgraded
+// installation gets none (the operator creates them by hand).
+func ensureInitialAdminPolicies(ctx context.Context, tx *gorm.DB) error {
+	var role models.Role
+	if err := tx.WithContext(ctx).Where("code = ?", "admin").First(&role).Error; err != nil {
+		return err
+	}
+	manage := "manage"
+	policies := []models.AssetAccessPolicy{
+		{
+			Name:        "Administrators: read all asset data",
+			Description: "Created by the initial seed.",
+			RoleID:      &role.ID,
+			Kind:        "resource_read",
+			AccountMode: "all",
+			// Byte-sorted, as the families check constraint requires.
+			Families:   models.StringArray{"database", "firewall", "instance", "network"},
+			Regions:    models.StringArray{},
+			TagPresent: models.StringArray{},
+			TagExact:   datatypes.JSON("{}"),
+		},
+		{
+			Name:        "Administrators: manage all cloud accounts",
+			Description: "Created by the initial seed.",
+			RoleID:      &role.ID,
+			Kind:        "account_action",
+			AccountMode: "all",
+			Families:    models.StringArray{},
+			Regions:     models.StringArray{},
+			TagPresent:  models.StringArray{},
+			TagExact:    datatypes.JSON("{}"),
+			Action:      &manage,
+		},
+	}
+	ids := make([]uint64, 0, len(policies))
+	for i := range policies {
+		if err := tx.WithContext(ctx).Create(&policies[i]).Error; err != nil {
+			return err
+		}
+		ids = append(ids, policies[i].ID)
+	}
+	// Seed has no actor; the event records the initialisation with a nil user.
+	return audit.NewRecorder(tx).Record(ctx, audit.Event{
+		Action:     initialPoliciesAction,
+		TargetType: "role",
+		TargetID:   strconv.FormatUint(role.ID, 10),
+		Payload:    map[string]any{"role": "admin", "policy_ids": ids},
+	})
 }
 
 func bindAdminPermissions(ctx context.Context, tx *gorm.DB) error {
@@ -208,6 +315,8 @@ func ensureInitialMenus(ctx context.Context, tx *gorm.DB) error {
 		{Code: "system", Name: "menu.system_group", Path: "/system", Component: "", Icon: "setting", Children: []spec{
 			{Code: "system.users", Name: "menu.system.users", Path: "/system/users", Component: "system/users/List", PermissionCode: sp("system:user:read")},
 			{Code: "system.roles", Name: "menu.system.roles", Path: "/system/roles", Component: "system/roles/List", PermissionCode: sp("system:role:read")},
+			{Code: "system.user_groups", Name: "menu.system.user_groups", Path: "/system/user-groups", Component: "system/user-groups/List", PermissionCode: sp("system:user_group:read")},
+			{Code: "system.data_policies", Name: "menu.system.data_policies", Path: "/system/data-policies", Component: "system/data-policies/List", PermissionCode: sp("system:data_policy:read")},
 			{Code: "system.permissions", Name: "menu.system.permissions", Path: "/system/permissions", Component: "system/permissions/List", PermissionCode: sp("system:permission:read")},
 			{Code: "system.menus", Name: "menu.system.menus", Path: "/system/menus", Component: "system/menus/List", PermissionCode: sp("system:menu:read")},
 			{Code: "system.audit_logs", Name: "menu.system.audit_logs", Path: "/system/audit-logs", Component: "system/audit-logs/List", PermissionCode: sp("system:audit:read")},

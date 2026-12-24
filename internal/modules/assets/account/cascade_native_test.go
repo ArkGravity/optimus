@@ -3,7 +3,6 @@
 package account
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -40,7 +39,7 @@ func seedAllProviderFamilies(t *testing.T, db *gorm.DB, id uint64, region, suffi
 }
 func TestRepo_CascadeAllNativeFamilies(t *testing.T) {
 	repo, db := setupRepo(t)
-	ctx := context.Background()
+	ctx := sysCtx()
 	key := dbtest.SeedCloudKey(t, db, "cascade-all")
 	row := dbtest.SeedCloudAccount(t, db, key.ID, "all", "us-east-1", "us-west-2")
 	other := dbtest.SeedCloudAccount(t, db, key.ID, "other", "us-east-1")
@@ -77,7 +76,7 @@ func TestRepo_CascadeAllNativeFamilies(t *testing.T) {
 }
 func TestRepo_CascadeNativeFailureRollsBack(t *testing.T) {
 	repo, db := setupRepo(t)
-	ctx := context.Background()
+	ctx := sysCtx()
 	key := dbtest.SeedCloudKey(t, db, "cascade-rollback")
 	row := dbtest.SeedCloudAccount(t, db, key.ID, "rollback-all", "us-east-1")
 	rows := seedAllProviderFamilies(t, db, row.ID, "us-east-1", "rollback")
@@ -95,7 +94,7 @@ func TestRepo_CascadeNativeFailureRollsBack(t *testing.T) {
 func TestService_CascadeNativeRegionAndAccountLifecycle(t *testing.T) {
 	svc, repo, _, key := setupSvc(t)
 	db := repo.DB()
-	ctx := context.Background()
+	ctx := sysCtx()
 	detail, err := svc.Create(ctx, 7, "", "", CreateRequest{Name: "native-lifecycle", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: []string{"us-east-1", "us-west-2"}})
 	require.NoError(t, err)
 	rows := seedAllProviderFamilies(t, db, detail.ID, "us-east-1", "removed")
@@ -132,7 +131,7 @@ func TestService_CascadeNativeRegionAndAccountLifecycle(t *testing.T) {
 
 func TestRepo_CascadeUnscopedKeepsHistory(t *testing.T) {
 	repo, db := setupRepo(t)
-	ctx := context.Background()
+	ctx := sysCtx()
 	key := dbtest.SeedCloudKey(t, db, "unscoped-cleanup")
 	row := dbtest.SeedCloudAccount(t, db, key.ID, "unscoped", "us-east-1")
 	rows := seedAllProviderFamilies(t, db, row.ID, "us-east-1", "historical")
@@ -150,7 +149,7 @@ func TestRepo_CascadeUnscopedKeepsHistory(t *testing.T) {
 func TestService_RegionShrinkNativeFailureRollsBack(t *testing.T) {
 	svc, repo, recorder, key := setupSvc(t)
 	db := repo.DB()
-	ctx := context.Background()
+	ctx := sysCtx()
 	detail, err := svc.Create(ctx, 7, "", "", CreateRequest{Name: "region-rollback", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: []string{"us-east-1", "us-west-2"}})
 	require.NoError(t, err)
 	other := dbtest.SeedCloudAccount(t, db, key.ID, "other-scope", "us-east-1")

@@ -78,6 +78,9 @@ Auto-generated from `internal/infra/permissions/codes.go`. Run `make dump-perms`
 | Code | Name (i18n) | Description |
 |---|---|---|
 | `system:audit:read` | `perm.system.audit.read` | Read audit logs |
+| `system:data_policy:delete` | `perm.system.data_policy.delete` | Delete asset data policies |
+| `system:data_policy:read` | `perm.system.data_policy.read` | Read asset data policies |
+| `system:data_policy:write` | `perm.system.data_policy.write` | Create/update asset data policies |
 | `system:menu:delete` | `perm.system.menu.delete` | Delete menus |
 | `system:menu:read` | `perm.system.menu.read` | Read menus |
 | `system:menu:write` | `perm.system.menu.write` | Create/update menus |
@@ -89,4 +92,7 @@ Auto-generated from `internal/infra/permissions/codes.go`. Run `make dump-perms`
 | `system:user:read` | `perm.system.user.read` | Read users |
 | `system:user:reset_pass` | `perm.system.user.reset_pass` | Reset user password as admin |
 | `system:user:write` | `perm.system.user.write` | Create/update users |
+| `system:user_group:delete` | `perm.system.user_group.delete` | Delete user groups |
+| `system:user_group:read` | `perm.system.user_group.read` | Read user groups and members |
+| `system:user_group:write` | `perm.system.user_group.write` | Create/update user groups and set members |
 

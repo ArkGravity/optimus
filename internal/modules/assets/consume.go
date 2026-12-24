@@ -1,6 +1,9 @@
 // Package assets exposes a read-only Consumer seam so downstream modules can
 // look up discovered resource snapshots without going through HTTP. Resource
 // lookups intentionally have no purpose parameter and produce no audit rows.
+// Every method takes the caller's data scope explicitly: a user's grants, or
+// scope.System() for trusted background work. Rows outside the scope, and rows
+// of soft-deleted accounts, are filtered before ambiguity is judged.
 package assets
 
 import (
@@ -17,6 +20,7 @@ import (
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/modules/assets/query"
 	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
+	datascope "github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 // Instance is the read-side view of a live instance snapshot.
@@ -58,10 +62,10 @@ var ErrAssetsInstanceAmbiguous = errors.New("multiple assets match instance look
 
 // Consumer is the stable read-only assets seam used by downstream modules.
 type Consumer interface {
-	LookupInstanceByPrivateIP(ctx context.Context, ip netip.Addr) (*Instance, error)
-	LookupInstanceByPrivateIPScoped(ctx context.Context, ip netip.Addr, scope InstanceScope) (*Instance, error)
-	LookupInstanceByID(ctx context.Context, accountID int64, region, instanceID string) (*Instance, error)
-	ListInstancesByVPC(ctx context.Context, accountID int64, region, vpcID string) ([]Instance, error)
+	LookupInstanceByPrivateIP(ctx context.Context, g datascope.Grants, ip netip.Addr) (*Instance, error)
+	LookupInstanceByPrivateIPScoped(ctx context.Context, g datascope.Grants, ip netip.Addr, scope InstanceScope) (*Instance, error)
+	LookupInstanceByID(ctx context.Context, g datascope.Grants, accountID int64, region, instanceID string) (*Instance, error)
+	ListInstancesByVPC(ctx context.Context, g datascope.Grants, accountID int64, region, vpcID string) ([]Instance, error)
 }
 
 type consumer struct{ db *gorm.DB }
@@ -69,11 +73,11 @@ type consumer struct{ db *gorm.DB }
 // NewConsumer constructs a Consumer backed by the assets database tables.
 func NewConsumer(db *gorm.DB) Consumer { return &consumer{db: db} }
 
-func (c *consumer) LookupInstanceByPrivateIP(ctx context.Context, ip netip.Addr) (*Instance, error) {
-	return c.LookupInstanceByPrivateIPScoped(ctx, ip, InstanceScope{})
+func (c *consumer) LookupInstanceByPrivateIP(ctx context.Context, g datascope.Grants, ip netip.Addr) (*Instance, error) {
+	return c.LookupInstanceByPrivateIPScoped(ctx, g, ip, InstanceScope{})
 }
 
-func (c *consumer) LookupInstanceByPrivateIPScoped(ctx context.Context, ip netip.Addr, scope InstanceScope) (*Instance, error) {
+func (c *consumer) LookupInstanceByPrivateIPScoped(ctx context.Context, g datascope.Grants, ip netip.Addr, scope InstanceScope) (*Instance, error) {
 	if !ip.IsValid() || ip.Zone() != "" {
 		return nil, validationError("IP address must be valid and unzoned")
 	}
@@ -90,7 +94,9 @@ func (c *consumer) LookupInstanceByPrivateIPScoped(ctx context.Context, ip netip
 	if err := f.Validate(); err != nil {
 		return nil, err
 	}
-	rows, _, err := query.NewRepo(c.db).ListInstances(ctx, f)
+	// The scoped projection drops invisible rows in SQL, so a hidden instance
+	// sharing the address never makes the lookup ambiguous.
+	rows, _, err := query.NewRepo(c.db).ListInstances(ctx, g, f)
 	if err != nil {
 		return nil, databaseError(err)
 	}
@@ -146,19 +152,19 @@ func firstAddress(groups ...[]string) netip.Addr {
 	return netip.Addr{}
 }
 
-func (c *consumer) LookupInstanceByID(ctx context.Context, accountID int64, region, instanceID string) (*Instance, error) {
+func (c *consumer) LookupInstanceByID(ctx context.Context, g datascope.Grants, accountID int64, region, instanceID string) (*Instance, error) {
 	region = strings.TrimSpace(region)
 	instanceID = strings.TrimSpace(instanceID)
 	if err := validateTuple(accountID, region, instanceID, "instance ID"); err != nil {
 		return nil, err
 	}
-	return c.findOne(ctx,
+	return c.findOne(ctx, g,
 		"aws_instances.cloud_account_id = ? AND aws_instances.region = ? AND aws_instances.instance_id = ?",
 		accountID, region, instanceID,
 	)
 }
 
-func (c *consumer) ListInstancesByVPC(ctx context.Context, accountID int64, region, vpcID string) ([]Instance, error) {
+func (c *consumer) ListInstancesByVPC(ctx context.Context, g datascope.Grants, accountID int64, region, vpcID string) ([]Instance, error) {
 	region = strings.TrimSpace(region)
 	vpcID = strings.TrimSpace(vpcID)
 	if err := validateTuple(accountID, region, vpcID, "VPC ID"); err != nil {
@@ -166,7 +172,11 @@ func (c *consumer) ListInstancesByVPC(ctx context.Context, accountID int64, regi
 	}
 
 	rows := make([]consumerRow, 0)
-	err := c.baseQuery(ctx).
+	base, ok := c.baseQuery(ctx, g)
+	if !ok {
+		return []Instance{}, nil
+	}
+	err := base.
 		Where("aws_instances.cloud_account_id = ?", accountID).
 		Where("aws_instances.region = ?", region).
 		Where("aws_instances.vpc_id = ?", vpcID).
@@ -183,9 +193,13 @@ func (c *consumer) ListInstancesByVPC(ctx context.Context, accountID int64, regi
 	return items, nil
 }
 
-func (c *consumer) findOne(ctx context.Context, where string, args ...any) (*Instance, error) {
+func (c *consumer) findOne(ctx context.Context, g datascope.Grants, where string, args ...any) (*Instance, error) {
+	base, ok := c.baseQuery(ctx, g)
+	if !ok {
+		return nil, ErrAssetsInstanceNotFound
+	}
 	var row consumerRow
-	err := c.baseQuery(ctx).
+	err := base.
 		Where(where, args...).
 		Order("aws_instances.last_seen_at DESC, aws_instances.id DESC").
 		Limit(1).
@@ -220,7 +234,22 @@ type consumerRow struct {
 	SubnetID     string         `gorm:"column:subnet_id"`
 }
 
-func (c *consumer) baseQuery(ctx context.Context) *gorm.DB {
+// instanceColumns names aws_instances columns for the instance predicate. The
+// instance family has no tagless providers, so no provider column is needed.
+var instanceColumns = datascope.Columns{
+	Account: "aws_instances.cloud_account_id",
+	Region:  "aws_instances.region",
+	Name:    "aws_instances.name",
+	Tags:    "aws_instances.tags",
+}
+
+// baseQuery selects live AWS instances of live accounts within the instance
+// read scope. ok is false when the scope matches nothing.
+func (c *consumer) baseQuery(ctx context.Context, g datascope.Grants) (*gorm.DB, bool) {
+	pred, args := g.PredicateCols(datascope.FamilyInstance, instanceColumns)
+	if pred == "FALSE" {
+		return nil, false
+	}
 	return c.db.WithContext(ctx).
 		Table("aws_instances").
 		Select(`
@@ -238,8 +267,9 @@ func (c *consumer) baseQuery(ctx context.Context) *gorm.DB {
 			host(aws_instances.public_ip) AS public_ip_text,
 			aws_instances.vpc_id,
 			aws_instances.subnet_id`).
-		Joins("LEFT JOIN cloud_accounts ON cloud_accounts.id = aws_instances.cloud_account_id").
-		Where("aws_instances.deleted_at IS NULL")
+		Joins("JOIN cloud_accounts ON cloud_accounts.id = aws_instances.cloud_account_id AND cloud_accounts.deleted_at IS NULL").
+		Where("aws_instances.deleted_at IS NULL").
+		Where(pred, args...), true
 }
 
 func (r consumerRow) instance() Instance {

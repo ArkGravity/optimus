@@ -24,6 +24,7 @@ import (
 	aliyunprovider "github.com/ArkGravity/optimus/internal/modules/assets/providers/aliyun"
 	awsprovider "github.com/ArkGravity/optimus/internal/modules/assets/providers/aws"
 	gcpprovider "github.com/ArkGravity/optimus/internal/modules/assets/providers/gcp"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/internal/modules/assets/securitygroup"
 	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
 	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
@@ -60,6 +61,7 @@ type Module struct {
 	securityGroupHandler *securitygroup.Handler
 	databaseHandler      *assetdatabase.Handler
 	runsHandler          *runs.Handler
+	scopeResolver        *scope.Resolver
 	cancel               context.CancelFunc
 	workers              workerGroup
 }
@@ -88,6 +90,7 @@ func Wire(rootCtx context.Context, in Input) *Module {
 		securityGroupHandler: securitygroup.NewHandler(securitygroup.NewService(securitygroup.NewRepo(in.DB))),
 		databaseHandler:      assetdatabase.NewHandler(assetdatabase.NewService(assetdatabase.NewRepo(in.DB))),
 		runsHandler:          runs.NewHandler(runs.NewService(runsRepo)),
+		scopeResolver:        scope.NewResolver(in.DB),
 		cancel:               cancel,
 	}
 	module.accountHandler = account.NewHandler(accountService)
@@ -151,10 +154,15 @@ func (m *Module) Shutdown(ctx context.Context) error {
 }
 
 func (m *Module) MountRoutes(protected *gin.RouterGroup, cache *rbac.PermissionCache) {
-	group := protected.Group("/assets")
+	// protected already chains JWTAuth and RequireActiveUser; the data scope
+	// resolves per request after them and before any asset handler.
+	group := protected.Group("/assets", scope.Middleware(m.scopeResolver))
 	requirePermission := func(code string) gin.HandlerFunc {
 		return middleware.RequirePermission(cache, code)
 	}
+	// Authenticated callers read their own scope summary; no extra code.
+	group.GET("/scope", handleScopeSummary)
+	m.accountHandler.SetPermissionLookup(cache.Get)
 	m.accountHandler.Mount(group, requirePermission)
 	m.instanceHandler.Mount(group, requirePermission)
 	m.firewallHandler.Mount(group, requirePermission)
@@ -164,8 +172,36 @@ func (m *Module) MountRoutes(protected *gin.RouterGroup, cache *rbac.PermissionC
 	m.runsHandler.Mount(group, requirePermission)
 }
 
+// ScopeSummary tells the UI which asset surfaces the caller's data scope
+// opens, without exposing any policy detail.
+type ScopeSummary struct {
+	HasReadGrant     bool     `json:"has_read_grant"`
+	Families         []string `json:"families"`
+	CanCreateAccount bool     `json:"can_create_account"`
+}
+
+// handleScopeSummary godoc
+// @Summary      Current user's asset data scope summary
+// @Tags         assets
+// @Security     BearerAuth
+// @Produce      json
+// @Success      200 {object} response.Envelope{data=ScopeSummary}
+// @Router       /assets/scope [get]
+func handleScopeSummary(c *gin.Context) {
+	g := scope.FromContext(c.Request.Context())
+	families := make([]string, 0, 4)
+	for _, f := range g.ReadFamilies() {
+		families = append(families, string(f))
+	}
+	response.Success(c, ScopeSummary{
+		HasReadGrant:     g.HasRead(),
+		Families:         families,
+		CanCreateAccount: g.CanCreateAccount(),
+	})
+}
+
 type accountSyncService interface {
-	Get(context.Context, uint64) (*account.Detail, error)
+	GetForSync(context.Context, uint64) (*account.Detail, error)
 	RecordSyncTrigger(context.Context, *uint64, string, string, uint64)
 }
 
@@ -183,7 +219,13 @@ func newManualSyncTrigger(rootCtx context.Context, service accountSyncService, e
 		logger = slog.Default()
 	}
 	return func(c *gin.Context, accountID uint64) {
-		detail, err := service.Get(c.Request.Context(), accountID)
+		// The operate grant is checked before the account lookup, the disabled
+		// and busy checks, the lock and the trigger audit.
+		if err := account.AuthorizeAction(c.Request.Context(), accountID, scope.ActionOperate); err != nil {
+			response.Error(c, err)
+			return
+		}
+		detail, err := service.GetForSync(c.Request.Context(), accountID)
 		if err != nil {
 			response.Error(c, err)
 			return

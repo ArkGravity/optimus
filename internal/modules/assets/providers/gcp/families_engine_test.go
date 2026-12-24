@@ -13,6 +13,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/account"
 	"github.com/ArkGravity/optimus/internal/modules/assets/query"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
 	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
 	"github.com/stretchr/testify/require"
@@ -108,7 +109,7 @@ func TestEngineAllGCPFamiliesSDKToNativeTables(t *testing.T) {
 	for _, run := range recorded {
 		require.Equal(t, "success", run.Status)
 	}
-	items, total, err := query.NewRepo(gdb).ListDatabases(context.Background(), query.Filter{Page: 1, Size: 20})
+	items, total, err := query.NewRepo(gdb).ListDatabases(context.Background(), scope.System(), query.Filter{Page: 1, Size: 20})
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.Len(t, items, 2)

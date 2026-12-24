@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 func TestHandler_Create_UnsupportedProviderUsesDomainError(t *testing.T) {
@@ -24,6 +25,8 @@ func TestHandler_Create_UnsupportedProviderUsesDomainError(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/accounts", bytes.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
+	// The create grant is checked first; this test covers provider validation.
+	request = request.WithContext(scope.WithGrants(request.Context(), scope.System()))
 	router.ServeHTTP(recorder, request)
 
 	require.Equal(t, http.StatusUnprocessableEntity, recorder.Code)

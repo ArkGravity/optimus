@@ -3,11 +3,11 @@ import { useRoute, type RouteLocationNormalizedLoaded } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { highlightsInventory, inventorySections } from '@/views/assets/sections'
 import { dockerSections, kubernetesSections } from '@/views/containers/sections'
+import { canOpenSection, type SectionAccess } from '@/utils/section-access'
 
-export interface PageSection {
+export interface PageSection extends SectionAccess {
   key: string
   label: string
-  permissions: readonly string[]
 }
 
 export interface SectionGroup {
@@ -58,7 +58,7 @@ function resolveSections(group: () => SectionGroup | undefined) {
   const auth = useAuthStore()
   const route = useRoute()
   const available = computed(() =>
-    group()?.sections.filter(section => section.permissions.some(permission => auth.permissions.includes(permission))) ?? [],
+    group()?.sections.filter(section => canOpenSection(section, auth.permissions)) ?? [],
   )
   const active = computed(() => {
     const current = group()

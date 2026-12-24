@@ -51,7 +51,8 @@ func HTTPStatus(c Code) int {
 		c == CodeDockerHostInUse || c == CodeDockerResourceConflict ||
 		c == CodeDockerComposeInUse || c == CodeDockerComposeProjectExists ||
 		c == CodeDockerDeploymentBusy || c == CodeDockerHostKeyMismatch ||
-		c == CodeGitRepoInUse || c == CodeGitRepoSSHKeyInUse:
+		c == CodeGitRepoInUse || c == CodeGitRepoSSHKeyInUse ||
+		c == CodeUserGroupAlreadyExists || c == CodeDataPolicyVersionConflict:
 		return 409
 	case c == CodeAssetsCloudAccountNotFound || c == CodeAssetsVPCNotFound || c == CodeGitRefNotFound:
 		return 404
@@ -61,7 +62,8 @@ func HTTPStatus(c Code) int {
 		c == CodeAssetsCloudAccountDisabled ||
 		c == CodeAssetsCloudKeyNotFound || c == CodeAssetsConfig ||
 		c == CodeDockerHostConfigInvalid ||
-		c == CodeDockerComposeInvalid || c == CodeDockerComposeUnavailable:
+		c == CodeDockerComposeInvalid || c == CodeDockerComposeUnavailable ||
+		c == CodeDataPolicyTargetInvalid || c == CodeDataPolicySubjectInvalid:
 		return 422
 	case c == CodeAssetsUnexpectedResponse:
 		return 502

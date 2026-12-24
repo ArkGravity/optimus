@@ -10,6 +10,15 @@ Every published release upgrades the previous one in place:
 2. Switch to the new version: set `OPTIMUS_VERSION` and run `docker compose pull`, or replace the binary.
 3. Run `migrate`, then `seed`. Compose does both on `docker compose up -d --no-build`; for the binary run `optimus migrate -config <file> -dir up` and `optimus seed -config <file>`.
 4. Start the server and check sign-in and `GET /api/v1/health`.
+5. Upgrading to the first release with asset data permissions: seed never adds
+   data policies to an existing installation, so the admin sees no asset data
+   until they exist. Before upgrading, verify the admin user still holds the
+   `admin` role (seed does not repair the binding). After upgrading, create two
+   policies for the `admin` role under `/system/data-policies` by hand:
+   `resource_read` for all accounts with all four families (instance, network,
+   firewall, database), and `account_action` for all accounts with action
+   `manage`. Follow the
+   [production upgrade checklist](../testing/inventory.md#production-upgrade-to-data-permissions).
 
 `seed` is idempotent: it adds new built-in menus and permissions and grants them to built-in roles. Custom roles keep their existing grants but must be granted new permissions explicitly (for example `k8s:storage:read`, `docker:environment:read`, `docker:environment:write`, `docker:compose:read`, `docker:compose:write`, `docker:compose:deploy`,
 `credentials:git_repo:read`, `credentials:git_repo:write`,

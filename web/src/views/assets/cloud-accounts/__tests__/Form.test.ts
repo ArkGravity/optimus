@@ -105,6 +105,7 @@ describe('CloudAccount Form', () => {
       project_id: '', external_account_id: '', scope_revision: 1,
       regions_count: 1, enabled_regions: ['eu-west-1'], enabled: false, description: 'old desc',
       created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+      limited: false as const, can_sync: true, can_manage: true,
     }
     const wrapper = mount(Form, {
       props: { open: true, editing },
@@ -121,6 +122,24 @@ describe('CloudAccount Form', () => {
     expect(apis.account.update).toHaveBeenCalledWith(7, {
       name: 'renamed', enabled_regions: ['ap-southeast-1'], enabled: true, description: 'old desc',
     })
+  })
+
+  it('loads regions for an existing account by account ID only', async () => {
+    const apis = makeApis()
+    const editing = {
+      id: 7, name: 'old', provider: 'gcp' as const, cloudkey_id: 11, cloudkey_name: 'gcp-prod',
+      project_id: 'target-project', external_account_id: '', scope_revision: 1,
+      regions_count: 1, enabled_regions: ['europe-west1'], enabled: true, description: '',
+      created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', limited: false as const, can_sync: true, can_manage: true,
+    }
+    const wrapper = mount(Form, {
+      props: { open: true, editing },
+      global: { provide: { assetsAccountApi: apis.account, cloudKeyApi: apis.cloudKey }, stubs },
+    })
+    await nextTick(); await nextTick()
+    await wrapper.get('[data-testid="load-regions"]').trigger('click')
+    await nextTick(); await nextTick()
+    expect(apis.account.regionOptions).toHaveBeenCalledWith({ account_id: 7 })
   })
 
   it('shows the derived immutable AWS provider and does not call the API when validation fails', async () => {

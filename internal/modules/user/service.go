@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
@@ -153,15 +154,30 @@ func (s *Service) Delete(ctx context.Context, actorID uint64, ip, ua string, id 
 	if before.Username == s.opts.AdminUsername {
 		return apperr.New(apperr.CodeCannotDeleteAdmin, "user.delete_admin", "cannot delete the built-in admin user")
 	}
-	if err := s.repo.SoftDelete(ctx, id); err != nil {
+	// The soft delete, removal of the user's group memberships and data
+	// policies, and the audit event commit or roll back together.
+	err = s.repo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		refs, err := SoftDeleteTx(tx, id)
+		if err != nil {
+			return err
+		}
+		return s.audit.WithTx(tx).Record(ctx, audit.Event{
+			UserID: &actorID, Action: "user.delete", TargetType: "user", TargetID: before.IDString(),
+			Payload: map[string]any{
+				"before":     map[string]any{"username": before.Username},
+				"policy_ids": refs.PolicyIDs,
+				"group_ids":  refs.GroupIDs,
+			},
+			IP: ip, UserAgent: ua,
+		})
+	})
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return apperr.New(apperr.CodeNotFound, "common.not_found", "user not found")
+		}
 		return err
 	}
 	s.cache.InvalidateUser(id)
-	_ = s.audit.Record(ctx, audit.Event{
-		UserID: &actorID, Action: "user.delete", TargetType: "user", TargetID: before.IDString(),
-		Payload: map[string]any{"before": map[string]any{"username": before.Username}},
-		IP:      ip, UserAgent: ua,
-	})
 	return nil
 }
 
@@ -194,14 +210,29 @@ func (s *Service) SetStatus(ctx context.Context, actorID uint64, ip, ua string, 
 		}
 		return err
 	}
-	if err := s.repo.Update(ctx, id, map[string]any{"status": status}); err != nil {
+	// Status change, refresh-token revocation (on disable) and the audit row
+	// commit together, so a disabled user keeps no session able to refresh.
+	err := s.repo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&models.User{}).Where("id = ?", id).Update("status", status).Error; err != nil {
+			return err
+		}
+		if status == "disabled" {
+			if err := tx.Model(&models.RefreshToken{}).
+				Where("user_id = ? AND revoked_at IS NULL", id).
+				Update("revoked_at", time.Now()).Error; err != nil {
+				return err
+			}
+		}
+		return s.audit.WithTx(tx).Record(ctx, audit.Event{
+			UserID: &actorID, Action: "user.set_status", TargetType: "user", TargetID: uintToStr(id),
+			Payload: map[string]any{"status": status},
+			IP:      ip, UserAgent: ua,
+		})
+	})
+	if err != nil {
 		return err
 	}
-	_ = s.audit.Record(ctx, audit.Event{
-		UserID: &actorID, Action: "user.set_status", TargetType: "user", TargetID: uintToStr(id),
-		Payload: map[string]any{"status": status},
-		IP:      ip, UserAgent: ua,
-	})
+	s.cache.InvalidateUser(id)
 	return nil
 }
 

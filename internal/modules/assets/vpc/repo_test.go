@@ -13,6 +13,7 @@ import (
 
 	"github.com/ArkGravity/optimus/internal/infra/db"
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/tests/dbtest"
 )
 
@@ -33,10 +34,9 @@ func TestRepoListFiltersMapsOrdersAndIncludesDeleted(t *testing.T) {
 		require.NoError(t, gdb.Create(&rows[i]).Error)
 	}
 	require.NoError(t, gdb.Delete(&rows[1]).Error)
-	require.NoError(t, gdb.Delete(first).Error)
 
 	repo := NewRepo(gdb)
-	items, total, err := repo.List(context.Background(), ListFilter{AccountID: first.ID, Region: "us-east-1", Q: "vpc-a", Page: 1, Size: 10})
+	items, total, err := repo.List(context.Background(), scope.System(), ListFilter{AccountID: first.ID, Region: "us-east-1", Q: "vpc-a", Page: 1, Size: 10})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, items, 1)
@@ -45,17 +45,17 @@ func TestRepoListFiltersMapsOrdersAndIncludesDeleted(t *testing.T) {
 	require.Equal(t, map[string]string{"env": "prod"}, items[0].Tags)
 	require.False(t, items[0].Deleted)
 
-	items, total, err = repo.List(context.Background(), ListFilter{AccountID: first.ID, Q: "stag", IncludeDeleted: true, Page: 1, Size: 10})
+	items, total, err = repo.List(context.Background(), scope.System(), ListFilter{AccountID: first.ID, Q: "stag", IncludeDeleted: true, Page: 1, Size: 10})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.True(t, items[0].Deleted)
 
-	items, total, err = repo.List(context.Background(), ListFilter{AccountID: first.ID, IncludeDeleted: true, Page: 1, Size: 1})
+	items, total, err = repo.List(context.Background(), scope.System(), ListFilter{AccountID: first.ID, IncludeDeleted: true, Page: 1, Size: 1})
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.Equal(t, rows[0].ID, items[0].ID, "alive rows must sort before newer deleted rows")
 
-	items, total, err = repo.List(context.Background(), ListFilter{AccountID: second.ID, Region: "eu-west-1", Page: 1, Size: 10})
+	items, total, err = repo.List(context.Background(), scope.System(), ListFilter{AccountID: second.ID, Region: "eu-west-1", Page: 1, Size: 10})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Equal(t, rows[2].ID, items[0].ID)
@@ -82,11 +82,11 @@ func TestRepoListSubnetsScopesMapsFiltersAndFindExcludesDeletedVPC(t *testing.T)
 	require.NoError(t, gdb.Delete(&rows[1]).Error)
 
 	repo := NewRepo(gdb)
-	found, err := repo.FindByID(context.Background(), vpc.ID)
+	found, err := repo.FindByID(context.Background(), scope.System(), vpc.ID)
 	require.NoError(t, err)
 	require.Equal(t, vpc.VPCID, found.VPCID)
 
-	items, total, err := repo.ListSubnets(context.Background(), SubnetListFilter{
+	items, total, err := repo.ListSubnets(context.Background(), scope.System(), SubnetListFilter{
 		CloudAccountID: account.ID, Region: "us-east-1", VPCID: "vpc-a", Q: "private", Page: 1, Size: 10,
 	})
 	require.NoError(t, err)
@@ -96,7 +96,7 @@ func TestRepoListSubnetsScopesMapsFiltersAndFindExcludesDeletedVPC(t *testing.T)
 	require.Equal(t, cidr, items[0].CIDRBlock)
 	require.Equal(t, map[string]string{"tier": "private"}, items[0].Tags)
 
-	items, total, err = repo.ListSubnets(context.Background(), SubnetListFilter{
+	items, total, err = repo.ListSubnets(context.Background(), scope.System(), SubnetListFilter{
 		CloudAccountID: account.ID, Region: "us-east-1", VPCID: "vpc-a", IncludeDeleted: true, Page: 1, Size: 10,
 	})
 	require.NoError(t, err)
@@ -106,6 +106,6 @@ func TestRepoListSubnetsScopesMapsFiltersAndFindExcludesDeletedVPC(t *testing.T)
 	require.True(t, items[1].Deleted)
 
 	require.NoError(t, gdb.Delete(vpc).Error)
-	_, err = repo.FindByID(context.Background(), vpc.ID)
+	_, err = repo.FindByID(context.Background(), scope.System(), vpc.ID)
 	require.Error(t, err)
 }

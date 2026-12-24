@@ -4,6 +4,7 @@ import type { Envelope } from '@/types/api'
 import type {
   CloudAccountDetail,
   CloudAccountSummary,
+  CloudAccountWriteResult,
   CreateCloudAccountRequest,
   ListResponse,
   UpdateCloudAccountRequest,
@@ -15,12 +16,15 @@ export interface AssetsAccountListParams {
   q?: string
   provider?: Provider
   enabled?: boolean
-  include_deleted?: boolean
   page?: number
   size?: number
 }
 
-export interface RegionOptionsParams { provider: Provider; cloudkey_id: number; project_id?: string }
+// An existing account is addressed by ID only: the server then uses its stored
+// key, provider and project and checks manage on that account.
+export type RegionOptionsParams =
+  | { account_id: number }
+  | { provider: Provider; cloudkey_id: number; project_id?: string }
 
 export function makeAssetsAccountApi(client: AxiosInstance) {
   const base = '/assets/cloud-accounts'
@@ -39,15 +43,15 @@ export function makeAssetsAccountApi(client: AxiosInstance) {
       return response.data.data
     },
     create: async (request: CreateCloudAccountRequest) => {
-      const response = await client.post<Envelope<CloudAccountDetail>>(base, request)
+      const response = await client.post<Envelope<CloudAccountWriteResult>>(base, request)
       return response.data.data
     },
     update: async (id: number, request: UpdateCloudAccountRequest) => {
-      const response = await client.put<Envelope<CloudAccountDetail>>(`${base}/${id}`, request)
+      const response = await client.put<Envelope<CloudAccountWriteResult>>(`${base}/${id}`, request)
       return response.data.data
     },
     remove: async (id: number) => {
-      const response = await client.delete<Envelope<{ cascaded_resources_count: number }>>(`${base}/${id}`)
+      const response = await client.delete<Envelope<{ id: number }>>(`${base}/${id}`)
       return response.data.data
     },
     triggerSync: async (id: number) => {

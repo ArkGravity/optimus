@@ -4,6 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/infra/permissions"
 	"github.com/ArkGravity/optimus/internal/infra/response"
 )
 
@@ -12,12 +13,14 @@ type Handler struct{ svc *Service }
 func NewHandler(service *Service) *Handler { return &Handler{svc: service} }
 
 func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(code string) gin.HandlerFunc) {
-	read := group.Group("", requirePermission("assets:sync:read"))
+	read := group.Group("", requirePermission(permissions.PermAssetsSyncRead))
+	read = read.Group("", requirePermission(permissions.PermAssetsResourceRead))
 	read.GET("/sync-runs", h.List)
 }
 
 // List returns a page of asset synchronization runs.
 // @Summary  List sync runs
+// @Description Lists only runs of accounts the caller reads whole (every family, region, name and tag); runs of soft-deleted accounts are never listed.
 // @Tags     assets
 // @Security BearerAuth
 // @Produce  json

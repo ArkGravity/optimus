@@ -95,6 +95,27 @@ describe('axios client single-flight refresh', () => {
     expect(onLogout).toHaveBeenCalledTimes(1)
   })
 
+  it('logs out when a disabled account is refused by both the API and refresh', async () => {
+    const auth = useAuthStore()
+    auth.setActiveTokens('still-valid-access', 'pre-disable-refresh')
+    const onLogout = vi.fn()
+    const client = createApiClient({ baseURL: '/api/v1', onLogout })
+
+    fetchStub = stubRefreshFetch(() => ({
+      status: 401,
+      body: { code: 40105, data: null, message: 'account is disabled', message_key: 'auth.account_disabled' }
+    }))
+
+    const mock = new MockAdapter(client)
+    mock.onGet('/me').reply(401, {
+      code: 40105, data: null, message: 'account is disabled', message_key: 'auth.account_disabled'
+    })
+
+    await expect(client.get('/me')).rejects.toBeTruthy()
+    expect((fetchStub as unknown as { calls: number }).calls).toBe(1)
+    expect(onLogout).toHaveBeenCalledTimes(1)
+  })
+
   it('does not refresh for /auth/refresh itself (avoid loop)', async () => {
     const auth = useAuthStore()
     auth.setActiveTokens('any', 'any')

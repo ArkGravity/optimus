@@ -19,6 +19,10 @@ provider code changes. Fixture results are never real-provider acceptance.
    `assets:account:read|write|delete`, `assets:resource:read` and
    `assets:sync:read`. Unauthenticated requests return 401, missing permissions
    403 and authorized reads 200. Provider filters do not authorize rows.
+4. On a fresh database the seeded admin role holds two data policies under
+   `/system/data-policies` (read all families of all accounts; manage all
+   accounts) and sees every account and row. Rerunning seed, or deleting the
+   policies and rerunning seed, never recreates them.
 
 ## Cloud prerequisites
 
@@ -131,9 +135,82 @@ sync fails with Config before SDK discovery.
    resources remain. A resource deleted in the cloud is soft-deleted only after
    a successful full sweep.
 9. Delete a cloud key that a live (enabled or disabled) account references:
-   expect `43001`. Delete the account (the response reports the cascaded
-   soft-delete count; sync history remains), then retry the key deletion: it
-   succeeds and records the shared audit event.
+   expect `43001` without a count. Delete the account (the response is `{id}`;
+   the cascaded counts are in the audit event; its sync runs and the policies
+   naming it disappear), then retry the key deletion: it succeeds and records
+   the shared audit event.
+
+## Data permissions
+
+Run as the admin unless noted; use a disposable database.
+
+1. Create a `dba` role holding `assets:resource:read`, `assets:account:read`
+   and `assets:sync:read`, and a user with that role. Under
+   `/system/data-policies` create a `resource_read` policy for the role: one
+   account, family `database`, one enabled region. All-accounts targets need
+   the explicit confirmation; regions are offered only from the account's
+   enabled regions; conditions are refused for network and firewall.
+2. Sign in as the dba user. Cloud Accounts shows that account as a limited
+   summary (name and provider only, no key, project, regions or last sync;
+   no row actions without an action grant). Databases show only rows of that
+   account and region, and totals match the rows. Instances, VPCs and
+   Firewalls show the "scope does not include this resource type" state (no
+   "configure data policies" link) instead of an empty table; Sync Runs are
+   empty. The dashboard counts match these lists and its sync line reads "No
+   visible sync runs", never "never synced"; its Instances node reads
+   "Outside your data scope" rather than offering a sync. An unfiltered empty database list
+   says the scope holds no such resources; with a filter it says nothing
+   matches.
+3. Detail URLs of out-of-scope rows (other account, other region, other
+   family, including legacy security group and numeric VPC URLs) return not
+   found, never 403 with details. **Include deleted** shows no deleted rows
+   for a partial grant.
+4. Add a name pattern or tag condition and confirm only matching rows remain;
+   Aliyun databases never match a tag condition. Delete the policy: the next
+   request shows nothing. Repeat with the policy attached to a user group and
+   directly to the user; the user detail shows each grant's source.
+5. Add `assets:account:write` to the dba role (Sync now needs the write code
+   and an action grant) and give the role an `account_action` `operate`
+   policy on the account: Sync now is offered and queues, but no extra data
+   becomes visible. Edit stays forbidden (403 on a visible account, not found
+   on an invisible one). To check deletion, also add `assets:account:delete`:
+   delete stays forbidden without a `manage` grant (403 visible, not found
+   invisible); remove the code afterwards.
+6. Disable the dba user while it holds a valid token: the next request returns
+   `40105`, its refresh token is refused and the SPA returns to sign-in.
+   Re-enable the user, sign in again and confirm the step 2 baseline (database
+   rows visible). Then remove the role from the user: access ends on the next
+   request.
+7. Open the same policy in two admin sessions; save a name change in the
+   first, then a description change in the second: the second save fails with
+   `46103`, the form keeps its draft and asks to reload, and the first change
+   survives.
+8. Delete the account as admin: the policies naming it are deleted in the same
+   transaction; all-accounts policies remain.
+
+## Production upgrade to data permissions
+
+Production has a single admin user; seed never adds data policies to an
+existing installation, so without these steps the admin sees no asset data
+(function permissions still pass; Inventory shows the "no asset scope" state).
+Cron, sync and integrity checks run unscoped and are unaffected in between.
+
+1. Before upgrading, confirm the admin user still holds the `admin` role:
+   `SELECT u.username, r.code FROM users u JOIN user_roles ur ON ur.user_id = u.id
+   JOIN roles r ON r.id = ur.role_id WHERE u.deleted_at IS NULL AND
+   r.deleted_at IS NULL;` (seed returns early for an existing admin user and
+   does not repair the binding).
+2. Upgrade: migrations to `00025`, then seed, which registers the
+   `system:user_group:*` and `system:data_policy:*` codes for `admin` and adds
+   the User Groups and Data Policies menus.
+3. Sign in as admin and create, under `/system/data-policies`, two policies for
+   the `admin` role:
+   - `resource_read`, all accounts (confirm), families instance, network,
+     firewall and database, no conditions;
+   - `account_action`, all accounts (confirm), action `manage`.
+4. Confirm Inventory shows every account in full detail with row actions,
+   every family and Sync Runs; record both policy IDs and the audit events.
+
 
 ## Failures, timeouts and evidence
 

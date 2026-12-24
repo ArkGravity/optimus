@@ -38,6 +38,16 @@ var All = []Permission{
 	{Code: "system:menu:write", Name: "perm.system.menu.write", Category: "system", Description: "Create/update menus"},
 	{Code: "system:menu:delete", Name: "perm.system.menu.delete", Category: "system", Description: "Delete menus"},
 
+	// system: user_group
+	{Code: "system:user_group:read", Name: "perm.system.user_group.read", Category: "system", Description: "Read user groups and members"},
+	{Code: "system:user_group:write", Name: "perm.system.user_group.write", Category: "system", Description: "Create/update user groups and set members"},
+	{Code: "system:user_group:delete", Name: "perm.system.user_group.delete", Category: "system", Description: "Delete user groups"},
+
+	// system: data_policy
+	{Code: "system:data_policy:read", Name: "perm.system.data_policy.read", Category: "system", Description: "Read asset data policies"},
+	{Code: "system:data_policy:write", Name: "perm.system.data_policy.write", Category: "system", Description: "Create/update asset data policies"},
+	{Code: "system:data_policy:delete", Name: "perm.system.data_policy.delete", Category: "system", Description: "Delete asset data policies"},
+
 	// system: audit
 	{Code: "system:audit:read", Name: "perm.system.audit.read", Category: "system", Description: "Read audit logs"},
 

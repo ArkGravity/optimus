@@ -4,9 +4,12 @@ package account
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	"github.com/ArkGravity/optimus/internal/modules/credentials/cloudkey"
 	"github.com/ArkGravity/optimus/tests/dbtest"
@@ -35,6 +39,10 @@ func (f *fakeAudit) Record(_ context.Context, event audit.Event) error {
 	return f.err
 }
 
+// WithTx returns the real recorder bound to tx: transactional events (account
+// delete) land in audit_logs, not in events.
+func (f *fakeAudit) WithTx(tx *gorm.DB) *audit.Recorder { return audit.NewRecorder(tx) }
+
 func (f *fakeAudit) snapshot() []audit.Event {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -51,6 +59,8 @@ func setupSvc(t *testing.T) (*Service, *Repo, *fakeAudit, *models.CredentialClou
 	repo, gdb := setupRepo(t)
 	recorder := &fakeAudit{}
 	cloudKey := dbtest.SeedCloudKey(t, gdb, "ck-"+t.Name())
+	// Actor 7 must exist: transactional audit rows reference users.
+	require.NoError(t, gdb.Create(&models.User{ID: 7, Username: "actor-7", Email: "actor-7@example.test", PasswordHash: "unused"}).Error)
 	return NewService(repo, recorder, nil), repo, recorder, cloudKey
 }
 
@@ -71,7 +81,7 @@ func parseTargetID(t *testing.T, value string) uint64 {
 
 func TestService_Create_ValidatesProvider(t *testing.T) {
 	svc, _, _, cloudKey := setupSvc(t)
-	_, err := svc.Create(context.Background(), 7, "", "", CreateRequest{
+	_, err := svc.Create(sysCtx(), 7, "", "", CreateRequest{
 		Name: "prod", Provider: "azure", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"},
 	})
 	requireBizCode(t, err, errs.CodeAssetsProviderUnsupported)
@@ -79,11 +89,11 @@ func TestService_Create_ValidatesProvider(t *testing.T) {
 
 func TestService_Create_ValidatesRegion(t *testing.T) {
 	svc, _, _, cloudKey := setupSvc(t)
-	_, err := svc.Create(context.Background(), 7, "", "", CreateRequest{
+	_, err := svc.Create(sysCtx(), 7, "", "", CreateRequest{
 		Name: "prod", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"US_EAST_1"},
 	})
 	requireBizCode(t, err, errs.CodeAssetsRegionInvalid)
-	_, err = svc.Create(context.Background(), 7, "", "", CreateRequest{
+	_, err = svc.Create(sysCtx(), 7, "", "", CreateRequest{
 		Name: "prod", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{},
 	})
 	requireBizCode(t, err, errs.CodeAssetsRegionInvalid)
@@ -95,7 +105,7 @@ func TestService_Create_ChecksCloudKeyExists(t *testing.T) {
 	svc := NewService(repo, recorder, nil)
 	cloudKey := dbtest.SeedCloudKey(t, gdb, "missing-reference")
 	require.NoError(t, gdb.Delete(cloudKey).Error)
-	_, err := svc.Create(context.Background(), 7, "", "", CreateRequest{
+	_, err := svc.Create(sysCtx(), 7, "", "", CreateRequest{
 		Name: "prod", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"},
 	})
 	requireBizCode(t, err, errs.CodeAssetsCloudKeyNotFound)
@@ -104,15 +114,15 @@ func TestService_Create_ChecksCloudKeyExists(t *testing.T) {
 func TestService_Create_NameConflict(t *testing.T) {
 	svc, _, _, cloudKey := setupSvc(t)
 	req := CreateRequest{Name: "prod", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"}}
-	_, err := svc.Create(context.Background(), 7, "", "", req)
+	_, err := svc.Create(sysCtx(), 7, "", "", req)
 	require.NoError(t, err)
-	_, err = svc.Create(context.Background(), 7, "", "", req)
+	_, err = svc.Create(sysCtx(), 7, "", "", req)
 	requireBizCode(t, err, errs.CodeAssetsCloudAccountNameConflict)
 }
 
 func TestService_Create_WritesAudit(t *testing.T) {
 	svc, _, recorder, cloudKey := setupSvc(t)
-	detail, err := svc.Create(context.Background(), 7, "10.0.0.1", "test-agent", CreateRequest{
+	detail, err := svc.Create(sysCtx(), 7, "10.0.0.1", "test-agent", CreateRequest{
 		Name: "prod", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"},
 	})
 	require.NoError(t, err)
@@ -141,7 +151,7 @@ func TestCloudKeyCreateAndDeleteSerializeWithoutDanglingReference(t *testing.T) 
 	cloudKeySvc := cloudkey.NewService(cloudkey.NewRepo(gdb), unusedCipher{}, audit.NewRecorder(gdb))
 	cloudKeySvc.SetAccountsInUseCounter(repo)
 	accountSvc := NewService(repo, &fakeAudit{}, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(sysCtx(), 10*time.Second)
 	defer cancel()
 
 	lockReady := make(chan struct{})
@@ -219,7 +229,7 @@ func TestCloudKeyCreateAndDeleteSerializeWithoutDanglingReference(t *testing.T) 
 
 func TestService_Update_RegionShrinkageCascades(t *testing.T) {
 	svc, repo, _, cloudKey := setupSvc(t)
-	detail, err := svc.Create(context.Background(), 7, "", "", CreateRequest{
+	detail, err := svc.Create(sysCtx(), 7, "", "", CreateRequest{
 		Name: "prod", Provider: "aws", CloudKeyID: cloudKey.ID,
 		EnabledRegions: []string{"us-east-1", "us-west-2"},
 	})
@@ -227,7 +237,7 @@ func TestService_Update_RegionShrinkageCascades(t *testing.T) {
 	seedResourceSet(t, repo.DB(), detail.ID, "us-east-1", "service-east")
 	seedResourceSet(t, repo.DB(), detail.ID, "us-west-2", "service-west")
 
-	updated, err := svc.Update(context.Background(), 7, "", "", detail.ID, UpdateRequest{
+	updated, err := svc.Update(sysCtx(), 7, "", "", detail.ID, UpdateRequest{
 		EnabledRegions: []string{"us-east-1"},
 	})
 	require.NoError(t, err)
@@ -244,8 +254,8 @@ func TestService_Update_RegionShrinkageCascades(t *testing.T) {
 }
 
 func TestService_Delete_CascadesAllRegions(t *testing.T) {
-	svc, repo, recorder, cloudKey := setupSvc(t)
-	detail, err := svc.Create(context.Background(), 7, "", "", CreateRequest{
+	svc, repo, _, cloudKey := setupSvc(t)
+	detail, err := svc.Create(sysCtx(), 7, "", "", CreateRequest{
 		Name: "prod", Provider: "aws", CloudKeyID: cloudKey.ID,
 		EnabledRegions: []string{"us-east-1", "us-west-2"},
 	})
@@ -253,40 +263,40 @@ func TestService_Delete_CascadesAllRegions(t *testing.T) {
 	seedResourceSet(t, repo.DB(), detail.ID, "us-east-1", "delete-east")
 	seedResourceSet(t, repo.DB(), detail.ID, "us-west-2", "delete-west")
 
-	cascaded, err := svc.Delete(context.Background(), 7, "delete-ip", "delete-ua", detail.ID)
+	cascaded, err := svc.Delete(sysCtx(), 7, "delete-ip", "delete-ua", detail.ID)
 	require.NoError(t, err)
 	require.EqualValues(t, 8, cascaded)
-	_, err = repo.FindByID(context.Background(), detail.ID)
+	_, err = repo.FindByID(sysCtx(), detail.ID)
 	requireBizCode(t, err, errs.CodeAssetsCloudAccountNotFound)
-	events := recorder.snapshot()
-	event := events[len(events)-1]
-	require.Equal(t, "assets.cloud_account.delete", event.Action)
+	var event models.AuditLog
+	require.NoError(t, repo.DB().Where("action = ?", "assets.cloud_account.delete").First(&event).Error)
 	require.Equal(t, "cloud_account", event.TargetType)
 	require.Equal(t, detail.ID, parseTargetID(t, event.TargetID))
 	require.Equal(t, uint64(7), *event.UserID)
 	require.Equal(t, "delete-ip", event.IP)
 	require.Equal(t, "delete-ua", event.UserAgent)
-	payload := event.Payload.(map[string]any)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal(event.Payload, &payload))
 	require.Equal(t, "prod", payload["name"])
 	require.EqualValues(t, 8, payload["cascaded_resources_count"])
 }
 
 func TestService_GetListUpdateAndNoop(t *testing.T) {
 	svc, _, recorder, cloudKey := setupSvc(t)
-	detail, err := svc.Create(context.Background(), 9, "ip", "ua", CreateRequest{
+	detail, err := svc.Create(sysCtx(), 9, "ip", "ua", CreateRequest{
 		Name: "before", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"},
 	})
 	require.NoError(t, err)
-	got, err := svc.Get(context.Background(), detail.ID)
+	got, err := svc.Get(sysCtx(), detail.ID)
 	require.NoError(t, err)
 	require.Equal(t, "before", got.Name)
-	listed, err := svc.List(context.Background(), ListQuery{})
+	listed, err := svc.List(sysCtx(), ListQuery{})
 	require.NoError(t, err)
 	require.Len(t, listed.Items, 1)
 	require.Equal(t, cloudKey.Name, listed.Items[0].CloudKeyName)
 
 	name, description, enabled := "after", "desc", false
-	updated, err := svc.Update(context.Background(), 9, "update-ip", "update-ua", detail.ID, UpdateRequest{
+	updated, err := svc.Update(sysCtx(), 9, "update-ip", "update-ua", detail.ID, UpdateRequest{
 		Name: &name, Description: &description, Enabled: &enabled, EnabledRegions: []string{"us-east-1"},
 	})
 	require.NoError(t, err)
@@ -303,7 +313,7 @@ func TestService_GetListUpdateAndNoop(t *testing.T) {
 	require.Equal(t, []string{"description", "enabled", "name"}, updateEvent.Payload.(map[string]any)["changed_fields"])
 
 	before := len(events)
-	_, err = svc.Update(context.Background(), 9, "ip", "ua", detail.ID, UpdateRequest{EnabledRegions: []string{"us-east-1"}})
+	_, err = svc.Update(sysCtx(), 9, "ip", "ua", detail.ID, UpdateRequest{EnabledRegions: []string{"us-east-1"}})
 	require.NoError(t, err)
 	require.Len(t, recorder.snapshot(), before, "equal regions must be a no-op")
 }
@@ -312,18 +322,18 @@ func TestService_Create_PropagatesCloudKeyMetadataLookupError(t *testing.T) {
 	repo, gdb := setupRepo(t)
 	require.NoError(t, gdb.Migrator().DropTable(&models.CredentialCloudKey{}))
 	svc := NewService(repo, &fakeAudit{}, nil)
-	_, err := svc.Create(context.Background(), 1, "", "", CreateRequest{Name: "prod", Provider: "aws", CloudKeyID: 42, EnabledRegions: []string{"us-east-1"}})
+	_, err := svc.Create(sysCtx(), 1, "", "", CreateRequest{Name: "prod", Provider: "aws", CloudKeyID: 42, EnabledRegions: []string{"us-east-1"}})
 	require.Error(t, err)
 }
 
 func TestService_RecordSyncTriggerAudit(t *testing.T) {
 	svc, _, recorder, cloudKey := setupSvc(t)
-	detail, err := svc.Create(context.Background(), 7, "", "", CreateRequest{
+	detail, err := svc.Create(sysCtx(), 7, "", "", CreateRequest{
 		Name: "prod", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"},
 	})
 	require.NoError(t, err)
 	actor := uint64(11)
-	svc.RecordSyncTrigger(context.Background(), &actor, "sync-ip", "sync-ua", detail.ID)
+	svc.RecordSyncTrigger(sysCtx(), &actor, "sync-ip", "sync-ua", detail.ID)
 	event := recorder.snapshot()[1]
 	require.Equal(t, "assets.cloud_account.sync_trigger", event.Action)
 	require.Equal(t, "cloud_account", event.TargetType)
@@ -336,15 +346,15 @@ func TestService_RecordSyncTriggerAudit(t *testing.T) {
 
 func TestService_Delete_RollsBackWhenCascadeFails(t *testing.T) {
 	svc, repo, _, cloudKey := setupSvc(t)
-	detail, err := svc.Create(context.Background(), 7, "", "", CreateRequest{
+	detail, err := svc.Create(sysCtx(), 7, "", "", CreateRequest{
 		Name: "rollback", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"},
 	})
 	require.NoError(t, err)
 	dbtest.SeedAWSInstance(t, repo.DB(), detail.ID, "us-east-1", "i-rollback")
 	require.NoError(t, repo.DB().Migrator().DropTable(&models.AWSVPC{}))
-	_, err = svc.Delete(context.Background(), 7, "", "", detail.ID)
+	_, err = svc.Delete(sysCtx(), 7, "", "", detail.ID)
 	require.Error(t, err)
-	_, err = repo.FindByID(context.Background(), detail.ID)
+	_, err = repo.FindByID(sysCtx(), detail.ID)
 	require.NoError(t, err)
 	var alive int64
 	require.NoError(t, repo.DB().Model(&models.AWSInstance{}).Where("cloud_account_id = ?", detail.ID).Count(&alive).Error)
@@ -356,34 +366,134 @@ func TestService_PropagatesNameAndCloudKeyNameLookupErrors(t *testing.T) {
 		repo, _ := setupRepo(t)
 		require.NoError(t, repo.DB().Migrator().DropTable(&models.CloudAccount{}))
 		svc := NewService(repo, &fakeAudit{}, nil)
-		_, err := svc.Create(context.Background(), 1, "", "", CreateRequest{
+		_, err := svc.Create(sysCtx(), 1, "", "", CreateRequest{
 			Name: "prod", Provider: "aws", CloudKeyID: 1, EnabledRegions: []string{"us-east-1"},
 		})
 		require.Error(t, err)
 	})
 	t.Run("cloud key names lookup", func(t *testing.T) {
 		svc, repo, _, cloudKey := setupSvc(t)
-		_, err := svc.Create(context.Background(), 1, "", "", CreateRequest{
+		_, err := svc.Create(sysCtx(), 1, "", "", CreateRequest{
 			Name: "prod", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"},
 		})
 		require.NoError(t, err)
 		require.NoError(t, repo.DB().Migrator().DropTable(&models.CredentialCloudKey{}))
-		_, err = svc.List(context.Background(), ListQuery{})
+		_, err = svc.List(sysCtx(), ListQuery{})
 		require.Error(t, err)
 	})
 }
 
 func TestService_UpdateDelete_DeletedAccountReturnsNotFoundWithoutAudit(t *testing.T) {
 	svc, repo, recorder, cloudKey := setupSvc(t)
-	detail, err := svc.Create(context.Background(), 7, "", "", CreateRequest{
+	detail, err := svc.Create(sysCtx(), 7, "", "", CreateRequest{
 		Name: "stale", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"},
 	})
 	require.NoError(t, err)
-	require.NoError(t, repo.SoftDelete(context.Background(), detail.ID))
+	require.NoError(t, repo.SoftDelete(sysCtx(), detail.ID))
 	name := "renamed"
-	_, err = svc.Update(context.Background(), 7, "", "", detail.ID, UpdateRequest{Name: &name})
+	_, err = svc.Update(sysCtx(), 7, "", "", detail.ID, UpdateRequest{Name: &name})
 	requireBizCode(t, err, errs.CodeAssetsCloudAccountNotFound)
-	_, err = svc.Delete(context.Background(), 7, "", "", detail.ID)
+	_, err = svc.Delete(sysCtx(), 7, "", "", detail.ID)
 	requireBizCode(t, err, errs.CodeAssetsCloudAccountNotFound)
 	require.Len(t, recorder.snapshot(), 1, "failed stale writes must not audit")
+}
+
+// A create or update whose detail read fails reports failure, and the stored
+// state and audit agree: the detail is read inside the write transaction.
+func TestService_DetailReadFailureRollsBackWrite(t *testing.T) {
+	svc, repo, recorder, cloudKey := setupSvc(t)
+	gdb := repo.DB()
+	existing, err := svc.Create(sysCtx(), 7, "", "", CreateRequest{
+		Name: "prod", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"},
+	})
+	require.NoError(t, err)
+	var fail atomic.Bool
+	require.NoError(t, gdb.Callback().Query().Before("gorm:query").Register("test:fail_sync_runs", func(tx *gorm.DB) {
+		if fail.Load() && tx.Statement.Table == "assets_sync_runs" {
+			_ = tx.AddError(errors.New("injected detail read failure"))
+		}
+	}))
+	fail.Store(true)
+	audits := len(recorder.snapshot())
+
+	_, err = svc.Create(sysCtx(), 7, "", "", CreateRequest{
+		Name: "staging", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"},
+	})
+	require.Error(t, err)
+	var n int64
+	require.NoError(t, gdb.Model(&models.CloudAccount{}).Where("name = ?", "staging").Count(&n).Error)
+	require.Zero(t, n, "create reported failure but the account was committed")
+
+	desc := "changed"
+	_, err = svc.Update(sysCtx(), 7, "", "", existing.ID, UpdateRequest{Description: &desc})
+	require.Error(t, err)
+	require.Len(t, recorder.snapshot(), audits, "failed writes must not audit")
+
+	fail.Store(false)
+	got, err := svc.Get(sysCtx(), existing.ID)
+	require.NoError(t, err)
+	require.Empty(t, got.Description, "update reported failure but was committed")
+	_, err = svc.Create(sysCtx(), 7, "", "", CreateRequest{
+		Name: "staging", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"},
+	})
+	require.NoError(t, err, "a retry after the failure must not hit the name conflict")
+}
+
+// afterFirstCount runs f once, on another connection, right after the first
+// count query on gdb, so a change commits between a list's count and page.
+func afterFirstCount(t *testing.T, gdb *gorm.DB, f func()) *atomic.Bool {
+	t.Helper()
+	var fired atomic.Bool
+	require.NoError(t, gdb.Callback().Query().After("gorm:query").Register("test:after_first_count", func(tx *gorm.DB) {
+		if strings.Contains(strings.ToLower(tx.Statement.SQL.String()), "count(") && fired.CompareAndSwap(false, true) {
+			f()
+		}
+	}))
+	return &fired
+}
+
+// The list total and page come from one snapshot: an account committed
+// between the count and the page read appears in neither.
+func TestRepo_ListCountAndPageShareSnapshot(t *testing.T) {
+	repo, gdb := setupRepo(t)
+	key := dbtest.SeedCloudKey(t, gdb, "snap-key")
+	fired := afterFirstCount(t, gdb, func() { dbtest.SeedCloudAccount(t, gdb, key.ID, "late", "us-east-1") })
+	items, total, err := repo.List(context.Background(), ListQuery{Page: 1, Size: 20}, scope.System())
+	require.NoError(t, err)
+	require.True(t, fired.Load())
+	require.Equal(t, int64(len(items)), total, "total and page disagree")
+	require.Zero(t, total)
+}
+
+// A create or update whose caller receives only {id} never reads the detail,
+// so a failing detail read cannot undo it: the write commits and audits once.
+func TestService_IDOnlyWritesSkipDetailRead(t *testing.T) {
+	svc, repo, recorder, cloudKey := setupSvc(t)
+	gdb := repo.DB()
+	var fail atomic.Bool
+	require.NoError(t, gdb.Callback().Query().Before("gorm:query").Register("test:fail_sync_runs_id_only", func(tx *gorm.DB) {
+		if fail.Load() && tx.Statement.Table == "assets_sync_runs" {
+			_ = tx.AddError(errors.New("injected detail read failure"))
+		}
+	}))
+	fail.Store(true)
+
+	created, err := svc.Create(sysCtx(), 7, "", "", CreateRequest{
+		Name: "prod", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"},
+	}, IDOnlyResponse())
+	require.NoError(t, err)
+	require.NotZero(t, created.ID)
+	desc := "changed"
+	updated, err := svc.Update(sysCtx(), 7, "", "", created.ID, UpdateRequest{Description: &desc}, IDOnlyResponse())
+	require.NoError(t, err)
+	require.Equal(t, created.ID, updated.ID)
+
+	fail.Store(false)
+	got, err := svc.Get(sysCtx(), created.ID)
+	require.NoError(t, err)
+	require.Equal(t, "changed", got.Description)
+	events := recorder.snapshot()
+	require.Len(t, events, 2)
+	require.Equal(t, "assets.cloud_account.create", events[0].Action)
+	require.Equal(t, "assets.cloud_account.update", events[1].Action)
 }

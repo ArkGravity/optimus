@@ -149,3 +149,17 @@ func TestGitRepo45xxxCodes(t *testing.T) {
 		require.Equal(t, tc.status, apperr.HTTPStatus(tc.code), "code %d", tc.value)
 	}
 }
+
+func TestUserGroup46xxxCodes(t *testing.T) {
+	require.Equal(t, apperr.Code(46001), apperr.CodeUserGroupAlreadyExists)
+	require.Equal(t, 409, apperr.HTTPStatus(apperr.CodeUserGroupAlreadyExists))
+}
+
+func TestDataPolicy461xxCodes(t *testing.T) {
+	require.Equal(t, apperr.Code(46101), apperr.CodeDataPolicyTargetInvalid)
+	require.Equal(t, apperr.Code(46102), apperr.CodeDataPolicySubjectInvalid)
+	require.Equal(t, 422, apperr.HTTPStatus(apperr.CodeDataPolicyTargetInvalid))
+	require.Equal(t, 422, apperr.HTTPStatus(apperr.CodeDataPolicySubjectInvalid))
+	require.Equal(t, apperr.Code(46103), apperr.CodeDataPolicyVersionConflict)
+	require.Equal(t, 409, apperr.HTTPStatus(apperr.CodeDataPolicyVersionConflict))
+}

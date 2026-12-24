@@ -4,15 +4,19 @@ package seed_test
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/ArkGravity/optimus/internal/infra/db"
 	"github.com/ArkGravity/optimus/internal/infra/permissions"
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/internal/seed"
 )
 
@@ -272,7 +276,7 @@ func TestRun_SeedsInitialMenuTree(t *testing.T) {
 	wantCodes := []string{
 		"dashboard",
 		"assets", "assets.inventory",
-		"system", "system.users", "system.roles", "system.permissions", "system.menus", "system.audit_logs",
+		"system", "system.users", "system.roles", "system.user_groups", "system.data_policies", "system.permissions", "system.menus", "system.audit_logs",
 		"credentials", "credentials.ssh_keys", "credentials.kubeconfigs", "credentials.cloud_keys", "credentials.git_repos",
 		"containers", "containers.kubernetes", "containers.docker",
 		"apps", "apps.applications", "apps.chart_repos",
@@ -681,4 +685,243 @@ func TestRun_GitRepoPermissionsFollowBuiltinRoles(t *testing.T) {
 		require.True(t, roleHasPermission("editor", code), "editor role missing %q", code)
 	}
 	require.False(t, roleHasPermission("viewer", "credentials:git_repo:read"))
+}
+
+func seedPoliciesDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "migrations"))
+	t.Cleanup(teardown)
+	_, err := permissions.Register(context.Background(), gdb, permissions.All)
+	require.NoError(t, err)
+	return gdb
+}
+
+func runSeed(t *testing.T, gdb *gorm.DB) {
+	t.Helper()
+	_, err := seed.Run(context.Background(), gdb, seed.Options{AdminUsername: "admin", AdminEmail: "admin@example.com", BcryptCost: 4})
+	require.NoError(t, err)
+}
+
+func countInitEvents(t *testing.T, gdb *gorm.DB) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t, gdb.Model(&models.AuditLog{}).Where("action = ?", "seed.initial_data_policies").Count(&n).Error)
+	return n
+}
+
+func TestSeed_FreshInstallCreatesAdminPolicies(t *testing.T) {
+	gdb := seedPoliciesDB(t)
+	runSeed(t, gdb)
+
+	var admin models.Role
+	require.NoError(t, gdb.Where("code = ?", "admin").First(&admin).Error)
+	var policies []models.AssetAccessPolicy
+	require.NoError(t, gdb.Order("id").Find(&policies).Error)
+	require.Len(t, policies, 2)
+	for _, p := range policies {
+		require.NotNil(t, p.RoleID)
+		require.Equal(t, admin.ID, *p.RoleID)
+		require.Nil(t, p.UserID)
+		require.Nil(t, p.GroupID)
+		require.Equal(t, "all", p.AccountMode)
+		require.Nil(t, p.CloudAccountID)
+		require.Nil(t, p.CreatedBy)
+		require.NotEmpty(t, p.Name)
+	}
+	read, action := policies[0], policies[1]
+	require.Equal(t, "resource_read", read.Kind)
+	require.Equal(t, models.StringArray{"database", "firewall", "instance", "network"}, read.Families)
+	require.Nil(t, read.Action)
+	require.Equal(t, "account_action", action.Kind)
+	require.Empty(t, action.Families)
+	require.NotNil(t, action.Action)
+	require.Equal(t, "manage", *action.Action)
+
+	var events []models.AuditLog
+	require.NoError(t, gdb.Where("action = ?", "seed.initial_data_policies").Find(&events).Error)
+	require.Len(t, events, 1)
+	require.Nil(t, events[0].UserID)
+	require.Equal(t, "role", events[0].TargetType)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal(events[0].Payload, &payload))
+	require.Len(t, payload["policy_ids"], 2)
+
+	// The seeded admin user resolves to full asset scope through the real resolver.
+	var user models.User
+	require.NoError(t, gdb.Where("username = ?", "admin").First(&user).Error)
+	g, err := scope.NewResolver(gdb).Resolve(context.Background(), gdb, user.ID)
+	require.NoError(t, err)
+	require.True(t, g.HasRead())
+	require.True(t, g.CanCreateAccount())
+	require.Equal(t, []scope.Family{scope.FamilyDatabase, scope.FamilyFirewall, scope.FamilyInstance, scope.FamilyNetwork}, g.ReadFamilies())
+
+	// Viewer and editor never receive the access-control administration codes.
+	for _, role := range []string{"viewer", "editor"} {
+		var n int64
+		require.NoError(t, gdb.Table("role_permissions").
+			Joins("JOIN roles ON roles.id = role_permissions.role_id").
+			Joins("JOIN permissions ON permissions.id = role_permissions.permission_id").
+			Where("roles.code = ? AND (permissions.code LIKE 'system:user_group:%' OR permissions.code LIKE 'system:data_policy:%')", role).
+			Count(&n).Error)
+		require.Zero(t, n, role)
+	}
+	var adminCodes int64
+	require.NoError(t, gdb.Table("role_permissions").
+		Joins("JOIN permissions ON permissions.id = role_permissions.permission_id").
+		Where("role_permissions.role_id = ? AND (permissions.code LIKE 'system:user_group:%' OR permissions.code LIKE 'system:data_policy:%')", admin.ID).
+		Count(&adminCodes).Error)
+	require.Equal(t, int64(6), adminCodes)
+
+	for code, want := range map[string][3]string{
+		"system.user_groups":   {"/system/user-groups", "system/user-groups/List", "system:user_group:read"},
+		"system.data_policies": {"/system/data-policies", "system/data-policies/List", "system:data_policy:read"},
+	} {
+		var menu models.Menu
+		require.NoError(t, gdb.Where("code = ?", code).First(&menu).Error)
+		require.Equal(t, want[0], menu.Path)
+		require.Equal(t, want[1], menu.Component)
+		require.NotNil(t, menu.PermissionCode)
+		require.Equal(t, want[2], *menu.PermissionCode)
+	}
+}
+
+func TestSeed_RerunDoesNotRestoreDeletedPolicies(t *testing.T) {
+	gdb := seedPoliciesDB(t)
+	runSeed(t, gdb)
+	runSeed(t, gdb)
+	var n int64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Count(&n).Error)
+	require.Equal(t, int64(2), n, "rerun must not duplicate policies")
+
+	require.NoError(t, gdb.Where("1 = 1").Delete(&models.AssetAccessPolicy{}).Error)
+	runSeed(t, gdb)
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Count(&n).Error)
+	require.Zero(t, n, "rerun must not restore deleted policies")
+	require.Equal(t, int64(1), countInitEvents(t, gdb))
+}
+
+func TestSeed_ExistingAdminRoleGetsNoPolicies(t *testing.T) {
+	gdb := seedPoliciesDB(t)
+	// An upgraded installation already has the admin role before this seed runs.
+	require.NoError(t, gdb.Create(&models.Role{Code: "admin", Name: "role.admin", IsBuiltin: true}).Error)
+	runSeed(t, gdb)
+
+	var n int64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Count(&n).Error)
+	require.Zero(t, n)
+	require.Zero(t, countInitEvents(t, gdb))
+}
+
+func TestSeed_RecreatedAdminRoleGetsNoPolicies(t *testing.T) {
+	gdb := seedPoliciesDB(t)
+	// A soft-deleted admin row means seed repairs the role rather than
+	// initialising a fresh installation.
+	deleted := models.Role{Code: "admin", Name: "role.admin", IsBuiltin: true}
+	require.NoError(t, gdb.Create(&deleted).Error)
+	require.NoError(t, gdb.Delete(&deleted).Error)
+	runSeed(t, gdb)
+
+	var live int64
+	require.NoError(t, gdb.Model(&models.Role{}).Where("code = ?", "admin").Count(&live).Error)
+	require.Equal(t, int64(1), live)
+	var n int64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Count(&n).Error)
+	require.Zero(t, n)
+	require.Zero(t, countInitEvents(t, gdb))
+}
+
+func TestSeed_HardDeletedAdminRoleGetsNoPolicies(t *testing.T) {
+	gdb := seedPoliciesDB(t)
+	runSeed(t, gdb)
+	// A physically removed admin row (its policies cascade away) is a repair.
+	require.NoError(t, gdb.Unscoped().Where("code = ?", "admin").Delete(&models.Role{}).Error)
+	var before int64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Count(&before).Error)
+	require.Zero(t, before)
+	runSeed(t, gdb)
+
+	var live int64
+	require.NoError(t, gdb.Model(&models.Role{}).Where("code = ?", "admin").Count(&live).Error)
+	require.Equal(t, int64(1), live)
+	var after int64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Count(&after).Error)
+	require.Equal(t, before, after)
+	require.Equal(t, int64(1), countInitEvents(t, gdb))
+}
+
+func TestSeed_PreUpgradeDatabaseWithoutAdminRoleGetsNoPolicies(t *testing.T) {
+	gdb := seedPoliciesDB(t)
+	// An old installation: users and other builtin roles, no admin row and no
+	// initialisation event.
+	require.NoError(t, gdb.Create(&models.Role{Code: "viewer", Name: "role.viewer", IsBuiltin: true}).Error)
+	require.NoError(t, gdb.Create(&models.User{Username: "ops", Email: "ops@example.com", PasswordHash: "x", Status: "enabled"}).Error)
+	runSeed(t, gdb)
+
+	var live int64
+	require.NoError(t, gdb.Model(&models.Role{}).Where("code = ?", "admin").Count(&live).Error)
+	require.Equal(t, int64(1), live)
+	var n int64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Count(&n).Error)
+	require.Zero(t, n)
+	require.Zero(t, countInitEvents(t, gdb))
+}
+
+func requireOneInitialisation(t *testing.T, gdb *gorm.DB) {
+	t.Helper()
+	var reads, manages int64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Where("kind = 'resource_read'").Count(&reads).Error)
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Where("kind = 'account_action' AND action = 'manage'").Count(&manages).Error)
+	require.Equal(t, int64(1), reads)
+	require.Equal(t, int64(1), manages)
+	require.Equal(t, int64(1), countInitEvents(t, gdb))
+}
+
+// A run that saw a fresh database but finds the admin role committed by
+// another run before it creates roles must not initialise.
+func TestSeed_AdminCommittedAfterFreshCheckGetsNoPolicies(t *testing.T) {
+	gdb := seedPoliciesDB(t)
+	restore := seed.SetAfterFreshCheck(func() {
+		// Committed outside the seed transaction (and outside its lock).
+		require.NoError(t, gdb.Create(&models.Role{Code: "admin", Name: "role.admin", IsBuiltin: true}).Error)
+	})
+	runSeed(t, gdb)
+	restore()
+
+	var n int64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Count(&n).Error)
+	require.Zero(t, n)
+	require.Zero(t, countInitEvents(t, gdb))
+}
+
+// Two first seeds: A passes the fresh check and pauses; B starts and must wait
+// for A's seed lock; once A commits, B finds an existing install.
+func TestSeed_ConcurrentFirstSeedsInitialiseOnce(t *testing.T) {
+	gdb := seedPoliciesDB(t)
+	paused := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	restore := seed.SetAfterFreshCheck(func() {
+		once.Do(func() {
+			close(paused)
+			<-release
+		})
+	})
+	defer restore()
+
+	opts := seed.Options{AdminUsername: "admin", AdminEmail: "admin@example.com", BcryptCost: 4}
+	errA := make(chan error, 1)
+	go func() { _, err := seed.Run(context.Background(), gdb, opts); errA <- err }()
+	<-paused
+	errB := make(chan error, 1)
+	go func() { _, err := seed.Run(context.Background(), gdb, opts); errB <- err }()
+	require.Eventually(t, func() bool {
+		var waiting int64
+		require.NoError(t, gdb.Raw(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'`).Scan(&waiting).Error)
+		return waiting == 1
+	}, 10*time.Second, 20*time.Millisecond, "second seed must wait on the seed lock")
+	close(release)
+	require.NoError(t, <-errA)
+	require.NoError(t, <-errB)
+
+	requireOneInitialisation(t, gdb)
 }

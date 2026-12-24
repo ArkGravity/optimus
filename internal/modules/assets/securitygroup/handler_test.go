@@ -11,6 +11,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
+
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 type stubRepo struct {
@@ -19,12 +21,12 @@ type stubRepo struct {
 	calls int
 }
 
-func (r *stubRepo) List(_ context.Context, q ListQuery) ([]Summary, int64, error) {
+func (r *stubRepo) List(_ context.Context, _ scope.Grants, q ListQuery) ([]Summary, int64, error) {
 	r.query = q
 	r.calls++
 	return nil, 0, r.err
 }
-func (r *stubRepo) Get(context.Context, uint64) (*Detail, error) {
+func (r *stubRepo) Get(context.Context, scope.Grants, uint64) (*Detail, error) {
 	r.calls++
 	return &Detail{Summary: Summary{ID: 9}, InboundRules: []Rule{}, OutboundRules: []Rule{}, Tags: map[string]string{}}, r.err
 }

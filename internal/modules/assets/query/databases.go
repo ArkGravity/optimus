@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 type DatabaseNativeDetails struct {
@@ -81,7 +82,7 @@ func databaseFrom(row projectionRow) (Database, error) {
 	}
 	return item, nil
 }
-func (r *Repo) ListDatabases(ctx context.Context, f Filter) ([]Database, int64, error) {
+func (r *Repo) ListDatabases(ctx context.Context, g scope.Grants, f Filter) ([]Database, int64, error) {
 	clauses := []string{}
 	args := []any{}
 	if f.Engine != "" {
@@ -92,7 +93,7 @@ func (r *Repo) ListDatabases(ctx context.Context, f Filter) ([]Database, int64, 
 		clauses = append(clauses, "native_status = ?")
 		args = append(args, f.Status)
 	}
-	rows, total, err := r.page(ctx, databaseSources, f, strings.Join(clauses, " AND "), args)
+	rows, total, err := r.page(ctx, g, scope.FamilyDatabase, databaseSources, f, strings.Join(clauses, " AND "), args)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -105,8 +106,8 @@ func (r *Repo) ListDatabases(ctx context.Context, f Filter) ([]Database, int64, 
 	}
 	return items, total, nil
 }
-func (r *Repo) FindDatabase(ctx context.Context, key string, includeDeleted bool) (*Database, error) {
-	row, err := r.find(ctx, databaseSources, key, "database", includeDeleted)
+func (r *Repo) FindDatabase(ctx context.Context, g scope.Grants, key string, includeDeleted bool) (*Database, error) {
+	row, err := r.find(ctx, g, scope.FamilyDatabase, databaseSources, key, "database", includeDeleted)
 	if err != nil {
 		return nil, err
 	}

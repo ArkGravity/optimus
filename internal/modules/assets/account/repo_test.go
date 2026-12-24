@@ -16,6 +16,7 @@ import (
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/tests/dbtest"
 )
 
@@ -132,15 +133,16 @@ func TestRepo_ListFiltersPaginationAndDeleted(t *testing.T) {
 	require.NoError(t, r.Update(ctx, rows[1].ID, map[string]any{"enabled": false}))
 	require.NoError(t, r.SoftDelete(ctx, rows[2].ID))
 	enabled := true
-	items, total, err := r.List(ctx, ListQuery{Q: "prod", Provider: "aws", Enabled: &enabled, Page: 1, Size: 1})
+	items, total, err := r.List(ctx, ListQuery{Q: "prod", Provider: "aws", Enabled: &enabled, Page: 1, Size: 1}, scope.System())
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, items, 1)
 	require.Equal(t, "prod-a", items[0].Name)
-	items, total, err = r.List(ctx, ListQuery{IncludeDeleted: true, Page: 2, Size: 2})
+	// Soft-deleted accounts are never listed, even under the System scope.
+	items, total, err = r.List(ctx, ListQuery{Page: 1, Size: 20}, scope.System())
 	require.NoError(t, err)
-	require.EqualValues(t, 3, total)
-	require.Len(t, items, 1)
+	require.EqualValues(t, 2, total)
+	require.Len(t, items, 2)
 }
 
 func TestRepo_UpdateCountAndCloudKeyNames(t *testing.T) {
@@ -181,7 +183,7 @@ func TestRepo_ListAndDetailLatestSyncMetadata(t *testing.T) {
 	} {
 		require.NoError(t, gdb.Create(&run).Error)
 	}
-	items, _, err := r.List(ctx, ListQuery{})
+	items, _, err := r.List(ctx, ListQuery{}, scope.System())
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	require.Equal(t, "success", items[0].LastSyncStatus)

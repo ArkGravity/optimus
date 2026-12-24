@@ -6,6 +6,7 @@ import (
 	"time"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 const (
@@ -15,7 +16,7 @@ const (
 )
 
 type listRepository interface {
-	List(context.Context, ListFilter) ([]Summary, int64, error)
+	List(context.Context, scope.Grants, ListFilter) ([]Summary, int64, error)
 }
 
 type Service struct{ repo listRepository }
@@ -27,7 +28,7 @@ func (s *Service) List(ctx context.Context, query ListQuery) (*ListResponse, err
 	if err != nil {
 		return nil, err
 	}
-	items, total, err := s.repo.List(ctx, filter)
+	items, total, err := s.repo.List(ctx, scope.FromContext(ctx), filter)
 	if err != nil {
 		return nil, apperr.Wrap(err, apperr.CodeDBError, "common.database_error", "database operation failed")
 	}

@@ -6,14 +6,16 @@ import type * as AntDesignVue from 'ant-design-vue'
 import { useAuthStore } from '@/stores/auth'
 import { permissionDirective } from '@/directives/permission'
 import { choose, ListTable, pending } from '../../components/__tests__/resource-list-contract'
+import { ref } from 'vue'
 import List from '../List.vue'
+import { assetsScopeKey } from '../../scope'
 vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('ant-design-vue', async original => ({ ...await original<typeof AntDesignVue>(), message: { success: vi.fn(), error: vi.fn() } }))
-const rows = [{ id: 3, name: 'project account', provider: 'gcp', project_id: 'target-project', external_account_id: 'external-identity', scope_revision: 4, cloudkey_name: 'gcp-key', regions_count: 2, enabled: true }]
+const rows = [{ id: 3, name: 'project account', provider: 'gcp', project_id: 'target-project', external_account_id: 'external-identity', scope_revision: 4, cloudkey_name: 'gcp-key', regions_count: 2, enabled: true, limited: false, can_sync: true, can_manage: true }]
 const mounted: VueWrapper[] = []
 function setup() {
   const api = { list: vi.fn().mockResolvedValue({ items: rows, total: 200 }), get: vi.fn(), triggerSync: vi.fn(), remove: vi.fn() }
-  const wrapper = mount(List, { attachTo: document.body, global: { provide: { assetsAccountApi: api }, components: { AInputSearch: Input.Search, ASelect: Select, APagination: Pagination }, directives: { permission: permissionDirective }, stubs: {
+  const wrapper = mount(List, { attachTo: document.body, global: { provide: { assetsAccountApi: api, [assetsScopeKey as symbol]: ref({ has_read_grant: true, families: [], can_create_account: true }) }, components: { AInputSearch: Input.Search, ASelect: Select, APagination: Pagination }, directives: { permission: permissionDirective }, stubs: {
     'a-card': { template: '<div><slot/></div>' }, 'a-tag': { template: '<span><slot/></span>' }, 'a-space': { template: '<span><slot/></span>' }, 'a-button': { template: '<button><slot/></button>' }, 'a-popconfirm': { template: '<span><slot/></span>' }, 'a-table': ListTable, PageHeader: { template: '<div><slot/></div>' }, Form: { name: 'AccountFormStub', props: ['open', 'editing'], template: '<div />' },
   } } }); mounted.push(wrapper); return { wrapper, api }
 }

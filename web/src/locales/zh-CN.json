@@ -120,7 +120,10 @@
     "43207": "云 API 未启用",
     "43208": "资产采集失败",
     "43209": "已验证的云身份与此云账号不匹配",
-    "43210": "云 API 返回了非预期的响应"
+    "43210": "云 API 返回了非预期的响应",
+    "46001": "该编码的用户组已存在",
+    "46101": "数据策略的目标云账号不存在",
+    "46102": "数据策略的授权对象不存在"
   },
   "network": {
     "error": "网络错误，请稍后再试"
@@ -132,6 +135,8 @@
     "system": {
       "users": "用户管理",
       "roles": "角色管理",
+      "user_groups": "用户组",
+      "data_policies": "数据权限",
       "permissions": "权限列表",
       "menus": "菜单管理",
       "audit_logs": "操作审计"
@@ -187,6 +192,16 @@
         "read": "查看角色",
         "write": "新建/修改角色及绑权",
         "delete": "删除角色"
+      },
+      "user_group": {
+        "read": "查看用户组",
+        "write": "创建/更新用户组及成员",
+        "delete": "删除用户组"
+      },
+      "data_policy": {
+        "read": "查看数据权限策略",
+        "write": "创建/更新/预览数据权限策略",
+        "delete": "删除数据权限策略"
       },
       "permission": {
         "read": "查看权限注册表"
@@ -333,7 +348,7 @@
       },
       "sync_queued": "已加入同步队列",
       "delete_confirm": "确认删除云账号「{name}」？删除将级联软删该账号下所有发现的资源。",
-      "cascaded_resources": "已级联软删 {count} 条资源记录",
+      "deleted": "云账号已删除",
       "project_id": "目标项目 ID",
       "credential_project_info": "凭据所属项目（仅供参考）",
       "credential_read_required": "创建云账号需要读取云凭据的权限。",
@@ -639,6 +654,16 @@
         "purpose": "用途",
         "private_ip_google_access": "Google 私有访问"
       }
+    },
+    "scope": {
+      "none": "尚未授予资产范围，已有资产未被删除",
+      "configure": "配置数据权限",
+      "family_none": "当前数据范围不包含该资源类型"
+    },
+    "empty": {
+      "none": "当前数据范围内暂无该类资源",
+      "no_match": "没有符合筛选条件的资源",
+      "sync_failed": "最近一次可见的资产同步失败，列表可能不完整"
     }
   },
   "form": {
@@ -690,7 +715,13 @@
       "delete_ok": "已删除",
       "status_ok": "状态已更新",
       "roles_ok": "角色已更新",
-      "password_ok": "密码已重置"
+      "password_ok": "密码已重置",
+      "action_grants": "数据权限",
+      "grants_title": "生效的数据权限",
+      "grants_empty": "该用户没有任何数据权限",
+      "grants_disabled_hint": "该用户已禁用，重新启用前以下数据权限均不生效",
+      "grants_col_source": "来源",
+      "grants_direct_link": "查看直接授权的策略"
     },
     "roles": {
       "title": "角色管理",
@@ -714,7 +745,104 @@
       "create_ok": "已创建",
       "update_ok": "已保存",
       "delete_ok": "已删除",
-      "permissions_ok": "权限已更新"
+      "permissions_ok": "权限已更新",
+      "action_policies": "数据权限"
+    },
+    "user_groups": {
+      "create": "新建用户组",
+      "edit": "编辑用户组",
+      "col_code": "代码",
+      "col_name": "名称",
+      "col_description": "描述",
+      "col_member_count": "成员数",
+      "col_created_at": "创建时间",
+      "col_actions": "操作",
+      "action_members": "成员",
+      "action_edit": "编辑",
+      "action_policies": "数据权限",
+      "action_delete": "删除",
+      "form_code": "代码",
+      "form_name": "名称",
+      "form_description": "描述",
+      "members_title": "用户组成员",
+      "members_empty": "暂无成员",
+      "members_edit": "编辑成员",
+      "members_placeholder": "搜索用户名或邮箱",
+      "members_save": "保存成员",
+      "members_ok": "成员已更新",
+      "create_ok": "已创建",
+      "update_ok": "已保存",
+      "delete_ok": "已删除"
+    },
+    "data_policies": {
+      "create": "新建数据权限",
+      "edit": "编辑数据权限",
+      "col_name": "名称",
+      "col_subject": "授权对象",
+      "col_kind": "类型",
+      "col_account": "云账号",
+      "col_scope": "资源类型 / 操作",
+      "col_conditions": "条件",
+      "col_updated_at": "更新时间",
+      "col_actions": "操作",
+      "action_edit": "编辑",
+      "action_delete": "删除",
+      "filter_kind_all": "全部类型",
+      "filter_account_all": "全部云账号",
+      "filter_subject": "授权对象",
+      "no_conditions": "无",
+      "all_accounts": "全部账号 (含未来账号)",
+      "all_accounts_confirm_title": "授权全部云账号？",
+      "all_accounts_confirm_desc": "该策略将作用于所有现有云账号以及今后新增的云账号。",
+      "condition_warning": "名称和标签条件跟随云上的值，云上有权限的人可以修改它们",
+      "subject_user": "用户",
+      "subject_group": "用户组",
+      "subject_role": "角色",
+      "kind_resource_read": "资源只读",
+      "kind_account_action": "账号操作",
+      "action_operate": "运维 (同步)",
+      "action_manage": "管理",
+      "family_instance": "实例",
+      "family_network": "网络 (VPC / 子网)",
+      "family_firewall": "防火墙 / 安全组",
+      "family_database": "数据库",
+      "source_direct": "直接授权",
+      "source_group": "用户组",
+      "source_role": "角色",
+      "form_name": "名称",
+      "form_description": "描述",
+      "form_subject": "授权对象",
+      "form_subject_type": "对象类型",
+      "form_subject_placeholder": "搜索并选择",
+      "form_kind": "策略类型",
+      "form_account": "云账号",
+      "form_account_placeholder": "选择云账号",
+      "form_action": "允许的操作",
+      "form_families": "资源类型",
+      "form_conditions": "条件 (可选)",
+      "form_regions": "地域",
+      "form_regions_help": "仅列出所选云账号已启用的地域；留空表示不限地域。",
+      "form_name_pattern": "名称匹配",
+      "form_name_pattern_help": "不区分大小写，* 匹配任意字符，其他字符按字面匹配。",
+      "form_tag_exact": "标签等于",
+      "form_tag_key": "标签键",
+      "form_tag_value": "标签值",
+      "form_tag_add": "添加标签条件",
+      "form_tag_present": "存在标签键",
+      "form_tag_present_help": "输入标签键后回车。",
+      "preview": "预览匹配",
+      "preview_result": "在你可见的范围内匹配：",
+      "create_ok": "已创建",
+      "update_ok": "已保存",
+      "delete_ok": "已删除",
+      "region_not_enabled_suffix": "(未启用)",
+      "regions_stale": "部分地域未在该云账号启用，请移除后再保存；移除全部地域将不再限制地域。",
+      "tag_key_required": "填写了标签值的行必须填写标签键。",
+      "tag_key_duplicate": "标签键不能重复。",
+      "drop_conditions_title": "移除现有条件？",
+      "drop_conditions_desc": "条件只适用于实例和数据库，继续将移除以下条件：",
+      "all_accounts_drops_regions": "已选的地域条件将被移除。",
+      "stale": "该策略在你打开后已被他人保存。你的修改仍保留在表单中；请关闭并重新打开该策略，核对最新内容后再保存。"
     },
     "menus": {
       "title": "菜单管理",
@@ -1404,12 +1532,13 @@
       "synced": "资产清单最近同步于{time}",
       "failed": "最近一次资产同步失败（{time}）",
       "running": "资产同步正在进行",
-      "never": "尚未执行过资产同步"
+      "no_visible_runs": "暂无可见同步记录"
     },
     "map": {
       "title": "基础设施地图",
       "desc": "每一行把凭据和它能连接的资源串起来，虚线框是下一步要添加的内容。",
       "waiting": "请先完成前一项",
+      "out_of_scope": "不在你的数据范围内",
       "columns": {
         "credentials": "凭据",
         "connections": "连接",
@@ -1463,7 +1592,7 @@
       "view_all": "查看全部",
       "runs": {
         "title": "最近同步",
-        "empty": "暂无同步记录，接入云账号后即可开始同步。"
+        "empty": "暂无可见同步记录"
       },
       "activity": {
         "title": "最近操作",
@@ -1472,5 +1601,43 @@
         "system": "系统"
       }
     }
+  },
+  "user_group": {
+    "exists": "该编码的用户组已存在。",
+    "invalid_members": "所选用户中有不存在的用户。"
+  },
+  "data_policy": {
+    "invalid": "数据策略无效。",
+    "name_required": "请填写策略名称。",
+    "name_invalid": "策略名称最多 128 个字符，且须为有效文本。",
+    "description_invalid": "描述最多 512 个字符，且须为有效文本。",
+    "subject_required": "请选择用户、用户组或角色。",
+    "subject_type_required": "请选择授权对象类型。",
+    "subject_type_invalid": "授权对象类型必须是用户、用户组或角色。",
+    "subject_invalid_id": "授权对象 ID 超出范围。",
+    "subject_invalid": "所选用户、用户组或角色已不存在。",
+    "account_required": "请选择云账号。",
+    "account_conflict": "适用于全部账号的策略不能指定单个账号。",
+    "account_invalid_id": "云账号 ID 超出范围。",
+    "account_mode_invalid": "账号范围必须是单个账号或全部账号。",
+    "confirm_all_accounts": "请确认该策略适用于全部云账号。",
+    "target_invalid": "所选云账号已不存在。",
+    "families_required": "请至少选择一种资源类型。",
+    "families_invalid": "资源类型必须是实例、网络、防火墙或数据库。",
+    "regions_invalid": "地域无效（最多 50 个，每个最多 128 个字符）。",
+    "regions_need_account": "地域条件只能用于单个云账号。",
+    "region_not_enabled": "所选地域未在该云账号上启用。",
+    "name_pattern_invalid": "名称匹配最多 128 个字符。",
+    "tag_exact_invalid": "标签条件无效（最多 10 对，键和值最多 128 个字符）。",
+    "tag_present_invalid": "标签键条件无效（最多 10 个键，每个最多 128 个字符）。",
+    "conditions_not_allowed": "条件仅适用于实例和数据库。",
+    "kind_invalid": "策略类型必须是资源读取或账号操作。",
+    "action_invalid": "操作必须是 operate 或 manage。",
+    "action_not_allowed": "资源读取策略不能设置操作。",
+    "action_with_read_fields": "账号操作策略不能设置资源类型或条件。",
+    "query_invalid": "筛选条件无效。",
+    "id_out_of_range": "ID 超出范围。",
+    "version_required": "缺少策略版本，请重新打开策略后再保存。",
+    "version_conflict": "该策略在你打开后已被他人修改，请重新加载后核对。"
   }
 }

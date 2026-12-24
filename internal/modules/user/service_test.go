@@ -4,11 +4,14 @@ package user_test
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"gorm.io/datatypes"
 
 	"github.com/ArkGravity/optimus/internal/infra/crypto"
 	"github.com/ArkGravity/optimus/internal/infra/db"
@@ -275,4 +278,141 @@ func TestService_Get_NotFound(t *testing.T) {
 	be, ok := apperr.AsBiz(err)
 	require.True(t, ok)
 	require.Equal(t, apperr.CodeNotFound, be.Code)
+}
+
+func TestService_SetStatusInvalidatesCache(t *testing.T) {
+	svc, td, cache := newSvc(t)
+	defer td()
+	ctx := context.Background()
+	out, err := svc.Create(ctx, 1, "", "", user.CreateRequest{
+		Username: "carol", Email: "carol@x", Password: "Pass1234",
+	})
+	require.NoError(t, err)
+
+	active, err := cache.Active(ctx, out.ID)
+	require.NoError(t, err)
+	require.True(t, active)
+
+	require.NoError(t, svc.SetStatus(ctx, 1, "", "", out.ID, "disabled"))
+	active, err = cache.Active(ctx, out.ID)
+	require.NoError(t, err)
+	require.False(t, active, "disabling must take effect immediately despite the TTL")
+
+	require.NoError(t, svc.SetStatus(ctx, 1, "", "", out.ID, "enabled"))
+	active, err = cache.Active(ctx, out.ID)
+	require.NoError(t, err)
+	require.True(t, active)
+}
+
+func TestUserDelete_RemovesUserPolicies(t *testing.T) {
+	svc, td, _ := newSvc(t)
+	defer td()
+	ctx := context.Background()
+	gdb := svc.Repo().DB()
+
+	out, err := svc.Create(ctx, 1, "", "", user.CreateRequest{Username: "dave", Email: "d@x", Password: "Pass1234"})
+	require.NoError(t, err)
+	keepUser, err := svc.Create(ctx, 1, "", "", user.CreateRequest{Username: "erin", Email: "e@x", Password: "Pass1234"})
+	require.NoError(t, err)
+	g := &models.UserGroup{Code: "dba", Name: "DBA"}
+	require.NoError(t, gdb.Create(g).Error)
+	require.NoError(t, gdb.Create(&models.UserGroupMember{GroupID: g.ID, UserID: out.ID}).Error)
+	require.NoError(t, gdb.Create(&models.UserGroupMember{GroupID: g.ID, UserID: keepUser.ID}).Error)
+	newPolicy := func(uid uint64) *models.AssetAccessPolicy {
+		p := &models.AssetAccessPolicy{
+			Name: "p", UserID: &uid, Kind: "resource_read", AccountMode: "all",
+			Families: models.StringArray{"instance"}, Regions: models.StringArray{},
+			TagPresent: models.StringArray{}, TagExact: datatypes.JSON(`{}`),
+		}
+		require.NoError(t, gdb.Create(p).Error)
+		return p
+	}
+	p := newPolicy(out.ID)
+	keep := newPolicy(keepUser.ID)
+
+	require.NoError(t, svc.Delete(ctx, 1, "", "", out.ID))
+
+	var n int64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Where("id = ?", p.ID).Count(&n).Error)
+	require.Zero(t, n)
+	require.NoError(t, gdb.Model(&models.UserGroupMember{}).Where("user_id = ?", out.ID).Count(&n).Error)
+	require.Zero(t, n)
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Where("id = ?", keep.ID).Count(&n).Error)
+	require.Equal(t, int64(1), n)
+	require.NoError(t, gdb.Model(&models.UserGroupMember{}).Where("user_id = ?", keepUser.ID).Count(&n).Error)
+	require.Equal(t, int64(1), n)
+
+	var log models.AuditLog
+	require.NoError(t, gdb.Where("action = ? AND target_id = ?", "user.delete", strconv.FormatUint(out.ID, 10)).First(&log).Error)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal(log.Payload, &payload))
+	require.Equal(t, []any{float64(p.ID)}, payload["policy_ids"])
+	require.Equal(t, []any{float64(g.ID)}, payload["group_ids"])
+}
+
+func TestUserDelete_RollsBackWhenAuditFails(t *testing.T) {
+	svc, td, _ := newSvc(t)
+	defer td()
+	ctx := context.Background()
+	gdb := svc.Repo().DB()
+	out, err := svc.Create(ctx, 1, "", "", user.CreateRequest{Username: "dave", Email: "d@x", Password: "Pass1234"})
+	require.NoError(t, err)
+	g := &models.UserGroup{Code: "dba", Name: "DBA"}
+	require.NoError(t, gdb.Create(g).Error)
+	require.NoError(t, gdb.Create(&models.UserGroupMember{GroupID: g.ID, UserID: out.ID}).Error)
+	uid := out.ID
+	p := &models.AssetAccessPolicy{
+		Name: "p", UserID: &uid, Kind: "resource_read", AccountMode: "all",
+		Families: models.StringArray{"instance"}, Regions: models.StringArray{},
+		TagPresent: models.StringArray{}, TagExact: datatypes.JSON(`{}`),
+	}
+	require.NoError(t, gdb.Create(p).Error)
+
+	require.NoError(t, gdb.Exec(`ALTER TABLE audit_logs ADD CONSTRAINT t_block CHECK (action <> 'user.delete')`).Error)
+	require.Error(t, svc.Delete(ctx, 1, "", "", out.ID))
+
+	_, err = svc.Get(ctx, out.ID)
+	require.NoError(t, err)
+	var policyIDs, groupIDs []uint64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Where("user_id = ?", out.ID).Pluck("id", &policyIDs).Error)
+	require.Equal(t, []uint64{p.ID}, policyIDs)
+	require.NoError(t, gdb.Model(&models.UserGroupMember{}).Where("user_id = ?", out.ID).Pluck("group_id", &groupIDs).Error)
+	require.Equal(t, []uint64{g.ID}, groupIDs)
+	var audits int64
+	require.NoError(t, gdb.Model(&models.AuditLog{}).Where("action = ?", "user.delete").Count(&audits).Error)
+	require.Zero(t, audits)
+}
+
+func TestService_SetStatusDisabledRevokesRefreshTokens(t *testing.T) {
+	svc, td, _ := newSvc(t)
+	defer td()
+	ctx := context.Background()
+	out, err := svc.Create(ctx, 1, "", "", user.CreateRequest{
+		Username: "dave", Email: "dave@x", Password: "Pass1234",
+	})
+	require.NoError(t, err)
+	gdb := svc.Repo().DB()
+	exp := time.Now().Add(time.Hour)
+	for _, h := range []string{"hash-dave-1", "hash-dave-2"} {
+		require.NoError(t, gdb.Create(&models.RefreshToken{UserID: out.ID, TokenHash: h, ExpiresAt: exp}).Error)
+	}
+	// Another user's token must stay active.
+	require.NoError(t, gdb.Create(&models.RefreshToken{UserID: 1, TokenHash: "hash-admin", ExpiresAt: exp}).Error)
+
+	// Enabling does not revoke anything.
+	require.NoError(t, svc.SetStatus(ctx, 1, "", "", out.ID, "enabled"))
+	var active int64
+	require.NoError(t, gdb.Model(&models.RefreshToken{}).Where("user_id = ? AND revoked_at IS NULL", out.ID).Count(&active).Error)
+	require.Equal(t, int64(2), active)
+
+	require.NoError(t, svc.SetStatus(ctx, 1, "", "", out.ID, "disabled"))
+	require.NoError(t, gdb.Model(&models.RefreshToken{}).Where("user_id = ? AND revoked_at IS NULL", out.ID).Count(&active).Error)
+	require.Equal(t, int64(0), active)
+	require.NoError(t, gdb.Model(&models.RefreshToken{}).Where("user_id = ? AND revoked_at IS NULL", 1).Count(&active).Error)
+	require.Equal(t, int64(1), active)
+
+	var ev models.AuditLog
+	require.NoError(t, gdb.Where("action = ? AND target_id = ?", "user.set_status", strconv.FormatUint(out.ID, 10)).
+		Order("id DESC").First(&ev).Error)
+	require.Contains(t, string(ev.Payload), "disabled")
 }

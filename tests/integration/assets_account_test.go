@@ -3,9 +3,11 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -113,7 +115,13 @@ func TestAssetsCloudAccountHTTPIntegration(t *testing.T) {
 
 		rec := assetsRequest(t, r, token, http.MethodDelete, fmt.Sprintf("/api/v1/assets/cloud-accounts/%d", id), nil)
 		require.Equalf(t, http.StatusOK, rec.Code, "delete failed: %s", rec.Body.String())
-		require.EqualValues(t, 5, bodyMap(t, rec)["data"].(map[string]any)["cascaded_resources_count"])
+		// The response carries only the ID; the cascade count lives in the audit event.
+		require.Equal(t, map[string]any{"id": float64(id)}, bodyMap(t, rec)["data"])
+		var deleteEvent models.AuditLog
+		require.NoError(t, gdb.Where("action = ? AND target_id = ?", "assets.cloud_account.delete", strconv.FormatUint(id, 10)).First(&deleteEvent).Error)
+		var deletePayload map[string]any
+		require.NoError(t, json.Unmarshal(deleteEvent.Payload, &deletePayload))
+		require.EqualValues(t, 5, deletePayload["cascaded_resources_count"])
 
 		var accountCount int64
 		require.NoError(t, gdb.Unscoped().Model(&models.CloudAccount{}).Where("id = ? AND deleted_at IS NOT NULL", id).Count(&accountCount).Error)

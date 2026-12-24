@@ -1,7 +1,9 @@
 package account
 
 import (
+	"context"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -9,14 +11,26 @@ import (
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/infra/middleware"
 	"github.com/ArkGravity/optimus/internal/infra/response"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
+
+// PermissionLookup returns the user's function permission codes from the
+// shared RBAC permission cache.
+type PermissionLookup func(ctx context.Context, userID uint64) ([]string, error)
 
 type Handler struct {
 	svc         *Service
 	triggerSync func(c *gin.Context, id uint64)
+	permissions PermissionLookup
 }
 
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
+
+// SetPermissionLookup wires the shared permission cache used to trim write
+// responses. Without it write responses carry only the account ID.
+func (h *Handler) SetPermissionLookup(lookup PermissionLookup) {
+	h.permissions = lookup
+}
 
 func (h *Handler) SetTriggerSync(trigger func(c *gin.Context, id uint64)) {
 	h.triggerSync = trigger
@@ -39,18 +53,23 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(code stri
 	remove.DELETE("/cloud-accounts/:id", h.Delete)
 }
 
-// RegionOptions lists selectable provider regions for an explicit credential and target.
+// RegionOptions lists selectable provider regions. With account_id the stored
+// account's cloud key, provider and project are used (manage on the account
+// required); without it an explicit credential and target are required (manage
+// on all accounts required).
 // @Summary List cloud account region options
 // @Tags assets
 // @Security BearerAuth
 // @Produce json
-// @Param provider query string true "cloud provider" Enums(aws,aliyun,gcp)
-// @Param cloudkey_id query int true "cloud key ID"
+// @Param account_id query int false "existing cloud account ID; provider, cloudkey_id and project_id are then ignored"
+// @Param provider query string false "cloud provider, required without account_id" Enums(aws,aliyun,gcp)
+// @Param cloudkey_id query int false "cloud key ID, required without account_id"
 // @Param project_id query string false "Explicit GCP target Project ID, independent from credential home project"
 // @Success 200 {object} response.Envelope{data=RegionOptionsResponse}
 // @Failure 400 {object} response.Envelope
 // @Failure 401 {object} response.Envelope
 // @Failure 403 {object} response.Envelope
+// @Failure 404 {object} response.Envelope
 // @Failure 422 {object} response.Envelope
 // @Failure 500 {object} response.Envelope
 // @Router /assets/cloud-accounts/region-options [get]
@@ -79,13 +98,13 @@ func (h *Handler) parseID(c *gin.Context) (uint64, bool) {
 
 // List returns a page of cloud accounts.
 // @Summary  List cloud accounts
+// @Description Lists accounts the caller has any grant on; soft-deleted accounts are never listed. Rows without detail access are limited summaries carrying only id, name, provider, limited, can_sync and can_manage.
 // @Tags     assets
 // @Security BearerAuth
 // @Produce  json
 // @Param    q               query string false "search by name"
 // @Param    provider        query string false "cloud provider" Enums(aws,aliyun,gcp)
 // @Param    enabled         query bool   false "enabled filter"
-// @Param    include_deleted query bool   false "include soft-deleted accounts"
 // @Param    page            query int    false "page" default(1)
 // @Param    size            query int    false "page size" default(20)
 // @Success  200 {object} response.Envelope{data=ListResponse}
@@ -147,6 +166,7 @@ func (h *Handler) Get(c *gin.Context) {
 // @Failure  403 {object} response.Envelope
 // @Failure  422 {object} response.Envelope
 // @Failure  500 {object} response.Envelope
+// @Description Returns the full detail only to callers holding assets:account:read and a detail grant; otherwise data is {id}.
 // @Router   /assets/cloud-accounts [post]
 func (h *Handler) Create(c *gin.Context) {
 	var request CreateRequest
@@ -154,18 +174,55 @@ func (h *Handler) Create(c *gin.Context) {
 		response.Error(c, apperr.New(apperr.CodeValidation, "common.validation", err.Error()))
 		return
 	}
+	read := h.holdsReadCode(c)
 	detail, err := h.svc.Create(
 		c.Request.Context(),
 		c.GetUint64(middleware.CtxKeyUserID),
 		c.ClientIP(),
 		c.Request.UserAgent(),
 		request,
+		h.responseOptions(read)...,
 	)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
+	h.writeDetail(c, detail, read)
+}
+
+// writeDetail returns the full detail only when the caller holds
+// assets:account:read and a detail grant on the account; otherwise, or when
+// the permission cannot be determined, the response is {id}.
+func (h *Handler) writeDetail(c *gin.Context, detail *Detail, read bool) {
+	if !read || !CanReadDetail(scope.FromContext(c.Request.Context()), detail.ID) {
+		response.Success(c, IDResponse{ID: detail.ID})
+		return
+	}
 	response.Success(c, detail)
+}
+
+func (h *Handler) holdsReadCode(c *gin.Context) bool {
+	if h.permissions == nil {
+		return false
+	}
+	codes, err := h.permissions(c.Request.Context(), c.GetUint64(middleware.CtxKeyUserID))
+	return err == nil && slices.Contains(codes, "assets:account:read")
+}
+
+// responseOptions decides the response shape before the write: a caller
+// without assets:account:read receives {id}, so the service skips the
+// detail read (the service also skips it without a detail grant). The
+// code is resolved once per request and reused by writeDetail.
+func (h *Handler) responseOptions(read bool) []WriteOption {
+	if !read {
+		return []WriteOption{IDOnlyResponse()}
+	}
+	return nil
+}
+
+// IDResponse is the trimmed write response.
+type IDResponse struct {
+	ID uint64 `json:"id"`
 }
 
 // Update changes a cloud account.
@@ -183,6 +240,7 @@ func (h *Handler) Create(c *gin.Context) {
 // @Failure  404 {object} response.Envelope
 // @Failure  422 {object} response.Envelope
 // @Failure  500 {object} response.Envelope
+// @Description Returns the full detail only to callers holding assets:account:read and a detail grant; otherwise data is {id}.
 // @Router   /assets/cloud-accounts/{id} [put]
 func (h *Handler) Update(c *gin.Context) {
 	id, ok := h.parseID(c)
@@ -194,6 +252,7 @@ func (h *Handler) Update(c *gin.Context) {
 		response.Error(c, apperr.New(apperr.CodeValidation, "common.validation", err.Error()))
 		return
 	}
+	read := h.holdsReadCode(c)
 	detail, err := h.svc.Update(
 		c.Request.Context(),
 		c.GetUint64(middleware.CtxKeyUserID),
@@ -201,12 +260,13 @@ func (h *Handler) Update(c *gin.Context) {
 		c.Request.UserAgent(),
 		id,
 		request,
+		h.responseOptions(read)...,
 	)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
-	response.Success(c, detail)
+	h.writeDetail(c, detail, read)
 }
 
 // Delete soft-deletes a cloud account and its discovered resources.
@@ -215,7 +275,7 @@ func (h *Handler) Update(c *gin.Context) {
 // @Security BearerAuth
 // @Produce  json
 // @Param    id path int true "cloud account ID"
-// @Success  200 {object} response.Envelope
+// @Success  200 {object} response.Envelope{data=IDResponse}
 // @Failure  400 {object} response.Envelope
 // @Failure  401 {object} response.Envelope
 // @Failure  403 {object} response.Envelope
@@ -227,7 +287,7 @@ func (h *Handler) Delete(c *gin.Context) {
 	if !ok {
 		return
 	}
-	cascaded, err := h.svc.Delete(
+	_, err := h.svc.Delete(
 		c.Request.Context(),
 		c.GetUint64(middleware.CtxKeyUserID),
 		c.ClientIP(),
@@ -238,7 +298,8 @@ func (h *Handler) Delete(c *gin.Context) {
 		response.Error(c, err)
 		return
 	}
-	response.Success(c, gin.H{"cascaded_resources_count": cascaded})
+	// Resource counts stay in the audit event; the caller may not read them.
+	response.Success(c, IDResponse{ID: id})
 }
 
 // TriggerSync starts a manual sync when the sync engine is wired.

@@ -15,6 +15,7 @@ import (
 
 	"github.com/ArkGravity/optimus/internal/infra/db"
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/tests/dbtest"
 )
 
@@ -35,12 +36,11 @@ func TestRepoListFiltersEveryPredicateAndMapsFields(t *testing.T) {
 		require.NoError(t, gdb.Create(&rows[i]).Error)
 	}
 	require.NoError(t, gdb.Delete(&rows[1]).Error)
-	require.NoError(t, gdb.Delete(first).Error)
 	repo := NewRepo(gdb)
 
 	assertIDs := func(query ListFilter, want ...uint64) {
 		t.Helper()
-		items, total, err := repo.List(context.Background(), query)
+		items, total, err := repo.List(context.Background(), scope.System(), query)
 		require.NoError(t, err)
 		require.EqualValues(t, len(want), total)
 		ids := make([]uint64, len(items))
@@ -69,7 +69,7 @@ func TestRepoListFiltersEveryPredicateAndMapsFields(t *testing.T) {
 	q.Q = "prod.internal"
 	assertIDs(q, rows[0].ID)
 
-	items, total, err := repo.List(context.Background(), ListFilter{AccountID: first.ID, Page: 1, Size: 20})
+	items, total, err := repo.List(context.Background(), scope.System(), ListFilter{AccountID: first.ID, Page: 1, Size: 20})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Equal(t, "database-first", items[0].CloudAccountName)
@@ -95,11 +95,11 @@ func TestRepoListIncludeDeletedPaginationAndStableOrder(t *testing.T) {
 	require.NoError(t, gdb.Delete(deleted).Error)
 
 	repo := NewRepo(gdb)
-	items, total, err := repo.List(context.Background(), ListFilter{IncludeDeleted: true, Page: 1, Size: 2})
+	items, total, err := repo.List(context.Background(), scope.System(), ListFilter{IncludeDeleted: true, Page: 1, Size: 2})
 	require.NoError(t, err)
 	require.EqualValues(t, 3, total)
 	require.Equal(t, []uint64{second.ID, first.ID}, []uint64{items[0].ID, items[1].ID})
-	items, total, err = repo.List(context.Background(), ListFilter{IncludeDeleted: true, Page: 2, Size: 2})
+	items, total, err = repo.List(context.Background(), scope.System(), ListFilter{IncludeDeleted: true, Page: 2, Size: 2})
 	require.NoError(t, err)
 	require.EqualValues(t, 3, total)
 	require.Len(t, items, 1)

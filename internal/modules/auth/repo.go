@@ -64,6 +64,16 @@ func (r *Repo) FindUserByUsername(ctx context.Context, username string) (*models
 	return &u, nil
 }
 
+// FindUserByID loads a non-deleted user by ID. Soft-deleted users return
+// gorm.ErrRecordNotFound through GORM's default scope.
+func (r *Repo) FindUserByID(ctx context.Context, id uint64) (*models.User, error) {
+	var u models.User
+	if err := r.db.WithContext(ctx).First(&u, id).Error; err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
 // UpdateLastLogin updates last_login_at to the given time.
 func (r *Repo) UpdateLastLogin(ctx context.Context, userID uint64, at time.Time) error {
 	return r.db.WithContext(ctx).

@@ -120,7 +120,10 @@
     "43207": "Cloud API is not enabled",
     "43208": "Asset collection failed",
     "43209": "Verified provider identity does not match this cloud account",
-    "43210": "Cloud API returned an unexpected response"
+    "43210": "Cloud API returned an unexpected response",
+    "46001": "A user group with this code already exists",
+    "46101": "Data policy target cloud account not found",
+    "46102": "Data policy subject not found"
   },
   "network": {
     "error": "Network error, please try again later"
@@ -132,6 +135,8 @@
     "system": {
       "users": "Users",
       "roles": "Roles",
+      "user_groups": "User groups",
+      "data_policies": "Data policies",
       "permissions": "Permissions",
       "menus": "Menus",
       "audit_logs": "Audit logs"
@@ -187,6 +192,16 @@
         "read": "Read roles",
         "write": "Create/update roles + bind perms",
         "delete": "Delete roles"
+      },
+      "user_group": {
+        "read": "Read user groups",
+        "write": "Create/update user groups and members",
+        "delete": "Delete user groups"
+      },
+      "data_policy": {
+        "read": "Read data policies",
+        "write": "Create/update/preview data policies",
+        "delete": "Delete data policies"
       },
       "permission": {
         "read": "Read permission registry"
@@ -333,7 +348,7 @@
       },
       "sync_queued": "Added to the sync queue",
       "delete_confirm": "Delete cloud account \"{name}\"? This cascades soft-delete to all discovered resources under it.",
-      "cascaded_resources": "Cascade soft-deleted {count} resource row(s)",
+      "deleted": "Cloud account deleted",
       "project_id": "Target project ID",
       "credential_project_info": "Credential home project (informational)",
       "credential_read_required": "Creating an account requires permission to read cloud credentials.",
@@ -639,6 +654,16 @@
         "purpose": "Purpose",
         "private_ip_google_access": "Private Google access"
       }
+    },
+    "scope": {
+      "none": "No asset scope has been granted yet; existing assets are not deleted",
+      "configure": "Configure data policies",
+      "family_none": "Your data scope does not include this resource type"
+    },
+    "empty": {
+      "none": "No resources of this type in your data scope",
+      "no_match": "No resources match the filters",
+      "sync_failed": "The latest visible inventory sync failed; this list may be incomplete"
     }
   },
   "form": {
@@ -690,7 +715,13 @@
       "delete_ok": "Deleted",
       "status_ok": "Status updated",
       "roles_ok": "Roles updated",
-      "password_ok": "Password reset"
+      "password_ok": "Password reset",
+      "action_grants": "Data access",
+      "grants_title": "Effective data policies",
+      "grants_empty": "This user has no data policies",
+      "grants_disabled_hint": "This user is disabled, so none of these policies take effect until the account is enabled again",
+      "grants_col_source": "Source",
+      "grants_direct_link": "View direct policies"
     },
     "roles": {
       "title": "Roles",
@@ -714,7 +745,104 @@
       "create_ok": "Created",
       "update_ok": "Saved",
       "delete_ok": "Deleted",
-      "permissions_ok": "Permissions updated"
+      "permissions_ok": "Permissions updated",
+      "action_policies": "Data policies"
+    },
+    "user_groups": {
+      "create": "New user group",
+      "edit": "Edit user group",
+      "col_code": "Code",
+      "col_name": "Name",
+      "col_description": "Description",
+      "col_member_count": "Members",
+      "col_created_at": "Created",
+      "col_actions": "Actions",
+      "action_members": "Members",
+      "action_edit": "Edit",
+      "action_policies": "Data policies",
+      "action_delete": "Delete",
+      "form_code": "Code",
+      "form_name": "Name",
+      "form_description": "Description",
+      "members_title": "Group members",
+      "members_empty": "No members",
+      "members_edit": "Edit members",
+      "members_placeholder": "Search username or email",
+      "members_save": "Save members",
+      "members_ok": "Members updated",
+      "create_ok": "Created",
+      "update_ok": "Saved",
+      "delete_ok": "Deleted"
+    },
+    "data_policies": {
+      "create": "New data policy",
+      "edit": "Edit data policy",
+      "col_name": "Name",
+      "col_subject": "Subject",
+      "col_kind": "Kind",
+      "col_account": "Cloud account",
+      "col_scope": "Resource types / action",
+      "col_conditions": "Conditions",
+      "col_updated_at": "Updated",
+      "col_actions": "Actions",
+      "action_edit": "Edit",
+      "action_delete": "Delete",
+      "filter_kind_all": "All kinds",
+      "filter_account_all": "All cloud accounts",
+      "filter_subject": "Subject",
+      "no_conditions": "None",
+      "all_accounts": "All accounts (including future accounts)",
+      "all_accounts_confirm_title": "Grant all cloud accounts?",
+      "all_accounts_confirm_desc": "This policy applies to every existing cloud account and to every account added later.",
+      "condition_warning": "Name and tag conditions follow cloud-side values that cloud users can change",
+      "subject_user": "User",
+      "subject_group": "User group",
+      "subject_role": "Role",
+      "kind_resource_read": "Resource read",
+      "kind_account_action": "Account action",
+      "action_operate": "Operate (sync)",
+      "action_manage": "Manage",
+      "family_instance": "Instances",
+      "family_network": "Network (VPCs / subnets)",
+      "family_firewall": "Firewalls / security groups",
+      "family_database": "Databases",
+      "source_direct": "Direct",
+      "source_group": "User group",
+      "source_role": "Role",
+      "form_name": "Name",
+      "form_description": "Description",
+      "form_subject": "Subject",
+      "form_subject_type": "Subject type",
+      "form_subject_placeholder": "Search and select",
+      "form_kind": "Policy kind",
+      "form_account": "Cloud account",
+      "form_account_placeholder": "Choose a cloud account",
+      "form_action": "Allowed action",
+      "form_families": "Resource types",
+      "form_conditions": "Conditions (optional)",
+      "form_regions": "Regions",
+      "form_regions_help": "Only regions enabled on the chosen account are listed; leave empty for any region.",
+      "form_name_pattern": "Name pattern",
+      "form_name_pattern_help": "Case-insensitive; * matches any characters, everything else matches literally.",
+      "form_tag_exact": "Tag equals",
+      "form_tag_key": "Tag key",
+      "form_tag_value": "Tag value",
+      "form_tag_add": "Add tag condition",
+      "form_tag_present": "Tag key present",
+      "form_tag_present_help": "Type a tag key and press Enter.",
+      "preview": "Preview matches",
+      "preview_result": "Matches within your own visibility:",
+      "create_ok": "Created",
+      "update_ok": "Saved",
+      "delete_ok": "Deleted",
+      "region_not_enabled_suffix": "(not enabled)",
+      "regions_stale": "Some regions are not enabled on this account. Remove them before saving; removing every region lifts the region restriction.",
+      "tag_key_required": "A tag row with a value needs a key.",
+      "tag_key_duplicate": "Tag keys must be unique.",
+      "drop_conditions_title": "Remove the existing conditions?",
+      "drop_conditions_desc": "Conditions apply only to instances and databases. Continuing removes these conditions:",
+      "all_accounts_drops_regions": "The selected region conditions will be removed.",
+      "stale": "Someone else saved this policy after you opened it. Your changes are kept in the form; close and reopen the policy to review the latest version before saving again."
     },
     "menus": {
       "title": "Menus",
@@ -1404,12 +1532,13 @@
       "synced": "Inventory last synced {time}",
       "failed": "The latest inventory sync failed {time}",
       "running": "An inventory sync is running",
-      "never": "No inventory sync has run yet"
+      "no_visible_runs": "No visible sync runs"
     },
     "map": {
       "title": "Infrastructure map",
       "desc": "Each row links credentials to what they unlock. Dashed boxes show what to add next.",
       "waiting": "Add the previous item first",
+      "out_of_scope": "Outside your data scope",
       "columns": {
         "credentials": "Credentials",
         "connections": "Connections",
@@ -1463,7 +1592,7 @@
       "view_all": "View all",
       "runs": {
         "title": "Recent sync runs",
-        "empty": "No sync runs yet. Connect a cloud account to start one."
+        "empty": "No visible sync runs"
       },
       "activity": {
         "title": "Recent activity",
@@ -1472,5 +1601,43 @@
         "system": "System"
       }
     }
+  },
+  "user_group": {
+    "exists": "A user group with this code already exists.",
+    "invalid_members": "One or more selected users do not exist."
+  },
+  "data_policy": {
+    "invalid": "The data policy is invalid.",
+    "name_required": "Policy name is required.",
+    "name_invalid": "Policy name must be at most 128 characters of valid text.",
+    "description_invalid": "Description must be at most 512 characters of valid text.",
+    "subject_required": "Choose a user, group or role.",
+    "subject_type_required": "Choose a subject type.",
+    "subject_type_invalid": "Subject type must be user, group or role.",
+    "subject_invalid_id": "Subject ID is out of range.",
+    "subject_invalid": "The selected user, group or role no longer exists.",
+    "account_required": "Choose a cloud account.",
+    "account_conflict": "A policy for all accounts cannot name a single account.",
+    "account_invalid_id": "Cloud account ID is out of range.",
+    "account_mode_invalid": "Account scope must be one account or all accounts.",
+    "confirm_all_accounts": "Confirm that this policy applies to all cloud accounts.",
+    "target_invalid": "The selected cloud account no longer exists.",
+    "families_required": "Choose at least one resource type.",
+    "families_invalid": "Resource types must be instance, network, firewall or database.",
+    "regions_invalid": "Regions are invalid (at most 50, each at most 128 characters).",
+    "regions_need_account": "Region conditions require a single cloud account.",
+    "region_not_enabled": "A selected region is not enabled on the cloud account.",
+    "name_pattern_invalid": "Name pattern must be at most 128 characters.",
+    "tag_exact_invalid": "Tag conditions are invalid (at most 10 pairs, keys and values at most 128 characters).",
+    "tag_present_invalid": "Tag key conditions are invalid (at most 10 keys, each at most 128 characters).",
+    "conditions_not_allowed": "Conditions apply only to instances and databases.",
+    "kind_invalid": "Policy kind must be resource read or account action.",
+    "action_invalid": "Action must be operate or manage.",
+    "action_not_allowed": "Resource read policies do not take an action.",
+    "action_with_read_fields": "Account action policies do not take resource types or conditions.",
+    "query_invalid": "Invalid filter.",
+    "id_out_of_range": "ID is out of range.",
+    "version_required": "The policy version is missing. Reopen the policy and save again.",
+    "version_conflict": "This policy was changed after you opened it. Reload it and review the changes."
   }
 }

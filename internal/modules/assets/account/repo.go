@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"math"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
+	"github.com/ArkGravity/optimus/internal/modules/datapolicy/policyrows"
 )
 
 type Repo struct {
@@ -119,48 +122,70 @@ func (r *Repo) Transaction(ctx context.Context, fn func(tx *gorm.DB) error) erro
 	return r.db.WithContext(ctx).Transaction(fn)
 }
 
-func (r *Repo) List(ctx context.Context, q ListQuery) ([]Summary, int64, error) {
+// List returns the live accounts visible under g; soft-deleted accounts are
+// never listed. The enabled filter matches only rows whose enabled flag g may
+// read (full detail), so list and count never reveal it for limited rows.
+// The count, the page and its sync activity are read in one read-only
+// REPEATABLE READ transaction, so the total always matches the page.
+func (r *Repo) List(ctx context.Context, q ListQuery, g scope.Grants) ([]Summary, int64, error) {
 	_, size, offset, err := paginationOffset(q.Page, q.Size)
 	if err != nil {
 		return nil, 0, err
 	}
-	tx := r.db.WithContext(ctx).Model(&models.CloudAccount{})
-	if q.IncludeDeleted {
-		tx = tx.Unscoped()
-	}
-	if value := strings.TrimSpace(q.Q); value != "" {
-		tx = tx.Where("name ILIKE ?", "%"+value+"%")
-	}
-	if provider := strings.TrimSpace(q.Provider); provider != "" {
-		tx = tx.Where("provider = ?", provider)
-	}
-	if q.Enabled != nil {
-		tx = tx.Where("enabled = ?", *q.Enabled)
-	}
-
+	var items []Summary
 	var total int64
-	if err := tx.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-	var rows []models.CloudAccount
-	if err := tx.Order("id DESC").Limit(size).Offset(offset).Find(&rows).Error; err != nil {
-		return nil, 0, err
-	}
+	err = r.db.WithContext(ctx).Transaction(func(db *gorm.DB) error {
+		tx := db.Model(&models.CloudAccount{})
+		visible, visibleArgs := g.AccountVisiblePredicate("id")
+		tx = tx.Where(visible, visibleArgs...)
+		if value := strings.TrimSpace(q.Q); value != "" {
+			tx = tx.Where("name ILIKE ?", "%"+value+"%")
+		}
+		if provider := strings.TrimSpace(q.Provider); provider != "" {
+			tx = tx.Where("provider = ?", provider)
+		}
+		if q.Enabled != nil {
+			readable, readableArgs := detailReadablePredicate(g, "id")
+			tx = tx.Where("enabled = ?", *q.Enabled).Where(readable, readableArgs...)
+		}
 
-	accountIDs := make([]uint64, 0, len(rows))
-	for i := range rows {
-		accountIDs = append(accountIDs, rows[i].ID)
-	}
-	latest, err := r.latestSyncRuns(ctx, accountIDs)
+		if err := tx.Count(&total).Error; err != nil {
+			return err
+		}
+		var rows []models.CloudAccount
+		if err := tx.Order("id DESC").Limit(size).Offset(offset).Find(&rows).Error; err != nil {
+			return err
+		}
+
+		// Sync activity is detail-only: limited rows never query it.
+		accountIDs := make([]uint64, 0, len(rows))
+		for i := range rows {
+			if CanReadDetail(g, rows[i].ID) {
+				accountIDs = append(accountIDs, rows[i].ID)
+			}
+		}
+		latest, err := latestSyncRuns(ctx, db, accountIDs)
+		if err != nil {
+			return err
+		}
+		items = make([]Summary, 0, len(rows))
+		for i := range rows {
+			sync := latest[rows[i].ID]
+			items = append(items, toSummary(rows[i], "", sync.startedAt, sync.status))
+		}
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return nil, 0, err
 	}
-	items := make([]Summary, 0, len(rows))
-	for i := range rows {
-		sync := latest[rows[i].ID]
-		items = append(items, toSummary(rows[i], "", sync.startedAt, sync.status))
-	}
 	return items, total, nil
+}
+
+// detailReadablePredicate is the SQL form of CanReadDetail.
+func detailReadablePredicate(g scope.Grants, col string) (string, []any) {
+	whole, wholeArgs := g.WholeAccountReadPredicate(col)
+	manage, manageArgs := g.ActionPredicate(col, scope.ActionManage)
+	return "(" + whole + " OR " + manage + ")", append(wholeArgs, manageArgs...)
 }
 
 func paginationOffset(page, size int) (int, int, int, error) {
@@ -194,6 +219,15 @@ func findNameAlive(ctx context.Context, db *gorm.DB, name string, excludeID uint
 		return false, err
 	}
 	return count > 0, nil
+}
+
+// DeletePoliciesForAccountTx removes the access policies that name the
+// account and returns their IDs in ascending order. All-accounts policies
+// carry no account ID and are untouched.
+// Rows are locked in ID order first (policyrows.DeleteTx), the order every
+// subject deletion uses too.
+func (r *Repo) DeletePoliciesForAccountTx(ctx context.Context, tx *gorm.DB, accountID uint64) ([]uint64, error) {
+	return policyrows.DeleteTx(tx.WithContext(ctx), policyrows.ByAccount, accountID)
 }
 
 func (r *Repo) CountByCloudKeyID(ctx context.Context, cloudKeyID uint64) (int64, error) {
@@ -267,6 +301,10 @@ func (r *Repo) CascadeSoftDeleteResources(ctx context.Context, tx *gorm.DB, acco
 }
 
 func (r *Repo) CloudKeyNames(ctx context.Context, ids []uint64) (map[uint64]string, error) {
+	return cloudKeyNames(ctx, r.db, ids)
+}
+
+func cloudKeyNames(ctx context.Context, db *gorm.DB, ids []uint64) (map[uint64]string, error) {
 	names := make(map[uint64]string, len(ids))
 	if len(ids) == 0 {
 		return names, nil
@@ -275,7 +313,7 @@ func (r *Repo) CloudKeyNames(ctx context.Context, ids []uint64) (map[uint64]stri
 		ID   uint64
 		Name string
 	}
-	if err := r.db.WithContext(ctx).
+	if err := db.WithContext(ctx).
 		Model(&models.CredentialCloudKey{}).
 		Select("id", "name").
 		Where("id IN ?", ids).
@@ -293,7 +331,7 @@ type latestSync struct {
 	status    string
 }
 
-func (r *Repo) latestSyncRuns(ctx context.Context, accountIDs []uint64) (map[uint64]latestSync, error) {
+func latestSyncRuns(ctx context.Context, db *gorm.DB, accountIDs []uint64) (map[uint64]latestSync, error) {
 	result := make(map[uint64]latestSync, len(accountIDs))
 	if len(accountIDs) == 0 {
 		return result, nil
@@ -303,7 +341,7 @@ func (r *Repo) latestSyncRuns(ctx context.Context, accountIDs []uint64) (map[uin
 		StartedAt      time.Time
 		Status         string
 	}
-	if err := r.db.WithContext(ctx).
+	if err := db.WithContext(ctx).
 		Model(&models.AssetsSyncRun{}).
 		Select("DISTINCT ON (cloud_account_id) cloud_account_id, started_at, status").
 		Where("cloud_account_id IN ?", accountIDs).
@@ -351,7 +389,7 @@ func mapWriteError(err error) error {
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "uq_cloud_accounts_name_alive" {
-		return apperr.Wrap(err, errs.CodeAssetsCloudAccountNameConflict, errs.KeyCloudAccountNameConflict, "cloud account name already exists")
+		return apperr.Wrap(err, errs.CodeAssetsCloudAccountNameConflict, errs.KeyCloudAccountNameConflict, nameUnavailableMessage)
 	}
 	return err
 }

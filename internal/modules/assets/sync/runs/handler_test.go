@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/infra/response"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 func TestHandlerListSuccessEnvelopeAndJSONContract(t *testing.T) {
@@ -66,20 +68,44 @@ func TestHandlerListInvalidQueryUsesValidationEnvelope(t *testing.T) {
 	}
 }
 
-func TestHandlerMountRegistersSyncReadPermission(t *testing.T) {
-	handler := NewHandler(NewService(&stubListRepo{}))
-	router := gin.New()
-	var permission string
-	handler.Mount(router.Group("/api/v1/assets"), func(code string) gin.HandlerFunc {
-		permission = code
-		return func(c *gin.Context) { c.Next() }
-	})
-	if permission != "assets:sync:read" {
-		t.Fatalf("permission = %q", permission)
+type countingRepo struct{ calls int }
+
+func (r *countingRepo) List(context.Context, scope.Grants, ListFilter) ([]Summary, int64, error) {
+	r.calls++
+	return nil, 0, nil
+}
+
+func TestHandlerMountRequiresSyncAndResourceReadPermissions(t *testing.T) {
+	cases := []struct {
+		name      string
+		held      map[string]bool
+		wantCode  int
+		wantCalls int
+	}{
+		{"both", map[string]bool{"assets:sync:read": true, "assets:resource:read": true}, http.StatusOK, 1},
+		{"sync only", map[string]bool{"assets:sync:read": true}, http.StatusForbidden, 0},
+		{"resource only", map[string]bool{"assets:resource:read": true}, http.StatusForbidden, 0},
+		{"neither", map[string]bool{}, http.StatusForbidden, 0},
 	}
-	routes := router.Routes()
-	if len(routes) != 1 || routes[0].Method != http.MethodGet || routes[0].Path != "/api/v1/assets/sync-runs" {
-		t.Fatalf("routes = %#v", routes)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &countingRepo{}
+			router := gin.New()
+			NewHandler(NewService(repo)).Mount(router.Group("/api/v1/assets"), func(code string) gin.HandlerFunc {
+				return func(c *gin.Context) {
+					if !tc.held[code] {
+						c.AbortWithStatus(http.StatusForbidden)
+						return
+					}
+					c.Next()
+				}
+			})
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/assets/sync-runs", nil))
+			if recorder.Code != tc.wantCode || repo.calls != tc.wantCalls {
+				t.Fatalf("code=%d calls=%d, want %d/%d", recorder.Code, repo.calls, tc.wantCode, tc.wantCalls)
+			}
+		})
 	}
 }
 

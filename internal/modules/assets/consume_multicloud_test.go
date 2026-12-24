@@ -15,6 +15,8 @@ import (
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/tests/dbtest"
 	"github.com/stretchr/testify/require"
+
+	datascope "github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"gorm.io/datatypes"
 )
 
@@ -41,10 +43,10 @@ func TestConsumerScopedPrivateIPMatchesAcrossProvidersAndInterfaces(t *testing.T
 	require.NoError(t, gdb.Table("audit_logs").Count(&auditBefore).Error)
 	c := NewConsumer(gdb)
 	ctx := context.Background()
-	_, err := c.LookupInstanceByPrivateIP(ctx, netip.MustParseAddr("10.0.0.8"))
+	_, err := c.LookupInstanceByPrivateIP(ctx, datascope.System(), netip.MustParseAddr("10.0.0.8"))
 	require.ErrorIs(t, err, ErrAssetsInstanceAmbiguous)
 	for _, scope := range []InstanceScope{{Provider: "gcp"}, {CloudAccountID: &gcp.ID}, {NetworkRef: network}, {Provider: "gcp", CloudAccountID: &gcp.ID, NetworkRef: network}} {
-		got, err := c.LookupInstanceByPrivateIPScoped(ctx, netip.MustParseAddr("::ffff:10.0.0.8"), scope)
+		got, err := c.LookupInstanceByPrivateIPScoped(ctx, datascope.System(), netip.MustParseAddr("::ffff:10.0.0.8"), scope)
 		require.NoError(t, err)
 		require.Equal(t, "gcp:instance:42", got.AssetKey)
 		require.Equal(t, "gcp", got.Provider)
@@ -63,7 +65,7 @@ func TestConsumerScopedPrivateIPMatchesAcrossProvidersAndInterfaces(t *testing.T
 		require.Equal(t, "203.0.113.8", got.PublicIP.String())
 	}
 	for _, address := range []string{"2001:db8::8", "::ffff:10.0.0.9"} {
-		got, err := c.LookupInstanceByPrivateIPScoped(ctx, netip.MustParseAddr(address), InstanceScope{Provider: "gcp", NetworkRef: network})
+		got, err := c.LookupInstanceByPrivateIPScoped(ctx, datascope.System(), netip.MustParseAddr(address), InstanceScope{Provider: "gcp", NetworkRef: network})
 		require.NoError(t, err)
 		require.Equal(t, netip.MustParseAddr(address).Unmap(), got.PrivateIP)
 		require.Equal(t, network, got.NetworkRef)
@@ -79,14 +81,14 @@ func TestConsumerScopedPrivateIPMatchesAcrossProvidersAndInterfaces(t *testing.T
 		{"10.0.0.8", InstanceScope{Provider: "gcp", NetworkRef: "123"}},
 		{"10.0.0.8", InstanceScope{Provider: "gcp", CloudAccountID: &aws.ID}},
 	} {
-		_, err := c.LookupInstanceByPrivateIPScoped(ctx, netip.MustParseAddr(test.ip), test.scope)
+		_, err := c.LookupInstanceByPrivateIPScoped(ctx, datascope.System(), netip.MustParseAddr(test.ip), test.scope)
 		require.ErrorIs(t, err, ErrAssetsInstanceNotFound, fmt.Sprintf("%+v", test))
 	}
-	got, err := c.LookupInstanceByPrivateIPScoped(ctx, netip.MustParseAddr("10.0.0.8"), InstanceScope{Provider: "aws"})
+	got, err := c.LookupInstanceByPrivateIPScoped(ctx, datascope.System(), netip.MustParseAddr("10.0.0.8"), InstanceScope{Provider: "aws"})
 	require.NoError(t, err)
 	require.Equal(t, "aws:instance:42", got.AssetKey)
 	require.Equal(t, "vpc-aws", got.VPCID)
-	got, err = c.LookupInstanceByPrivateIPScoped(ctx, netip.MustParseAddr("10.0.0.8"), InstanceScope{Provider: "aliyun"})
+	got, err = c.LookupInstanceByPrivateIPScoped(ctx, datascope.System(), netip.MustParseAddr("10.0.0.8"), InstanceScope{Provider: "aliyun"})
 	require.NoError(t, err)
 	require.Equal(t, "aliyun:instance:42", got.AssetKey)
 	var auditAfter int64

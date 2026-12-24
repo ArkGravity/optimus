@@ -16,6 +16,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/account"
 	"github.com/ArkGravity/optimus/internal/modules/assets/account/inuse"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	"github.com/ArkGravity/optimus/internal/modules/credentials/cloudkey"
 )
@@ -23,7 +24,9 @@ import (
 func TestDeleteAfterCloudAccountCleanupPreservesHistory(t *testing.T) {
 	svc, db, cleanup := newSvcWithDB(t)
 	t.Cleanup(cleanup)
-	ctx := t.Context()
+	// Account operations run under the unrestricted scope; this test is about
+	// credential lifecycle, not data scope.
+	ctx := scope.WithGrants(t.Context(), scope.System())
 	svc.SetAccountsInUseCounter(inuse.New(db))
 	key, err := svc.Create(ctx, 0, "", "", newReq())
 	require.NoError(t, err)
@@ -67,11 +70,10 @@ func TestDeleteAfterCloudAccountCleanupPreservesHistory(t *testing.T) {
 	var historicalRun models.AssetsSyncRun
 	require.NoError(t, db.First(&historicalRun, run.ID).Error)
 	require.Equal(t, row.ID, historicalRun.CloudAccountID)
-	list, err := accounts.List(ctx, account.ListQuery{IncludeDeleted: true})
+	// Deleted accounts are never listed; the detached history is checked above.
+	list, err := accounts.List(ctx, account.ListQuery{})
 	require.NoError(t, err)
-	require.Len(t, list.Items, 1)
-	require.Zero(t, list.Items[0].CloudKeyID)
-	require.Empty(t, list.Items[0].CloudKeyName)
+	require.Empty(t, list.Items)
 	var audits []models.AuditLog
 	require.NoError(t, db.Where("action = ? AND target_type = ? AND target_id = ?", "credentials.delete", "credentials.cloud_key", strconv.FormatUint(key.ID, 10)).Find(&audits).Error)
 	require.Len(t, audits, 1)

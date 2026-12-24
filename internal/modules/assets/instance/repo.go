@@ -9,6 +9,7 @@ import (
 
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/query"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 type Repo struct {
@@ -16,8 +17,8 @@ type Repo struct {
 }
 
 func NewRepo(db *gorm.DB) *Repo { return &Repo{query: query.NewRepo(db)} }
-func (r *Repo) List(ctx context.Context, f ListFilter) ([]Summary, int64, error) {
-	rows, total, err := r.query.ListInstances(ctx, f.queryFilter())
+func (r *Repo) List(ctx context.Context, g scope.Grants, f ListFilter) ([]Summary, int64, error) {
+	rows, total, err := r.query.ListInstances(ctx, g, f.queryFilter())
 	if err != nil {
 		return nil, 0, err
 	}
@@ -27,8 +28,8 @@ func (r *Repo) List(ctx context.Context, f ListFilter) ([]Summary, int64, error)
 	}
 	return items, total, nil
 }
-func (r *Repo) FindByKey(ctx context.Context, key string, includeDeleted bool) (*Summary, error) {
-	row, err := r.query.FindInstance(ctx, key, includeDeleted)
+func (r *Repo) FindByKey(ctx context.Context, g scope.Grants, key string, includeDeleted bool) (*Summary, error) {
+	row, err := r.query.FindInstance(ctx, g, key, includeDeleted)
 	if err != nil {
 		return nil, err
 	}

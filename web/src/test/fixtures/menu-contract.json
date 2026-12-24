@@ -67,6 +67,16 @@
       "permission": "system:role:read"
     },
     {
+      "component": "system/user-groups/List",
+      "path": "/system/user-groups",
+      "permission": "system:user_group:read"
+    },
+    {
+      "component": "system/data-policies/List",
+      "path": "/system/data-policies",
+      "permission": "system:data_policy:read"
+    },
+    {
       "component": "system/permissions/List",
       "path": "/system/permissions",
       "permission": "system:permission:read"

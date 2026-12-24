@@ -25,7 +25,7 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { message, type FormInstance } from 'ant-design-vue'
-import type { AssetsAccountApi } from '@/api/assets/account'
+import type { AssetsAccountApi, RegionOptionsParams } from '@/api/assets/account'
 import type { CloudKeyApi } from '@/api/credentials/cloud-key'
 import { useI18n } from '@/hooks/useI18n'
 import { usePermission } from '@/hooks/usePermission'
@@ -109,7 +109,12 @@ async function loadCloudKeys() {
 async function loadRegions() {
   if (!canLoadRegions.value || loadingRegions.value || !form.provider || !form.cloudkey_id) return
   const version = epoch; const generation = ++regionGeneration; const owns = () => current(version) && generation === regionGeneration
-  const params = { provider: form.provider, cloudkey_id: form.cloudkey_id, ...(form.provider === 'gcp' ? { project_id: form.project_id.trim() } : {}) }
+  // An existing account is addressed by ID so per-account managers are
+  // authorised against that account rather than all accounts.
+  const editID = props.editing?.id
+  const params: RegionOptionsParams = editID != null
+    ? { account_id: editID }
+    : { provider: form.provider, cloudkey_id: form.cloudkey_id, ...(form.provider === 'gcp' ? { project_id: form.project_id.trim() } : {}) }
   loadingRegions.value = true; errorMessage.value = ''
   try { const result = await accountApi.regionOptions(params); if (owns()) regions.value = result.items }
   catch (error) { if (owns()) errorMessage.value = isBizError(error) ? error.message : t('network.error') }

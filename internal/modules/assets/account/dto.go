@@ -1,6 +1,9 @@
 package account
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 type Summary struct {
 	ID                uint64     `json:"id"`
@@ -17,12 +20,63 @@ type Summary struct {
 	LastSyncStatus    string     `json:"last_sync_status,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
+	// Limited marks a summary for a caller without detail access. Limited rows
+	// serialise only id, name, provider and the three flags.
+	Limited   bool `json:"limited"`
+	CanSync   bool `json:"can_sync"`
+	CanManage bool `json:"can_manage"`
+}
+
+// limit zeroes every field reserved for full detail readers.
+func (s *Summary) limit() {
+	s.Limited = true
+	s.ProjectID = ""
+	s.ExternalAccountID = ""
+	s.CloudKeyID = 0
+	s.CloudKeyName = ""
+	s.RegionsCount = 0
+	s.LastSyncAt = nil
+	s.LastSyncStatus = ""
+	s.ScopeRevision = 0
+	s.Enabled = false
+	s.CreatedAt = time.Time{}
+	s.UpdatedAt = time.Time{}
+}
+
+// limitedSummary is the only shape a limited row serialises to.
+type limitedSummary struct {
+	ID        uint64 `json:"id"`
+	Name      string `json:"name"`
+	Provider  string `json:"provider"`
+	Limited   bool   `json:"limited"`
+	CanSync   bool   `json:"can_sync"`
+	CanManage bool   `json:"can_manage"`
+}
+
+// summaryFields drops Summary's MarshalJSON so the full shape can be encoded.
+type summaryFields Summary
+
+func (s Summary) MarshalJSON() ([]byte, error) {
+	if s.Limited {
+		return json.Marshal(limitedSummary{ID: s.ID, Name: s.Name, Provider: s.Provider, Limited: true, CanSync: s.CanSync, CanManage: s.CanManage})
+	}
+	return json.Marshal(summaryFields(s))
 }
 
 type Detail struct {
 	Summary
 	EnabledRegions []string `json:"enabled_regions"`
 	Description    string   `json:"description"`
+}
+
+// MarshalJSON is required because Summary's promoted MarshalJSON would
+// otherwise drop the detail fields.
+func (d Detail) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		summaryFields
+		EnabledRegions []string `json:"enabled_regions"`
+		Description    string   `json:"description"`
+	}{summaryFields(d.Summary), d.EnabledRegions, d.Description})
 }
 
 type CreateRequest struct {
@@ -46,12 +100,11 @@ type UpdateRequest struct {
 }
 
 type ListQuery struct {
-	Q              string `form:"q"`
-	Provider       string `form:"provider"`
-	Enabled        *bool  `form:"enabled"`
-	IncludeDeleted bool   `form:"include_deleted"`
-	Page           int    `form:"page,default=1"  binding:"min=1"`
-	Size           int    `form:"size,default=20" binding:"min=1,max=200"`
+	Q        string `form:"q"`
+	Provider string `form:"provider"`
+	Enabled  *bool  `form:"enabled"`
+	Page     int    `form:"page,default=1"  binding:"min=1"`
+	Size     int    `form:"size,default=20" binding:"min=1,max=200"`
 }
 
 type ListResponse struct {

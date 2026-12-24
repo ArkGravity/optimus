@@ -18,6 +18,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/infra/response"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	"github.com/ArkGravity/optimus/internal/modules/credentials"
 	"github.com/ArkGravity/optimus/internal/modules/credentials/cloudkey"
@@ -49,7 +50,7 @@ func TestRegionOptionsGCPUsesExplicitTargetAndAuditsActor(t *testing.T) {
 		retained = consumed.ServiceAccountJSON
 		return []RegionOption{{ID: "us-central1", Name: "Iowa"}}, nil
 	})})
-	got, err := svc.RegionOptions(context.Background(), actor.ID, RegionOptionsQuery{Provider: "gcp", CloudKeyID: key.ID, ProjectID: "target-project"})
+	got, err := svc.RegionOptions(sysCtx(), actor.ID, RegionOptionsQuery{Provider: "gcp", CloudKeyID: key.ID, ProjectID: "target-project"})
 	require.NoError(t, err)
 	require.Len(t, got.Items, 1)
 	require.NotEmpty(t, retained)
@@ -87,7 +88,7 @@ func TestRegionOptionsConsumesPurposeWipesAndBoundsContext(t *testing.T) {
 		require.Empty(t, project)
 		return []RegionOption{{ID: "us-east-1", Name: "US East"}}, nil
 	})})
-	got, err := svc.RegionOptions(context.Background(), 7, RegionOptionsQuery{Provider: "aws", CloudKeyID: key.ID})
+	got, err := svc.RegionOptions(sysCtx(), 7, RegionOptionsQuery{Provider: "aws", CloudKeyID: key.ID})
 	require.NoError(t, err)
 	require.Equal(t, "us-east-1", got.Items[0].ID)
 	require.Empty(t, material.AccessKeyID)
@@ -100,7 +101,7 @@ func TestRegionOptionsSanitizesErrorsAndCancellation(t *testing.T) {
 			svc, _, _, key := setupSvc(t)
 			material := &credentials.CloudKey{Provider: "aws", AuthType: "access_key", AccessKeyID: "secret-id", SecretAccessKey: "secret-value"}
 			svc.consumer = keyConsumerFunc(func(context.Context, uint64, string) (*credentials.CloudKey, error) { return material, nil })
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(sysCtx())
 			defer cancel()
 			svc.SetRegionCatalogs(map[string]RegionCatalog{"aws": catalogFunc(func(ctx context.Context, _ *credentials.CloudKey, _ string) ([]RegionOption, error) {
 				if cancelled {
@@ -125,7 +126,7 @@ func TestRegionOptionsSanitizesErrorsAndCancellation(t *testing.T) {
 
 func TestRegionOptionsUnconfiguredProviderFailsSafely(t *testing.T) {
 	svc, _, _, key := setupSvc(t)
-	_, err := svc.RegionOptions(context.Background(), 7, RegionOptionsQuery{Provider: "aws", CloudKeyID: key.ID})
+	_, err := svc.RegionOptions(sysCtx(), 7, RegionOptionsQuery{Provider: "aws", CloudKeyID: key.ID})
 	requireBizCode(t, err, errs.CodeAssetsConfig)
 }
 
@@ -147,6 +148,7 @@ func TestHandler_RegionOptionsPermission(t *testing.T) {
 			return
 		}
 		c.Set(middleware.CtxKeyUserID, uint64(7))
+		c.Request = c.Request.WithContext(scope.WithGrants(c.Request.Context(), scope.System()))
 		c.Next()
 	})
 	NewHandler(svc).Mount(group, func(permission string) gin.HandlerFunc {

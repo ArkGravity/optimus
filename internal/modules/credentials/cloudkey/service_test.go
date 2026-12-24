@@ -14,6 +14,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/infra/db"
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/account/inuse"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	"github.com/ArkGravity/optimus/internal/modules/credentials/cloudkey"
 )
@@ -267,4 +268,35 @@ func TestService_List(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(3), res.Total)
 	require.Len(t, res.Items, 2)
+}
+
+func TestCloudKeyInUse_MessageHasNoCount(t *testing.T) {
+	svc, db, td := newSvcWithDB(t)
+	defer td()
+	ctx := context.Background()
+	detail, err := svc.Create(ctx, 0, "", "", newReq())
+	require.NoError(t, err)
+	counter := &fakeAccountsInUseCounter{n: 3}
+	svc.SetAccountsInUseCounter(counter)
+
+	err = svc.Delete(ctx, 0, "", "", detail.ID)
+	be, ok := apperr.AsBiz(err)
+	require.True(t, ok)
+	require.Equal(t, apperr.CodeAssetsCloudAccountInUse, be.Code)
+	require.Equal(t, "cloud key is referenced by cloud accounts", be.Message)
+	require.NotContains(t, be.Message, "3")
+
+	// Conversion path: the real counter still counts every account, including
+	// disabled ones, and the message stays generic.
+	svc.SetAccountsInUseCounter(inuse.New(db))
+	row := &models.CloudAccount{Name: "count-hidden", Provider: "aws", CloudKeyID: detail.ID, EnabledRegions: models.StringArray{"us-east-1"}}
+	require.NoError(t, db.Create(row).Error)
+	require.NoError(t, db.Model(row).Update("enabled", false).Error)
+	provider := "aliyun"
+	ak, sk := "replacement-ak", "replacement-sk"
+	_, err = svc.Update(ctx, 0, "", "", detail.ID, cloudkey.UpdateRequest{Provider: &provider, AccessKeyID: &ak, SecretAccessKey: &sk})
+	be, ok = apperr.AsBiz(err)
+	require.True(t, ok)
+	require.Equal(t, apperr.CodeAssetsCloudAccountInUse, be.Code)
+	require.Equal(t, "cloud key is referenced by cloud accounts", be.Message)
 }

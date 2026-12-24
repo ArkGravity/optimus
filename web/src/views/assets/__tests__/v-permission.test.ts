@@ -15,7 +15,7 @@ function vueFiles(dir: string, files: string[] = []): string[] {
 }
 
 const expectedGates: Record<string, string[]> = {
-  'Inventory.vue': [],
+  'Inventory.vue': ['system:data_policy:read+system:data_policy:write', 'system:data_policy:read+system:data_policy:write', 'system:data_policy:read+system:data_policy:write'],
   'cloud-accounts/Form.vue': [],
   'components/AssetFilters.vue': [],
   'components/AssetDetail.vue': [],
@@ -57,9 +57,11 @@ describe('assets v-permission audit', () => {
     const name = relative(root, file)
     it(`${name} declares exactly its audited mutation gates`, () => {
       const source = readFileSync(file, 'utf8')
-      const declared = [...source.matchAll(/v-permission=["']'([^"']+)'["']/g)]
-        .map(match => match[1])
-        .sort()
+      // Single codes read as the code; arrays (all required) read as codes joined by '+'.
+      const declared = [
+        ...[...source.matchAll(/v-permission=["']'([^"']+)'["']/g)].map(match => match[1]),
+        ...[...source.matchAll(/v-permission="\[([^\]]+)\]"/g)].map(match => match[1]!.split(',').map(code => code.trim().replace(/^'|'$/g, '')).join('+')),
+      ].sort()
       expect(declared).toEqual([...(expectedGates[name] ?? [])].sort())
 
       for (const operation of expectedOperations[name] ?? []) {

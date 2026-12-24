@@ -35,7 +35,7 @@ func TestService_MulticloudBindings(t *testing.T) {
 				fields["credential_project_id"] = "credential-home"
 			}
 			require.NoError(t, repo.DB().Model(key).Updates(fields).Error)
-			got, err := svc.Create(context.Background(), 7, "", "", CreateRequest{Name: "connection", Provider: tc.provider, ProjectID: tc.project, CloudKeyID: key.ID, EnabledRegions: []string{tc.region}})
+			got, err := svc.Create(sysCtx(), 7, "", "", CreateRequest{Name: "connection", Provider: tc.provider, ProjectID: tc.project, CloudKeyID: key.ID, EnabledRegions: []string{tc.region}})
 			if !tc.valid {
 				requireBizCode(t, err, errs.CodeAssetsConfig)
 				return
@@ -43,7 +43,7 @@ func TestService_MulticloudBindings(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.project, got.ProjectID)
 			require.EqualValues(t, 1, got.ScopeRevision)
-			_, err = svc.Create(context.Background(), 7, "", "", CreateRequest{Name: "wrong-provider", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: []string{"us-east-1"}})
+			_, err = svc.Create(sysCtx(), 7, "", "", CreateRequest{Name: "wrong-provider", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: []string{"us-east-1"}})
 			if tc.provider != "aws" {
 				requireBizCode(t, err, errs.CodeAssetsConfig)
 			}
@@ -53,7 +53,7 @@ func TestService_MulticloudBindings(t *testing.T) {
 
 func TestService_BindingRechecksMetadataAfterConversionLock(t *testing.T) {
 	svc, repo, _, key := setupSvc(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(sysCtx(), 10*time.Second)
 	defer cancel()
 	tx := repo.DB().WithContext(ctx).Begin()
 	require.NoError(t, tx.Error)
@@ -82,9 +82,9 @@ func TestRepo_GCPIdentityUsesExplicitProject(t *testing.T) {
 	key := &models.CredentialCloudKey{Name: "gcp-pin", Provider: "gcp", AuthType: "service_account_json", ServiceAccountJSONEnc: []byte("sealed"), ServiceAccountEmail: "collector@example.test", CredentialProjectID: "credential-home"}
 	require.NoError(t, gdb.Create(key).Error)
 	row := &models.CloudAccount{Name: "target", Provider: "gcp", ProjectID: "target-project", CloudKeyID: key.ID, EnabledRegions: models.StringArray{"us-central1"}, Enabled: true}
-	require.NoError(t, repo.Create(context.Background(), row))
-	require.NoError(t, repo.Transaction(context.Background(), func(tx *gorm.DB) error {
-		pinned, err := repo.PinIdentityTx(context.Background(), tx, CaptureScope(*row), "credential-home")
+	require.NoError(t, repo.Create(sysCtx(), row))
+	require.NoError(t, repo.Transaction(sysCtx(), func(tx *gorm.DB) error {
+		pinned, err := repo.PinIdentityTx(sysCtx(), tx, CaptureScope(*row), "credential-home")
 		require.NoError(t, err)
 		require.Equal(t, "target-project", pinned.ProjectID)
 		require.Empty(t, pinned.ExternalAccountID)
@@ -94,7 +94,7 @@ func TestRepo_GCPIdentityUsesExplicitProject(t *testing.T) {
 
 func TestService_ScopeRevisionAndImmutableBinding(t *testing.T) {
 	svc, repo, _, key := setupSvc(t)
-	ctx := context.Background()
+	ctx := sysCtx()
 	got, err := svc.Create(ctx, 7, "", "", CreateRequest{Name: "scope", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: []string{"us-west-2", "us-east-1", "us-east-1"}})
 	require.NoError(t, err)
 	require.Equal(t, []string{"us-east-1", "us-west-2"}, got.EnabledRegions)
@@ -119,7 +119,7 @@ func TestService_ScopeRevisionAndImmutableBinding(t *testing.T) {
 
 func TestRepo_PinIdentityAndRejectStaleScope(t *testing.T) {
 	svc, repo, _, key := setupSvc(t)
-	ctx := context.Background()
+	ctx := sysCtx()
 	got, err := svc.Create(ctx, 7, "", "", CreateRequest{Name: "identity", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: []string{"us-east-1"}})
 	require.NoError(t, err)
 	row, err := repo.FindByID(ctx, got.ID)
