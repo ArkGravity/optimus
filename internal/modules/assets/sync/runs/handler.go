@@ -20,6 +20,7 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(code stri
 
 // List returns a page of asset synchronization runs.
 // @Summary  List sync runs
+// @Description Lists only runs of accounts the caller reads whole (every family, region, name and tag); runs of soft-deleted accounts are never listed.
 // @Tags     assets
 // @Security BearerAuth
 // @Produce  json

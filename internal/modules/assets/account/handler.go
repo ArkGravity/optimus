@@ -98,6 +98,7 @@ func (h *Handler) parseID(c *gin.Context) (uint64, bool) {
 
 // List returns a page of cloud accounts.
 // @Summary  List cloud accounts
+// @Description Lists accounts the caller has any grant on; soft-deleted accounts are never listed. Rows without detail access are limited summaries carrying only id, name, provider, limited, can_sync and can_manage.
 // @Tags     assets
 // @Security BearerAuth
 // @Produce  json
