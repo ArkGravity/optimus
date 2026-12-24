@@ -17,12 +17,20 @@ const group = {
   created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z',
 }
 const detail = { ...group, members: [{ id: 5, username: 'alice', display_name: 'Alice' }] }
+const groupB = { ...group, id: 7, code: 'dev', name: 'Dev' }
+const detailB = { ...groupB, members: [{ id: 6, username: 'bob', display_name: 'Bob' }] }
+
+function deferred<T>() {
+  let resolve!: (v: T) => void
+  const promise = new Promise<T>(res => { resolve = res })
+  return { promise, resolve }
+}
 
 const ATable = defineComponent({
   props: ['columns', 'dataSource'],
   setup(props, { slots }) {
-    return () => h('div', (props.dataSource ?? []).map((record: unknown) =>
-      h('div', { class: 'table-row' }, (props.columns ?? []).map((column: unknown) => slots.bodyCell?.({ column, record })))))
+    return () => h('div', (props.dataSource ?? []).map((record: { id: number }) =>
+      h('div', { class: `table-row row-${record.id}` }, (props.columns ?? []).map((column: unknown) => slots.bodyCell?.({ column, record })))))
   },
 })
 const Picker = defineComponent({
@@ -47,13 +55,14 @@ const stubs = {
 }
 
 const wrappers: VueWrapper[] = []
-function mountList(permissions: string[]) {
+function mountList(permissions: string[], overrides: Record<string, unknown> = {}) {
   useAuthStore().setPermissions(permissions)
   const api = {
-    list: vi.fn().mockResolvedValue([group]),
-    get: vi.fn().mockResolvedValue(detail),
+    list: vi.fn().mockResolvedValue([group, groupB]),
+    get: vi.fn((id: number) => Promise.resolve(id === 4 ? detail : detailB)),
     setMembers: vi.fn().mockResolvedValue({ id: 4 }),
     remove: vi.fn().mockResolvedValue(undefined),
+    ...overrides,
   }
   const userApi = {
     list: vi.fn().mockResolvedValue({
@@ -81,7 +90,7 @@ describe('User groups list', () => {
     await flushPromises()
     expect(api.list).toHaveBeenCalledTimes(1)
 
-    await wrapper.get('.members-group').trigger('click')
+    await wrapper.get('.row-4 .members-group').trigger('click')
     await flushPromises()
     expect(api.get).toHaveBeenCalledWith(4)
     expect(userApi.list).toHaveBeenCalledWith({ page: 1, page_size: 50, search: undefined })
@@ -107,7 +116,7 @@ describe('User groups list', () => {
     for (const cls of ['.create-group', '.edit-group', '.delete-group', '.policies-group']) {
       expect(wrapper.find(cls).exists(), cls).toBe(false)
     }
-    await wrapper.get('.members-group').trigger('click')
+    await wrapper.get('.row-4 .members-group').trigger('click')
     await flushPromises()
     expect(wrapper.get('.drawer').text()).toContain('alice')
     expect(wrapper.find('.member-select').exists()).toBe(false)
@@ -118,10 +127,53 @@ describe('User groups list', () => {
   it('links to the data policy list filtered by the group', async () => {
     const { wrapper } = mountList(['system:user_group:read', 'system:data_policy:read'])
     await flushPromises()
-    await wrapper.get('.policies-group').trigger('click')
+    await wrapper.get('.row-4 .policies-group').trigger('click')
     expect(push).toHaveBeenCalledWith({
       path: '/system/data-policies',
       query: { subject_type: 'group', subject_id: '4', subject_name: 'Ops' },
     })
+  })
+
+  it('removes members without system:user:read and never queries /users', async () => {
+    const { wrapper, api, userApi } = mountList(['system:user_group:read', 'system:user_group:write'])
+    await flushPromises()
+    await wrapper.get('.row-4 .members-group').trigger('click')
+    await flushPromises()
+    const select = wrapper.findAllComponents(Picker).find(c => c.classes().includes('member-select'))!
+    expect(select.findAll('.opt').map(o => o.text())).toEqual(['5'])
+    select.vm.$emit('update:value', [])
+    await flushPromises()
+    await wrapper.get('.save-members').trigger('click')
+    await flushPromises()
+    expect(api.setMembers).toHaveBeenCalledWith(4, { user_ids: [] })
+    expect(userApi.list).not.toHaveBeenCalled()
+  })
+
+  it('does not let a late save for one group touch the drawer of another', async () => {
+    const save = deferred<{ id: number }>()
+    const { wrapper, api } = mountList(
+      ['system:user_group:read', 'system:user_group:write', 'system:user:read'],
+      { setMembers: vi.fn().mockReturnValue(save.promise) },
+    )
+    await flushPromises()
+    await wrapper.get('.row-4 .members-group').trigger('click')
+    await flushPromises()
+    await wrapper.get('.save-members').trigger('click')
+
+    await wrapper.get('.row-7 .members-group').trigger('click')
+    await flushPromises()
+    const select = () => wrapper.findAllComponents(Picker).find(c => c.classes().includes('member-select'))!
+    expect(select().props('value')).toEqual([6])
+    select().vm.$emit('update:value', [5, 6])
+    await flushPromises()
+
+    save.resolve({ id: 4 })
+    await flushPromises()
+    expect(api.get).toHaveBeenCalledTimes(2)
+    expect(api.get).toHaveBeenLastCalledWith(7)
+    expect(wrapper.get('.drawer').text()).toContain('bob')
+    expect(wrapper.get('.drawer').text()).not.toContain('alice')
+    expect(select().props('value')).toEqual([5, 6])
+    expect(api.list).toHaveBeenCalledTimes(2)
   })
 })

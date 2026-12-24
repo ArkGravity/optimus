@@ -100,7 +100,9 @@ const detail = ref<UserGroupDetail | null>(null)
 const selectedIds = ref<number[]>([])
 const searchResults = ref<UserGroupMember[]>([])
 const savingMembers = ref(false)
-let detailSeq = 0
+// Identifies one opening of the drawer; responses for an older opening
+// (another group, or a closed drawer) never touch the current one.
+let drawerSeq = 0
 let searchSeq = 0
 
 const columns = computed(() => [
@@ -159,10 +161,9 @@ const memberOptions = computed(() => {
   return out
 })
 
-async function loadDetail(id: number) {
-  const seq = ++detailSeq
+async function loadDetail(id: number, seq: number) {
   const d = await api.get(id)
-  if (seq !== detailSeq || !membersOpen.value) return
+  if (seq !== drawerSeq || !membersOpen.value) return
   detail.value = d
   selectedIds.value = d.members.map(m => m.id)
 }
@@ -185,13 +186,17 @@ async function searchUsers(q = '') {
 }
 
 async function openMembers(r: UserGroupSummary) {
+  const seq = ++drawerSeq
   membersOpen.value = true
   detail.value = null
+  selectedIds.value = []
   searchResults.value = []
+  savingMembers.value = false
   void searchUsers('')
   try {
-    await loadDetail(r.id)
+    await loadDetail(r.id, seq)
   } catch (e) {
+    if (seq !== drawerSeq) return
     showError(e)
     membersOpen.value = false
   }
@@ -199,24 +204,34 @@ async function openMembers(r: UserGroupSummary) {
 
 function closeMembers() {
   membersOpen.value = false
-  detailSeq++
+  drawerSeq++
   searchSeq++
   detail.value = null
+  savingMembers.value = false
 }
 
 async function saveMembers() {
   const d = detail.value
   if (!d) return
+  const seq = drawerSeq
   savingMembers.value = true
   try {
-    // The write response may be {id} only; re-read the detail and list.
+    // The write response may be {id} only; re-read the list, and the detail
+    // only while the same drawer is still open for this group.
     await api.setMembers(d.id, { user_ids: [...selectedIds.value] })
+    void reload()
+    if (seq !== drawerSeq) {
+      message.success(`${d.name}: ${t('system.user_groups.members_ok')}`)
+      return
+    }
     message.success(t('system.user_groups.members_ok'))
-    await Promise.all([reload(), loadDetail(d.id)])
+    await loadDetail(d.id, seq)
   } catch (e) {
-    showError(e)
+    // A failed write is always reported, named when another drawer is open.
+    if (seq === drawerSeq) showError(e)
+    else message.error(`${d.name}: ${isBizError(e) ? e.message : t('network.error')}`)
   } finally {
-    savingMembers.value = false
+    if (seq === drawerSeq) savingMembers.value = false
   }
 }
 

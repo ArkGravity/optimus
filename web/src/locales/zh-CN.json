@@ -822,7 +822,14 @@
       "preview_result": "在你可见的范围内匹配：",
       "create_ok": "已创建",
       "update_ok": "已保存",
-      "delete_ok": "已删除"
+      "delete_ok": "已删除",
+      "region_not_enabled_suffix": "(未启用)",
+      "regions_stale": "部分地域未在该云账号启用，请移除后再保存；移除全部地域将不再限制地域。",
+      "tag_key_required": "填写了标签值的行必须填写标签键。",
+      "tag_key_duplicate": "标签键不能重复。",
+      "drop_conditions_title": "移除现有条件？",
+      "drop_conditions_desc": "条件只适用于实例和数据库，继续将移除以下条件：",
+      "all_accounts_drops_regions": "已选的地域条件将被移除。"
     },
     "menus": {
       "title": "菜单管理",

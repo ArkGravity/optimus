@@ -822,7 +822,14 @@
       "preview_result": "Matches within your own visibility:",
       "create_ok": "Created",
       "update_ok": "Saved",
-      "delete_ok": "Deleted"
+      "delete_ok": "Deleted",
+      "region_not_enabled_suffix": "(not enabled)",
+      "regions_stale": "Some regions are not enabled on this account. Remove them before saving; removing every region lifts the region restriction.",
+      "tag_key_required": "A tag row with a value needs a key.",
+      "tag_key_duplicate": "Tag keys must be unique.",
+      "drop_conditions_title": "Remove the existing conditions?",
+      "drop_conditions_desc": "Conditions apply only to instances and databases. Continuing removes these conditions:",
+      "all_accounts_drops_regions": "The selected region conditions will be removed."
     },
     "menus": {
       "title": "Menus",

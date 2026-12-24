@@ -3,7 +3,7 @@
     <div class="filter-row u-mb-16">
       <a-tag v-if="subjectFilter" class="subject-filter" closable @close="clearSubject">
         {{ $t('system.data_policies.filter_subject') }}:
-        {{ subjectTypeLabel(subjectFilter.type) }} · {{ subjectFilter.name || `#${subjectFilter.id}` }}
+        {{ subjectTypeLabel(subjectFilter.type) }} · {{ subjectFilter.name }} #{{ subjectFilter.id }}
       </a-tag>
       <a-select
         v-model:value="kindFilter"
@@ -33,7 +33,7 @@
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'subject'">
-          {{ subjectTypeLabel(record.subject_type) }} · {{ record.subject_name }}
+          {{ subjectTypeLabel(record.subject_type) }} · {{ record.subject_name }} #{{ record.subject_id }}
         </template>
         <template v-else-if="column.key === 'kind'">
           {{ kindLabel(record.kind) }}
@@ -97,6 +97,9 @@ const loading = ref(false)
 const formOpen = ref(false)
 const editing = ref<PolicyView | null>(null)
 let listSeq = 0
+// Only the latest New/Edit action may fill the form; closing it, or starting
+// another action, drops detail responses still in flight.
+let editSeq = 0
 
 const kindFilter = ref<PolicyKind | ''>('')
 // 0 means every account.
@@ -177,18 +180,24 @@ function clearSubject() {
 }
 
 function openCreate() {
+  editSeq++
   editing.value = null
   formOpen.value = true
 }
 
 async function openEdit(r: PolicyView) {
+  const seq = ++editSeq
   try {
-    editing.value = await api.get(r.id)
+    const p = await api.get(r.id)
+    if (seq !== editSeq) return
+    editing.value = p
     formOpen.value = true
   } catch (e) {
-    showError(e)
+    if (seq === editSeq) showError(e)
   }
 }
+
+watch(formOpen, open => { if (!open) editSeq++ })
 
 async function remove(r: PolicyView) {
   try {
