@@ -185,6 +185,73 @@ definitions:
           type: string
         type: object
     type: object
+  github_com_ArkGravity_optimus_internal_modules_assets_query.SearchMatch:
+    enum:
+    - text
+    - ip
+    - cidr
+    - asset_key
+    - tag_pair
+    - filters
+    type: string
+    x-enum-varnames:
+    - MatchText
+    - MatchIP
+    - MatchCIDR
+    - MatchAssetKey
+    - MatchTagPair
+    - MatchFilters
+  github_com_ArkGravity_optimus_internal_modules_assets_query.SearchRow:
+    properties:
+      asset_key:
+        type: string
+      cloud_account_id:
+        type: integer
+      cloud_account_name:
+        type: string
+      deleted:
+        type: boolean
+      family:
+        type: string
+      id:
+        type: integer
+      last_seen_at:
+        type: string
+      location:
+        type: string
+      location_type:
+        type: string
+      name:
+        type: string
+      native_id:
+        type: string
+      native_status:
+        type: string
+      network_ref:
+        type: string
+      project_id:
+        type: string
+      provider:
+        type: string
+      region:
+        type: string
+      tag_status:
+        enum:
+        - observed
+        - unknown
+        - not_collected
+        - not_applicable
+        type: string
+      tags:
+        additionalProperties:
+          type: string
+        type: object
+      tags_observed_at:
+        type: string
+        x-nullable: true
+      zone:
+        type: string
+    type: object
   github_com_ArkGravity_optimus_internal_modules_assets_query.SubnetNativeDetails:
     properties:
       available_ip_count:
@@ -962,6 +1029,25 @@ definitions:
         type: array
       has_read_grant:
         type: boolean
+    type: object
+  internal_modules_assets_search.SearchResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_query.SearchRow'
+        type: array
+      match:
+        allOf:
+        - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_query.SearchMatch'
+        enum:
+        - text
+        - ip
+        - cidr
+        - asset_key
+        - tag_pair
+        - filters
+      total:
+        type: integer
     type: object
   internal_modules_assets_securitygroup.Detail:
     properties:
@@ -3878,6 +3964,130 @@ paths:
       security:
       - BearerAuth: []
       summary: Current user's asset data scope summary
+      tags:
+      - assets
+  /assets/search:
+    get:
+      description: Exactly one of q, ip and cidr, or none with tag_key (match=filters).
+        In auto mode q resolves to a full provider:family:id asset key, an IP, a canonical
+        CIDR (host bits set is refused), a single k=v tag pair, else text; bare numbers
+        are text. Structured filters always AND. Soft-deleted rows are never returned.
+      parameters:
+      - description: public resource family
+        enum:
+        - instance
+        - vpc
+        - subnet
+        - firewall
+        - database
+        in: query
+        name: family
+        required: true
+        type: string
+      - description: search text, at most 128 characters; whitespace-only counts as
+          absent
+        in: query
+        name: q
+        type: string
+      - default: auto
+        description: how q is read; only with a non-empty q
+        enum:
+        - auto
+        - text
+        in: query
+        name: q_mode
+        type: string
+      - description: exact IP address (instance and database addresses; VPC and subnet
+          blocks containing it; firewalls never match)
+        in: query
+        name: ip
+        type: string
+      - description: canonical CIDR; matches addresses or blocks within it (firewalls
+          never match)
+        in: query
+        name: cidr
+        type: string
+      - description: tag key
+        in: query
+        name: tag_key
+        type: string
+      - description: tag operator; absent keeps legacy matching (empty value tests
+          key existence). empty and missing match only rows whose tags were observed
+        enum:
+        - exists
+        - equals
+        - empty
+        - missing
+        in: query
+        name: tag_op
+        type: string
+      - description: tag value (requires tag_key; required by equals, refused by exists,
+          empty and missing)
+        in: query
+        name: tag_value
+        type: string
+      - description: cloud provider
+        enum:
+        - aws
+        - aliyun
+        - gcp
+        in: query
+        name: provider
+        type: string
+      - description: cloud account ID
+        in: query
+        name: account_id
+        type: integer
+      - description: GCP project; matches only accounts the caller reads in detail
+        in: query
+        name: project_id
+        type: string
+      - description: region
+        in: query
+        name: region
+        type: string
+      - default: 1
+        description: page
+        in: query
+        name: page
+        type: integer
+      - default: 10
+        description: page size
+        in: query
+        maximum: 50
+        name: size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_search.SearchResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Search assets in one family
       tags:
       - assets
   /assets/security-groups:

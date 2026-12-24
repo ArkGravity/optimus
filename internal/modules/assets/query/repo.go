@@ -284,16 +284,36 @@ func scopedWhere(g scope.Grants, fam scope.Family, f Filter, extra string, extra
 	return where, args, true
 }
 
+// accountIdentity is a scanned row that carries account identifiers.
+type accountIdentity interface {
+	accountID() uint64
+	hideIdentity()
+}
+
+func (row *projectionRow) accountID() uint64 { return row.CloudAccountID }
+func (row *projectionRow) hideIdentity() {
+	row.ProjectID = ""
+	row.identityHidden = true
+}
+
 // hideAccountIdentity blanks the account identifiers of rows whose account
-// the caller cannot read in detail, matching the limited account rows.
-func hideAccountIdentity(g scope.Grants, rows []projectionRow) {
+// the caller cannot read in detail, matching the limited account rows. It is
+// the one rule for every scanned row type (family reads and search).
+func hideAccountIdentity[T any, P interface {
+	*T
+	accountIdentity
+}](g scope.Grants, rows []T) {
 	for i := range rows {
-		if !g.ReadsAccountDetail(rows[i].CloudAccountID) {
-			rows[i].ProjectID = ""
-			rows[i].identityHidden = true
+		row := P(&rows[i])
+		if !g.ReadsAccountDetail(row.accountID()) {
+			row.hideIdentity()
 		}
 	}
 }
+
+// readTxOptions are the transaction options of every count-plus-page read:
+// the count and the page observe one snapshot.
+var readTxOptions = &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
 
 func (r *Repo) page(ctx context.Context, g scope.Grants, fam scope.Family, sources map[string]string, f Filter, extra string, extraArgs []any) ([]projectionRow, int64, error) {
 	if err := f.Validate(); err != nil {
@@ -313,7 +333,7 @@ func (r *Repo) page(ctx context.Context, g scope.Grants, fam scope.Family, sourc
 		}
 		pageArgs := append(append([]any{}, args...), f.Size, (f.Page-1)*f.Size)
 		return tx.Raw("SELECT *"+base+" ORDER BY "+stableOrder+" LIMIT ? OFFSET ?", pageArgs...).Scan(&rows).Error
-	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	}, readTxOptions)
 	if err != nil {
 		return nil, 0, err
 	}

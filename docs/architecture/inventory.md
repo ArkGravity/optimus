@@ -216,6 +216,32 @@ nothing. Role grants apply even when that role carries no asset function code.
   `tag_status`; tag cells show "Tags not yet observed" for `unknown` (historic
   pairs stay visible beside it), "—" with a tooltip for `not_applicable` and
   "Not collected" for `not_collected`.
+- **Cross-family search.** `GET /assets/search` (`assets:resource:read`
+  only; module `assets/search`, repository `query/search.go`) reads one
+  public family per request (`family` = `instance|vpc|subnet|firewall|database`,
+  `page` 1, `size` 10, max 50). At most one of `q` (trimmed, ≤ 128 runes,
+  whitespace-only is absent), `ip`, `cidr`; with none, `tag_key` is required
+  and the response echoes `match=filters`. `q_mode` (`auto`|`text`) is valid
+  only with `q`; the response echoes the resolved `match` and the UI never
+  writes it back. Auto resolution: a full `provider:family:id` key →
+  `asset_key` (another family's key is an empty page; bare numbers are text,
+  never legacy AWS row IDs), an IP → `ip` (IPv4-mapped unmapped), a canonical
+  prefix → `cidr` (host bits set is `CodeValidation`, except in text mode),
+  a single `k=v` with a non-empty key → `tag_pair` (exact), else `text`
+  (`name`/`native_id`/tag key or value `ILIKE` with `\ % _` escaped and
+  `ESCAPE '\'`, or region/zone/location equal to `lower(q)`). IP is equality
+  on instance NIC and database endpoint addresses that are valid inet
+  (hostnames skipped) and block containment for VPCs and subnets; CIDR is
+  "within" only (addresses or blocks `<<=` the query); firewalls never match
+  either. Structured filters (tags, provider, account, project, region) AND.
+  The predicate is compiled apart and passed to `scopedWhere` with an empty
+  `Filter.Q`, over a narrow per-family relation (identity, tags,
+  `tags_observed_at`, derived `addresses`/`cidrs`, subnet `network_ref`);
+  count and page share one `REPEATABLE READ` read-only transaction. No
+  deleted rows, no `include_deleted`; families outside the scope, or
+  criteria that cannot match the family, run no SQL. `project_id` is trimmed
+  by the same `hideAccountIdentity` helper as the lists and filters through
+  the `AccountDetailPredicate` guard.
 - **UI states.** Without any read grant the resource sections show "no asset
   scope" (the account list stays, with limited rows, for action-only users).
   A resource section whose family the summary leaves out shows "scope does

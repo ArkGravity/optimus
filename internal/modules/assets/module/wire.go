@@ -24,7 +24,9 @@ import (
 	aliyunprovider "github.com/ArkGravity/optimus/internal/modules/assets/providers/aliyun"
 	awsprovider "github.com/ArkGravity/optimus/internal/modules/assets/providers/aws"
 	gcpprovider "github.com/ArkGravity/optimus/internal/modules/assets/providers/gcp"
+	"github.com/ArkGravity/optimus/internal/modules/assets/query"
 	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
+	"github.com/ArkGravity/optimus/internal/modules/assets/search"
 	"github.com/ArkGravity/optimus/internal/modules/assets/securitygroup"
 	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
 	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
@@ -61,6 +63,7 @@ type Module struct {
 	securityGroupHandler *securitygroup.Handler
 	databaseHandler      *assetdatabase.Handler
 	runsHandler          *runs.Handler
+	searchHandler        *search.Handler
 	scopeResolver        *scope.Resolver
 	cancel               context.CancelFunc
 	workers              workerGroup
@@ -90,6 +93,7 @@ func Wire(rootCtx context.Context, in Input) *Module {
 		securityGroupHandler: securitygroup.NewHandler(securitygroup.NewService(securitygroup.NewRepo(in.DB))),
 		databaseHandler:      assetdatabase.NewHandler(assetdatabase.NewService(assetdatabase.NewRepo(in.DB))),
 		runsHandler:          runs.NewHandler(runs.NewService(runsRepo)),
+		searchHandler:        search.NewHandler(search.NewService(query.NewRepo(in.DB))),
 		scopeResolver:        scope.NewResolver(in.DB),
 		cancel:               cancel,
 	}
@@ -170,6 +174,7 @@ func (m *Module) MountRoutes(protected *gin.RouterGroup, cache *rbac.PermissionC
 	m.securityGroupHandler.Mount(group, requirePermission)
 	m.databaseHandler.Mount(group, requirePermission)
 	m.runsHandler.Mount(group, requirePermission)
+	m.searchHandler.Mount(group, requirePermission)
 }
 
 // ScopeSummary tells the UI which asset surfaces the caller's data scope
