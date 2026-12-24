@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/datapolicy/policyrows"
 )
 
 // errCodeTaken reports a unique violation on the live-code index.
@@ -43,8 +44,13 @@ func (r *Repo) List(ctx context.Context) ([]SummaryRow, error) {
 
 // Get returns a live group.
 func (r *Repo) Get(ctx context.Context, id uint64) (*models.UserGroup, error) {
+	return GetTx(r.db.WithContext(ctx), id)
+}
+
+// GetTx returns a live group read through db (a transaction or the pool).
+func GetTx(db *gorm.DB, id uint64) (*models.UserGroup, error) {
 	var m models.UserGroup
-	if err := r.db.WithContext(ctx).First(&m, id).Error; err != nil {
+	if err := db.First(&m, id).Error; err != nil {
 		return nil, err
 	}
 	return &m, nil
@@ -52,8 +58,13 @@ func (r *Repo) Get(ctx context.Context, id uint64) (*models.UserGroup, error) {
 
 // Members returns the group's live members ordered by username.
 func (r *Repo) Members(ctx context.Context, groupID uint64) ([]Member, error) {
+	return MembersTx(r.db.WithContext(ctx), groupID)
+}
+
+// MembersTx returns the group's live members read through db.
+func MembersTx(db *gorm.DB, groupID uint64) ([]Member, error) {
 	out := []Member{}
-	err := r.db.WithContext(ctx).Table("user_group_members m").
+	err := db.Table("user_group_members m").
 		Select("u.id, u.username, u.display_name").
 		Joins("JOIN users u ON u.id = m.user_id AND u.deleted_at IS NULL").
 		Where("m.group_id = ?", groupID).
@@ -134,9 +145,8 @@ func SoftDeleteTx(tx *gorm.DB, id uint64) ([]uint64, int64, error) {
 	if res.Error != nil {
 		return nil, 0, res.Error
 	}
-	policyIDs := []uint64{}
-	if err := tx.Raw(`DELETE FROM asset_access_policies WHERE group_id = ? RETURNING id`, id).
-		Scan(&policyIDs).Error; err != nil {
+	policyIDs, err := policyrows.DeleteTx(tx, policyrows.ByGroup, id)
+	if err != nil {
 		return nil, 0, err
 	}
 	if err := tx.Delete(&models.UserGroup{}, id).Error; err != nil {

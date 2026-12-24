@@ -60,6 +60,7 @@
             :options="memberOptions"
             :filter-option="false"
             :placeholder="$t('system.user_groups.members_placeholder')"
+            :disabled="savingMembers"
             show-search
             @search="searchUsers"
           />
@@ -210,9 +211,11 @@ function closeMembers() {
   savingMembers.value = false
 }
 
+// The select stays disabled until the save and its re-read finish, so the
+// re-read never overwrites edits made after the save was sent.
 async function saveMembers() {
   const d = detail.value
-  if (!d) return
+  if (!d || savingMembers.value) return
   const seq = drawerSeq
   savingMembers.value = true
   try {

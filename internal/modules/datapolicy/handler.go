@@ -184,8 +184,9 @@ func (h *Handler) create(c *gin.Context) {
 // @Failure  401  {object} response.Envelope
 // @Failure  403  {object} response.Envelope
 // @Failure  404  {object} response.Envelope
+// @Failure  409  {object} response.Envelope "46103 policy changed since it was opened (stale expected_updated_at)"
 // @Failure  422  {object} response.Envelope "46101 target account invalid, 46102 subject invalid"
-// @Description Replaces the whole policy. Unknown fields and non-string tag values are rejected (40002). Returns the full policy only to callers holding system:data_policy:read; otherwise data is {id}.
+// @Description Replaces the whole policy. expected_updated_at (the updated_at of the version being edited) is required; a stale value fails with 46103 and nothing changes. Unknown fields and non-string tag values are rejected (40002). Returns the full policy only to callers holding system:data_policy:read; otherwise data is {id}.
 // @Router   /system/data-policies/{id} [put]
 func (h *Handler) update(c *gin.Context) {
 	id, ok := h.parseID(c)

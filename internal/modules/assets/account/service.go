@@ -106,6 +106,7 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, userAgent stri
 		Enabled:        enabled,
 		Description:    req.Description,
 	}
+	var out *Detail
 	if err := s.repo.Transaction(ctx, func(tx *gorm.DB) error {
 		if err := advisorylock.LockCloudKey(ctx, tx, req.CloudKeyID); err != nil {
 			return err
@@ -120,7 +121,13 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, userAgent stri
 		if conflict {
 			return apperr.New(errs.CodeAssetsCloudAccountNameConflict, errs.KeyCloudAccountNameConflict, nameUnavailableMessage)
 		}
-		return s.repo.CreateTx(ctx, tx, row)
+		if err := s.repo.CreateTx(ctx, tx, row); err != nil {
+			return err
+		}
+		// Read the response inside the transaction: a failed read rolls the
+		// create back instead of reporting a committed account as failed.
+		out, err = s.detailTx(ctx, tx, row.ID)
+		return err
 	}); err != nil {
 		return nil, err
 	}
@@ -130,7 +137,7 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, userAgent stri
 		"cloudkey_id": row.CloudKeyID,
 		"regions":     []string(row.EnabledRegions),
 	})
-	return s.detail(ctx, row.ID)
+	return out, nil
 }
 
 // Get returns the full detail when the request scope may read it; otherwise
@@ -175,6 +182,7 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, userAgent stri
 	changed := make([]string, 0, 4)
 	removedRegions := make([]string, 0)
 	regionsChanged := false
+	var out *Detail
 	err := s.repo.Transaction(ctx, func(tx *gorm.DB) error {
 		row, err := s.repo.FindByIDForUpdate(ctx, tx, id)
 		if err != nil {
@@ -224,26 +232,29 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, userAgent stri
 			fields["description"] = *req.Description
 			changed = append(changed, "description")
 		}
-		if len(fields) == 0 {
-			return nil
+		if len(fields) > 0 {
+			rows, err := s.repo.UpdateTx(ctx, tx, id, fields)
+			if err != nil {
+				return err
+			}
+			if rows != 1 {
+				return accountNotFoundError()
+			}
+			if len(removedRegions) > 0 {
+				if _, err := s.repo.CascadeSoftDeleteResources(ctx, tx, id, removedRegions); err != nil {
+					return err
+				}
+			}
 		}
-		rows, err := s.repo.UpdateTx(ctx, tx, id, fields)
-		if err != nil {
-			return err
-		}
-		if rows != 1 {
-			return accountNotFoundError()
-		}
-		if len(removedRegions) > 0 {
-			_, err = s.repo.CascadeSoftDeleteResources(ctx, tx, id, removedRegions)
-		}
+		// Read the response inside the transaction (see Create).
+		out, err = s.detailTx(ctx, tx, id)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	if len(fields) == 0 {
-		return s.detail(ctx, id)
+		return out, nil
 	}
 	sort.Strings(changed)
 	sort.Strings(removedRegions)
@@ -253,7 +264,7 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, userAgent stri
 		payload["regions_removed"] = removedRegions
 	}
 	s.writeAudit(ctx, actorIDOrNil(actorID), "assets.cloud_account.update", id, ip, userAgent, payload)
-	return s.detail(ctx, id)
+	return out, nil
 }
 
 // Delete locks the account, cascades its resources, removes the policies
@@ -341,15 +352,21 @@ func (s *Service) RecordSyncTrigger(ctx context.Context, actor *uint64, ip, user
 }
 
 func (s *Service) detail(ctx context.Context, id uint64) (*Detail, error) {
-	row, err := s.repo.FindByID(ctx, id)
+	return s.detailTx(ctx, s.repo.DB(), id)
+}
+
+// detailTx reads the account detail through db (a write transaction or the
+// pool).
+func (s *Service) detailTx(ctx context.Context, db *gorm.DB, id uint64) (*Detail, error) {
+	row, err := findByID(ctx, db, id)
 	if err != nil {
 		return nil, err
 	}
-	names, err := s.repo.CloudKeyNames(ctx, []uint64{row.CloudKeyID})
+	names, err := cloudKeyNames(ctx, db, []uint64{row.CloudKeyID})
 	if err != nil {
 		return nil, err
 	}
-	latest, err := s.repo.latestSyncRuns(ctx, []uint64{id})
+	latest, err := latestSyncRuns(ctx, db, []uint64{id})
 	if err != nil {
 		return nil, err
 	}

@@ -117,17 +117,28 @@ Feature areas are described in the other [architecture](README.md) documents.
   by the service and by named check constraints.
 - The policy API (`/system/data-policies`) uses a strict decoder: unknown
   fields and non-string tag values fail with `40002`. Update is a full
-  replace. Account and subject pickers have their own minimal option
+  replace guarded by optimistic concurrency: the body carries
+  `expected_updated_at`, the `updated_at` of the version the editor opened
+  (required, `40002` when missing). After locking the policy row a different
+  stored value fails with `46103`; the form keeps the draft and asks the
+  administrator to reload. Account and subject pickers have their own minimal option
   endpoints and do not depend on the caller's asset scope. Preview counts the
   draft per family intersected with the editor's own read grants and returns
   zero for every family without `assets:resource:read`.
   `/system/data-policies/effective?user_id=` lists, with source (direct, group
   or role), only the grants the resolver would apply.
 - Write responses for cloud accounts, user groups and data policies are `{id}`
-  unless the caller holds the matching read code.
+  unless the caller holds the matching read code. The full response is read
+  inside the write transaction, so a failed read rolls the write back rather
+  than reporting a committed change as failed, and a member replacement
+  returns exactly the set it committed.
 - Deleting a user, group or role takes `FOR NO KEY UPDATE` on the subject and
   deletes its policies (and memberships) in the same transaction with audit;
-  policy writes lock the subject `FOR SHARE`. Group, membership and policy
+  policy writes lock the subject `FOR SHARE`. Subject and account deletion
+  share one cascade step (`datapolicy/policyrows`): while holding the parent
+  lock it locks the matching policy rows `FOR UPDATE` in ascending ID order,
+  then deletes the locked rows, so overlapping cascades wait instead of
+  deadlocking. Group, membership and policy
   mutations are audited with summaries (IDs, kind, target), not full
   conditions.
 - Codes: `system:user_group:read|write|delete` and

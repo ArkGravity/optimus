@@ -5,8 +5,11 @@ package usergroup_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -265,4 +268,59 @@ func TestUserGroup_SetMembersDoesNotReattributeConcurrentRemoval(t *testing.T) {
 	require.NoError(t, <-done)
 
 	require.Equal(t, map[string][]uint64{"added": {}, "removed": {bob.ID}}, setMembersPayload(t, gdb, g.ID))
+}
+
+// failMemberReads makes every read of the member list fail while on is set,
+// standing in for a database error on the detail read after a write.
+func failMemberReads(t *testing.T, gdb *gorm.DB) *atomic.Bool {
+	t.Helper()
+	var on atomic.Bool
+	fail := func(tx *gorm.DB) {
+		if on.Load() && tx.Statement.TableExpr != nil &&
+			strings.HasPrefix(tx.Statement.TableExpr.SQL, "user_group_members ") {
+			_ = tx.AddError(errors.New("injected member read failure"))
+		}
+	}
+	require.NoError(t, gdb.Callback().Query().Before("gorm:query").Register("test:fail_member_reads", fail))
+	require.NoError(t, gdb.Callback().Row().Before("gorm:row").Register("test:fail_member_reads", fail))
+	return &on
+}
+
+// A write whose detail read fails reports failure, and the stored state and
+// audit agree with that report: the detail is built inside the write
+// transaction, so nothing is committed.
+func TestUserGroup_DetailReadFailureRollsBackWrite(t *testing.T) {
+	svc, gdb, actor := newSvc(t)
+	ctx := context.Background()
+	alice := dbtest.SeedUser(t, gdb, "alice")
+	g, err := svc.Create(ctx, actor, "", "", usergroup.CreateRequest{Code: "ops", Name: "Ops"})
+	require.NoError(t, err)
+	fail := failMemberReads(t, gdb)
+	fail.Store(true)
+
+	_, err = svc.Create(ctx, actor, "", "", usergroup.CreateRequest{Code: "dba", Name: "DBA"})
+	require.Error(t, err)
+	var n int64
+	require.NoError(t, gdb.Model(&models.UserGroup{}).Where("code = ?", "dba").Count(&n).Error)
+	require.Zero(t, n, "create reported failure but the group was committed")
+
+	name := "Renamed"
+	_, err = svc.Update(ctx, actor, "", "", g.ID, usergroup.UpdateRequest{Name: &name})
+	require.Error(t, err)
+	_, err = svc.SetMembers(ctx, actor, "", "", g.ID, []uint64{alice.ID})
+	require.Error(t, err)
+
+	fail.Store(false)
+	got, err := svc.Get(ctx, g.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Ops", got.Name, "update reported failure but was committed")
+	require.Empty(t, got.Members, "set members reported failure but was committed")
+	require.Equal(t, []string{"user_group.create"}, auditActions(t, gdb, g.ID))
+	require.NoError(t, gdb.Model(&models.AuditLog{}).Where("action = ?", "user_group.create").Count(&n).Error)
+	require.Equal(t, int64(1), n)
+
+	// After the failure clears, a retry succeeds instead of hitting 46001.
+	retry, err := svc.Create(ctx, actor, "", "", usergroup.CreateRequest{Code: "dba", Name: "DBA"})
+	require.NoError(t, err)
+	require.Equal(t, "dba", retry.Code)
 }

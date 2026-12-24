@@ -8,7 +8,6 @@ import (
 	"math"
 	"path/filepath"
 	"strconv"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -93,49 +92,71 @@ func seedRole(t *testing.T, gdb *gorm.DB, code string, users ...uint64) *models.
 	return r
 }
 
-// TestPolicy_CreateRacesAccountDelete pins the create/delete serialisation:
-// whichever wins, no policy survives on a deleted account.
-func TestPolicy_CreateRacesAccountDelete(t *testing.T) {
-	e := newEnv(t)
-	accounts := account.NewService(account.NewRepo(e.gdb), audit.NewRecorder(e.gdb), nil)
-	sysCtx := scope.WithGrants(context.Background(), scope.System())
-	subject := dbtest.SeedUser(t, e.gdb, "subject")
-
-	refused := 0
-	for i := 0; i < 20; i++ {
-		acc := dbtest.SeedCloudAccount(t, e.gdb, e.key, "race-"+strconv.Itoa(i), "us-east-1")
-		var wg sync.WaitGroup
-		var createErr, deleteErr error
-		var created *datapolicy.PolicyView
-		start := make(chan struct{})
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			<-start
-			created, createErr = e.svc.Create(context.Background(), e.actor, "", "", readInput("user", subject.ID, acc.ID))
-		}()
-		go func() {
-			defer wg.Done()
-			<-start
-			_, deleteErr = accounts.Delete(sysCtx, e.actor, "", "", acc.ID)
-		}()
-		close(start)
-		wg.Wait()
-		require.NoError(t, deleteErr)
-		if createErr != nil {
-			requireCode(t, createErr, apperr.CodeDataPolicyTargetInvalid)
-			refused++
-		} else {
-			// The view is built inside the creating transaction, so a delete
-			// committed right after never turns a success into not-found.
-			require.NotNil(t, created)
-			require.Equal(t, acc.ID, *created.CloudAccountID)
+// TestPolicy_CreateAndAccountDeleteSerialise fixes each lock order with a
+// gate transaction that holds the account row: the operation queued first
+// takes the account lock first once the gate commits. Whichever runs first,
+// no policy survives on the deleted account.
+func TestPolicy_CreateAndAccountDeleteSerialise(t *testing.T) {
+	for _, createFirst := range []bool{true, false} {
+		name := "delete first"
+		if createFirst {
+			name = "create first"
 		}
-		var n int64
-		require.NoError(t, e.gdb.Model(&models.AssetAccessPolicy{}).Where("cloud_account_id = ?", acc.ID).Count(&n).Error)
-		require.Zero(t, n, "iteration %d: policy survived on a deleted account", i)
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			accounts := account.NewService(account.NewRepo(e.gdb), audit.NewRecorder(e.gdb), nil)
+			sysCtx := scope.WithGrants(context.Background(), scope.System())
+			subject := dbtest.SeedUser(t, e.gdb, "subject")
+			acc := dbtest.SeedCloudAccount(t, e.gdb, e.key, "race", "us-east-1")
+
+			gate := holdRow(t, e.gdb, `SELECT id FROM cloud_accounts WHERE id = ? FOR UPDATE`, acc.ID)
+			var created *datapolicy.PolicyView
+			create := func() error {
+				var err error
+				created, err = e.svc.Create(context.Background(), e.actor, "", "", readInput("user", subject.ID, acc.ID))
+				return err
+			}
+			del := func() error {
+				_, err := accounts.Delete(sysCtx, e.actor, "", "", acc.ID)
+				return err
+			}
+			first, second := del, create
+			if createFirst {
+				first, second = create, del
+			}
+			firstDone := runAsync(first)
+			waitForLockWaiters(t, e.gdb, 1)
+			secondDone := runAsync(second)
+			waitForLockWaiters(t, e.gdb, 2)
+			require.NoError(t, gate.Commit().Error)
+			firstErr, secondErr := waitDone(t, firstDone), waitDone(t, secondDone)
+
+			createErr, deleteErr := secondErr, firstErr
+			if createFirst {
+				createErr, deleteErr = firstErr, secondErr
+			}
+			require.NoError(t, deleteErr)
+			deleted := auditPolicyIDs(t, e.gdb, "assets.cloud_account.delete", "deleted_policy_ids")
+			if createFirst {
+				// The view is built inside the creating transaction; the
+				// delete that follows removes the new policy with the account.
+				require.NoError(t, createErr)
+				require.NotNil(t, created)
+				require.Equal(t, acc.ID, *created.CloudAccountID)
+				require.Equal(t, []uint64{created.ID}, deleted)
+			} else {
+				// Create re-checks the account after its lock wait.
+				requireCode(t, createErr, apperr.CodeDataPolicyTargetInvalid)
+				require.Empty(t, deleted)
+				var n int64
+				require.NoError(t, e.gdb.Model(&models.AuditLog{}).Where("action = ?", "data_policy.create").Count(&n).Error)
+				require.Zero(t, n)
+			}
+			var n int64
+			require.NoError(t, e.gdb.Model(&models.AssetAccessPolicy{}).Where("cloud_account_id = ?", acc.ID).Count(&n).Error)
+			require.Zero(t, n, "policy survived on a deleted account")
+		})
 	}
-	t.Logf("create refused in %d of 20 races", refused)
 }
 
 // TestPreview_IntersectsEditorScope: the editor reads only account A, the
@@ -263,6 +284,7 @@ func TestPolicy_CRUDAuditedWithoutConditions(t *testing.T) {
 	upd.SubjectType, upd.SubjectID = "group", grp.ID
 	upd.CloudAccountID = u64(acc2.ID)
 	upd.Regions = []string{"us-east-1"}
+	upd.ExpectedUpdatedAt = &created.UpdatedAt
 	updated, err := e.svc.Update(ctx, e.actor, "", "", created.ID, upd)
 	require.NoError(t, err)
 	require.Equal(t, "group", updated.SubjectType)
@@ -311,6 +333,56 @@ func TestPolicy_CRUDAuditedWithoutConditions(t *testing.T) {
 	require.Equal(t, "1.2.3.4", logs[0].IP)
 }
 
+// TestPolicy_UpdateRejectsStaleVersion: two editors open the same version and
+// save different fields in turn. The second save carries the stale version,
+// fails with 46103, and the first editor's change survives.
+func TestPolicy_UpdateRejectsStaleVersion(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	acc := dbtest.SeedCloudAccount(t, e.gdb, e.key, "acc", "us-east-1")
+	alice := dbtest.SeedUser(t, e.gdb, "alice")
+	created, err := e.svc.Create(ctx, e.actor, "", "", readInput("user", alice.ID, acc.ID))
+	require.NoError(t, err)
+
+	// Both editors open the same version (as the form does through Get).
+	opened, err := e.svc.Get(ctx, created.ID)
+	require.NoError(t, err)
+	formA := readInput("user", alice.ID, acc.ID)
+	formA.ExpectedUpdatedAt = &opened.UpdatedAt
+	formB := formA
+
+	formA.Name = "renamed by A"
+	savedA, err := e.svc.Update(ctx, e.actor, "", "", created.ID, formA)
+	require.NoError(t, err)
+	require.Equal(t, "renamed by A", savedA.Name)
+
+	formB.Description = "described by B"
+	_, err = e.svc.Update(ctx, e.actor, "", "", created.ID, formB)
+	requireCode(t, err, apperr.CodeDataPolicyVersionConflict)
+
+	got, err := e.svc.Get(ctx, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, "renamed by A", got.Name)
+	require.Empty(t, got.Description)
+
+	// The version A's save returned is current, so B can save after reloading.
+	formB.Name = got.Name
+	formB.ExpectedUpdatedAt = &got.UpdatedAt
+	savedB, err := e.svc.Update(ctx, e.actor, "", "", created.ID, formB)
+	require.NoError(t, err)
+	require.Equal(t, "renamed by A", savedB.Name)
+	require.Equal(t, "described by B", savedB.Description)
+
+	// Update requires a version.
+	formB.ExpectedUpdatedAt = nil
+	_, err = e.svc.Update(ctx, e.actor, "", "", created.ID, formB)
+	requireCode(t, err, apperr.CodeValidation)
+
+	var n int64
+	require.NoError(t, e.gdb.Model(&models.AuditLog{}).Where("action = ? AND target_id = ?", "data_policy.update", strconv.FormatUint(created.ID, 10)).Count(&n).Error)
+	require.Equal(t, int64(2), n, "the refused save writes no audit event")
+}
+
 func TestPolicy_SubjectAndTargetMustBeLive(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -347,9 +419,13 @@ func TestPolicy_SubjectAndTargetMustBeLive(t *testing.T) {
 	// Retargeting onto a deleted account is refused and leaves the row as is.
 	p, err := e.svc.Create(ctx, e.actor, "", "", readInput("user", alice.ID, acc.ID))
 	require.NoError(t, err)
-	_, err = e.svc.Update(ctx, e.actor, "", "", p.ID, readInput("user", alice.ID, deadAcc.ID))
+	toDead := readInput("user", alice.ID, deadAcc.ID)
+	toDead.ExpectedUpdatedAt = &p.UpdatedAt
+	_, err = e.svc.Update(ctx, e.actor, "", "", p.ID, toDead)
 	requireCode(t, err, apperr.CodeDataPolicyTargetInvalid)
-	_, err = e.svc.Update(ctx, e.actor, "", "", p.ID, readInput("role", deadRole.ID, acc.ID))
+	toDeadRole := readInput("role", deadRole.ID, acc.ID)
+	toDeadRole.ExpectedUpdatedAt = &p.UpdatedAt
+	_, err = e.svc.Update(ctx, e.actor, "", "", p.ID, toDeadRole)
 	requireCode(t, err, apperr.CodeDataPolicySubjectInvalid)
 	again, err := e.svc.Get(ctx, p.ID)
 	require.NoError(t, err)
@@ -526,6 +602,7 @@ type retargetEnv struct {
 	alice     *models.User
 	bob       *models.User
 	policyID  uint64
+	version   time.Time
 	retargetB datapolicy.PolicyInput
 }
 
@@ -540,6 +617,7 @@ func newRetargetEnv(t *testing.T) *retargetEnv {
 	p, err := e.svc.Create(context.Background(), e.actor, "", "", readInput("user", r.alice.ID, r.a.ID))
 	require.NoError(t, err)
 	r.policyID = p.ID
+	r.version = p.UpdatedAt
 	r.retargetB = readInput("user", r.alice.ID, r.b.ID)
 	return r
 }
@@ -556,6 +634,7 @@ func (r *retargetEnv) runBlocked(t *testing.T, lockSQL string, lockID uint64, in
 		err error
 	}
 	done := make(chan result, 1)
+	in.ExpectedUpdatedAt = &r.version
 	go func() {
 		v, err := r.svc.Update(context.Background(), r.actor, "", "", r.policyID, in)
 		done <- result{v, err}

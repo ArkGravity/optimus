@@ -656,7 +656,13 @@
     },
     "scope": {
       "none": "No asset scope has been granted yet; existing assets are not deleted",
-      "configure": "Configure data policies"
+      "configure": "Configure data policies",
+      "family_none": "Your data scope does not include this resource type"
+    },
+    "empty": {
+      "none": "No resources of this type in your data scope",
+      "no_match": "No resources match the filters",
+      "sync_failed": "The latest visible inventory sync failed; this list may be incomplete"
     }
   },
   "form": {
@@ -834,7 +840,8 @@
       "tag_key_duplicate": "Tag keys must be unique.",
       "drop_conditions_title": "Remove the existing conditions?",
       "drop_conditions_desc": "Conditions apply only to instances and databases. Continuing removes these conditions:",
-      "all_accounts_drops_regions": "The selected region conditions will be removed."
+      "all_accounts_drops_regions": "The selected region conditions will be removed.",
+      "stale": "Someone else saved this policy after you opened it. Your changes are kept in the form; close and reopen the policy to review the latest version before saving again."
     },
     "menus": {
       "title": "Menus",
@@ -1524,7 +1531,7 @@
       "synced": "Inventory last synced {time}",
       "failed": "The latest inventory sync failed {time}",
       "running": "An inventory sync is running",
-      "never": "No inventory sync has run yet"
+      "no_visible_runs": "No visible sync runs"
     },
     "map": {
       "title": "Infrastructure map",
@@ -1583,7 +1590,7 @@
       "view_all": "View all",
       "runs": {
         "title": "Recent sync runs",
-        "empty": "No sync runs yet. Connect a cloud account to start one."
+        "empty": "No visible sync runs"
       },
       "activity": {
         "title": "Recent activity",
@@ -1627,6 +1634,8 @@
     "action_not_allowed": "Resource read policies do not take an action.",
     "action_with_read_fields": "Account action policies do not take resource types or conditions.",
     "query_invalid": "Invalid filter.",
-    "id_out_of_range": "ID is out of range."
+    "id_out_of_range": "ID is out of range.",
+    "version_required": "The policy version is missing. Reopen the policy and save again.",
+    "version_conflict": "This policy was changed after you opened it. Reload it and review the changes."
   }
 }

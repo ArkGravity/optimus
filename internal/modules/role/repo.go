@@ -2,12 +2,12 @@ package role
 
 import (
 	"context"
-	"slices"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/datapolicy/policyrows"
 )
 
 type Repo struct {
@@ -90,12 +90,10 @@ func SoftDeleteTx(tx *gorm.DB, id uint64) (affected, policyIDs []uint64, err err
 	if err := tx.Where("role_id = ?", id).Delete(&models.RolePermission{}).Error; err != nil {
 		return nil, nil, err
 	}
-	policyIDs = []uint64{}
-	if err := tx.Raw(`DELETE FROM asset_access_policies WHERE role_id = ? RETURNING id`, id).
-		Scan(&policyIDs).Error; err != nil {
+	policyIDs, err = policyrows.DeleteTx(tx, policyrows.ByRole, id)
+	if err != nil {
 		return nil, nil, err
 	}
-	slices.Sort(policyIDs)
 	if err := tx.Delete(&models.Role{}, id).Error; err != nil {
 		return nil, nil, err
 	}

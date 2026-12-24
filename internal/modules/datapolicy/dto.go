@@ -42,6 +42,11 @@ type PolicyInput struct {
 	// Action is operate or manage (account_action only).
 	Action             string `json:"action"`
 	ConfirmAllAccounts bool   `json:"confirm_all_accounts"`
+	// ExpectedUpdatedAt is the updated_at of the version the editor opened.
+	// Update requires it and refuses a stale value with 46103, so a full
+	// save never overwrites a change committed after the form was opened.
+	// Create and preview ignore it.
+	ExpectedUpdatedAt *time.Time `json:"expected_updated_at,omitempty"`
 }
 
 // PolicyView is one policy as administrators see it.

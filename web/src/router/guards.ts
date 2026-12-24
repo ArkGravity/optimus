@@ -49,6 +49,10 @@ export function installGuards(router: Router, meApi: MeApi) {
     if (permissionsAny && !permissionsAny.some(permission => usePermission().has(permission))) {
       return { name: 'forbidden' }
     }
+    const permissionsAll = to.meta?.permissionsAll as string[] | undefined
+    if (permissionsAll && !permissionsAll.every(permission => usePermission().has(permission))) {
+      return { name: 'forbidden' }
+    }
     return true
   })
 }

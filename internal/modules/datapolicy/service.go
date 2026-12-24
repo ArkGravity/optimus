@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"time"
 
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
@@ -63,6 +64,17 @@ func errNotFound() error {
 
 func errTargetInvalid() error {
 	return apperr.New(apperr.CodeDataPolicyTargetInvalid, "data_policy.target_invalid", "cloud account does not exist")
+}
+
+func errVersionConflict() error {
+	return apperr.New(apperr.CodeDataPolicyVersionConflict, "data_policy.version_conflict",
+		"data policy changed since it was opened; reload and review")
+}
+
+// sameVersion compares updated_at values at the microsecond precision
+// PostgreSQL stores.
+func sameVersion(stored, expected time.Time) bool {
+	return stored.Truncate(time.Microsecond).Equal(expected.Truncate(time.Microsecond))
 }
 
 func errSubjectInvalid() error {
@@ -226,7 +238,10 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, in 
 }
 
 // Update replaces the policy. Retargeting (a new subject or account) takes
-// the same locks as Create, plus the old account's row lock.
+// the same locks as Create, plus the old account's row lock. The input must
+// carry the updated_at of the version the editor opened; once the policy row
+// is locked a different stored value fails with 46103 (optimistic
+// concurrency), so a full save never reverts another editor's change.
 func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id uint64, in PolicyInput) (*PolicyView, error) {
 	if !validID(id) {
 		return nil, errNotFound()
@@ -235,6 +250,10 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 	if err != nil {
 		return nil, err
 	}
+	if in.ExpectedUpdatedAt == nil {
+		return nil, invalid("version_required", "expected_updated_at is required")
+	}
+	expected := *in.ExpectedUpdatedAt
 	var view *PolicyView
 	for attempt := 0; ; attempt++ {
 		err = s.repo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -254,6 +273,9 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 			}
 			if !sameID(locked.CloudAccountID, cur.CloudAccountID) {
 				return errTargetMoved
+			}
+			if !sameVersion(locked.UpdatedAt, expected) {
+				return errVersionConflict()
 			}
 			if err := UpdateTx(tx, id, &n.policy); err != nil {
 				return err

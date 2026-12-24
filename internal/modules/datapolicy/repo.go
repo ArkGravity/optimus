@@ -255,9 +255,10 @@ type PolicyTarget struct {
 	CloudAccountID *uint64
 	Action         *string
 	Families       models.StringArray `gorm:"type:text[]"`
+	UpdatedAt      time.Time
 }
 
-const targetColumns = "id, kind, user_id, group_id, role_id, account_mode, cloud_account_id, action, families"
+const targetColumns = "id, kind, user_id, group_id, role_id, account_mode, cloud_account_id, action, families, updated_at"
 
 // ReadTargetTx reads a policy's identity without locking it.
 func ReadTargetTx(tx *gorm.DB, id uint64) (*PolicyTarget, error) {
@@ -307,6 +308,6 @@ func UpdateTx(tx *gorm.DB, id uint64, p *models.AssetAccessPolicy) error {
 		"tag_exact":        p.TagExact,
 		"tag_present":      p.TagPresent,
 		"action":           p.Action,
-		"updated_at":       time.Now(),
+		"updated_at":       time.Now().Truncate(time.Microsecond),
 	}).Error
 }

@@ -656,7 +656,13 @@
     },
     "scope": {
       "none": "尚未授予资产范围，已有资产未被删除",
-      "configure": "配置数据权限"
+      "configure": "配置数据权限",
+      "family_none": "当前数据范围不包含该资源类型"
+    },
+    "empty": {
+      "none": "当前数据范围内暂无该类资源",
+      "no_match": "没有符合筛选条件的资源",
+      "sync_failed": "最近一次可见的资产同步失败，列表可能不完整"
     }
   },
   "form": {
@@ -834,7 +840,8 @@
       "tag_key_duplicate": "标签键不能重复。",
       "drop_conditions_title": "移除现有条件？",
       "drop_conditions_desc": "条件只适用于实例和数据库，继续将移除以下条件：",
-      "all_accounts_drops_regions": "已选的地域条件将被移除。"
+      "all_accounts_drops_regions": "已选的地域条件将被移除。",
+      "stale": "该策略在你打开后已被他人保存。你的修改仍保留在表单中；请关闭并重新打开该策略，核对最新内容后再保存。"
     },
     "menus": {
       "title": "菜单管理",
@@ -1524,7 +1531,7 @@
       "synced": "资产清单最近同步于{time}",
       "failed": "最近一次资产同步失败（{time}）",
       "running": "资产同步正在进行",
-      "never": "尚未执行过资产同步"
+      "no_visible_runs": "暂无可见同步记录"
     },
     "map": {
       "title": "基础设施地图",
@@ -1583,7 +1590,7 @@
       "view_all": "查看全部",
       "runs": {
         "title": "最近同步",
-        "empty": "暂无同步记录，接入云账号后即可开始同步。"
+        "empty": "暂无可见同步记录"
       },
       "activity": {
         "title": "最近操作",
@@ -1627,6 +1634,8 @@
     "action_not_allowed": "资源读取策略不能设置操作。",
     "action_with_read_fields": "账号操作策略不能设置资源类型或条件。",
     "query_invalid": "筛选条件无效。",
-    "id_out_of_range": "ID 超出范围。"
+    "id_out_of_range": "ID 超出范围。",
+    "version_required": "缺少策略版本，请重新打开策略后再保存。",
+    "version_conflict": "该策略在你打开后已被他人修改，请重新加载后核对。"
   }
 }

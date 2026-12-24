@@ -2,6 +2,7 @@ package runs
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"time"
 
@@ -19,13 +20,28 @@ func NewRepo(db *gorm.DB) *Repo { return &Repo{db: db} }
 
 // List returns runs of live accounts that g reads in whole. Runs reveal an
 // account's sync activity across all families, so partial-grant holders and
-// action-only holders see none.
+// action-only holders see none. The count and the page are read in one
+// read-only REPEATABLE READ transaction, so the total matches the page.
 func (r *Repo) List(ctx context.Context, g scope.Grants, filter ListFilter) ([]Summary, int64, error) {
 	readable, readableArgs := g.WholeAccountReadPredicate("r.cloud_account_id")
 	if readable == "FALSE" {
 		return []Summary{}, 0, nil
 	}
-	query := r.db.WithContext(ctx).Table("assets_sync_runs AS r").
+	var items []Summary
+	var total int64
+	err := r.db.WithContext(ctx).Transaction(func(db *gorm.DB) error {
+		var err error
+		items, total, err = list(db, readable, readableArgs, filter)
+		return err
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
+}
+
+func list(db *gorm.DB, readable string, readableArgs []any, filter ListFilter) ([]Summary, int64, error) {
+	query := db.Table("assets_sync_runs AS r").
 		Joins("JOIN cloud_accounts ON cloud_accounts.id = r.cloud_account_id AND cloud_accounts.deleted_at IS NULL").
 		Where(readable, readableArgs...)
 	if filter.Provider != "" {

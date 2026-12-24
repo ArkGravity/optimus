@@ -35,7 +35,7 @@ const ATable = defineComponent({
 })
 const Picker = defineComponent({
   name: 'PickerStub',
-  props: ['value', 'options'],
+  props: ['value', 'options', 'disabled'],
   emits: ['update:value', 'change', 'search'],
   setup(props) {
     return () => h('div', (props.options ?? []).map((o: { value: unknown }) => h('span', { class: 'opt' }, String(o.value))))
@@ -147,6 +147,39 @@ describe('User groups list', () => {
     await flushPromises()
     expect(api.setMembers).toHaveBeenCalledWith(4, { user_ids: [] })
     expect(userApi.list).not.toHaveBeenCalled()
+  })
+
+  it('locks the member select while a save and its re-read are pending', async () => {
+    const save = deferred<{ id: number }>()
+    const reread = deferred<typeof detail>()
+    const get = vi.fn()
+      .mockResolvedValueOnce(detail)
+      .mockReturnValueOnce(reread.promise)
+    const { wrapper } = mountList(
+      ['system:user_group:read', 'system:user_group:write', 'system:user:read'],
+      { setMembers: vi.fn().mockReturnValue(save.promise), get },
+    )
+    await flushPromises()
+    await wrapper.get('.row-4 .members-group').trigger('click')
+    await flushPromises()
+    const select = () => wrapper.findAllComponents(Picker).find(c => c.classes().includes('member-select'))!
+    expect(select().props('disabled')).toBe(false)
+    select().vm.$emit('update:value', [5, 6])
+    await flushPromises()
+
+    await wrapper.get('.save-members').trigger('click')
+    await flushPromises()
+    // The draft cannot change while the save is in flight ...
+    expect(select().props('disabled')).toBe(true)
+    save.resolve({ id: 4 })
+    await flushPromises()
+    // ... nor while the committed set is read back.
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(select().props('disabled')).toBe(true)
+    reread.resolve({ ...detail, members: [...detail.members, { id: 6, username: 'bob', display_name: 'Bob' }] })
+    await flushPromises()
+    expect(select().props('value')).toEqual([5, 6])
+    expect(select().props('disabled')).toBe(false)
   })
 
   it('does not let a late save for one group touch the drawer of another', async () => {

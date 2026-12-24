@@ -1,6 +1,7 @@
 import type { RouteLocationNormalized, RouteRecordRaw } from 'vue-router'
 import WorkspaceView from '@/components/layout/WorkspaceView.vue'
 import { inventorySections } from '@/views/assets/sections'
+import { sectionRouteMeta } from '@/utils/section-access'
 import { dockerSections, kubernetesSections } from '@/views/containers/sections'
 
 // The root renders child pages in isolated sessions while App.vue selects
@@ -105,21 +106,22 @@ export const staticRoutes: RouteRecordRaw[] = [
         path: `assets/inventory/${section.key}`,
         name: `assets.inventory.${section.key}`,
         component: () => import('@/views/assets/Inventory.vue'),
-        meta: { permissionsAny: [...section.permissions], assetsSection: section.key },
+        meta: { ...sectionRouteMeta(section), assetsSection: section.key },
       })),
       ...([
-        ['cloud-accounts', 'accounts', 'assets:account:read'],
-        ['vpcs', 'vpcs', 'assets:resource:read'],
-        ['firewalls', 'firewalls', 'assets:resource:read'],
-        ['instances', 'instances', 'assets:resource:read'],
-        ['databases', 'databases', 'assets:resource:read'],
-        ['sync-runs', 'sync-runs', 'assets:sync:read'],
-        ['security-groups', 'firewalls', 'assets:resource:read'],
-      ] as const).map(([legacy, section, permission]) => ({
+        ['cloud-accounts', 'accounts'],
+        ['vpcs', 'vpcs'],
+        ['firewalls', 'firewalls'],
+        ['instances', 'instances'],
+        ['databases', 'databases'],
+        ['sync-runs', 'sync-runs'],
+        ['security-groups', 'firewalls'],
+      ] as const).map(([legacy, section]) => ({
         path: `assets/${legacy}`,
         name: `assets.${legacy}.compatibility`,
         component: () => import('@/views/assets/Inventory.vue'),
-        meta: { permission },
+        // The legacy URL is gated exactly like the section it opens.
+        meta: sectionRouteMeta(inventorySections.find(item => item.key === section)!),
         // A navigation guard runs after the global permission check. A route
         // redirect would skip that check on this compatibility record.
         beforeEnter: (to: RouteLocationNormalized) => ({ path: `/assets/inventory/${section}`, query: to.query, hash: to.hash, replace: true }),

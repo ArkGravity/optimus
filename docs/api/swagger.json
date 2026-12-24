@@ -6833,7 +6833,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Replaces the whole policy. Unknown fields and non-string tag values are rejected (40002). Returns the full policy only to callers holding system:data_policy:read; otherwise data is {id}.",
+                "description": "Replaces the whole policy. expected_updated_at (the updated_at of the version being edited) is required; a stale value fails with 46103 and nothing changes. Unknown fields and non-string tag values are rejected (40002). Returns the full policy only to callers holding system:data_policy:read; otherwise data is {id}.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6901,6 +6901,12 @@
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "409": {
+                        "description": "46103 policy changed since it was opened (stale expected_updated_at)",
                         "schema": {
                             "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
                         }
@@ -10249,6 +10255,10 @@
                     "type": "boolean"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "expected_updated_at": {
+                    "description": "ExpectedUpdatedAt is the updated_at of the version the editor opened.\nUpdate requires it and refuses a stale value with 46103, so a full\nsave never overwrites a change committed after the form was opened.\nCreate and preview ignore it.",
                     "type": "string"
                 },
                 "families": {

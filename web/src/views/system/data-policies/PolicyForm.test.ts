@@ -7,6 +7,7 @@ import type * as AntDesignVue from 'ant-design-vue'
 import type { PolicyView } from '@/api/data-policy'
 import zhCN from '@/locales/zh-CN.json'
 import enUS from '@/locales/en-US.json'
+import { BizError } from '@/utils/http-error'
 import PolicyForm from './PolicyForm.vue'
 
 vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
@@ -243,6 +244,22 @@ describe('PolicyForm', () => {
     expect(api.update).toHaveBeenCalledTimes(1)
     expect(api.update.mock.calls[0]![0]).toBe(21)
     expect(api.update.mock.calls[0]![1]).toMatchObject({ name: 'renamed', regions: ['us-east-1'] })
+  })
+
+  it('sends the opened version and keeps the draft when another editor saved first', async () => {
+    const version = '2026-12-24T10:00:00.123456Z'
+    const update = vi.fn().mockRejectedValue(new BizError(46103, 'data policy changed since it was opened; reload and review', 'data_policy.version_conflict'))
+    const { api, wrapper } = setup(policy({ updated_at: version }), { update })
+    await flushPromises()
+    await wrapper.get('.policy-name-input').setValue('mine')
+    await ok(wrapper)
+    expect(api.update).toHaveBeenCalledTimes(1)
+    expect(api.update.mock.calls[0]![1]).toMatchObject({ name: 'mine', expected_updated_at: version })
+    expect(success).not.toHaveBeenCalled()
+    expect(wrapper.emitted('update:open')).toBeUndefined()
+    expect(wrapper.emitted('saved')).toBeUndefined()
+    expect((wrapper.get('.policy-name-input').element as HTMLInputElement).value).toBe('mine')
+    expect(wrapper.get('[data-testid="policy-stale"]').text()).toContain('system.data_policies.stale')
   })
 
   it('shows regions the account no longer enables and blocks saving until they are removed', async () => {

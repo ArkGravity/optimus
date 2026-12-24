@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	"github.com/ArkGravity/optimus/internal/modules/credentials/cloudkey"
 	"github.com/ArkGravity/optimus/tests/dbtest"
@@ -393,4 +396,71 @@ func TestService_UpdateDelete_DeletedAccountReturnsNotFoundWithoutAudit(t *testi
 	_, err = svc.Delete(sysCtx(), 7, "", "", detail.ID)
 	requireBizCode(t, err, errs.CodeAssetsCloudAccountNotFound)
 	require.Len(t, recorder.snapshot(), 1, "failed stale writes must not audit")
+}
+
+// A create or update whose detail read fails reports failure, and the stored
+// state and audit agree: the detail is read inside the write transaction.
+func TestService_DetailReadFailureRollsBackWrite(t *testing.T) {
+	svc, repo, recorder, cloudKey := setupSvc(t)
+	gdb := repo.DB()
+	existing, err := svc.Create(sysCtx(), 7, "", "", CreateRequest{
+		Name: "prod", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"},
+	})
+	require.NoError(t, err)
+	var fail atomic.Bool
+	require.NoError(t, gdb.Callback().Query().Before("gorm:query").Register("test:fail_sync_runs", func(tx *gorm.DB) {
+		if fail.Load() && tx.Statement.Table == "assets_sync_runs" {
+			_ = tx.AddError(errors.New("injected detail read failure"))
+		}
+	}))
+	fail.Store(true)
+	audits := len(recorder.snapshot())
+
+	_, err = svc.Create(sysCtx(), 7, "", "", CreateRequest{
+		Name: "staging", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"},
+	})
+	require.Error(t, err)
+	var n int64
+	require.NoError(t, gdb.Model(&models.CloudAccount{}).Where("name = ?", "staging").Count(&n).Error)
+	require.Zero(t, n, "create reported failure but the account was committed")
+
+	desc := "changed"
+	_, err = svc.Update(sysCtx(), 7, "", "", existing.ID, UpdateRequest{Description: &desc})
+	require.Error(t, err)
+	require.Len(t, recorder.snapshot(), audits, "failed writes must not audit")
+
+	fail.Store(false)
+	got, err := svc.Get(sysCtx(), existing.ID)
+	require.NoError(t, err)
+	require.Empty(t, got.Description, "update reported failure but was committed")
+	_, err = svc.Create(sysCtx(), 7, "", "", CreateRequest{
+		Name: "staging", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"},
+	})
+	require.NoError(t, err, "a retry after the failure must not hit the name conflict")
+}
+
+// afterFirstCount runs f once, on another connection, right after the first
+// count query on gdb, so a change commits between a list's count and page.
+func afterFirstCount(t *testing.T, gdb *gorm.DB, f func()) *atomic.Bool {
+	t.Helper()
+	var fired atomic.Bool
+	require.NoError(t, gdb.Callback().Query().After("gorm:query").Register("test:after_first_count", func(tx *gorm.DB) {
+		if strings.Contains(strings.ToLower(tx.Statement.SQL.String()), "count(") && fired.CompareAndSwap(false, true) {
+			f()
+		}
+	}))
+	return &fired
+}
+
+// The list total and page come from one snapshot: an account committed
+// between the count and the page read appears in neither.
+func TestRepo_ListCountAndPageShareSnapshot(t *testing.T) {
+	repo, gdb := setupRepo(t)
+	key := dbtest.SeedCloudKey(t, gdb, "snap-key")
+	fired := afterFirstCount(t, gdb, func() { dbtest.SeedCloudAccount(t, gdb, key.ID, "late", "us-east-1") })
+	items, total, err := repo.List(context.Background(), ListQuery{Page: 1, Size: 20}, scope.System())
+	require.NoError(t, err)
+	require.True(t, fired.Load())
+	require.Equal(t, int64(len(items)), total, "total and page disagree")
+	require.Zero(t, total)
 }

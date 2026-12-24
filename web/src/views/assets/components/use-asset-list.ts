@@ -1,13 +1,30 @@
 import { computed, inject, onMounted, ref, shallowRef } from 'vue'
 import type { AssetsAccountApi } from '@/api/assets/account'
+import type { AssetsSyncApi } from '@/api/assets/sync'
+import { canOpenSection } from '@/utils/section-access'
+import { syncRunsSection } from '@/views/assets/sections'
 import type { ResourceListParams } from '@/api/assets/resource'
 import { useAssetFilters, type AssetFilterState, type AssetFiltersController } from '@/hooks/use-asset-filters'
 import { usePermission } from '@/hooks/usePermission'
 import { useI18n } from '@/hooks/useI18n'
 import type { AssetFamily, DatabaseEndpoint, ListResponse, LocationType, NetworkInterface } from '@/types/assets'
 
+// hasActiveFilters reports whether any list filter narrows the results.
+export function hasActiveFilters(filters: AssetFilterState): boolean {
+  return Object.values(filters).some(value => value !== undefined && value !== '' && value !== false)
+}
+
+// resourceEmptyKey picks the empty-table text: filters that match nothing,
+// a known failure of the latest visible sync run, or a scope that holds no
+// assets of the family. Without evidence it never claims a sync state.
+export function resourceEmptyKey(filters: AssetFilterState, latestSyncFailed: boolean): string {
+  if (hasActiveFilters(filters)) return 'assets.empty.no_match'
+  return latestSyncFailed ? 'assets.empty.sync_failed' : 'assets.empty.none'
+}
+
 // The controller owns request generations. Rows and totals are never workspace state.
-export function useListData<T>(controller: AssetFiltersController, request: () => Promise<ListResponse<T>>) {
+// afterLoad runs after every reload with whether the current request succeeded.
+export function useListData<T>(controller: AssetFiltersController, request: () => Promise<ListResponse<T>>, afterLoad?: (loaded: boolean, total: number) => void) {
   const items = shallowRef<T[]>([])
   const total = ref(0)
   const { t } = useI18n()
@@ -15,9 +32,11 @@ export function useListData<T>(controller: AssetFiltersController, request: () =
   async function reload() {
     items.value = []
     total.value = 0
+    let loaded = false
     try {
-      await controller.runRequest(request, result => { items.value = result.items; total.value = result.total })
+      loaded = await controller.runRequest(request, result => { items.value = result.items; total.value = result.total })
     } catch { /* The current error is rendered locally; obsolete failures are discarded by the controller. */ }
+    afterLoad?.(loaded, total.value)
   }
   function onPageChange(page: number, size: number) {
     const nextPage = size !== controller.pageSize.value ? 1 : page
@@ -34,6 +53,23 @@ export function useListData<T>(controller: AssetFiltersController, request: () =
 export function useResourceList<T>(family: Exclude<AssetFamily, 'subnet'>, fetcher: (params: AssetFilterState & ResourceListParams) => Promise<ListResponse<T>>, extraFields: Array<keyof AssetFilterState> = []) {
   const { has } = usePermission()
   const controller = useAssetFilters({ family, canReadAccounts: () => has('assets:account:read'), accountApi: inject<AssetsAccountApi>('assetsAccountApi') })
+  const { t } = useI18n()
+  const syncApi = inject<AssetsSyncApi | undefined>('assetsSyncApi', undefined)
+  const latestSyncFailed = ref(false)
+  let syncGeneration = 0
+  // Evidence for the empty state: the latest sync run the caller may see,
+  // asked only for an unfiltered empty list by readers of the sync runs
+  // section. A failed lookup leaves the sync state unknown.
+  async function checkLatestSync(loaded: boolean, count: number) {
+    const token = ++syncGeneration
+    latestSyncFailed.value = false
+    if (!loaded || count > 0 || hasActiveFilters(controller.filters.value)) return
+    if (!syncApi || !canOpenSection(syncRunsSection, has)) return
+    try {
+      const runs = await syncApi.listRuns({ page: 1, size: 1 })
+      if (token === syncGeneration) latestSyncFailed.value = runs.items[0]?.status === 'failed'
+    } catch { /* Unknown sync state: the empty text stays neutral. */ }
+  }
   const data = useListData(controller, () => {
     const params: AssetFilterState & ResourceListParams = { page: controller.page.value, size: controller.pageSize.value }
     for (const key of ['provider', 'account_id', 'project_id', 'region', 'zone', 'q', 'include_deleted', ...extraFields] as Array<keyof AssetFilterState>) {
@@ -41,8 +77,9 @@ export function useResourceList<T>(family: Exclude<AssetFamily, 'subnet'>, fetch
       if (value !== undefined && value !== '') Object.assign(params, { [key]: value })
     }
     return fetcher(params)
-  })
-  return { controller, ...data }
+  }, (loaded, count) => { void checkLatestSync(loaded, count) })
+  const emptyText = computed(() => data.errorMessage.value || t(resourceEmptyKey(controller.filters.value, latestSyncFailed.value)))
+  return { controller, ...data, emptyText }
 }
 export function locationLabel(record: { location_type: LocationType; location: string }, t: (key: string) => string) {
   const type = t(`assets.filters.location.${record.location_type}`)

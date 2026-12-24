@@ -32,10 +32,23 @@ Runs. Optimus never creates, changes or deletes cloud resources.
   transaction with its audit event (`WithTx`). The response is `{id}`; the
   cascade counts live only in the audit event. Sync history stays in the
   database but is no longer listed.
-- Accounts are created and deleted under the cloud key's advisory lock; a key
-  referenced by a live account (enabled or disabled, visible to the caller or
-  not) cannot be deleted (`43001`, generic "referenced by cloud accounts"
-  without a count).
+- A key referenced by a live account (enabled or disabled, visible to the
+  caller or not) cannot be deleted (`43001`, generic "referenced by cloud
+  accounts" without a count). Lock order: account creation takes the cloud
+  key's advisory lock, then validates the key and inserts the account; cloud
+  key update and deletion take the same advisory lock, then the key row, then
+  count live accounts. Account deletion does not take the key lock: it locks
+  the account row, cascades resources, deletes the account's policies
+  (policy rows locked in ascending ID order, as subject deletion does) and
+  soft-deletes the account without touching `cloudkey_id`. The two never
+  wait on each other; a key deletion that runs while an account deletion is
+  uncommitted still counts the account as live and refuses (`43001`), which
+  is the safe outcome, and one that runs after it commits detaches the
+  soft-deleted account. The binding is immutable, so no account write
+  re-points a key.
+- Account list and sync-run list read their total and page in one read-only
+  `REPEATABLE READ` transaction, like the resource lists, so the total always
+  matches the page.
 
 ## Synchronization
 
@@ -144,6 +157,16 @@ nothing. Role grants apply even when that role carries no asset function code.
   runs and `assets.Consumer` all take the scope. The dashboard uses API totals
   only. `GET /assets/scope` returns `{has_read_grant, families,
   can_create_account}` for the UI without exposing policy detail.
+- **UI states.** Without any read grant the resource sections show "no asset
+  scope" (the account list stays, with limited rows, for action-only users).
+  A resource section whose family the summary leaves out shows "scope does
+  not include this resource type" instead of an empty table. An empty list
+  says "no match" when filters are set, "latest visible sync failed" only when
+  the newest sync run the caller may see failed, and otherwise that the scope
+  holds no such resources. With no visible sync runs the dashboard says "No
+  visible sync runs", never that no sync has run: runs are filtered by scope.
+  The Sync Runs section, its legacy URL and the dashboard sync feed require
+  both `assets:sync:read` and `assets:resource:read`.
 - **Accounts.** The list shows accounts with any grant. Rows without detail
   access (a `resource_read` grant on all four families with no conditions,
   "whole-account read", or `manage`) are limited summaries carrying only

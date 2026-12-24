@@ -30,7 +30,7 @@ describe('flattenMenusToRoutes', () => {
     const routes = flattenMenusToRoutes(assets.map((menu, i) => ({ id: i + 1, code: 'assets.inventory', name: menu.path, ...menu, icon: '', sort_order: i, hidden: false, permission_code: menu.permission || undefined })), buildViewResolver())
     expect(routes.map(route => route.path)).toEqual(['/assets/inventory'])
     expect(routes[0]?.meta?.permission).toBeUndefined()
-    expect(routes[0]?.meta?.permissionsAny).toEqual(['assets:account:read', 'assets:resource:read', 'assets:sync:read'])
+    expect(routes[0]?.meta?.permissionsAny).toEqual(['assets:account:read', 'assets:resource:read'])
   })
   it('resolves the Docker workspace and gates it by the Docker read permission', () => {
     const docker = menuContract.menus.filter(menu => menu.path === '/containers/docker')

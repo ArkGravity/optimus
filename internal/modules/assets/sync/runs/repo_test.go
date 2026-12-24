@@ -5,10 +5,13 @@ package runs
 import (
 	"context"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/ArkGravity/optimus/internal/infra/db"
 	"github.com/ArkGravity/optimus/internal/models"
@@ -172,4 +175,28 @@ func TestRepoListHidesSoftDeletedAccountRuns(t *testing.T) {
 	var count int64
 	require.NoError(t, gdb.Model(&models.AssetsSyncRun{}).Where("id = ?", id).Count(&count).Error)
 	require.EqualValues(t, 1, count, "history rows stay in the table")
+}
+
+// The run total and page come from one snapshot: a run committed between the
+// count and the page read appears in neither.
+func TestRepoListCountAndPageShareSnapshot(t *testing.T) {
+	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "..", "..", "..", "migrations"))
+	t.Cleanup(teardown)
+	key := dbtest.SeedCloudKey(t, gdb, "snap-key")
+	account := dbtest.SeedCloudAccount(t, gdb, key.ID, "snap-account", "us-east-1")
+	repo := NewRepo(gdb)
+	var fired atomic.Bool
+	require.NoError(t, gdb.Callback().Query().After("gorm:query").Register("test:after_first_count", func(tx *gorm.DB) {
+		if strings.Contains(strings.ToLower(tx.Statement.SQL.String()), "count(") && fired.CompareAndSwap(false, true) {
+			_, err := repo.Insert(context.Background(), InsertRequest{
+				CloudAccountID: account.ID, Region: "us-east-1", ResourceType: "instance", Trigger: "test",
+			})
+			require.NoError(t, err)
+		}
+	}))
+	items, total, err := repo.List(context.Background(), scope.System(), ListFilter{Page: 1, Size: 20})
+	require.NoError(t, err)
+	require.True(t, fired.Load())
+	require.Equal(t, int64(len(items)), total, "total and page disagree")
+	require.Zero(t, total)
 }

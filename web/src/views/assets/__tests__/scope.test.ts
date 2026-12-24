@@ -1,4 +1,4 @@
-/* eslint-disable vue/require-prop-types */
+/* eslint-disable vue/one-component-per-file, vue/require-prop-types */
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h, ref } from 'vue'
@@ -14,6 +14,9 @@ import { assetsScopeKey } from '../scope'
 import List from '../cloud-accounts/List.vue'
 import AssetDetail from '../components/AssetDetail.vue'
 import { instance } from '../components/__tests__/fixtures'
+import { resourceEmptyKey } from '../components/use-asset-list'
+import InstancesList from '../instances/List.vue'
+import Dashboard from '@/views/dashboard/Index.vue'
 
 vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 const { success, showError } = vi.hoisted(() => ({ success: vi.fn(), showError: vi.fn() }))
@@ -86,6 +89,35 @@ describe('inventory without an asset scope', () => {
     const { wrapper } = await setup(readAll, noScope, 'accounts')
     expect(wrapper.text()).toContain('assets.scope.none')
     expect(wrapper.findComponent({ name: 'Accounts' }).exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  const databaseOnly: AssetsScopeSummary = { has_read_grant: true, families: ['database'], can_create_account: false }
+
+  it.each(['instances', 'vpcs', 'firewalls'])('tells a database-only user that %s are outside the scope', async section => {
+    const { wrapper } = await setup([...readAll, 'system:data_policy:read', 'system:data_policy:write'], databaseOnly, section)
+    expect(wrapper.text()).toContain('assets.scope.family_none')
+    expect(wrapper.text()).not.toContain('assets.scope.none')
+    for (const name of ['Instances', 'VPCs', 'Firewalls']) expect(wrapper.findComponent({ name }).exists(), name).toBe(false)
+    expect(wrapper.find('[data-testid="configure-data-policies"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('opens the database list for a database-only user and keeps the account list', async () => {
+    let { wrapper } = await setup(readAll, databaseOnly, 'databases')
+    expect(wrapper.text()).not.toContain('assets.scope.family_none')
+    expect(wrapper.findComponent({ name: 'Databases' }).exists()).toBe(true)
+    wrapper.unmount()
+    ;({ wrapper } = await setup(readAll, databaseOnly, 'accounts'))
+    expect(wrapper.findComponent({ name: 'Accounts' }).exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('assets.scope.family_none')
+    wrapper.unmount()
+  })
+
+  it('leaves the family state to the lists while the scope is unknown', async () => {
+    const { wrapper } = await setup(readAll, null as unknown as AssetsScopeSummary, 'instances')
+    expect(wrapper.text()).not.toContain('assets.scope.family_none')
+    expect(wrapper.findComponent({ name: 'Instances' }).exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -187,6 +219,85 @@ describe('cloud accounts under the data scope', () => {
     expect(wrapper.get('.form-stub').attributes('data-open')).toBe('false')
     expect(wrapper.get('.form-stub').attributes('data-editing')).toBe('')
     expect(api.list).toHaveBeenCalledTimes(2)
+  })
+})
+
+const EmptyTable = defineComponent({
+  props: ['dataSource', 'locale'],
+  setup(props) {
+    return () => h('div', { class: 'table-empty' }, (props.dataSource ?? []).length ? '' : props.locale?.emptyText)
+  },
+})
+
+describe('resource list empty states', () => {
+  function mountInstances(permissions: string[], runs: Array<{ status: string }> | Error) {
+    useAuthStore().setPermissions(permissions)
+    const listRuns = runs instanceof Error ? vi.fn().mockRejectedValue(runs) : vi.fn().mockResolvedValue({ items: runs, total: runs.length })
+    const wrapper = mount(InstancesList, { global: {
+      provide: {
+        assetsResourceApi: { listInstances: vi.fn().mockResolvedValue({ items: [], total: 0 }) },
+        assetsAccountApi: { list: vi.fn().mockResolvedValue({ items: [], total: 0 }) },
+        assetsSyncApi: { listRuns },
+      },
+      stubs: { 'a-card': { template: '<div><slot/></div>' }, 'a-alert': true, 'a-pagination': true, AssetFilters: true, 'a-table': EmptyTable },
+    } })
+    return { wrapper, listRuns }
+  }
+  const syncReaders = ['assets:resource:read', 'assets:sync:read']
+
+  it('says the scope holds no assets of the type without claiming a sync state', async () => {
+    const { wrapper, listRuns } = mountInstances(['assets:resource:read'], [])
+    await flushPromises()
+    expect(listRuns).not.toHaveBeenCalled()
+    expect(wrapper.get('.table-empty').text()).toBe('assets.empty.none')
+  })
+
+  it('reports a known sync failure only from the latest visible run', async () => {
+    let { wrapper } = mountInstances(syncReaders, [{ status: 'failed' }])
+    await flushPromises()
+    expect(wrapper.get('.table-empty').text()).toBe('assets.empty.sync_failed')
+    wrapper.unmount()
+    ;({ wrapper } = mountInstances(syncReaders, [{ status: 'success' }]))
+    await flushPromises()
+    expect(wrapper.get('.table-empty').text()).toBe('assets.empty.none')
+    wrapper.unmount()
+    ;({ wrapper } = mountInstances(syncReaders, new Error('down')))
+    await flushPromises()
+    expect(wrapper.get('.table-empty').text()).toBe('assets.empty.none')
+  })
+
+  it.each([
+    [{}, false, 'assets.empty.none'],
+    [{}, true, 'assets.empty.sync_failed'],
+    [{ q: 'web' }, true, 'assets.empty.no_match'],
+    [{ include_deleted: true }, false, 'assets.empty.no_match'],
+    [{ q: '', provider: undefined }, false, 'assets.empty.none'],
+  ] as const)('picks the empty text from filters and sync evidence (%o, failed=%s)', (filters, failed, key) => {
+    expect(resourceEmptyKey(filters, failed)).toBe(key)
+  })
+})
+
+describe('dashboard for a database-only user with assets but no visible runs', () => {
+  it('counts the assets and says no visible sync runs, not never synced', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useAuthStore().setPermissions(['assets:resource:read', 'assets:sync:read'])
+    const page = (total: number) => vi.fn().mockResolvedValue({ items: [], total })
+    const wrapper = mount(Dashboard, { global: {
+      plugins: [pinia], mocks: { $t: (key: string) => key },
+      stubs: { 'router-link': { template: '<a><slot/></a>' } },
+      provide: {
+        cloudKeyApi: { list: page(0) }, kubeconfigApi: { list: page(0) }, sshKeyApi: { list: page(0) },
+        assetsAccountApi: { list: page(0) }, assetsResourceApi: { listInstances: page(0), listDatabases: page(3) },
+        clusterApi: { list: page(0) }, dockerHostApi: { list: page(0) }, appsApplicationApi: { list: page(0) },
+        assetsSyncApi: { listRuns: page(0) }, auditApi: { list: page(0) },
+      },
+    } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('3')
+    expect(wrapper.text()).toContain('dashboard.summary.no_visible_runs')
+    expect(wrapper.text()).not.toContain('dashboard.summary.never')
+    wrapper.unmount()
   })
 })
 

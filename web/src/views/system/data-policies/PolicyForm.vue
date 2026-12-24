@@ -8,6 +8,7 @@
     @ok="onOk"
     @cancel="emit('update:open', false)"
   >
+    <a-alert v-if="stale" data-testid="policy-stale" class="u-mb-16" type="warning" show-icon :message="$t('system.data_policies.stale')" />
     <a-form ref="formRef" :model="form" layout="vertical" :rules="rules">
       <a-form-item :label="$t('system.data_policies.form_name')" name="name">
         <a-input v-model:value="form.name" class="policy-name-input" />
@@ -173,6 +174,8 @@ type AccountValue = number | typeof ALL | undefined
 const isEdit = computed(() => !!props.initial)
 const formRef = ref<FormInstance>()
 const saving = ref(false)
+// 46103: the policy changed since this dialog opened it.
+const VERSION_CONFLICT = 46103
 const previewing = ref(false)
 const previewCounts = ref<PolicyPreviewResult['counts'] | null>(null)
 
@@ -187,6 +190,11 @@ const subjects = ref<PolicySubjectOption[]>([])
 const allConfirmed = ref(false)
 // The policy this dialog edits, pinned when the dialog initialises.
 const targetId = ref<number | null>(null)
+// updated_at of the version this dialog opened; sent with every update.
+const openedVersion = ref('')
+// Another editor saved the policy after this dialog opened it: the draft is
+// kept and the administrator is asked to reload before saving again.
+const stale = ref(false)
 // Bumped to re-render controlled groups after a cancelled change.
 const kindKey = ref(0)
 const familiesKey = ref(0)
@@ -398,6 +406,8 @@ function onSubjectTypeChange(v: PolicySubjectType) {
 function reset() {
   const p = props.initial
   targetId.value = p?.id ?? null
+  openedVersion.value = p?.updated_at ?? ''
+  stale.value = false
   allConfirmed.value = false
   form.name = p?.name ?? ''
   form.description = p?.description ?? ''
@@ -516,7 +526,7 @@ async function onOk() {
   try {
     const body = buildPayload()
     if (id !== null) {
-      await api.update(id, body)
+      await api.update(id, { ...body, expected_updated_at: openedVersion.value })
       message.success(t('system.data_policies.update_ok'))
     } else {
       await api.create(body)
@@ -525,6 +535,10 @@ async function onOk() {
     emit('saved')
     if (seq === openSeq) emit('update:open', false)
   } catch (e) {
+    if (isBizError(e) && e.code === VERSION_CONFLICT) {
+      if (seq === openSeq) stale.value = true
+      return
+    }
     message.error(isBizError(e) ? e.message : t('network.error'))
   } finally {
     saving.value = false

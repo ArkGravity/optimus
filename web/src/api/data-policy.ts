@@ -33,6 +33,12 @@ export interface PolicyInput {
   confirm_all_accounts: boolean
 }
 
+// PolicyUpdateInput adds the updated_at of the version the editor opened;
+// the server refuses a stale one with 46103 instead of overwriting.
+export interface PolicyUpdateInput extends PolicyInput {
+  expected_updated_at: string
+}
+
 export interface PolicyView {
   id: number
   name: string
@@ -102,7 +108,7 @@ export function makeDataPolicyApi(client: AxiosInstance) {
       const r = await client.post<Envelope<PolicyWriteResult>>(base, body)
       return r.data.data
     },
-    update: async (id: number, body: PolicyInput) => {
+    update: async (id: number, body: PolicyUpdateInput) => {
       const r = await client.put<Envelope<PolicyWriteResult>>(`${base}/${id}`, body)
       return r.data.data
     },

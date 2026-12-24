@@ -2,7 +2,7 @@
   <a-card>
     <AssetFilters class="u-mb-16" :controller="controller" @change="reload" />
     <a-alert v-if="errorMessage" type="error" :message="errorMessage" show-icon class="u-mb-16" />
-    <a-table :columns="columns" :data-source="items" :loading="controller.loading.value" :pagination="false" row-key="asset_key" :scroll="{ x: 'max-content' }">
+    <a-table :columns="columns" :data-source="items" :loading="controller.loading.value" :pagination="false" :locale="{ emptyText }" row-key="asset_key" :scroll="{ x: 'max-content' }">
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'native_id'"><RouterLink :to="{ name: 'assets.vpcs.detail', params: { id: record.asset_key } }" @click.stop>{{ record.native_id }}</RouterLink></template>
         <template v-else-if="column.key === 'provider'">{{ providerLabel(record.provider) }}</template>
@@ -31,7 +31,7 @@ import { providerLabel } from '@/utils/cloud-provider'
 
 const { t } = useI18n()
 const api = inject<AssetsResourceApi>('assetsResourceApi')!
-const { controller, items, total, errorMessage, reload, onPageChange } = useResourceList<VPCSummary>('vpc', params => api.listVPCs(params), [])
+const { controller, items, total, errorMessage, emptyText, reload, onPageChange } = useResourceList<VPCSummary>('vpc', params => api.listVPCs(params), [])
 const columns = computed(() => [
   { key: 'provider', title: t('assets.filters.provider'), dataIndex: 'provider' },
   { key: 'account', title: t('assets.account.title') },

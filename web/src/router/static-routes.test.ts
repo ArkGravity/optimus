@@ -10,9 +10,12 @@ describe('static asset routes', () => {
     const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })
     const resolved = router.resolve('/assets/security-groups')
     expect(resolved.name).toBe('assets.security-groups.compatibility')
-    expect(resolved.meta.permission).toBe('assets:resource:read')
+    expect(resolved.meta.permissionsAny).toEqual(['assets:resource:read'])
     expect(resolved.matched.at(-1)?.redirect).toBeUndefined()
     expect(resolved.matched.at(-1)?.beforeEnter).toBeTypeOf('function')
+    // The legacy sync runs URL needs both codes, like its section.
+    expect(router.resolve('/assets/sync-runs').meta.permissionsAll).toEqual(['assets:sync:read', 'assets:resource:read'])
+    expect(router.resolve('/assets/inventory/sync-runs').meta.permissionsAll).toEqual(['assets:sync:read', 'assets:resource:read'])
   })
   it('resolves encoded server keys and legacy numeric IDs under each resource menu', () => {
     const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })

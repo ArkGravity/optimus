@@ -123,6 +123,8 @@ import {
   type Counts, type EstateApis, type LaneKey, type NodeKey,
 } from './estate'
 import { formatDateTime } from '@/utils/date-time'
+import { canOpenSection } from '@/utils/section-access'
+import { syncRunsSection } from '@/views/assets/sections'
 
 const FEED_SIZE = 6
 
@@ -174,14 +176,17 @@ const greeting = computed(() => {
 })
 
 const mapLanes = computed(() => visibleLanes(auth.permissions))
-const showRuns = computed(() => auth.permissions.includes('assets:sync:read'))
+// Same gate as the sync runs section: the list needs sync and resource read.
+const showRuns = computed(() => canOpenSection(syncRunsSection, auth.permissions))
 const showActivity = computed(() => auth.permissions.includes('system:audit:read'))
 
 // One sentence about inventory freshness, from the newest sync run.
 const syncSummary = computed(() => {
   if (!showRuns.value || !runs.value) return null
   const latest = runs.value[0]
-  if (!latest) return { tone: 'idle', text: t('dashboard.summary.never') }
+  // Only runs the caller may see are listed, so an empty list says nothing
+  // about whether the inventory was ever synced.
+  if (!latest) return { tone: 'idle', text: t('dashboard.summary.no_visible_runs') }
   if (latest.status === 'running') return { tone: 'running', text: t('dashboard.summary.running') }
   const time = ago(latest.finished_at || latest.started_at)
   if (latest.status === 'failed') return { tone: 'failed', text: t('dashboard.summary.failed', { time }) }

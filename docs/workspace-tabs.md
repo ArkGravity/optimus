@@ -56,17 +56,20 @@ Assets / 资产管理 has one built-in sidebar child:
 - Inventory / 资产清单: `/assets/inventory`, with permission-filtered header tabs for
   Cloud Accounts, VPCs, Firewalls, Instances, Databases and Sync Runs. Each
   section has a direct URL under `/assets/inventory/<section>`. Lists stay
-  cross-account and keep the existing provider and account filters. The menu
-  row is visible when the user has any of `assets:account:read`,
-  `assets:resource:read` or `assets:sync:read`. Those permission codes and the
-  assets HTTP APIs are unchanged.
+  cross-account and keep the existing provider and account filters. Sync Runs
+  needs both `assets:sync:read` and `assets:resource:read`, as its API does;
+  one rule (`canOpenSection`) gates the tab, the default section, the section
+  and legacy routes and the dashboard sync feed, so a user holding only one
+  of the two codes sees no Sync Runs entry and sends no sync-run request. The
+  menu row is visible when the user has `assets:account:read` or
+  `assets:resource:read` (every section needs one of them).
 
 Detail URLs stay at `/assets/vpcs/:id`, `/assets/instances/:id`,
 `/assets/databases/:id` and `/assets/firewalls/:id`. Opening one keeps the
 Inventory menu selected. Legacy list URLs `/assets/cloud-accounts`,
 `/assets/vpcs`, `/assets/firewalls`, `/assets/instances`, `/assets/databases`,
-`/assets/sync-runs` and `/assets/security-groups` check their existing
-permission, then replace the address with the matching inventory section and
+`/assets/sync-runs` and `/assets/security-groups` check the same
+permissions as the section they open, then replace the address with the matching inventory section and
 keep the query and hash.
 
 For existing installations, run `optimus seed` with the updated binary. Seed

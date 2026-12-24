@@ -4,7 +4,6 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useMenuStore } from '@/stores/menu'
 import { useAuthStore } from '@/stores/auth'
-import { inventoryPermissions } from '@/views/assets/sections'
 import { resetAppVersion } from '@/hooks/useAppVersion'
 import AppHeader from './AppHeader.vue'
 
@@ -61,7 +60,7 @@ async function mountAt(path: string, permissions: string[]) {
 }
 
 it('replaces the page name with readable section tabs and navigates between them', async () => {
-  const { wrapper, router } = await mountAt('/assets/inventory', [...inventoryPermissions])
+  const { wrapper, router } = await mountAt('/assets/inventory', ['assets:account:read', 'assets:resource:read', 'assets:sync:read'])
   expect(wrapper.find('.page-title').exists()).toBe(false)
   const tabs = wrapper.findAll('.section-tab')
   expect(tabs.map(tab => tab.text())).toEqual([

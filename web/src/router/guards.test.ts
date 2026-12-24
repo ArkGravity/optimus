@@ -49,7 +49,6 @@ describe('router guards', () => {
     ['/assets/inventory/firewalls', 'assets:resource:read'],
     ['/assets/inventory/instances', 'assets:resource:read'],
     ['/assets/inventory/databases', 'assets:resource:read'],
-    ['/assets/inventory/sync-runs', 'assets:sync:read'],
   ])('checks direct resource URL %s with %s', async (path, permission) => {
     for (const allowed of [false, true]) {
       const { router, meApi, auth } = setup()
@@ -122,6 +121,30 @@ describe('router guards', () => {
       expect(router.currentRoute.value.fullPath).toBe('/assets/inventory/firewalls?provider=aws&page=2#rules')
       expect(router.currentRoute.value.meta.permissionsAny).toEqual(['assets:resource:read'])
     } else expect(router.currentRoute.value.name).toBe('forbidden')
+  })
+  // Sync runs need assets:sync:read AND assets:resource:read (the server
+  // checks both), on the section route and on its legacy URL alike.
+  const syncCombos = [
+    { codes: [], allowed: false },
+    { codes: ['assets:sync:read'], allowed: false },
+    { codes: ['assets:resource:read'], allowed: false },
+    { codes: ['assets:sync:read', 'assets:resource:read'], allowed: true },
+  ]
+  it.each(syncCombos)('gates the sync runs section on every code ($codes)', async ({ codes, allowed }) => {
+    const { router, meApi, auth } = setup()
+    auth.setActiveTokens('access', 'refresh')
+    vi.mocked(meApi.permissions).mockResolvedValue(codes)
+    await router.push('/assets/inventory/sync-runs')
+    await router.isReady()
+    expect(router.currentRoute.value.path).toBe(allowed ? '/assets/inventory/sync-runs' : '/403')
+  })
+  it.each(syncCombos)('gates the legacy sync runs URL on every code ($codes)', async ({ codes, allowed }) => {
+    const { router, meApi, auth } = setup()
+    auth.setActiveTokens('access', 'refresh')
+    vi.mocked(meApi.permissions).mockResolvedValue(codes)
+    await router.push('/assets/sync-runs?status=failed')
+    await router.isReady()
+    expect(router.currentRoute.value.fullPath).toBe(allowed ? '/assets/inventory/sync-runs?status=failed' : '/403')
   })
   it.each([false, true])('checks the old cloud account URL before compatibility navigation (allowed=%s)', async allowed => {
     const { router, meApi, auth } = setup()

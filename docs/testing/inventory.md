@@ -154,8 +154,12 @@ Run as the admin unless noted; use a disposable database.
    summary (name and provider only, no key, project, regions or last sync;
    no row actions without an action grant). Databases show only rows of that
    account and region, and totals match the rows. Instances, VPCs and
-   Firewalls are empty with the "no asset scope granted" state (no "configure
-   data policies" link); Sync Runs are empty. The dashboard counts match these lists.
+   Firewalls show the "scope does not include this resource type" state (no
+   "configure data policies" link) instead of an empty table; Sync Runs are
+   empty. The dashboard counts match these lists and its sync line reads "No
+   visible sync runs", never "never synced". An unfiltered empty database list
+   says the scope holds no such resources; with a filter it says nothing
+   matches.
 3. Detail URLs of out-of-scope rows (other account, other region, other
    family, including legacy security group and numeric VPC URLs) return not
    found, never 403 with details. **Include deleted** shows no deleted rows
@@ -164,14 +168,23 @@ Run as the admin unless noted; use a disposable database.
    Aliyun databases never match a tag condition. Delete the policy: the next
    request shows nothing. Repeat with the policy attached to a user group and
    directly to the user; the user detail shows each grant's source.
-5. Give the dba role an `account_action` `operate` policy on the account: Sync
-   now is offered and queues, but no extra data becomes visible. Edit and
-   delete stay forbidden (403 on a visible account, not found on an invisible
-   one).
+5. Add `assets:account:write` to the dba role (Sync now needs the write code
+   and an action grant) and give the role an `account_action` `operate`
+   policy on the account: Sync now is offered and queues, but no extra data
+   becomes visible. Edit stays forbidden (403 on a visible account, not found
+   on an invisible one). To check deletion, also add `assets:account:delete`:
+   delete stays forbidden without a `manage` grant (403 visible, not found
+   invisible); remove the code afterwards.
 6. Disable the dba user while it holds a valid token: the next request returns
    `40105`, its refresh token is refused and the SPA returns to sign-in.
-   Remove the role from the user: access ends on the next request.
-7. Delete the account as admin: the policies naming it are deleted in the same
+   Re-enable the user, sign in again and confirm the step 2 baseline (database
+   rows visible). Then remove the role from the user: access ends on the next
+   request.
+7. Open the same policy in two admin sessions; save a name change in the
+   first, then a description change in the second: the second save fails with
+   `46103`, the form keeps its draft and asks to reload, and the first change
+   survives.
+8. Delete the account as admin: the policies naming it are deleted in the same
    transaction; all-accounts policies remain.
 
 ## Production upgrade to data permissions

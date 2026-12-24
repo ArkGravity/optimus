@@ -160,4 +160,6 @@ func TestDataPolicy461xxCodes(t *testing.T) {
 	require.Equal(t, apperr.Code(46102), apperr.CodeDataPolicySubjectInvalid)
 	require.Equal(t, 422, apperr.HTTPStatus(apperr.CodeDataPolicyTargetInvalid))
 	require.Equal(t, 422, apperr.HTTPStatus(apperr.CodeDataPolicySubjectInvalid))
+	require.Equal(t, apperr.Code(46103), apperr.CodeDataPolicyVersionConflict)
+	require.Equal(t, 409, apperr.HTTPStatus(apperr.CodeDataPolicyVersionConflict))
 }

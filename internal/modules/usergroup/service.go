@@ -60,11 +60,23 @@ func (s *Service) List(ctx context.Context) ([]Summary, error) {
 }
 
 func (s *Service) Get(ctx context.Context, id uint64) (*Detail, error) {
-	m, err := s.repo.Get(ctx, id)
+	d, err := detailOf(s.repo.DB().WithContext(ctx), id)
 	if err != nil {
 		return nil, mapNotFound(err)
 	}
-	members, err := s.repo.Members(ctx, id)
+	return d, nil
+}
+
+// detailOf reads a group and its members through db. Writes call it inside
+// their transaction, so the response reflects exactly what they committed
+// and a failed read rolls the write back instead of reporting a committed
+// change as failed.
+func detailOf(db *gorm.DB, id uint64) (*Detail, error) {
+	m, err := GetTx(db, id)
+	if err != nil {
+		return nil, err
+	}
+	members, err := MembersTx(db, id)
 	if err != nil {
 		return nil, err
 	}
@@ -82,15 +94,20 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, req
 		return nil, errExists()
 	}
 	m := &models.UserGroup{Code: req.Code, Name: req.Name, Description: req.Description}
+	var out *Detail
 	err = s.repo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := CreateTx(tx, m); err != nil {
 			return err
 		}
-		return s.audit.WithTx(tx).Record(ctx, audit.Event{
+		if err := s.audit.WithTx(tx).Record(ctx, audit.Event{
 			UserID: &actorID, Action: "user_group.create", TargetType: targetType, TargetID: idStr(m.ID),
 			Payload: map[string]any{"after": map[string]any{"code": m.Code, "name": m.Name}},
 			IP:      ip, UserAgent: ua,
-		})
+		}); err != nil {
+			return err
+		}
+		out, err = detailOf(tx, m.ID)
+		return err
 	})
 	if errors.Is(err, errCodeTaken) {
 		return nil, errExists()
@@ -98,7 +115,7 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, req
 	if err != nil {
 		return nil, err
 	}
-	return s.Get(ctx, m.ID)
+	return out, nil
 }
 
 func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id uint64, req UpdateRequest) (*Detail, error) {
@@ -113,6 +130,7 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 		// Nothing to change: no write and no audit event.
 		return s.Get(ctx, id)
 	}
+	var out *Detail
 	err := s.repo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := LockTx(tx, id); err != nil {
 			return err
@@ -120,16 +138,21 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 		if err := tx.Model(&models.UserGroup{}).Where("id = ?", id).Updates(fields).Error; err != nil {
 			return err
 		}
-		return s.audit.WithTx(tx).Record(ctx, audit.Event{
+		if err := s.audit.WithTx(tx).Record(ctx, audit.Event{
 			UserID: &actorID, Action: "user_group.update", TargetType: targetType, TargetID: idStr(id),
 			Payload: map[string]any{"changed": fields},
 			IP:      ip, UserAgent: ua,
-		})
+		}); err != nil {
+			return err
+		}
+		var err error
+		out, err = detailOf(tx, id)
+		return err
 	})
 	if err != nil {
 		return nil, mapNotFound(err)
 	}
-	return s.Get(ctx, id)
+	return out, nil
 }
 
 // SetMembers replaces the group's member set. Every ID must name a live user;
@@ -138,6 +161,7 @@ func (s *Service) SetMembers(ctx context.Context, actorID uint64, ip, ua string,
 	want := slices.Clone(userIDs)
 	slices.Sort(want)
 	want = slices.Compact(want)
+	var out *Detail
 	err := s.repo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := LockTx(tx, id); err != nil {
 			return err
@@ -153,16 +177,22 @@ func (s *Service) SetMembers(ctx context.Context, actorID uint64, ip, ua string,
 		if err != nil {
 			return err
 		}
-		return s.audit.WithTx(tx).Record(ctx, audit.Event{
+		if err := s.audit.WithTx(tx).Record(ctx, audit.Event{
 			UserID: &actorID, Action: "user_group.set_members", TargetType: targetType, TargetID: idStr(id),
 			Payload: map[string]any{"added": diff(want, before), "removed": diff(before, want)},
 			IP:      ip, UserAgent: ua,
-		})
+		}); err != nil {
+			return err
+		}
+		// Read back under the group lock, so a concurrent replacement can
+		// never show up in this response.
+		out, err = detailOf(tx, id)
+		return err
 	})
 	if err != nil {
 		return nil, mapNotFound(err)
 	}
-	return s.Get(ctx, id)
+	return out, nil
 }
 
 // Delete soft-deletes the group and deletes its memberships and data policies

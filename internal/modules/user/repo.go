@@ -9,6 +9,7 @@ import (
 
 	"github.com/ArkGravity/optimus/internal/infra/pagination"
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/datapolicy/policyrows"
 )
 
 type Repo struct {
@@ -116,13 +117,12 @@ func SoftDeleteTx(tx *gorm.DB, id uint64) (DeletedRefs, error) {
 		Scan(&refs.GroupIDs).Error; err != nil {
 		return refs, err
 	}
-	refs.PolicyIDs = []uint64{}
-	if err := tx.Raw(`DELETE FROM asset_access_policies WHERE user_id = ? RETURNING id`, id).
-		Scan(&refs.PolicyIDs).Error; err != nil {
+	policyIDs, err := policyrows.DeleteTx(tx, policyrows.ByUser, id)
+	if err != nil {
 		return refs, err
 	}
+	refs.PolicyIDs = policyIDs
 	slices.Sort(refs.GroupIDs)
-	slices.Sort(refs.PolicyIDs)
 	return refs, tx.Delete(&models.User{}, id).Error
 }
 
