@@ -74,5 +74,12 @@ func (r *Repo) Get(ctx context.Context, id uint64) (*Detail, error) {
 			return nil, err
 		}
 	}
+	// A peer group's owner account may be outside the caller's data scope;
+	// keep only the peer group ID (target).
+	for _, rules := range [][]Rule{detail.InboundRules, detail.OutboundRules} {
+		for i := range rules {
+			rules[i].OwnerID = ""
+		}
+	}
 	return detail, nil
 }

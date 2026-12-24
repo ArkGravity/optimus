@@ -4,6 +4,7 @@ package query
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"sort"
@@ -250,6 +251,23 @@ func TestScopedReads(t *testing.T) {
 		require.ErrorIs(t, err, gorm.ErrRecordNotFound)
 	})
 
+	t.Run("client filters never widen a limited grant", func(t *testing.T) {
+		ctx := context.Background()
+		limited := scope.Grants{Read: []scope.ReadGrant{dbaA}}
+		rows, total, err := repo.ListDatabases(ctx, limited, Filter{AccountID: b, Page: 1, Size: 200})
+		require.NoError(t, err)
+		require.Empty(t, rows)
+		require.Zero(t, total)
+		rows, total, err = repo.ListDatabases(ctx, limited, Filter{Q: "B-e-db", Page: 1, Size: 200})
+		require.NoError(t, err)
+		require.Empty(t, rows)
+		require.Zero(t, total)
+		rows, total, err = repo.ListDatabases(ctx, limited, Filter{Q: "-db", Page: 1, Size: 200})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, total)
+		require.Equal(t, "A-e-db", rows[0].Name)
+	})
+
 	t.Run("count ANDs every grant set over active rows", func(t *testing.T) {
 		ctx := context.Background()
 		count := func(fam scope.Family, gs ...scope.Grants) int64 {
@@ -268,4 +286,51 @@ func TestScopedReads(t *testing.T) {
 		_, err := repo.Count(ctx, scope.Family("bogus"), scope.System())
 		require.Error(t, err)
 	})
+}
+
+func TestFirewallDetailStripsPeerGroupIdentity(t *testing.T) {
+	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "..", "..", "migrations"))
+	t.Cleanup(teardown)
+	key := dbtest.SeedCloudKey(t, gdb, "peer-key")
+	acctA := dbtest.SeedCloudAccount(t, gdb, key.ID, "peer-a", "cn-hangzhou")
+	acctB := dbtest.SeedCloudAccount(t, gdb, key.ID, "peer-b", "cn-hangzhou")
+	require.NoError(t, gdb.Model(&models.CloudAccount{}).Where("id IN ?", []uint64{acctA.ID, acctB.ID}).Update("provider", "aliyun").Error)
+	now := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	// The native facts use the exact shape the Aliyun collector stores.
+	facts := `{"security_group_type":"normal",
+	 "aliyun_inbound_rule_facts":[{"rule_index":0,"rule_id":"sgr-in","source_group_id":"sg-b","source_group_name":"peer-b-secret-in","source_group_owner_account":"peer-b-owner-in"}],
+	 "aliyun_outbound_rule_facts":[{"rule_index":0,"rule_id":"sgr-out","destination_group_id":"sg-b","destination_group_name":"peer-b-secret-out","destination_group_owner_account":"peer-b-owner-out"}]}`
+	rules := func(direction string) datatypes.JSON {
+		return datatypes.JSON(`[{"direction":"` + direction + `","protocol":"tcp","target_type":"security_group","target":"sg-b","action":"allow"}]`)
+	}
+	groupA := models.AliyunSecurityGroup{CloudAccountID: acctA.ID, FirewallID: "sg-a", Name: "group-a", Region: "cn-hangzhou", InboundRules: rules("inbound"), OutboundRules: rules("outbound"), NativeDetails: datatypes.JSON(facts), LastSeenAt: now}
+	require.NoError(t, gdb.Create(&groupA).Error)
+	groupB := models.AliyunSecurityGroup{CloudAccountID: acctB.ID, FirewallID: "sg-b", Name: "peer-b-secret-in", Region: "cn-hangzhou", LastSeenAt: now}
+	require.NoError(t, gdb.Create(&groupB).Error)
+
+	repo := NewRepo(gdb)
+	onlyA := scope.Grants{Read: []scope.ReadGrant{{PolicyID: 1, AccountID: acctA.ID, Families: []scope.Family{scope.FamilyFirewall}}}}
+	assetKey := "aliyun:firewall:" + strconv.FormatUint(groupA.ID, 10)
+	check := func(t *testing.T) {
+		t.Helper()
+		row, err := repo.FindFirewall(context.Background(), onlyA, assetKey, false)
+		require.NoError(t, err)
+		require.Len(t, row.InboundRules, 1)
+		require.Len(t, row.OutboundRules, 1)
+		require.Equal(t, "sg-b", row.InboundRules[0].Target)
+		require.Equal(t, "sg-b", row.NativeDetails.AliyunInboundRuleFacts[0].SourceGroupID)
+		require.Equal(t, "sg-b", row.NativeDetails.AliyunOutboundRuleFacts[0].DestinationGroupID)
+		raw, err := json.Marshal(row)
+		require.NoError(t, err)
+		for _, secret := range []string{"peer-b-secret-in", "peer-b-secret-out", "peer-b-owner-in", "peer-b-owner-out"} {
+			require.NotContains(t, string(raw), secret)
+		}
+	}
+	_, err := repo.FindFirewall(context.Background(), onlyA, "aliyun:firewall:"+strconv.FormatUint(groupB.ID, 10), false)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound, "the peer itself is outside the grant")
+	t.Run("peer unauthorized", check)
+	require.NoError(t, gdb.Delete(&groupB).Error)
+	t.Run("peer soft-deleted", check)
+	require.NoError(t, gdb.Unscoped().Delete(&groupB).Error)
+	t.Run("peer unmanaged", check)
 }

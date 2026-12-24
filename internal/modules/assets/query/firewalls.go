@@ -98,6 +98,7 @@ func firewallFrom(row projectionRow) (Firewall, error) {
 		item.NativeDetails.AWSInboundRuleFacts = awsRuleFacts(legacy.Inbound)
 		item.NativeDetails.AWSOutboundRuleFacts = awsRuleFacts(legacy.Outbound)
 	}
+	stripPeerIdentity(&item.NativeDetails)
 	item.InboundRuleCount = len(item.InboundRules)
 	item.OutboundRuleCount = len(item.OutboundRules)
 	return item, nil
@@ -116,13 +117,15 @@ func awsRules(rows []models.SecurityGroupRule, direction string) []resource.Rule
 	}
 	return rules
 }
+
+// awsRuleFacts omits the peer group's owner account; see stripPeerIdentity.
 func awsRuleFacts(rows []models.SecurityGroupRule) []AWSRuleFacts {
 	var facts []AWSRuleFacts
 	for i, row := range rows {
-		if row.OwnerID == "" && row.VPCID == "" && row.PeeringID == "" {
+		if row.VPCID == "" && row.PeeringID == "" {
 			continue
 		}
-		facts = append(facts, AWSRuleFacts{RuleIndex: i, OwnerID: row.OwnerID, VPCID: row.VPCID, PeeringID: row.PeeringID})
+		facts = append(facts, AWSRuleFacts{RuleIndex: i, VPCID: row.VPCID, PeeringID: row.PeeringID})
 	}
 	return facts
 }
@@ -153,4 +156,24 @@ func (r *Repo) FindFirewall(ctx context.Context, g scope.Grants, key string, inc
 	}
 	item, err := firewallFrom(*row)
 	return &item, err
+}
+
+// stripPeerIdentity removes the names and owner accounts of peer security
+// groups referenced by rules. A peer group may be outside the caller's data
+// scope (or deleted or unmanaged), so only its native ID reference is kept.
+// Peer resolution against the caller's scope is out of scope for this phase.
+func stripPeerIdentity(details *FirewallNativeDetails) {
+	for _, facts := range [][]AliyunRuleFacts{details.AliyunInboundRuleFacts, details.AliyunOutboundRuleFacts} {
+		for i := range facts {
+			facts[i].SourceGroupName = ""
+			facts[i].SourceGroupOwnerAccount = ""
+			facts[i].DestinationGroupName = ""
+			facts[i].DestinationGroupOwnerAccount = ""
+		}
+	}
+	for _, facts := range [][]AWSRuleFacts{details.AWSInboundRuleFacts, details.AWSOutboundRuleFacts} {
+		for i := range facts {
+			facts[i].OwnerID = ""
+		}
+	}
 }

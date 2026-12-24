@@ -319,7 +319,7 @@ func TestDatabaseAndFirewallSnapshotsPruneOnlyOwnUnitAndReviveStableIDs(t *testi
 			require.NotContains(t, string(rawDatabase), "discard-me")
 			firewallDetail, err := assetfirewall.NewRepo(gdb).FindByKey(context.Background(), scope.System(), fmt.Sprintf("aliyun:firewall:%d", originalSG.ID), false)
 			require.NoError(t, err)
-			require.Equal(t, "owner@example.invalid", firewallDetail.NativeDetails.AliyunOutboundRuleFacts[0].DestinationGroupOwnerAccount)
+			require.Empty(t, firewallDetail.NativeDetails.AliyunOutboundRuleFacts[0].DestinationGroupOwnerAccount, "peer owner accounts never leave the read seam")
 			require.Equal(t, "sg-other", firewallDetail.NativeDetails.AliyunOutboundRuleFacts[0].DestinationGroupID)
 
 			empty := New(Options{Transport: allFamiliesFixture(t, func(w http.ResponseWriter, r *http.Request) bool {

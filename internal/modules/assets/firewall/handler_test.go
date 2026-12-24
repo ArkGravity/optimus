@@ -44,7 +44,7 @@ func (r *stubRepo) FindByKey(_ context.Context, _ scope.Grants, key string, dele
 func TestFirewallRoutesProtectDetailsAndKeepListBounded(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	zero := int32(0)
-	detail := query.Firewall{Base: query.Base{AssetKey: "aws:firewall:42", Provider: "aws", NativeID: "sg-42"}, InboundRuleCount: 1, InboundRules: []resource.Rule{{Protocol: "icmp", ICMPType: &zero, ICMPCode: &zero}}, NativeDetails: query.FirewallNativeDetails{AWSInboundRuleFacts: []query.AWSRuleFacts{{RuleIndex: 0, OwnerID: "peer", VPCID: "vpc-peer", PeeringID: "pcx-peer"}}}}
+	detail := query.Firewall{Base: query.Base{AssetKey: "aws:firewall:42", Provider: "aws", NativeID: "sg-42"}, InboundRuleCount: 1, InboundRules: []resource.Rule{{Protocol: "icmp", ICMPType: &zero, ICMPCode: &zero}}, NativeDetails: query.FirewallNativeDetails{AWSInboundRuleFacts: []query.AWSRuleFacts{{RuleIndex: 0, VPCID: "vpc-peer", PeeringID: "pcx-peer"}}}}
 	repo := &stubRepo{detail: &detail, rows: []Summary{summarize(detail)}}
 	router := gin.New()
 	protected := router.Group("/assets", func(c *gin.Context) {
@@ -85,7 +85,7 @@ func TestFirewallRoutesProtectDetailsAndKeepListBounded(t *testing.T) {
 		require.True(t, repo.deleted)
 		require.Contains(t, rec.Body.String(), `"icmp_type":0`)
 		require.Contains(t, rec.Body.String(), `"icmp_code":0`)
-		require.Contains(t, rec.Body.String(), `"owner_id":"peer"`)
+		require.Contains(t, rec.Body.String(), `"peering_id":"pcx-peer"`)
 	}
 	rec := request("/assets/firewalls?provider=gcp&account_id=5&project_id=project&network_ref=projects/host/global/networks/main&include_deleted=true&page=2&size=3", "allowed")
 	require.Equal(t, 200, rec.Code, rec.Body.String())

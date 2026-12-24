@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -60,6 +61,15 @@ func TestModuleCanonicalReadsUseJWTAndResourcePermission(t *testing.T) {
 	unscoped := models.User{Username: "unscoped", Email: "unscoped@example.test", PasswordHash: "unused", Status: "enabled"}
 	require.NoError(t, gdb.Create(&unscoped).Error)
 	require.NoError(t, gdb.Create(&models.UserRole{UserID: unscoped.ID, RoleID: role.ID}).Error)
+	// Review Focus 5: assets:resource:read plus only an account_action grant.
+	actionOnly := models.User{Username: "action-only", Email: "action-only@example.test", PasswordHash: "unused", Status: "enabled"}
+	require.NoError(t, gdb.Create(&actionOnly).Error)
+	require.NoError(t, gdb.Create(&models.UserRole{UserID: actionOnly.ID, RoleID: role.ID}).Error)
+	manage := "manage"
+	require.NoError(t, gdb.Create(&models.AssetAccessPolicy{
+		Name: "manage-aws", UserID: &actionOnly.ID, Kind: "account_action", AccountMode: "one", CloudAccountID: &aws.ID, Action: &manage,
+		Families: models.StringArray{}, Regions: models.StringArray{}, TagPresent: models.StringArray{}, TagExact: datatypes.JSON(`{}`),
+	}).Error)
 	require.NoError(t, gdb.Create(&models.AssetAccessPolicy{
 		Name: "estate", UserID: &allowed.ID, Kind: "resource_read", AccountMode: "all",
 		Families: models.StringArray{"database", "firewall", "instance", "network"}, Regions: models.StringArray{},
@@ -71,6 +81,8 @@ func TestModuleCanonicalReadsUseJWTAndResourcePermission(t *testing.T) {
 	deniedToken, err := signer.Sign(crypto.JWTClaims{UserID: denied.ID}, time.Hour)
 	require.NoError(t, err)
 	unscopedToken, err := signer.Sign(crypto.JWTClaims{UserID: unscoped.ID}, time.Hour)
+	require.NoError(t, err)
+	actionOnlyToken, err := signer.Sign(crypto.JWTClaims{UserID: actionOnly.ID}, time.Hour)
 	require.NoError(t, err)
 	m := Wire(context.Background(), Input{DB: gdb})
 	t.Cleanup(func() { require.NoError(t, m.Shutdown(context.Background())) })
@@ -107,6 +119,12 @@ func TestModuleCanonicalReadsUseJWTAndResourcePermission(t *testing.T) {
 		require.Equal(t, 200, rec.Code, rec.Body.String())
 		require.EqualValues(t, 0, data(rec)["total"])
 		require.Equal(t, 404, request("/"+family.plural+"/gcp:"+family.singular+":42", unscopedToken).Code)
+		for _, key := range []string{"aws:" + family.singular + ":42", "42"} {
+			require.Equal(t, 404, request("/"+family.plural+"/"+key, actionOnlyToken).Code, family.plural)
+		}
+		rec = request("/"+family.plural, actionOnlyToken)
+		require.Equal(t, 200, rec.Code, rec.Body.String())
+		require.EqualValues(t, 0, data(rec)["total"], family.plural)
 		for _, asset := range []struct{ key, provider string }{{"gcp:" + family.singular + ":42", "gcp"}, {"aws:" + family.singular + ":42", "aws"}, {"42", "aws"}} {
 			rec := request("/"+family.plural+"/"+asset.key, allowedToken)
 			require.Equal(t, 200, rec.Code, rec.Body.String())
@@ -127,10 +145,12 @@ func TestModuleCanonicalReadsUseJWTAndResourcePermission(t *testing.T) {
 		require.NotContains(t, rec.Body.String(), "wrong-network")
 	}
 	require.Equal(t, 404, request("/vpcs/gcp:vpc:42/subnets", unscopedToken).Code)
+	// Without assets:account:read the account detail is refused outright.
+	require.Equal(t, 403, request("/cloud-accounts/"+strconv.FormatUint(aws.ID, 10), actionOnlyToken).Code)
 	rec := request("/firewalls/aws:firewall:42", allowedToken)
 	require.Contains(t, rec.Body.String(), `"icmp_type":0`)
 	require.Contains(t, rec.Body.String(), `"icmp_code":0`)
-	require.Contains(t, rec.Body.String(), `"owner_id":"owner"`)
+	require.NotContains(t, rec.Body.String(), `"owner_id":"owner"`, "peer owner accounts are stripped")
 	require.Contains(t, rec.Body.String(), `"peering_id":"pcx-peer"`)
 	rec = request("/firewalls/gcp:firewall:42", allowedToken)
 	require.Contains(t, rec.Body.String(), `"action":"deny"`)
@@ -141,7 +161,10 @@ func TestModuleCanonicalReadsUseJWTAndResourcePermission(t *testing.T) {
 	rec = request("/security-groups", allowedToken)
 	require.Equal(t, 200, rec.Code)
 	require.NotContains(t, rec.Body.String(), "gcp:firewall")
-	require.Equal(t, 200, request("/security-groups/42", allowedToken).Code)
+	rec = request("/security-groups/42", allowedToken)
+	require.Equal(t, 200, rec.Code)
+	require.Contains(t, rec.Body.String(), "sg-peer")
+	require.NotContains(t, rec.Body.String(), `"owner_id":"owner"`, "legacy detail strips peer owner accounts")
 	require.Equal(t, 400, request("/security-groups/gcp:firewall:42", allowedToken).Code)
 	require.NoError(t, gdb.Delete(&models.GCPDatabase{}, 42).Error)
 	require.Equal(t, 404, request("/databases/gcp:database:42", allowedToken).Code)
