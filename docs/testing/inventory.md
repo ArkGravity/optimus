@@ -69,7 +69,8 @@ which needs no IAM permission.
       "vpc:DescribeVSwitches",
       "rds:DescribeDBInstances",
       "rds:DescribeDBInstanceAttribute",
-      "rds:DescribeDBInstanceNetInfo"
+      "rds:DescribeDBInstanceNetInfo",
+      "rds:ListTagResources"
     ],
     "Resource": "*"
   }]
@@ -80,6 +81,9 @@ NIC enrichment needs
 [ecs:DescribeNetworkInterfaces](https://next.api.alibabacloud.com/document/Ecs/2014-05-26/DescribeNetworkInterfaces);
 database detail uses
 [rds:DescribeDBInstanceNetInfo](https://www.alibabacloud.com/help/en/rds/developer-reference/api-rds-2014-08-15-describedbinstancenetinfo).
+Database tags use `rds:ListTagResources`; without it database units still
+succeed with tags shown as not yet observed, and the server logs
+`assets.sync.unit.tags_unavailable` ("tag read denied") once per database unit.
 STS [GetCallerIdentity](https://help.aliyun.com/zh/ram/developer-reference/api-sts-2015-04-01-getcalleridentity)
 must succeed with the AK/SK; it needs no extra RAM action.
 

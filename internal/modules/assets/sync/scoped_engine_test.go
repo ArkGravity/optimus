@@ -3,9 +3,12 @@
 package sync
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"path/filepath"
 	"strings"
@@ -386,4 +389,46 @@ func TestScopedPlanBudgetConsumesPlanningElapsed(t *testing.T) {
 	_, row, engine, _ := setupScopedEngine(t, p)
 	require.NoError(t, engine.RunAccount(t.Context(), row.ID, "cron", nil))
 	require.True(t, fetched)
+}
+
+func TestScopedUnitWarningLoggedOnceAfterCommit(t *testing.T) {
+	var logs bytes.Buffer
+	warning := SafeWarning{Code: "43202", NativeCode: "Forbidden.RAM", Site: "aliyun/rds.ListTagResources"}
+	p := &fixtureProvider{name: "aliyun", plan: func(context.Context, models.CloudAccount, *credentials.CloudKey) (Plan, error) {
+		return Plan{ExternalAccountID: "verified", Units: []Unit{regionUnit("database", "us-east-1"), regionUnit("instance", "us-east-1")}}, nil
+	}, fetch: func(_ context.Context, unit Unit, _ *credentials.CloudKey) (Snapshot, error) {
+		return Snapshot{Complete: true, Warnings: []SafeWarning{warning}, Publish: func(context.Context, *gorm.DB) (Stats, error) {
+			if unit.ResourceType == "database" {
+				require.NotContains(t, logs.String(), "tags_unavailable", "warnings are logged only after the publish commits")
+			}
+			if unit.ResourceType == "instance" {
+				return Stats{}, errors.New("synthetic rollback with tag secret-key=secret-value")
+			}
+			return Stats{Seen: 1}, nil
+		}}, nil
+	}}
+	gdb, row, engine, _ := setupScopedEngine(t, p)
+	engine.SetLogger(slog.New(slog.NewJSONHandler(&logs, nil)))
+	require.Error(t, engine.RunAccount(t.Context(), row.ID, "cron", nil))
+	var database, instance models.AssetsSyncRun
+	require.NoError(t, gdb.Where("resource_type = ?", "database").First(&database).Error)
+	require.NoError(t, gdb.Where("resource_type = ?", "instance").First(&instance).Error)
+	require.Equal(t, "success", database.Status)
+	require.Equal(t, "failed", instance.Status)
+	var warnings []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var record map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &record))
+		if record["msg"] == "assets.sync.unit.tags_unavailable" {
+			warnings = append(warnings, record)
+		}
+	}
+	require.Len(t, warnings, 1, "a rolled-back publish logs no degrade warning")
+	require.EqualValues(t, database.ID, warnings[0]["run_id"])
+	require.Equal(t, "43202", warnings[0]["code"])
+	require.Equal(t, "Forbidden.RAM", warnings[0]["native_code"])
+	require.Equal(t, "aliyun/rds.ListTagResources", warnings[0]["site"])
+	require.Equal(t, "tag read denied", warnings[0]["message"])
+	require.NotContains(t, logs.String(), "secret-key")
+	require.NotContains(t, logs.String(), "secret-value")
 }

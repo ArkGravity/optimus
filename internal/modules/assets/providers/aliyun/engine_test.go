@@ -211,7 +211,7 @@ func allFamiliesFixture(t *testing.T, override func(http.ResponseWriter, *http.R
 			}
 		}
 		switch {
-		case strings.HasPrefix(action, "DescribeDB"):
+		case strings.HasPrefix(action, "DescribeDB") || action == "ListTagResources":
 			return databases.RoundTrip(r)
 		case strings.HasPrefix(action, "DescribeSecurityGroup"):
 			return firewalls.RoundTrip(r)

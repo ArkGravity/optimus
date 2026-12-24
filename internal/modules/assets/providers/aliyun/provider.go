@@ -75,11 +75,15 @@ func (p *Provider) Fetch(ctx context.Context, unit assetsync.Unit, key *credenti
 			return assetsync.Stats{Seen: seen, SoftDeleted: deleted}, err
 		}}, nil
 	case "database":
-		rows, err := p.databases(ctx, key, unit.Region)
+		rows, warning, err := p.databases(ctx, key, unit.Region)
 		if err != nil {
 			return assetsync.Snapshot{}, safeError(err)
 		}
-		return assetsync.Snapshot{Complete: true, Publish: func(ctx context.Context, tx *gorm.DB) (assetsync.Stats, error) {
+		var warnings []assetsync.SafeWarning
+		if warning != nil {
+			warnings = append(warnings, *warning)
+		}
+		return assetsync.Snapshot{Complete: true, Warnings: warnings, Publish: func(ctx context.Context, tx *gorm.DB) (assetsync.Stats, error) {
 			seen, deleted, err := PublishDatabases(ctx, tx, unit.Scope, loc, started, rows)
 			return assetsync.Stats{Seen: seen, SoftDeleted: deleted}, err
 		}}, nil

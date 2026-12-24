@@ -137,6 +137,8 @@ func (e *Engine) runUnit(ctx context.Context, provider Provider, unit Unit, trig
 	if err != nil {
 		return e.finishScopedFailure(unitCtx, runID, err)
 	}
+	// The degraded data is committed; a rolled-back publish never reaches here.
+	e.logUnitWarnings(runID, snapshot.Warnings)
 	return e.finishRun(unitCtx, runID, runs.FinishRequest{Status: "success", ItemsSeen: saturatingInt32(stats.Seen), ItemsSoftDeleted: saturatingInt32(stats.SoftDeleted)})
 }
 
@@ -219,6 +221,17 @@ func (e *Engine) logUnitFailure(runID uint64, safe *apperr.BizError, cause error
 		}
 	}
 	e.logger.Warn("assets.sync.unit.failed", attrs...)
+}
+
+// logUnitWarnings writes one payload-free record per degraded read of a
+// committed unit. Warnings carry no tag keys, values or response bodies.
+func (e *Engine) logUnitWarnings(runID uint64, warnings []SafeWarning) {
+	if e.logger == nil {
+		return
+	}
+	for _, warning := range warnings {
+		e.logger.Warn("assets.sync.unit.tags_unavailable", "message", "tag read denied", "run_id", runID, "code", warning.Code, "native_code", warning.NativeCode, "site", warning.Site)
+	}
 }
 
 func safeProviderError(cause error) *apperr.BizError {

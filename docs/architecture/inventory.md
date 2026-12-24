@@ -88,6 +88,19 @@ Runs. Optimus never creates, changes or deletes cloud resources.
   tooltip shows the localized code text. Raw SDK payloads, SA JSON, tokens and
   AK/SK are never logged or returned, and collectors never change process-wide
   environment variables.
+- Aliyun RDS tags come from `ListTagResources` (`ResourceType=INSTANCE`,
+  `ResourceId` batches of 50, `NextToken` followed with a page bound) after
+  the region's instance list completes; an empty list makes no call. A missing
+  `TagResources` set, a foreign `ResourceId`, a repeated token or a malformed
+  entry is `43210`. A `43202` denial on any batch degrades the whole unit:
+  every row is published with `{}` tags and `tags_observed_at` NULL (earlier
+  batches are discarded) and the snapshot carries a payload-free
+  `SafeWarning{Code, NativeCode, Site}`; any other error fails the unit. Only
+  after the publish commits does the engine log
+  `assets.sync.unit.tags_unavailable` ("tag read denied", `run_id`, `code`,
+  `native_code`, `site`); a rolled-back publish logs only the failure. The
+  read-only RAM action is `rds:ListTagResources`; accounts without it keep
+  syncing.
 
 ## Storage and reads
 
