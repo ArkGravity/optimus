@@ -61,8 +61,20 @@ describe('inventory without an asset scope', () => {
     wrapper.unmount()
   })
 
-  it('offers the data policy link only to data policy writers', async () => {
-    const { wrapper } = await setup([...readAll, 'system:data_policy:write'], noScope, 'instances')
+  it.each([
+    ['read only', ['system:data_policy:read']],
+    ['write only', ['system:data_policy:write']],
+  ])('hides the data policy link with %s', async (_, codes) => {
+    for (const section of ['instances', 'accounts']) {
+      const { wrapper } = await setup([...readAll, ...codes], noScope, section)
+      expect(wrapper.text()).toContain('assets.scope.none')
+      expect(wrapper.find('[data-testid="configure-data-policies"]').exists(), section).toBe(false)
+      wrapper.unmount()
+    }
+  })
+
+  it.each(['instances', 'accounts'])('offers the data policy link to data policy readers and writers (%s)', async section => {
+    const { wrapper } = await setup([...readAll, 'system:data_policy:read', 'system:data_policy:write'], noScope, section)
     const link = wrapper.find('[data-testid="configure-data-policies"]')
     expect(link.exists()).toBe(true)
     expect(link.attributes('href')).toBe('/system/data-policies')
@@ -78,7 +90,7 @@ describe('inventory without an asset scope', () => {
   })
 
   it('shows no notice when a read grant exists', async () => {
-    const { wrapper } = await setup([...readAll, 'system:data_policy:write'], fullScope, 'instances')
+    const { wrapper } = await setup([...readAll, 'system:data_policy:read', 'system:data_policy:write'], fullScope, 'instances')
     expect(wrapper.text()).not.toContain('assets.scope.none')
     expect(wrapper.findComponent({ name: 'Instances' }).exists()).toBe(true)
     wrapper.unmount()
@@ -126,8 +138,14 @@ describe('cloud accounts under the data scope', () => {
     await flushPromises()
     const row = wrapper.get('[data-row="5"]')
     expect(row.text()).toContain('shared')
-    for (const key of ['project_id', 'external_account_id', 'scope_revision', 'cloudkey_name', 'regions_count', 'enabled', 'last_sync_at', 'last_sync_status']) {
-      expect(row.get(`[data-cell="${key}"]`).text(), key).toBe('—')
+    const cells = row.findAll('[data-cell]')
+    expect(cells.length).toBeGreaterThan(3)
+    for (const cell of cells) {
+      const key = cell.attributes('data-cell')!
+      if (key === 'name') expect(cell.text()).toBe('shared')
+      else if (key === 'provider') expect(cell.text()).not.toBe('—')
+      else if (key === 'actions') expect(cell.find('button').exists()).toBe(false)
+      else expect(cell.text(), key).toBe('—')
     }
     for (const action of ['sync-5', 'edit-5', 'delete-5']) expect(wrapper.find(`[data-testid="${action}"]`).exists(), action).toBe(false)
   })

@@ -50,7 +50,7 @@
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'provider'">{{ providerLabel(record.provider) }}</template>
-        <template v-else-if="record.limited && limitedHiddenKeys.has(column.key)">—</template>
+        <template v-else-if="record.limited && !limitedVisibleKeys.has(column.key)">—</template>
         <template v-else-if="column.key === 'project_id' || column.key === 'external_account_id'">{{ record[column.key] || t('assets.detail.not_applicable') }}</template>
         <template v-else-if="column.key === 'enabled'">
           <a-tag :color="record.enabled ? 'green' : 'default'">{{ record.enabled ? '✓' : '—' }}</a-tag>
@@ -128,8 +128,9 @@ const store = useAssetsStore()
 const scope = inject(assetsScopeKey, ref(null) as Ref<null>)
 // Creating needs manage on all accounts; an unknown scope never offers it.
 const canCreate = computed(() => scope.value?.can_create_account === true)
-// Limited rows carry only id, name, provider and the capability flags.
-const limitedHiddenKeys = new Set(['project_id', 'external_account_id', 'scope_revision', 'cloudkey_name', 'regions_count', 'enabled', 'last_sync_at', 'last_sync_status'])
+// Limited rows carry only id, name, provider and the capability flags, so
+// every other column (including future ones) renders a dash.
+const limitedVisibleKeys = new Set(['provider', 'name', 'actions'])
 const searchInput = ref('')
 const enabledFilter = ref<boolean | undefined>()
 const providerFilter = ref<Provider | undefined>()

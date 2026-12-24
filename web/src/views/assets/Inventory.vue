@@ -1,16 +1,17 @@
 <template>
   <div class="inventory-page">
     <div :key="auth.permissions.join('|')">
-      <!-- Action-only managers keep the account list (limited rows) beneath the notice. -->
+      <!-- Action-only managers keep the account list (limited rows) beneath the notice.
+           The link needs read (the policy list route) and write (configuring). -->
       <a-alert v-if="noScope && active === 'accounts'" class="u-mb-16" data-testid="no-asset-scope" type="info" show-icon>
         <template #message>
           {{ $t('assets.scope.none') }}
-          <router-link v-permission="'system:data_policy:write'" data-testid="configure-data-policies" to="/system/data-policies">{{ $t('assets.scope.configure') }}</router-link>
+          <router-link v-permission="['system:data_policy:read', 'system:data_policy:write']" data-testid="configure-data-policies" to="/system/data-policies">{{ $t('assets.scope.configure') }}</router-link>
         </template>
       </a-alert>
       <Accounts v-if="active === 'accounts'" />
       <a-empty v-else-if="noScope && active" data-testid="no-asset-scope" :description="$t('assets.scope.none')">
-        <router-link v-permission="'system:data_policy:write'" data-testid="configure-data-policies" to="/system/data-policies">{{ $t('assets.scope.configure') }}</router-link>
+        <router-link v-permission="['system:data_policy:read', 'system:data_policy:write']" data-testid="configure-data-policies" to="/system/data-policies">{{ $t('assets.scope.configure') }}</router-link>
       </a-empty>
       <VPCs v-else-if="active === 'vpcs'" />
       <Firewalls v-else-if="active === 'firewalls'" />
