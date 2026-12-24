@@ -61,6 +61,7 @@ func ec2InstanceToModel(instance ec2types.Instance) models.AWSInstance {
 		VPCID:        aws.ToString(instance.VpcId),
 		SubnetID:     aws.ToString(instance.SubnetId),
 		Tags:         datatypes.JSON(EC2TagJSON(instance.Tags)),
+		TagsObserved: true,
 	}
 	if instance.State != nil {
 		row.State = string(instance.State.Name)

@@ -407,3 +407,129 @@ func TestPublishInstancesRejectsMismatchedZoneRegion(t *testing.T) {
 		})
 	}
 }
+
+type tagPublication struct {
+	name, table, nativeColumn, kind string
+	publish                         func(ctx context.Context, tx *gorm.DB, scope account.Scope, loc resource.Location, at time.Time, ids []string, observed bool) error
+}
+
+func tagPublications() []tagPublication {
+	return []tagPublication{
+		{"Instances", "gcp_instances", "instance_id", "zone", func(ctx context.Context, tx *gorm.DB, scope account.Scope, loc resource.Location, at time.Time, ids []string, observed bool) error {
+			items := make([]models.GCPInstance, len(ids))
+			for i, id := range ids {
+				items[i] = models.GCPInstance{InstanceID: id, TagsObserved: observed}
+			}
+			_, _, err := PublishInstances(ctx, tx, scope, loc, at, items)
+			return err
+		}},
+		{"Databases", "gcp_databases", "database_id", "region", func(ctx context.Context, tx *gorm.DB, scope account.Scope, loc resource.Location, at time.Time, ids []string, observed bool) error {
+			items := make([]models.GCPDatabase, len(ids))
+			for i, id := range ids {
+				items[i] = models.GCPDatabase{DatabaseID: id, TagsObserved: observed}
+			}
+			_, _, err := PublishDatabases(ctx, tx, scope, loc, at, items)
+			return err
+		}},
+	}
+}
+
+type tagEvidence struct {
+	TagsObservedAt *time.Time
+	DeletedAt      *time.Time
+}
+
+func readTagEvidence(t *testing.T, gdb *gorm.DB, unit tagPublication, loc resource.Location, id string) tagEvidence {
+	t.Helper()
+	var row tagEvidence
+	query := gdb.Table(unit.table).Select("tags_observed_at, deleted_at").Where(unit.nativeColumn+" = ?", id)
+	if loc.Zone != "" {
+		query = query.Where("zone = ?", loc.Zone)
+	} else {
+		query = query.Where("region = ?", loc.Region)
+	}
+	require.NoError(t, query.Take(&row).Error)
+	return row
+}
+
+func requireObservedAt(t *testing.T, want time.Time, got *time.Time) {
+	t.Helper()
+	require.NotNil(t, got)
+	require.WithinDuration(t, want, *got, time.Microsecond)
+}
+
+func TestPublishTagsObservedInsertConflictReactivate(t *testing.T) {
+	for _, unit := range tagPublications() {
+		t.Run(unit.name, func(t *testing.T) {
+			gdb, row := setupPersistence(t)
+			ctx := context.Background()
+			scope := account.CaptureScope(row)
+			loc := tagLocation(unit, false)
+			publish := func(at time.Time, observed bool, ids ...string) {
+				t.Helper()
+				require.NoError(t, gdb.Transaction(func(tx *gorm.DB) error { return unit.publish(ctx, tx, scope, loc, at, ids, observed) }))
+			}
+			at1 := time.Now().UTC().Truncate(time.Microsecond)
+			publish(at1, true, "one", "two")
+			requireObservedAt(t, at1, readTagEvidence(t, gdb, unit, loc, "one").TagsObservedAt)
+			requireObservedAt(t, at1, readTagEvidence(t, gdb, unit, loc, "two").TagsObservedAt)
+
+			// Conflict update without evidence clears the timestamp; the pruned row keeps its value.
+			at2 := at1.Add(time.Second)
+			publish(at2, false, "one")
+			require.Nil(t, readTagEvidence(t, gdb, unit, loc, "one").TagsObservedAt)
+			two := readTagEvidence(t, gdb, unit, loc, "two")
+			require.NotNil(t, two.DeletedAt)
+			requireObservedAt(t, at1, two.TagsObservedAt)
+
+			// Reactivation with evidence sets the timestamp and revives the row.
+			at3 := at2.Add(time.Second)
+			publish(at3, true, "two")
+			two = readTagEvidence(t, gdb, unit, loc, "two")
+			require.Nil(t, two.DeletedAt)
+			requireObservedAt(t, at3, two.TagsObservedAt)
+			one := readTagEvidence(t, gdb, unit, loc, "one")
+			require.NotNil(t, one.DeletedAt)
+			require.Nil(t, one.TagsObservedAt)
+		})
+	}
+}
+
+func TestFailedUnitKeepsTagsObservedAt(t *testing.T) {
+	for _, unit := range tagPublications() {
+		t.Run(unit.name, func(t *testing.T) {
+			gdb, row := setupPersistence(t)
+			ctx := context.Background()
+			scope := account.CaptureScope(row)
+			loc, other := tagLocation(unit, false), tagLocation(unit, true)
+			at1 := time.Now().UTC().Truncate(time.Microsecond)
+			require.NoError(t, gdb.Transaction(func(tx *gorm.DB) error {
+				if err := unit.publish(ctx, tx, scope, loc, at1, []string{"live", "gone"}, true); err != nil {
+					return err
+				}
+				return unit.publish(ctx, tx, scope, other, at1, []string{"unvisited"}, true)
+			}))
+			at2 := at1.Add(time.Second)
+			require.NoError(t, gdb.Transaction(func(tx *gorm.DB) error { return unit.publish(ctx, tx, scope, loc, at2, []string{"live"}, true) }))
+
+			// A failed unit publishes nothing: every previous value survives.
+			failure := errors.New("unit failed")
+			err := gdb.Transaction(func(tx *gorm.DB) error {
+				if err := unit.publish(ctx, tx, scope, loc, at2.Add(time.Second), []string{"live", "gone"}, false); err != nil {
+					return err
+				}
+				return failure
+			})
+			require.ErrorIs(t, err, failure)
+			requireObservedAt(t, at2, readTagEvidence(t, gdb, unit, loc, "live").TagsObservedAt)
+			gone := readTagEvidence(t, gdb, unit, loc, "gone")
+			require.NotNil(t, gone.DeletedAt)
+			requireObservedAt(t, at1, gone.TagsObservedAt)
+			requireObservedAt(t, at1, readTagEvidence(t, gdb, unit, other, "unvisited").TagsObservedAt)
+		})
+	}
+}
+
+func tagLocation(unit tagPublication, other bool) resource.Location {
+	return location(unit.kind, other)
+}

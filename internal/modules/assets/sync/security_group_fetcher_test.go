@@ -41,6 +41,8 @@ func TestSecurityGroupFetcherPaginationAndRules(t *testing.T) {
 	require.Equal(t, int32(443), *inbound[0].FromPort)
 	require.Nil(t, outbound[0].FromPort)
 	require.JSONEq(t, "[]", string(items[1].InboundRules))
+	require.True(t, items[0].TagsObserved)
+	require.True(t, items[1].TagsObserved, "untagged group must still be observed")
 }
 
 func TestSecurityGroupFetcherRejectsPartialAndRepeatedPages(t *testing.T) {

@@ -43,7 +43,7 @@ func (SecurityGroupFetcher) FetchSecurityGroups(ctx context.Context, clients *Cl
 				GroupID: aws.ToString(group.GroupId), GroupName: aws.ToString(group.GroupName),
 				Name: EC2TagName(group.Tags), Description: aws.ToString(group.Description),
 				VPCID: aws.ToString(group.VpcId), OwnerID: aws.ToString(group.OwnerId),
-				Tags: datatypes.JSON(EC2TagJSON(group.Tags)), InboundRules: inbound, OutboundRules: outbound,
+				Tags: datatypes.JSON(EC2TagJSON(group.Tags)), TagsObserved: true, InboundRules: inbound, OutboundRules: outbound,
 			})
 		}
 	}

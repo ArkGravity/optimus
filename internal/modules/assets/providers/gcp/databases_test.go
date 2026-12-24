@@ -71,6 +71,8 @@ func TestDatabasesPreserveObservedFactsWithoutGuessingEndpoints(t *testing.T) {
 	require.Nil(t, rows[1].HAMode)
 	require.Nil(t, rows[1].PubliclyAccessible)
 	require.JSONEq(t, `[]`, string(rows[1].Endpoints))
+	require.True(t, row.TagsObserved)
+	require.True(t, rows[1].TagsObserved, "Cloud SQL without userLabels is still observed")
 }
 
 func TestDatabasesRejectIncompleteProjectSnapshots(t *testing.T) {

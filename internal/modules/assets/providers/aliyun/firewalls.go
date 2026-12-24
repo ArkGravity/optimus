@@ -58,7 +58,7 @@ func (p *Provider) firewalls(ctx context.Context, key *credentials.CloudKey, reg
 					tags[dara.StringValue(tag.TagKey)] = dara.StringValue(tag.TagValue)
 				}
 			}
-			rows = append(rows, models.AliyunSecurityGroup{FirewallID: id, Name: dara.StringValue(item.SecurityGroupName), NetworkRef: dara.StringValue(item.VpcId), Region: region, Description: dara.StringValue(item.Description), Tags: jsonValue(tags), NativeDetails: jsonValue(query.FirewallNativeDetails{SecurityGroupType: dara.StringValue(item.SecurityGroupType)})})
+			rows = append(rows, models.AliyunSecurityGroup{FirewallID: id, Name: dara.StringValue(item.SecurityGroupName), NetworkRef: dara.StringValue(item.VpcId), Region: region, Description: dara.StringValue(item.Description), Tags: jsonValue(tags), TagsObserved: true, NativeDetails: jsonValue(query.FirewallNativeDetails{SecurityGroupType: dara.StringValue(item.SecurityGroupType)})})
 		}
 		if done {
 			break

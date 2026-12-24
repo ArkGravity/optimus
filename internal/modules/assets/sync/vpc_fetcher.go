@@ -87,11 +87,12 @@ func paginationTokenRepeated(token *string, seen map[string]struct{}) bool {
 
 func vpcToModel(vpc ec2types.Vpc) models.AWSVPC {
 	row := models.AWSVPC{
-		VPCID:     aws.ToString(vpc.VpcId),
-		Name:      EC2TagName(vpc.Tags),
-		IsDefault: aws.ToBool(vpc.IsDefault),
-		State:     string(vpc.State),
-		Tags:      datatypes.JSON(EC2TagJSON(vpc.Tags)),
+		VPCID:        aws.ToString(vpc.VpcId),
+		Name:         EC2TagName(vpc.Tags),
+		IsDefault:    aws.ToBool(vpc.IsDefault),
+		State:        string(vpc.State),
+		Tags:         datatypes.JSON(EC2TagJSON(vpc.Tags)),
+		TagsObserved: true,
 	}
 	if cidr := aws.ToString(vpc.CidrBlock); cidr != "" {
 		row.CIDRBlock = &cidr
@@ -106,6 +107,7 @@ func subnetToModel(subnet ec2types.Subnet) models.AWSSubnet {
 		AvailabilityZone: aws.ToString(subnet.AvailabilityZone),
 		Name:             EC2TagName(subnet.Tags),
 		Tags:             datatypes.JSON(EC2TagJSON(subnet.Tags)),
+		TagsObserved:     true,
 	}
 	if cidr := aws.ToString(subnet.CidrBlock); cidr != "" {
 		row.CIDRBlock = &cidr

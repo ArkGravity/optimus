@@ -66,6 +66,7 @@ func rdsDatabaseToModel(database rdstypes.DBInstance) models.AWSDatabase {
 		MultiAZ:            aws.ToBool(database.MultiAZ),
 		PubliclyAccessible: aws.ToBool(database.PubliclyAccessible),
 		Tags:               datatypes.JSON(RDSTagJSON(database.TagList)),
+		TagsObserved:       true,
 	}
 	if database.Endpoint != nil {
 		row.Endpoint = aws.ToString(database.Endpoint.Address)

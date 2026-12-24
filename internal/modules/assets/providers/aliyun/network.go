@@ -115,7 +115,7 @@ func fetchVPCs(ctx context.Context, client *vpc.Client, region string) ([]models
 					tags[dara.StringValue(tag.Key)] = dara.StringValue(tag.Value)
 				}
 			}
-			rows = append(rows, models.AliyunVPC{NetworkID: id, NativeRef: id, Name: dara.StringValue(item.VpcName), Region: region, CIDRBlocks: jsonValue(blocks), NativeStatus: dara.StringValue(item.Status), Tags: jsonValue(tags), NativeDetails: jsonValue(struct{}{})})
+			rows = append(rows, models.AliyunVPC{NetworkID: id, NativeRef: id, Name: dara.StringValue(item.VpcName), Region: region, CIDRBlocks: jsonValue(blocks), NativeStatus: dara.StringValue(item.Status), Tags: jsonValue(tags), TagsObserved: true, NativeDetails: jsonValue(struct{}{})})
 		}
 		if done {
 			return rows, nil
@@ -173,7 +173,7 @@ func fetchVSwitches(ctx context.Context, client *vpc.Client, region string) ([]m
 					tags[dara.StringValue(tag.Key)] = dara.StringValue(tag.Value)
 				}
 			}
-			rows = append(rows, models.AliyunVSwitch{SubnetID: id, NetworkRef: parent, Name: dara.StringValue(item.VSwitchName), Region: region, Zone: dara.StringValue(item.ZoneId), CIDRBlocks: jsonValue(blocks), Tags: jsonValue(tags), NativeDetails: jsonValue(subnetDetails{AvailableIPCount: item.AvailableIpAddressCount})})
+			rows = append(rows, models.AliyunVSwitch{SubnetID: id, NetworkRef: parent, Name: dara.StringValue(item.VSwitchName), Region: region, Zone: dara.StringValue(item.ZoneId), CIDRBlocks: jsonValue(blocks), Tags: jsonValue(tags), TagsObserved: true, NativeDetails: jsonValue(subnetDetails{AvailableIPCount: item.AvailableIpAddressCount})})
 		}
 		if done {
 			return rows, nil

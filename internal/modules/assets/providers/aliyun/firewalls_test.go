@@ -78,6 +78,7 @@ func TestFirewallSnapshotRequiresAllRulePages(t *testing.T) {
 	require.EqualValues(t, 0, details.AliyunOutboundRuleFacts[0].RuleIndex)
 	require.Equal(t, "owner@example.invalid", details.AliyunOutboundRuleFacts[0].DestinationGroupOwnerAccount)
 	require.Equal(t, "prefix name", details.AliyunInboundRuleFacts[2].SourcePrefixListName)
+	require.True(t, rows[0].TagsObserved)
 
 }
 func TestFirewallsRejectIncompleteListAndRulePages(t *testing.T) {

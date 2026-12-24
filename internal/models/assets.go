@@ -44,9 +44,11 @@ type AWSInstance struct {
 	Tags             datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt       time.Time      `gorm:"not null"`
 	TagsObservedAt   *time.Time     `gorm:"column:tags_observed_at"`
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	DeletedAt        gorm.DeletedAt `gorm:"index"`
+	// TagsObserved is collector evidence for this publish only; never persisted.
+	TagsObserved bool `gorm:"-" json:"-"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	DeletedAt    gorm.DeletedAt `gorm:"index"`
 }
 
 func (AWSInstance) TableName() string { return "aws_instances" }
@@ -63,9 +65,11 @@ type AWSVPC struct {
 	Tags           datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt     time.Time      `gorm:"not null"`
 	TagsObservedAt *time.Time     `gorm:"column:tags_observed_at"`
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	DeletedAt      gorm.DeletedAt `gorm:"index"`
+	// TagsObserved is collector evidence for this publish only; never persisted.
+	TagsObserved bool `gorm:"-" json:"-"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	DeletedAt    gorm.DeletedAt `gorm:"index"`
 }
 
 func (AWSVPC) TableName() string { return "aws_vpcs" }
@@ -82,9 +86,11 @@ type AWSSubnet struct {
 	Tags             datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt       time.Time      `gorm:"not null"`
 	TagsObservedAt   *time.Time     `gorm:"column:tags_observed_at"`
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	DeletedAt        gorm.DeletedAt `gorm:"index"`
+	// TagsObserved is collector evidence for this publish only; never persisted.
+	TagsObserved bool `gorm:"-" json:"-"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	DeletedAt    gorm.DeletedAt `gorm:"index"`
 }
 
 func (AWSSubnet) TableName() string { return "aws_subnets" }
@@ -106,9 +112,11 @@ type AWSDatabase struct {
 	Tags               datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt         time.Time      `gorm:"not null"`
 	TagsObservedAt     *time.Time     `gorm:"column:tags_observed_at"`
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
-	DeletedAt          gorm.DeletedAt `gorm:"index"`
+	// TagsObserved is collector evidence for this publish only; never persisted.
+	TagsObserved bool `gorm:"-" json:"-"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	DeletedAt    gorm.DeletedAt `gorm:"index"`
 }
 
 func (AWSDatabase) TableName() string { return "aws_databases" }

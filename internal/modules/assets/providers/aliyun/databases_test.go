@@ -76,6 +76,9 @@ func TestDatabaseSnapshotRequiresEveryDetailAndPreservesNativeFacts(t *testing.T
 	require.EqualValues(t, 3306, *endpoints[0].Port)
 	require.Nil(t, endpoints[2].Port)
 	require.Equal(t, "2001:db8::3", endpoints[2].Address)
+	// RDS tags are not collected yet, so there is no tag evidence.
+	require.False(t, rows[0].TagsObserved)
+	require.False(t, rows[1].TagsObserved)
 }
 
 func TestDatabasesRejectIncompleteListOrRequiredDetails(t *testing.T) {
