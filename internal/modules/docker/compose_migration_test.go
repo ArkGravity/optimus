@@ -79,7 +79,10 @@ func TestMigration_DockerCompose(t *testing.T) {
 	abs, err := filepath.Abs(migrationsDir)
 	require.NoError(t, err)
 	require.NoError(t, goose.SetDialect("postgres"))
-	require.NoError(t, goose.Down(sqlDB, abs))
+	head, err := goose.GetDBVersion(sqlDB)
+	require.NoError(t, err)
+	// Later migrations sit above 00023, so roll back to just below it.
+	require.NoError(t, goose.DownTo(sqlDB, abs, 22))
 	require.False(t, gdb.Migrator().HasTable("docker_compose_apps"))
 	require.False(t, gdb.Migrator().HasColumn("docker_hosts", "host_key_fingerprint"))
 	require.True(t, gdb.Migrator().HasTable("credentials_git_repos"))
@@ -88,4 +91,7 @@ func TestMigration_DockerCompose(t *testing.T) {
 	require.NoError(t, goose.Up(sqlDB, abs))
 	require.True(t, gdb.Migrator().HasTable("docker_compose_deployments"))
 	require.True(t, gdb.Migrator().HasTable("credentials_git_repos"))
+	restored, err := goose.GetDBVersion(sqlDB)
+	require.NoError(t, err)
+	require.Equal(t, head, restored)
 }

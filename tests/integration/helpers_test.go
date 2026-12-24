@@ -129,7 +129,8 @@ func setupServerWithAssetsWiring(t *testing.T, assetsDeps *assetsTestWiring) (*g
 	authHandler.Register(api.Group("/auth"))
 
 	protected := api.Group("")
-	protected.Use(middleware.JWTAuth(signer))
+	// Same chain as cmd/optimus: a disabled or deleted user's token is refused.
+	protected.Use(middleware.JWTAuth(signer), middleware.RequireActiveUser(cache))
 	meHandler.RegisterMe(protected)
 
 	mountUser(protected, user.NewHandler(userSvc), cache)

@@ -33,14 +33,18 @@ func Run(ctx context.Context, gdb *gorm.DB, opts Options) (*Result, error) {
 	result := &Result{}
 
 	if err := gdb.Transaction(func(tx *gorm.DB) error {
-		adminCreated, err := ensureBuiltinRoles(ctx, tx)
+		// Decide before creating anything whether this is a fresh install.
+		fresh, err := isFreshInstall(ctx, tx)
 		if err != nil {
+			return err
+		}
+		if err := ensureBuiltinRoles(ctx, tx); err != nil {
 			return err
 		}
 		if err := bindAdminPermissions(ctx, tx); err != nil {
 			return err
 		}
-		if adminCreated {
+		if fresh {
 			if err := ensureInitialAdminPolicies(ctx, tx); err != nil {
 				return err
 			}
@@ -66,49 +70,60 @@ func Run(ctx context.Context, gdb *gorm.DB, opts Options) (*Result, error) {
 	return result, nil
 }
 
-// ensureBuiltinRoles creates or repairs the builtin roles and reports whether
-// this run created the admin role for the first time. Recreating an admin role
-// whose earlier row was soft-deleted is a repair, not a first creation.
-func ensureBuiltinRoles(ctx context.Context, tx *gorm.DB) (bool, error) {
+// initialPoliciesAction is the audit action of the one-time policy setup.
+const initialPoliciesAction = "seed.initial_data_policies"
+
+// isFreshInstall reports whether the database shows no trace of an earlier
+// installation: no user and no role row (soft-deleted rows included), and no
+// earlier initial-policy event. Anything else is a repair or an upgrade, which
+// never receives the initial data policies.
+func isFreshInstall(ctx context.Context, tx *gorm.DB) (bool, error) {
+	var n int64
+	if err := tx.WithContext(ctx).Unscoped().Model(&models.User{}).Count(&n).Error; err != nil || n > 0 {
+		return false, err
+	}
+	if err := tx.WithContext(ctx).Unscoped().Model(&models.Role{}).Count(&n).Error; err != nil || n > 0 {
+		return false, err
+	}
+	if err := tx.WithContext(ctx).Model(&models.AuditLog{}).Where("action = ?", initialPoliciesAction).Count(&n).Error; err != nil || n > 0 {
+		return false, err
+	}
+	return true, nil
+}
+
+// ensureBuiltinRoles creates or repairs the builtin roles.
+func ensureBuiltinRoles(ctx context.Context, tx *gorm.DB) error {
 	roles := []models.Role{
 		{Code: "admin", Name: "role.admin", Description: "Full access", IsBuiltin: true},
 		{Code: "viewer", Name: "role.viewer", Description: "Read-only", IsBuiltin: true},
 		{Code: "editor", Name: "role.editor", Description: "Full access except system administration", IsBuiltin: true},
 	}
-	var adminRows int64
-	if err := tx.WithContext(ctx).Unscoped().Model(&models.Role{}).Where("code = ?", "admin").Count(&adminRows).Error; err != nil {
-		return false, err
-	}
-	adminCreated := false
 	for i := range roles {
 		var existing models.Role
 		err := tx.WithContext(ctx).Where("code = ?", roles[i].Code).First(&existing).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			if err := tx.Create(&roles[i]).Error; err != nil {
-				return false, err
-			}
-			if roles[i].Code == "admin" && adminRows == 0 {
-				adminCreated = true
+				return err
 			}
 			continue
 		}
 		if err != nil {
-			return false, err
+			return err
 		}
 		if err := tx.WithContext(ctx).Model(&existing).Updates(map[string]any{
 			"name": roles[i].Name, "description": roles[i].Description, "is_builtin": true,
 		}).Error; err != nil {
-			return false, err
+			return err
 		}
 	}
-	return adminCreated, nil
+	return nil
 }
 
-// ensureInitialAdminPolicies gives a freshly created admin role full asset
+// ensureInitialAdminPolicies gives the admin role of a fresh install full asset
 // data scope: read on every family of every account, and manage on every
-// account. It runs only in the seed that creates the admin role, so a rerun,
-// a restored backup or a repaired role never re-adds deleted policies, and an
-// upgraded installation gets none (the operator creates them by hand).
+// account. It runs only when isFreshInstall held, so a rerun, a restored
+// backup or a repaired role never re-adds deleted policies, and an upgraded
+// installation gets none (the operator creates them by hand).
 func ensureInitialAdminPolicies(ctx context.Context, tx *gorm.DB) error {
 	var role models.Role
 	if err := tx.WithContext(ctx).Where("code = ?", "admin").First(&role).Error; err != nil {
@@ -150,7 +165,7 @@ func ensureInitialAdminPolicies(ctx context.Context, tx *gorm.DB) error {
 	}
 	// Seed has no actor; the event records the initialisation with a nil user.
 	return audit.NewRecorder(tx).Record(ctx, audit.Event{
-		Action:     "seed.initial_data_policies",
+		Action:     initialPoliciesAction,
 		TargetType: "role",
 		TargetID:   strconv.FormatUint(role.ID, 10),
 		Payload:    map[string]any{"role": "admin", "policy_ids": ids},

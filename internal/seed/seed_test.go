@@ -828,3 +828,39 @@ func TestSeed_RecreatedAdminRoleGetsNoPolicies(t *testing.T) {
 	require.Zero(t, n)
 	require.Zero(t, countInitEvents(t, gdb))
 }
+
+func TestSeed_HardDeletedAdminRoleGetsNoPolicies(t *testing.T) {
+	gdb := seedPoliciesDB(t)
+	runSeed(t, gdb)
+	// A physically removed admin row (its policies cascade away) is a repair.
+	require.NoError(t, gdb.Unscoped().Where("code = ?", "admin").Delete(&models.Role{}).Error)
+	var before int64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Count(&before).Error)
+	require.Zero(t, before)
+	runSeed(t, gdb)
+
+	var live int64
+	require.NoError(t, gdb.Model(&models.Role{}).Where("code = ?", "admin").Count(&live).Error)
+	require.Equal(t, int64(1), live)
+	var after int64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Count(&after).Error)
+	require.Equal(t, before, after)
+	require.Equal(t, int64(1), countInitEvents(t, gdb))
+}
+
+func TestSeed_PreUpgradeDatabaseWithoutAdminRoleGetsNoPolicies(t *testing.T) {
+	gdb := seedPoliciesDB(t)
+	// An old installation: users and other builtin roles, no admin row and no
+	// initialisation event.
+	require.NoError(t, gdb.Create(&models.Role{Code: "viewer", Name: "role.viewer", IsBuiltin: true}).Error)
+	require.NoError(t, gdb.Create(&models.User{Username: "ops", Email: "ops@example.com", PasswordHash: "x", Status: "enabled"}).Error)
+	runSeed(t, gdb)
+
+	var live int64
+	require.NoError(t, gdb.Model(&models.Role{}).Where("code = ?", "admin").Count(&live).Error)
+	require.Equal(t, int64(1), live)
+	var n int64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Count(&n).Error)
+	require.Zero(t, n)
+	require.Zero(t, countInitEvents(t, gdb))
+}
