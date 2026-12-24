@@ -241,8 +241,8 @@ async function syncNow(account: CloudAccountSummary) {
 
 async function remove(account: CloudAccountSummary) {
   try {
-    const result = await accountApi.remove(account.id)
-    message.success(t('assets.account.cascaded_resources', { count: result.cascaded_resources_count }))
+    await accountApi.remove(account.id)
+    message.success(t('assets.account.deleted'))
     await table.reload()
   } catch (error) {
     showError(error)

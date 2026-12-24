@@ -155,6 +155,7 @@ func setupServerWithAssetsWiring(t *testing.T, assetsDeps *assetsTestWiring) (*g
 	if assetsDeps == nil {
 		accountService := account.NewService(account.NewRepo(gdb), auditRec, credentialsModule.Consumer)
 		accountHandler := account.NewHandler(accountService)
+		accountHandler.SetPermissionLookup(cache.Get)
 		accountHandler.Mount(protected.Group("/assets"), func(code string) gin.HandlerFunc {
 			return middleware.RequirePermission(cache, code)
 		})

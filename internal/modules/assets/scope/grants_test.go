@@ -226,3 +226,21 @@ func TestFromContext_AbsentDenies(t *testing.T) {
 	sql, _ = FromContext(ctx).Predicate(FamilyInstance)
 	require.Equal(t, "TRUE", sql)
 }
+
+func TestActionPredicate_MatchesCan(t *testing.T) {
+	g := Grants{Actions: []ActionGrant{{AccountID: acctA, Action: ActionManage}, {AccountID: acctB, Action: ActionOperate}}}
+	sql, args := g.ActionPredicate("id", ActionManage)
+	require.Equal(t, "id IN (?)", sql)
+	require.Equal(t, []any{acctA}, args)
+	sql, args = g.ActionPredicate("id", ActionOperate)
+	require.Equal(t, "id IN (?, ?)", sql)
+	require.Equal(t, []any{acctA, acctB}, args)
+	sql, _ = Grants{Read: []ReadGrant{{AllAccounts: true, Families: familiesSorted}}}.ActionPredicate("id", ActionOperate)
+	require.Equal(t, "FALSE", sql)
+	sql, _ = Grants{Actions: []ActionGrant{{AllAccounts: true, Action: ActionOperate}}}.ActionPredicate("id", ActionManage)
+	require.Equal(t, "FALSE", sql)
+	sql, _ = Grants{Actions: []ActionGrant{{AllAccounts: true, Action: ActionManage}}}.ActionPredicate("id", ActionOperate)
+	require.Equal(t, "TRUE", sql)
+	sql, _ = System().ActionPredicate("id", ActionManage)
+	require.Equal(t, "TRUE", sql)
+}

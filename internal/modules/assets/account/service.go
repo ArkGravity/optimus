@@ -22,9 +22,16 @@ type CloudKeyConsumer interface {
 	GetCloudKey(ctx context.Context, id uint64, purpose string) (*credentials.CloudKey, error)
 }
 
+// AuditRecorder is the shared audit recorder; WithTx binds it to a
+// transaction so an event commits or rolls back with the change.
 type AuditRecorder interface {
 	Record(ctx context.Context, event audit.Event) error
+	WithTx(tx *gorm.DB) *audit.Recorder
 }
+
+// nameUnavailableMessage stays generic: it must not describe the conflicting
+// account, which the caller may not be able to see.
+const nameUnavailableMessage = "cloud account name unavailable"
 
 type Service struct {
 	repo     *Repo
@@ -58,6 +65,12 @@ func AuthorizeAction(ctx context.Context, id uint64, action scope.Action) error 
 // whole-account read grant or manage on the account.
 func CanReadDetail(g scope.Grants, id uint64) bool {
 	return g.WholeAccountRead(id) || g.Can(scope.ActionManage, id)
+}
+
+// setFlags computes the per-account capability flags; list and detail share it.
+func setFlags(s *Summary, g scope.Grants) {
+	s.CanSync = g.Can(scope.ActionOperate, s.ID)
+	s.CanManage = g.Can(scope.ActionManage, s.ID)
 }
 
 func permissionDeniedError() error {
@@ -105,7 +118,7 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, userAgent stri
 			return err
 		}
 		if conflict {
-			return apperr.New(errs.CodeAssetsCloudAccountNameConflict, errs.KeyCloudAccountNameConflict, "cloud account name already exists")
+			return apperr.New(errs.CodeAssetsCloudAccountNameConflict, errs.KeyCloudAccountNameConflict, nameUnavailableMessage)
 		}
 		return s.repo.CreateTx(ctx, tx, row)
 	}); err != nil {
@@ -140,6 +153,11 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, userAgent stri
 	if err := AuthorizeAction(ctx, id, scope.ActionManage); err != nil {
 		return nil, err
 	}
+	// Reject any submitted binding field without comparing it with the stored
+	// value, so the answer never confirms a hidden value.
+	if req.Provider != nil || req.ProjectID != nil || req.CloudKeyID != nil {
+		return nil, configError("provider, target project and cloud key binding are immutable")
+	}
 	if req.Name != nil {
 		name, err := normalizeName(*req.Name)
 		if err != nil {
@@ -156,11 +174,6 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, userAgent stri
 		if err != nil {
 			return err
 		}
-		if (req.Provider != nil && *req.Provider != row.Provider) ||
-			(req.ProjectID != nil && *req.ProjectID != row.ProjectID) ||
-			(req.CloudKeyID != nil && *req.CloudKeyID != row.CloudKeyID) {
-			return configError("provider, target project and cloud key binding are immutable")
-		}
 		if req.EnabledRegions != nil {
 			regions, err := normalizeRegions(row.Provider, req.EnabledRegions)
 			if err != nil {
@@ -174,7 +187,7 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, userAgent stri
 				return err
 			}
 			if conflict {
-				return apperr.New(errs.CodeAssetsCloudAccountNameConflict, errs.KeyCloudAccountNameConflict, "cloud account name already exists")
+				return apperr.New(errs.CodeAssetsCloudAccountNameConflict, errs.KeyCloudAccountNameConflict, nameUnavailableMessage)
 			}
 			fields["name"] = *req.Name
 			changed = append(changed, "name")
@@ -290,8 +303,7 @@ func (s *Service) List(ctx context.Context, query ListQuery) (*ListResponse, err
 	}
 	cloudKeyIDs := make([]uint64, 0, len(items))
 	for i := range items {
-		items[i].CanSync = grants.Can(scope.ActionOperate, items[i].ID)
-		items[i].CanManage = grants.Can(scope.ActionManage, items[i].ID)
+		setFlags(&items[i], grants)
 		if !CanReadDetail(grants, items[i].ID) {
 			items[i].limit()
 			continue
@@ -337,6 +349,7 @@ func (s *Service) detail(ctx context.Context, id uint64) (*Detail, error) {
 	}
 	sync := latest[id]
 	detail := toDetail(*row, names[row.CloudKeyID], sync.startedAt, sync.status)
+	setFlags(&detail.Summary, scope.FromContext(ctx))
 	return &detail, nil
 }
 
@@ -362,17 +375,10 @@ func (s *Service) writeAudit(ctx context.Context, actor *uint64, action string, 
 	_ = s.audit.Record(ctx, s.auditEvent(actor, action, id, ip, userAgent, payload))
 }
 
-type txAuditRecorder interface {
-	WithTx(tx *gorm.DB) *audit.Recorder
-}
-
-// recordTx binds the shared recorder to tx so the event commits or rolls back
-// with the change; recorders without WithTx (test doubles) record directly.
+// recordTx records through the shared recorder bound to tx; its error rolls
+// the transaction back.
 func (s *Service) recordTx(ctx context.Context, tx *gorm.DB, event audit.Event) error {
-	if recorder, ok := s.audit.(txAuditRecorder); ok {
-		return recorder.WithTx(tx).Record(ctx, event)
-	}
-	return s.audit.Record(ctx, event)
+	return s.audit.WithTx(tx).Record(ctx, event)
 }
 
 func actorIDOrNil(id uint64) *uint64 {

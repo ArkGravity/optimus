@@ -21,6 +21,7 @@ import (
 func TestHandler_Create_Returns200(t *testing.T) {
 	svc, _, _, cloudKey := setupSvc(t)
 	handler := NewHandler(svc)
+	handler.SetPermissionLookup(staticPermissions("assets:account:read", "assets:account:write"))
 	router := gin.New()
 	router.POST("/api/v1/assets/cloud-accounts", testActor(7), handler.Create)
 

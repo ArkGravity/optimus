@@ -332,7 +332,7 @@
       },
       "sync_queued": "Added to the sync queue",
       "delete_confirm": "Delete cloud account \"{name}\"? This cascades soft-delete to all discovered resources under it.",
-      "cascaded_resources": "Cascade soft-deleted {count} resource row(s)",
+      "deleted": "Cloud account deleted",
       "project_id": "Target project ID",
       "credential_project_info": "Credential home project (informational)",
       "credential_read_required": "Creating an account requires permission to read cloud credentials.",

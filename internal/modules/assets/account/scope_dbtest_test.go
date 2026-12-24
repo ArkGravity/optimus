@@ -6,14 +6,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
 
 	"github.com/stretchr/testify/require"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/infra/middleware"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
@@ -102,11 +109,28 @@ func TestAccountList_LimitedSummary(t *testing.T) {
 	require.Nil(t, limited.LastSyncAt)
 	require.Empty(t, limited.LastSyncStatus)
 	require.Zero(t, limited.ScopeRevision)
+	require.False(t, limited.Enabled)
+	require.True(t, limited.CreatedAt.IsZero())
+	require.True(t, limited.UpdatedAt.IsZero())
 	raw, err := json.Marshal(limited)
 	require.NoError(t, err)
-	require.Contains(t, string(raw), `"limited":true`)
-	require.Contains(t, string(raw), `"can_sync":false`)
-	require.NotContains(t, string(raw), "last_sync_at")
+	require.JSONEq(t, fmt.Sprintf(`{"id":%d,"name":"limited-a","provider":"aws","limited":true,"can_sync":false,"can_manage":false}`, a.ID), string(raw))
+	// The list envelope uses the same shape.
+	rawList, err := json.Marshal(got)
+	require.NoError(t, err)
+	var decoded struct {
+		Items []map[string]any `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(rawList, &decoded))
+	for _, item := range decoded.Items {
+		if uint64(item["id"].(float64)) == a.ID || uint64(item["id"].(float64)) == b.ID {
+			keys := make([]string, 0, len(item))
+			for k := range item {
+				keys = append(keys, k)
+			}
+			require.ElementsMatch(t, []string{"id", "name", "provider", "limited", "can_sync", "can_manage"}, keys)
+		}
+	}
 
 	operate := byID[b.ID]
 	require.True(t, operate.Limited)
@@ -121,6 +145,31 @@ func TestAccountList_LimitedSummary(t *testing.T) {
 	require.Equal(t, key.Name, whole.CloudKeyName)
 	require.Equal(t, 2, whole.RegionsCount)
 	require.Equal(t, int64(3), whole.ScopeRevision)
+	require.True(t, whole.Enabled)
+	rawWhole, err := json.Marshal(whole)
+	require.NoError(t, err)
+	require.Contains(t, string(rawWhole), `"enabled":true`)
+	require.Contains(t, string(rawWhole), `"cloudkey_id"`)
+
+	// The enabled filter matches only rows whose enabled flag is readable;
+	// list and total agree. a and b are enabled but limited.
+	enabled := true
+	filtered, err := svc.List(grantsCtx(g), ListQuery{Enabled: &enabled, Page: 1, Size: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), filtered.Total)
+	require.Len(t, filtered.Items, 1)
+	require.Equal(t, c.ID, filtered.Items[0].ID)
+	disabled := false
+	filtered, err = svc.List(grantsCtx(g), ListQuery{Enabled: &disabled, Page: 1, Size: 20})
+	require.NoError(t, err)
+	require.Zero(t, filtered.Total)
+	require.Empty(t, filtered.Items)
+	// manage also reads enabled.
+	manageB := scope.Grants{Actions: []scope.ActionGrant{actionGrant(b.ID, scope.ActionManage)}}
+	filtered, err = svc.List(grantsCtx(manageB), ListQuery{Enabled: &enabled, Page: 1, Size: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), filtered.Total)
+	require.Equal(t, b.ID, filtered.Items[0].ID)
 
 	// Absent grants deny everything.
 	none, err := svc.List(context.Background(), ListQuery{Page: 1, Size: 20})
@@ -128,17 +177,195 @@ func TestAccountList_LimitedSummary(t *testing.T) {
 	require.Zero(t, none.Total)
 	require.Empty(t, none.Items)
 
-	// include_deleted shows deleted rows only under whole-account read.
+	// Deleted accounts never return, whatever the grant.
 	require.NoError(t, gdb.Delete(&models.CloudAccount{}, c.ID).Error)
 	require.NoError(t, gdb.Delete(&models.CloudAccount{}, a.ID).Error)
-	deleted, err := svc.List(grantsCtx(g), ListQuery{Page: 1, Size: 20, IncludeDeleted: true})
+	deleted, err := svc.List(grantsCtx(g), ListQuery{Page: 1, Size: 20})
 	require.NoError(t, err)
-	ids := []uint64{}
-	for _, item := range deleted.Items {
-		ids = append(ids, item.ID)
+	require.Len(t, deleted.Items, 1)
+	require.Equal(t, b.ID, deleted.Items[0].ID)
+	require.Equal(t, int64(1), deleted.Total)
+}
+
+func TestAccountList_DeletedAccountAbsentEvenWithIncludeDeleted(t *testing.T) {
+	svc, repo, _, key := setupSvc(t)
+	gdb := repo.DB()
+	user := dbtest.SeedUser(t, gdb, "whole-reader")
+	a := seedScopedAccount(t, gdb, "deleted-later", key)
+	seedPolicy(t, gdb, user.ID, &a.ID, "resource_read")
+	seedPolicy(t, gdb, user.ID, nil, "resource_read")
+	_, err := svc.Delete(sysCtx(), 7, "", "", a.ID)
+	require.NoError(t, err)
+	g, err := scope.NewResolver(gdb).Resolve(context.Background(), gdb, user.ID)
+	require.NoError(t, err)
+	require.True(t, g.WholeAccountRead(a.ID), "the all-accounts policy still reads every account")
+	router := gin.New()
+	router.GET("/accounts", withGrants(user.ID, g), NewHandler(svc).List)
+	for _, path := range []string{"/accounts", "/accounts?include_deleted=true"} {
+		rec := serve(router, http.MethodGet, path, nil)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var body struct {
+			Data ListResponse `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+		require.Zero(t, body.Data.Total, path)
+		require.Empty(t, body.Data.Items, path)
 	}
-	require.ElementsMatch(t, []uint64{b.ID, c.ID}, ids)
-	require.Equal(t, int64(2), deleted.Total)
+}
+
+func withGrants(userID uint64, g scope.Grants) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Set(middleware.CtxKeyUserID, userID)
+		c.Request = c.Request.WithContext(scope.WithGrants(c.Request.Context(), g))
+		c.Next()
+	}
+}
+
+func staticPermissions(codes ...string) PermissionLookup {
+	return func(context.Context, uint64) ([]string, error) { return codes, nil }
+}
+
+func TestAccountWriteResponses_TrimmedWithoutAccountRead(t *testing.T) {
+	svc, _, _, key := setupSvc(t)
+	creator := scope.Grants{Actions: []scope.ActionGrant{{AllAccounts: true, Action: scope.ActionManage}}}
+	for _, tc := range []struct {
+		name   string
+		lookup PermissionLookup
+		full   bool
+	}{
+		{"withoutRead", staticPermissions("assets:account:write"), false},
+		{"lookupFails", func(context.Context, uint64) ([]string, error) { return nil, errors.New("cache down") }, false},
+		{"unwired", nil, false},
+		{"withRead", staticPermissions("assets:account:write", "assets:account:read"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := NewHandler(svc)
+			if tc.lookup != nil {
+				handler.SetPermissionLookup(tc.lookup)
+			}
+			router := gin.New()
+			router.POST("/accounts", withGrants(7, creator), handler.Create)
+			router.PUT("/accounts/:id", withGrants(7, creator), handler.Update)
+			check := func(rec *httptest.ResponseRecorder, id uint64) uint64 {
+				t.Helper()
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				var body struct {
+					Data map[string]any `json:"data"`
+				}
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+				got := uint64(body.Data["id"].(float64))
+				if id != 0 {
+					require.Equal(t, id, got)
+				}
+				if tc.full {
+					require.Contains(t, body.Data, "cloudkey_id")
+					require.Contains(t, body.Data, "enabled_regions")
+				} else {
+					require.Equal(t, map[string]any{"id": float64(got)}, body.Data)
+				}
+				return got
+			}
+			id := check(serve(router, http.MethodPost, "/accounts", CreateRequest{Name: "resp-" + tc.name, Provider: "aws", CloudKeyID: key.ID, EnabledRegions: []string{"us-east-1"}}), 0)
+			path := "/accounts/" + strconv.FormatUint(id, 10)
+			check(serve(router, http.MethodPut, path, UpdateRequest{}), id)
+			name := "renamed-" + tc.name
+			check(serve(router, http.MethodPut, path, UpdateRequest{Name: &name}), id)
+		})
+	}
+}
+
+func TestAccountUpdate_ImmutableFieldsGiveNoOracle(t *testing.T) {
+	svc, repo, _, key := setupSvc(t)
+	a := seedScopedAccount(t, repo.DB(), "oracle", key)
+	ctx := grantsCtx(scope.Grants{Actions: []scope.ActionGrant{actionGrant(a.ID, scope.ActionManage)}})
+	sameKey, otherKey := key.ID, key.ID+1
+	sameProvider, otherProvider := "aws", "gcp"
+	sameProject, otherProject := "", "x"
+	for _, req := range []UpdateRequest{
+		{CloudKeyID: &sameKey}, {CloudKeyID: &otherKey},
+		{Provider: &sameProvider}, {Provider: &otherProvider},
+		{ProjectID: &sameProject}, {ProjectID: &otherProject},
+	} {
+		_, err := svc.Update(ctx, 7, "", "", a.ID, req)
+		requireBizCode(t, err, errs.CodeAssetsConfig)
+	}
+}
+
+func TestAccountDelete_ResponseHasNoCounts(t *testing.T) {
+	svc, repo, _, key := setupSvc(t)
+	gdb := repo.DB()
+	a := seedScopedAccount(t, gdb, "delete-response", key)
+	require.NoError(t, gdb.Create(&models.AWSInstance{CloudAccountID: a.ID, Region: "us-east-1", InstanceID: "i-counted"}).Error)
+	handler := NewHandler(svc)
+	handler.SetPermissionLookup(staticPermissions("assets:account:delete"))
+	router := gin.New()
+	router.DELETE("/accounts/:id", withGrants(7, scope.Grants{Actions: []scope.ActionGrant{actionGrant(a.ID, scope.ActionManage)}}), handler.Delete)
+	rec := serve(router, http.MethodDelete, "/accounts/"+strconv.FormatUint(a.ID, 10), nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body struct {
+		Data map[string]any `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Equal(t, map[string]any{"id": float64(a.ID)}, body.Data)
+	var event models.AuditLog
+	require.NoError(t, gdb.Where("action = ? AND target_id = ?", "assets.cloud_account.delete", strconv.FormatUint(a.ID, 10)).First(&event).Error)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal(event.Payload, &payload))
+	require.EqualValues(t, 1, payload["cascaded_resources_count"])
+}
+
+func TestAccountDetail_FlagsMatchList(t *testing.T) {
+	svc, repo, _, key := setupSvc(t)
+	gdb := repo.DB()
+	a := seedScopedAccount(t, gdb, "flags-a", key)
+	b := seedScopedAccount(t, gdb, "flags-b", key)
+	for _, g := range []scope.Grants{
+		{Actions: []scope.ActionGrant{actionGrant(a.ID, scope.ActionManage), actionGrant(b.ID, scope.ActionManage)}},
+		{Read: []scope.ReadGrant{readGrant(a.ID, allFamilies...), readGrant(b.ID, allFamilies...)}, Actions: []scope.ActionGrant{actionGrant(a.ID, scope.ActionOperate)}},
+		scope.System(),
+	} {
+		list, err := svc.List(grantsCtx(g), ListQuery{Page: 1, Size: 20})
+		require.NoError(t, err)
+		require.Len(t, list.Items, 2)
+		for _, item := range list.Items {
+			detail, err := svc.Get(grantsCtx(g), item.ID)
+			require.NoError(t, err)
+			require.Equal(t, item.CanSync, detail.CanSync)
+			require.Equal(t, item.CanManage, detail.CanManage)
+		}
+	}
+	renamed := "flags-renamed"
+	manage := grantsCtx(scope.Grants{Actions: []scope.ActionGrant{actionGrant(a.ID, scope.ActionManage)}})
+	updated, err := svc.Update(manage, 7, "", "", a.ID, UpdateRequest{Name: &renamed})
+	require.NoError(t, err)
+	require.True(t, updated.CanSync)
+	require.True(t, updated.CanManage)
+	created, err := svc.Create(grantsCtx(scope.Grants{Actions: []scope.ActionGrant{{AllAccounts: true, Action: scope.ActionManage}}}), 7, "", "", CreateRequest{Name: "flags-c", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: []string{"us-east-1"}})
+	require.NoError(t, err)
+	require.True(t, created.CanSync)
+	require.True(t, created.CanManage)
+}
+
+func TestAccountName_ConflictIsGeneric(t *testing.T) {
+	svc, repo, _, key := setupSvc(t)
+	gdb := repo.DB()
+	seedScopedAccount(t, gdb, "hidden-name", key)
+	other := seedScopedAccount(t, gdb, "mine", key)
+	creator := grantsCtx(scope.Grants{Actions: []scope.ActionGrant{{AllAccounts: true, Action: scope.ActionManage}}})
+	_, err := svc.Create(creator, 7, "", "", CreateRequest{Name: "hidden-name", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: []string{"us-east-1"}})
+	requireNameUnavailable(t, err)
+	hidden := "hidden-name"
+	_, err = svc.Update(creator, 7, "", "", other.ID, UpdateRequest{Name: &hidden})
+	requireNameUnavailable(t, err)
+	// The database unique-violation branch uses the same message.
+	requireNameUnavailable(t, repo.Create(context.Background(), &models.CloudAccount{Name: "hidden-name", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: models.StringArray{"us-east-1"}}))
+}
+
+func requireNameUnavailable(t *testing.T, err error) {
+	t.Helper()
+	requireBizCode(t, err, errs.CodeAssetsCloudAccountNameConflict)
+	be, _ := apperr.AsBiz(err)
+	require.Equal(t, "cloud account name unavailable", be.Message)
 }
 
 func TestAccountGet_RequiresWholeAccountRead(t *testing.T) {
@@ -275,17 +502,25 @@ func TestAccountDelete_RemovesPoliciesAtomically(t *testing.T) {
 	all := seedPolicy(t, gdb, user.ID, nil, "resource_read")
 	ctx := grantsCtx(scope.Grants{Actions: []scope.ActionGrant{actionGrant(a.ID, scope.ActionManage)}})
 
-	failing := NewService(repo, &fakeAudit{err: errors.New("audit down")}, nil)
-	_, err := failing.Delete(ctx, 0, "", "", a.ID)
-	require.Error(t, err)
+	// The real recorder fails inside the transaction: a trigger rejects the
+	// delete event, so account, resources, policies and audit all roll back.
+	svc := NewService(repo, audit.NewRecorder(gdb), nil)
+	require.NoError(t, gdb.Exec(`CREATE FUNCTION fail_account_delete_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'audit down'; END $$`).Error)
+	require.NoError(t, gdb.Exec(`CREATE TRIGGER fail_account_delete_audit BEFORE INSERT ON audit_logs
+FOR EACH ROW WHEN (NEW.action = 'assets.cloud_account.delete') EXECUTE FUNCTION fail_account_delete_audit()`).Error)
+	_, err := svc.Delete(ctx, 0, "", "", a.ID)
+	require.ErrorContains(t, err, "audit down")
 	var alive models.CloudAccount
 	require.NoError(t, gdb.First(&alive, a.ID).Error)
 	require.NoError(t, gdb.First(&models.AWSInstance{}, instance.ID).Error)
-	var policyCount int64
+	var policyCount, auditCount int64
 	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Count(&policyCount).Error)
 	require.Equal(t, int64(4), policyCount)
+	require.NoError(t, gdb.Model(&models.AuditLog{}).Where("action = ?", "assets.cloud_account.delete").Count(&auditCount).Error)
+	require.Zero(t, auditCount)
+	require.NoError(t, gdb.Exec(`DROP TRIGGER fail_account_delete_audit ON audit_logs`).Error)
 
-	svc := NewService(repo, audit.NewRecorder(gdb), nil)
 	cascaded, err := svc.Delete(ctx, 0, "", "", a.ID)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), cascaded)

@@ -332,7 +332,7 @@
       },
       "sync_queued": "已加入同步队列",
       "delete_confirm": "确认删除云账号「{name}」？删除将级联软删该账号下所有发现的资源。",
-      "cascaded_resources": "已级联软删 {count} 条资源记录",
+      "deleted": "云账号已删除",
       "project_id": "目标项目 ID",
       "credential_project_info": "凭据所属项目（仅供参考）",
       "credential_read_required": "创建云账号需要读取云凭据的权限。",

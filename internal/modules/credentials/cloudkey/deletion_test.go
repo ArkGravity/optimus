@@ -70,11 +70,10 @@ func TestDeleteAfterCloudAccountCleanupPreservesHistory(t *testing.T) {
 	var historicalRun models.AssetsSyncRun
 	require.NoError(t, db.First(&historicalRun, run.ID).Error)
 	require.Equal(t, row.ID, historicalRun.CloudAccountID)
-	list, err := accounts.List(ctx, account.ListQuery{IncludeDeleted: true})
+	// Deleted accounts are never listed; the detached history is checked above.
+	list, err := accounts.List(ctx, account.ListQuery{})
 	require.NoError(t, err)
-	require.Len(t, list.Items, 1)
-	require.Zero(t, list.Items[0].CloudKeyID)
-	require.Empty(t, list.Items[0].CloudKeyName)
+	require.Empty(t, list.Items)
 	var audits []models.AuditLog
 	require.NoError(t, db.Where("action = ? AND target_type = ? AND target_id = ?", "credentials.delete", "credentials.cloud_key", strconv.FormatUint(key.ID, 10)).Find(&audits).Error)
 	require.Len(t, audits, 1)

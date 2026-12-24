@@ -353,6 +353,24 @@ func (g Grants) Can(a Action, accountID uint64) bool {
 	return false
 }
 
+// ActionPredicate matches accounts on which an action grant allows a, with the
+// same semantics as Can (manage implies operate).
+func (g Grants) ActionPredicate(col string, a Action) (string, []any) {
+	ids := map[uint64]struct{}{}
+	all := g.system
+	for _, ag := range g.Actions {
+		if ag.Action != a && !(ag.Action == ActionManage && a == ActionOperate) {
+			continue
+		}
+		if ag.AllAccounts {
+			all = true
+		} else if ag.AccountID != 0 {
+			ids[ag.AccountID] = struct{}{}
+		}
+	}
+	return idPredicate(col, all, ids)
+}
+
 // CanCreateAccount reports whether the scope holds manage on all accounts.
 func (g Grants) CanCreateAccount() bool {
 	if g.system {

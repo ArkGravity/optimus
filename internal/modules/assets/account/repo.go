@@ -121,8 +121,9 @@ func (r *Repo) Transaction(ctx context.Context, fn func(tx *gorm.DB) error) erro
 	return r.db.WithContext(ctx).Transaction(fn)
 }
 
-// List returns the accounts visible under g. Soft-deleted rows appear with
-// IncludeDeleted only where g reads the whole account.
+// List returns the live accounts visible under g; soft-deleted accounts are
+// never listed. The enabled filter matches only rows whose enabled flag g may
+// read (full detail), so list and count never reveal it for limited rows.
 func (r *Repo) List(ctx context.Context, q ListQuery, g scope.Grants) ([]Summary, int64, error) {
 	_, size, offset, err := paginationOffset(q.Page, q.Size)
 	if err != nil {
@@ -131,10 +132,6 @@ func (r *Repo) List(ctx context.Context, q ListQuery, g scope.Grants) ([]Summary
 	tx := r.db.WithContext(ctx).Model(&models.CloudAccount{})
 	visible, visibleArgs := g.AccountVisiblePredicate("id")
 	tx = tx.Where(visible, visibleArgs...)
-	if q.IncludeDeleted {
-		whole, wholeArgs := g.WholeAccountReadPredicate("id")
-		tx = tx.Unscoped().Where("(deleted_at IS NULL OR "+whole+")", wholeArgs...)
-	}
 	if value := strings.TrimSpace(q.Q); value != "" {
 		tx = tx.Where("name ILIKE ?", "%"+value+"%")
 	}
@@ -142,7 +139,8 @@ func (r *Repo) List(ctx context.Context, q ListQuery, g scope.Grants) ([]Summary
 		tx = tx.Where("provider = ?", provider)
 	}
 	if q.Enabled != nil {
-		tx = tx.Where("enabled = ?", *q.Enabled)
+		readable, readableArgs := detailReadablePredicate(g, "id")
+		tx = tx.Where("enabled = ?", *q.Enabled).Where(readable, readableArgs...)
 	}
 
 	var total int64
@@ -168,6 +166,13 @@ func (r *Repo) List(ctx context.Context, q ListQuery, g scope.Grants) ([]Summary
 		items = append(items, toSummary(rows[i], "", sync.startedAt, sync.status))
 	}
 	return items, total, nil
+}
+
+// detailReadablePredicate is the SQL form of CanReadDetail.
+func detailReadablePredicate(g scope.Grants, col string) (string, []any) {
+	whole, wholeArgs := g.WholeAccountReadPredicate(col)
+	manage, manageArgs := g.ActionPredicate(col, scope.ActionManage)
+	return "(" + whole + " OR " + manage + ")", append(wholeArgs, manageArgs...)
 }
 
 func paginationOffset(page, size int) (int, int, int, error) {
@@ -372,7 +377,7 @@ func mapWriteError(err error) error {
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "uq_cloud_accounts_name_alive" {
-		return apperr.Wrap(err, errs.CodeAssetsCloudAccountNameConflict, errs.KeyCloudAccountNameConflict, "cloud account name already exists")
+		return apperr.Wrap(err, errs.CodeAssetsCloudAccountNameConflict, errs.KeyCloudAccountNameConflict, nameUnavailableMessage)
 	}
 	return err
 }

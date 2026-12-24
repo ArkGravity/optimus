@@ -15,7 +15,6 @@ export interface AssetsAccountListParams {
   q?: string
   provider?: Provider
   enabled?: boolean
-  include_deleted?: boolean
   page?: number
   size?: number
 }
@@ -47,7 +46,7 @@ export function makeAssetsAccountApi(client: AxiosInstance) {
       return response.data.data
     },
     remove: async (id: number) => {
-      const response = await client.delete<Envelope<{ cascaded_resources_count: number }>>(`${base}/${id}`)
+      const response = await client.delete<Envelope<{ id: number }>>(`${base}/${id}`)
       return response.data.data
     },
     triggerSync: async (id: number) => {

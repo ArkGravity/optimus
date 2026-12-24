@@ -22,7 +22,7 @@ function makeApi() {
     list: vi.fn().mockResolvedValue({ items: [row], total: 1 }),
     get: vi.fn().mockResolvedValue({ ...row, enabled_regions: ['eu-west-1'], description: '' }),
     create: vi.fn(), update: vi.fn(),
-    remove: vi.fn().mockResolvedValue({ cascaded_resources_count: 4 }),
+    remove: vi.fn().mockResolvedValue({ id: 3 }),
     triggerSync: vi.fn().mockResolvedValue({ queued: true, started_at: '2026-07-16T10:01:00Z' }),
   }
 }
@@ -104,7 +104,7 @@ describe('CloudAccount List', () => {
     await wrapper.find('.confirm-delete').trigger('click')
     await nextTick(); await nextTick()
     expect(api.remove).toHaveBeenCalledWith(3)
-    expect(success).toHaveBeenCalledWith('assets.account.cascaded_resources:4')
+    expect(success).toHaveBeenCalledWith('assets.account.deleted')
     expect(api.list).toHaveBeenCalledTimes(2)
   })
 

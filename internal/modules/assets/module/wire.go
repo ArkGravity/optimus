@@ -159,6 +159,7 @@ func (m *Module) MountRoutes(protected *gin.RouterGroup, cache *rbac.PermissionC
 	requirePermission := func(code string) gin.HandlerFunc {
 		return middleware.RequirePermission(cache, code)
 	}
+	m.accountHandler.SetPermissionLookup(cache.Get)
 	m.accountHandler.Mount(group, requirePermission)
 	m.instanceHandler.Mount(group, requirePermission)
 	m.firewallHandler.Mount(group, requirePermission)

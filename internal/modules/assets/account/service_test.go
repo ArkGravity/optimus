@@ -4,6 +4,7 @@ package account
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"sync"
@@ -35,6 +36,10 @@ func (f *fakeAudit) Record(_ context.Context, event audit.Event) error {
 	return f.err
 }
 
+// WithTx returns the real recorder bound to tx: transactional events (account
+// delete) land in audit_logs, not in events.
+func (f *fakeAudit) WithTx(tx *gorm.DB) *audit.Recorder { return audit.NewRecorder(tx) }
+
 func (f *fakeAudit) snapshot() []audit.Event {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -51,6 +56,8 @@ func setupSvc(t *testing.T) (*Service, *Repo, *fakeAudit, *models.CredentialClou
 	repo, gdb := setupRepo(t)
 	recorder := &fakeAudit{}
 	cloudKey := dbtest.SeedCloudKey(t, gdb, "ck-"+t.Name())
+	// Actor 7 must exist: transactional audit rows reference users.
+	require.NoError(t, gdb.Create(&models.User{ID: 7, Username: "actor-7", Email: "actor-7@example.test", PasswordHash: "unused"}).Error)
 	return NewService(repo, recorder, nil), repo, recorder, cloudKey
 }
 
@@ -244,7 +251,7 @@ func TestService_Update_RegionShrinkageCascades(t *testing.T) {
 }
 
 func TestService_Delete_CascadesAllRegions(t *testing.T) {
-	svc, repo, recorder, cloudKey := setupSvc(t)
+	svc, repo, _, cloudKey := setupSvc(t)
 	detail, err := svc.Create(sysCtx(), 7, "", "", CreateRequest{
 		Name: "prod", Provider: "aws", CloudKeyID: cloudKey.ID,
 		EnabledRegions: []string{"us-east-1", "us-west-2"},
@@ -258,15 +265,15 @@ func TestService_Delete_CascadesAllRegions(t *testing.T) {
 	require.EqualValues(t, 8, cascaded)
 	_, err = repo.FindByID(sysCtx(), detail.ID)
 	requireBizCode(t, err, errs.CodeAssetsCloudAccountNotFound)
-	events := recorder.snapshot()
-	event := events[len(events)-1]
-	require.Equal(t, "assets.cloud_account.delete", event.Action)
+	var event models.AuditLog
+	require.NoError(t, repo.DB().Where("action = ?", "assets.cloud_account.delete").First(&event).Error)
 	require.Equal(t, "cloud_account", event.TargetType)
 	require.Equal(t, detail.ID, parseTargetID(t, event.TargetID))
 	require.Equal(t, uint64(7), *event.UserID)
 	require.Equal(t, "delete-ip", event.IP)
 	require.Equal(t, "delete-ua", event.UserAgent)
-	payload := event.Payload.(map[string]any)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal(event.Payload, &payload))
 	require.Equal(t, "prod", payload["name"])
 	require.EqualValues(t, 8, payload["cascaded_resources_count"])
 }

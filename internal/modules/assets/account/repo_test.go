@@ -138,10 +138,11 @@ func TestRepo_ListFiltersPaginationAndDeleted(t *testing.T) {
 	require.EqualValues(t, 1, total)
 	require.Len(t, items, 1)
 	require.Equal(t, "prod-a", items[0].Name)
-	items, total, err = r.List(ctx, ListQuery{IncludeDeleted: true, Page: 2, Size: 2}, scope.System())
+	// Soft-deleted accounts are never listed, even under the System scope.
+	items, total, err = r.List(ctx, ListQuery{Page: 1, Size: 20}, scope.System())
 	require.NoError(t, err)
-	require.EqualValues(t, 3, total)
-	require.Len(t, items, 1)
+	require.EqualValues(t, 2, total)
+	require.Len(t, items, 2)
 }
 
 func TestRepo_UpdateCountAndCloudKeyNames(t *testing.T) {
