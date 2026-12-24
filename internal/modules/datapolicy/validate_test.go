@@ -2,6 +2,7 @@ package datapolicy
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -221,4 +222,64 @@ func TestCheckRegions(t *testing.T) {
 	be, ok := apperr.AsBiz(err)
 	require.True(t, ok)
 	require.Equal(t, apperr.CodeValidation, be.Code)
+}
+
+func TestValidate_RejectsIDsBeyondBigint(t *testing.T) {
+	huge := uint64(math.MaxInt64) + 1
+	in := baseRead()
+	in.SubjectID = huge
+	_, err := validate(in, true)
+	requireValidation(t, err)
+	in = baseRead()
+	in.CloudAccountID = &huge
+	_, err = validate(in, true)
+	requireValidation(t, err)
+	in = baseRead()
+	in.SubjectID = math.MaxInt64
+	in.CloudAccountID = u64(math.MaxInt64)
+	_, err = validate(in, true)
+	require.NoError(t, err)
+}
+
+func requireValidation(t *testing.T, err error) {
+	t.Helper()
+	be, ok := apperr.AsBiz(err)
+	require.True(t, ok, "want validation error, got %v", err)
+	require.Equal(t, apperr.CodeValidation, be.Code)
+}
+
+func TestDecodeInput(t *testing.T) {
+	bad := map[string]string{
+		"unknown field (typo)":   `{"kind":"resource_read","region":["us-east-1"]}`,
+		"null tag value":         `{"tag_exact":{"env":null}}`,
+		"number tag value":       `{"tag_exact":{"env":1}}`,
+		"object tag value":       `{"tag_exact":{"env":{}}}`,
+		"tag_exact not object":   `{"tag_exact":["a"]}`,
+		"trailing data":          `{"kind":"resource_read"} {}`,
+		"not an object":          `[]`,
+		"empty body":             ``,
+		"string subject id":      `{"subject_id":"1"}`,
+		"negative account id":    `{"cloud_account_id":-1}`,
+		"id beyond uint64":       `{"subject_id":18446744073709551616}`,
+		"nested unknown in root": `{"name":"x","Name2":"y"}`,
+	}
+	for name, body := range bad {
+		t.Run(name, func(t *testing.T) {
+			_, err := decodeInput(strings.NewReader(body))
+			requireValidation(t, err)
+		})
+	}
+
+	in, err := decodeInput(strings.NewReader(`{"name":"p","subject_type":"user","subject_id":1,
+		"kind":"resource_read","account_mode":"one","cloud_account_id":2,"families":["instance"],
+		"regions":["r"],"name_pattern":"x*","tag_exact":{"env":"","team":"dba"},"tag_present":["o"],
+		"confirm_all_accounts":false}`))
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"env": "", "team": "dba"}, in.TagExact)
+	require.Equal(t, uint64(2), *in.CloudAccountID)
+	require.Equal(t, []string{"r"}, in.Regions)
+
+	in, err = decodeInput(strings.NewReader(`{"tag_exact":null}`))
+	require.NoError(t, err)
+	require.Nil(t, in.TagExact)
 }

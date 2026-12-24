@@ -9,6 +9,7 @@ import (
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/infra/middleware"
+	"github.com/ArkGravity/optimus/internal/infra/permissions"
 	"github.com/ArkGravity/optimus/internal/infra/response"
 )
 
@@ -57,16 +58,28 @@ func (h *Handler) writeView(c *gin.Context, v *PolicyView) {
 }
 
 func (h *Handler) canRead(c *gin.Context) bool {
-	if h.permissions == nil {
-		return false
-	}
-	codes, err := h.permissions(c.Request.Context(), h.actor(c))
-	return err == nil && slices.Contains(codes, readCode)
+	ok, err := h.hasCode(c, readCode)
+	return err == nil && ok
 }
 
+// hasCode reports whether the caller holds code in the shared permission
+// cache. A nil lookup holds nothing; a lookup error is returned so callers
+// fail closed.
+func (h *Handler) hasCode(c *gin.Context, code string) (bool, error) {
+	if h.permissions == nil {
+		return false, nil
+	}
+	codes, err := h.permissions(c.Request.Context(), h.actor(c))
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(codes, code), nil
+}
+
+// parseUint parses a positive ID that fits the BIGINT columns.
 func parseUint(s string) (uint64, bool) {
 	id, err := strconv.ParseUint(s, 10, 64)
-	return id, err == nil && id != 0
+	return id, err == nil && id != 0 && validID(id)
 }
 
 func (h *Handler) parseID(c *gin.Context) (uint64, bool) {
@@ -75,10 +88,6 @@ func (h *Handler) parseID(c *gin.Context) (uint64, bool) {
 		response.Error(c, apperr.New(apperr.CodeBadRequest, "common.bad_request", "invalid id"))
 	}
 	return id, ok
-}
-
-func validationError(c *gin.Context) {
-	response.Error(c, apperr.New(apperr.CodeValidation, "common.validation", "invalid request body"))
 }
 
 // list returns data policies, optionally filtered.
@@ -146,12 +155,12 @@ func (h *Handler) get(c *gin.Context) {
 // @Failure  401  {object} response.Envelope
 // @Failure  403  {object} response.Envelope
 // @Failure  422  {object} response.Envelope "46101 target account invalid, 46102 subject invalid"
-// @Description account_mode=all requires confirm_all_accounts=true. Returns the full policy only to callers holding system:data_policy:read; otherwise data is {id}.
+// @Description account_mode=all requires confirm_all_accounts=true. Unknown fields and non-string tag values are rejected (40002). Returns the full policy only to callers holding system:data_policy:read; otherwise data is {id}.
 // @Router   /system/data-policies [post]
 func (h *Handler) create(c *gin.Context) {
-	var in PolicyInput
-	if err := c.ShouldBindJSON(&in); err != nil {
-		validationError(c)
+	in, err := decodeInput(c.Request.Body)
+	if err != nil {
+		response.Error(c, err)
 		return
 	}
 	out, err := h.svc.Create(c.Request.Context(), h.actor(c), c.ClientIP(), c.Request.UserAgent(), in)
@@ -176,16 +185,16 @@ func (h *Handler) create(c *gin.Context) {
 // @Failure  403  {object} response.Envelope
 // @Failure  404  {object} response.Envelope
 // @Failure  422  {object} response.Envelope "46101 target account invalid, 46102 subject invalid"
-// @Description Replaces the whole policy. Returns the full policy only to callers holding system:data_policy:read; otherwise data is {id}.
+// @Description Replaces the whole policy. Unknown fields and non-string tag values are rejected (40002). Returns the full policy only to callers holding system:data_policy:read; otherwise data is {id}.
 // @Router   /system/data-policies/{id} [put]
 func (h *Handler) update(c *gin.Context) {
 	id, ok := h.parseID(c)
 	if !ok {
 		return
 	}
-	var in PolicyInput
-	if err := c.ShouldBindJSON(&in); err != nil {
-		validationError(c)
+	in, err := decodeInput(c.Request.Body)
+	if err != nil {
+		response.Error(c, err)
 		return
 	}
 	out, err := h.svc.Update(c.Request.Context(), h.actor(c), c.ClientIP(), c.Request.UserAgent(), id, in)
@@ -273,15 +282,20 @@ func (h *Handler) subjectOptions(c *gin.Context) {
 // @Failure  401  {object} response.Envelope
 // @Failure  403  {object} response.Envelope
 // @Failure  422  {object} response.Envelope "46101 target account invalid"
-// @Description Counts per family of the draft, intersected with the caller's own resource read grants.
+// @Description Counts per family of the draft, intersected with the caller's own resource read grants. Callers without assets:resource:read get zero for every family. Unknown fields and non-string tag values are rejected (40002).
 // @Router   /system/data-policies/preview [post]
 func (h *Handler) preview(c *gin.Context) {
-	var in PolicyInput
-	if err := c.ShouldBindJSON(&in); err != nil {
-		validationError(c)
+	in, err := decodeInput(c.Request.Body)
+	if err != nil {
+		response.Error(c, err)
 		return
 	}
-	out, err := h.svc.Preview(c.Request.Context(), h.actor(c), in)
+	canReadAssets, err := h.hasCode(c, permissions.PermAssetsResourceRead)
+	if err != nil {
+		response.Error(c, apperr.Wrap(err, apperr.CodeInternal, "common.internal", "permission lookup failed"))
+		return
+	}
+	out, err := h.svc.Preview(c.Request.Context(), h.actor(c), in, canReadAssets)
 	if err != nil {
 		response.Error(c, err)
 		return

@@ -112,3 +112,58 @@ func TestDataPolicyRoutes_Gates(t *testing.T) {
 	status, _, _ = do(admin, http.MethodDelete, base+"/"+id, ``)
 	require.Equal(t, http.StatusOK, status)
 }
+
+// TestDataPolicyRoutes_PreviewNeedsAssetRead: two editors hold the same
+// non-empty data policy; only the one with assets:resource:read sees counts.
+func TestDataPolicyRoutes_PreviewNeedsAssetRead(t *testing.T) {
+	goose.SetBaseFS(nil)
+	gdb, td := db.StartTestPostgres(t, filepath.Join("..", "..", "migrations"))
+	t.Cleanup(td)
+	_, err := permissions.Register(context.Background(), gdb, permissions.All)
+	require.NoError(t, err)
+	withRead := userWithCodes(t, gdb, "with-read", "system:data_policy:write", "assets:resource:read")
+	withoutRead := userWithCodes(t, gdb, "without-read", "system:data_policy:write")
+	key := &models.CredentialCloudKey{Name: "k", Provider: "aws", AccessKeyIDEnc: []byte("a"), SecretAccessKeyEnc: []byte("s")}
+	require.NoError(t, gdb.Create(key).Error)
+	acc := &models.CloudAccount{Name: "acc", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: models.StringArray{"us-east-1"}, Enabled: true}
+	require.NoError(t, gdb.Create(acc).Error)
+	require.NoError(t, gdb.Create(&models.AWSInstance{CloudAccountID: acc.ID, Region: "us-east-1", InstanceID: "i-1", LastSeenAt: time.Now()}).Error)
+
+	cache := rbac.NewPermissionCache(gdb, time.Minute)
+	svc := datapolicy.NewService(datapolicy.NewRepo(gdb), account.NewRepo(gdb), scope.NewResolver(gdb), query.NewRepo(gdb), audit.NewRecorder(gdb))
+	for _, uid := range []uint64{withRead, withoutRead} {
+		_, err := svc.Create(context.Background(), 0, "", "", datapolicy.PolicyInput{
+			Name: "p", SubjectType: "user", SubjectID: uid, Kind: "resource_read",
+			AccountMode: "one", CloudAccountID: &acc.ID, Families: []string{"instance"},
+		})
+		require.NoError(t, err)
+	}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	protected := r.Group("/api/v1", func(c *gin.Context) {
+		uid, _ := strconv.ParseUint(c.GetHeader("X-Test-User"), 10, 64)
+		c.Set(middleware.CtxKeyUserID, uid)
+	})
+	mountDataPolicyRoutes(protected, datapolicy.NewHandler(svc, cache.Get), cache)
+
+	preview := func(uid uint64) datapolicy.PreviewResult {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/system/data-policies/preview",
+			bytes.NewBufferString(`{"kind":"resource_read","account_mode":"all","families":["instance"]}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Test-User", strconv.FormatUint(uid, 10))
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var env struct {
+			Data datapolicy.PreviewResult `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
+		return env.Data
+	}
+	got := preview(withRead)
+	require.NotNil(t, got.Counts.Instance)
+	require.Equal(t, int64(1), *got.Counts.Instance)
+	got = preview(withoutRead)
+	require.NotNil(t, got.Counts.Instance)
+	require.Zero(t, *got.Counts.Instance)
+}

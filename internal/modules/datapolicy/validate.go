@@ -1,7 +1,11 @@
 package datapolicy
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
+	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -36,6 +40,50 @@ var (
 	conditionFamilies = []string{"database", "instance"}
 	validActions      = []string{"operate", "manage"}
 )
+
+// maxBodyBytes caps a policy request body; a longer body fails to decode.
+const maxBodyBytes = 1 << 20
+
+func invalidBody() error {
+	return apperr.New(apperr.CodeValidation, "common.validation", "invalid request body")
+}
+
+// decodeInput strictly decodes a create, update or preview body: one JSON
+// object, no unknown fields (a typo such as "region" must not silently drop a
+// restriction), no trailing data, and tag_exact values that are JSON strings
+// (null or numbers are rejected; "" is a legitimate value).
+func decodeInput(r io.Reader) (PolicyInput, error) {
+	var aux struct {
+		PolicyInput
+		// Shadows PolicyInput.TagExact so each value can be type-checked.
+		TagExact map[string]json.RawMessage `json:"tag_exact"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&aux); err != nil {
+		return PolicyInput{}, invalidBody()
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return PolicyInput{}, invalidBody()
+	}
+	in := aux.PolicyInput
+	in.TagExact = nil
+	if aux.TagExact != nil {
+		in.TagExact = make(map[string]string, len(aux.TagExact))
+		for k, raw := range aux.TagExact {
+			raw = bytes.TrimSpace(raw)
+			var v string
+			if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &v) != nil {
+				return PolicyInput{}, invalid("tag_exact_invalid", "exact tag values must be strings")
+			}
+			in.TagExact[k] = v
+		}
+	}
+	return in, nil
+}
+
+// validID reports whether id fits the BIGINT columns.
+func validID(id uint64) bool { return id <= math.MaxInt64 }
 
 // normalized is a validated input in storage form. policy has no ID,
 // CreatedBy or timestamps.
@@ -95,6 +143,9 @@ func validate(in PolicyInput, saving bool) (*normalized, error) {
 		if in.SubjectID == 0 {
 			return nil, invalid("subject_required", "subject is required")
 		}
+		if !validID(in.SubjectID) {
+			return nil, invalid("subject_invalid_id", "subject ID is out of range")
+		}
 		id := in.SubjectID
 		switch in.SubjectType {
 		case SubjectUser:
@@ -113,6 +164,9 @@ func validate(in PolicyInput, saving bool) (*normalized, error) {
 	case modeOne:
 		if in.CloudAccountID == nil || *in.CloudAccountID == 0 {
 			return nil, invalid("account_required", "a cloud account is required")
+		}
+		if !validID(*in.CloudAccountID) {
+			return nil, invalid("account_invalid_id", "cloud account ID is out of range")
 		}
 		id := *in.CloudAccountID
 		p.CloudAccountID = &id

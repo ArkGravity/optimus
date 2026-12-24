@@ -43,7 +43,11 @@ type ViewRow struct {
 	UpdatedAt      time.Time
 	SubjectName    string
 	AccountName    string
+	// Effective only: the target account's liveness and enabled regions,
+	// read in the same statement (snapshot) as the policy.
 	Source         string
+	AccountLive    bool
+	AccountRegions models.StringArray `gorm:"type:text[]"`
 }
 
 // viewSelect projects a policy with the names of its subject and account.
@@ -122,13 +126,16 @@ func getView(db *gorm.DB, id uint64) (*ViewRow, error) {
 	return &rows[0], nil
 }
 
-// effectiveSQL mirrors scope.Resolver: policies whose subject is the user, a
-// live group the user belongs to, or a live role the user holds; nothing for a
-// deleted or disabled user.
+// effectiveSQL mirrors scope.Resolver's selection: policies whose subject is
+// the user, a live group the user belongs to, or a live role the user holds;
+// nothing for a deleted or disabled user. The service then applies
+// scope.PolicyGrants to drop what Resolve drops.
 const effectiveSQL = viewSelect + `,
        CASE WHEN p.user_id IS NOT NULL THEN 'direct'
             WHEN p.group_id IS NOT NULL THEN 'group'
-            ELSE 'role' END AS source` + viewFrom + `
+            ELSE 'role' END AS source,
+       (a.id IS NOT NULL AND a.deleted_at IS NULL) AS account_live,
+       COALESCE(a.enabled_regions, '{}') AS account_regions` + viewFrom + `
 WHERE EXISTS (SELECT 1 FROM users me WHERE me.id = @uid AND me.deleted_at IS NULL AND me.status = 'enabled')
   AND (
     p.user_id = @uid

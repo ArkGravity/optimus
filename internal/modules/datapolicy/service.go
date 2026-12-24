@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strconv"
 
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
@@ -94,6 +95,9 @@ func (s *Service) List(ctx context.Context, q ListQuery) ([]PolicyView, error) {
 	} else if q.SubjectID != 0 {
 		return nil, invalid("subject_type_required", "subject_id requires subject_type")
 	}
+	if !validID(q.SubjectID) || !validID(q.AccountID) {
+		return nil, invalid("id_out_of_range", "ID is out of range")
+	}
 	if q.Kind != "" && q.Kind != kindResourceRead && q.Kind != kindAccountAction {
 		return nil, invalid("kind_invalid", "kind must be resource_read or account_action")
 	}
@@ -113,7 +117,16 @@ func (s *Service) List(ctx context.Context, q ListQuery) ([]PolicyView, error) {
 }
 
 func (s *Service) Get(ctx context.Context, id uint64) (*PolicyView, error) {
-	row, err := s.repo.Get(ctx, id)
+	if !validID(id) {
+		return nil, errNotFound()
+	}
+	return viewOf(s.repo.DB().WithContext(ctx), id)
+}
+
+// viewOf reads one policy view through db (inside a write transaction, so a
+// delete committed right after the write cannot turn success into 404).
+func viewOf(db *gorm.DB, id uint64) (*PolicyView, error) {
+	row, err := getView(db, id)
 	if err != nil {
 		return nil, mapNotFound(err)
 	}
@@ -188,6 +201,7 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, in 
 	if actorID != 0 {
 		p.CreatedBy = &actorID
 	}
+	var view *PolicyView
 	err = s.repo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := s.lockTargets(ctx, tx, n, nil); err != nil {
 			return err
@@ -195,25 +209,33 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, in 
 		if err := CreateTx(tx, &p); err != nil {
 			return err
 		}
-		return s.audit.WithTx(tx).Record(ctx, audit.Event{
+		if err := s.audit.WithTx(tx).Record(ctx, audit.Event{
 			UserID: actorOrNil(actorID), Action: "data_policy.create", TargetType: targetType, TargetID: idStr(p.ID),
 			Payload: summaryOf(p.ID, &p),
 			IP:      ip, UserAgent: ua,
-		})
+		}); err != nil {
+			return err
+		}
+		view, err = viewOf(tx, p.ID)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return s.Get(ctx, p.ID)
+	return view, nil
 }
 
 // Update replaces the policy. Retargeting (a new subject or account) takes
 // the same locks as Create, plus the old account's row lock.
 func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id uint64, in PolicyInput) (*PolicyView, error) {
+	if !validID(id) {
+		return nil, errNotFound()
+	}
 	n, err := validate(in, true)
 	if err != nil {
 		return nil, err
 	}
+	var view *PolicyView
 	for attempt := 0; ; attempt++ {
 		err = s.repo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			// Read the old target first so the account locks are taken
@@ -236,14 +258,18 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 			if err := UpdateTx(tx, id, &n.policy); err != nil {
 				return err
 			}
-			return s.audit.WithTx(tx).Record(ctx, audit.Event{
+			if err := s.audit.WithTx(tx).Record(ctx, audit.Event{
 				UserID: actorOrNil(actorID), Action: "data_policy.update", TargetType: targetType, TargetID: idStr(id),
 				Payload: map[string]any{
 					"before": targetSummary(locked),
 					"after":  summaryOf(id, &n.policy),
 				},
 				IP: ip, UserAgent: ua,
-			})
+			}); err != nil {
+				return err
+			}
+			view, err = viewOf(tx, id)
+			return err
 		})
 		if errors.Is(err, errTargetMoved) && attempt+1 < maxUpdateAttempts {
 			continue
@@ -256,10 +282,13 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 	if err != nil {
 		return nil, mapNotFound(err)
 	}
-	return s.Get(ctx, id)
+	return view, nil
 }
 
 func (s *Service) Delete(ctx context.Context, actorID uint64, ip, ua string, id uint64) error {
+	if !validID(id) {
+		return errNotFound()
+	}
 	err := s.repo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		t, err := DeleteTx(tx, id)
 		if err != nil {
@@ -301,15 +330,15 @@ func (s *Service) SubjectOptions(ctx context.Context, subjectType, q string) ([]
 
 // Preview counts, per family of the candidate, the active assets it would
 // match intersected with the editor's own read grants, resolved now (no
-// cache). Any resolve failure fails closed with an error.
-func (s *Service) Preview(ctx context.Context, editorID uint64, in PolicyInput) (*PreviewResult, error) {
+// cache). Any resolve failure fails closed with an error. canReadAssets is
+// whether the editor holds assets:resource:read; without it every requested
+// family counts zero and no count runs, so the preview reveals no asset
+// information beyond the editor's function permissions. A single target
+// account is checked (live, regions enabled) for every kind, as on save.
+func (s *Service) Preview(ctx context.Context, editorID uint64, in PolicyInput, canReadAssets bool) (*PreviewResult, error) {
 	n, err := validate(in, false)
 	if err != nil {
 		return nil, err
-	}
-	res := &PreviewResult{}
-	if n.policy.Kind != kindResourceRead {
-		return res, nil
 	}
 	var regions []string
 	if n.policy.CloudAccountID != nil {
@@ -322,7 +351,17 @@ func (s *Service) Preview(ctx context.Context, editorID uint64, in PolicyInput) 
 		}
 		regions = acc.EnabledRegions
 	}
-	candidate, err := scope.CandidateGrants(n.policy, true, regions)
+	res := &PreviewResult{}
+	if n.policy.Kind != kindResourceRead {
+		return res, nil
+	}
+	if !canReadAssets {
+		for _, f := range n.policy.Families {
+			res.Counts.set(scope.Family(f), 0)
+		}
+		return res, nil
+	}
+	candidate, err := scope.PolicyGrants(n.policy, true, regions)
 	if err != nil {
 		return nil, apperr.Wrap(err, apperr.CodeValidation, "data_policy.invalid", "policy is invalid")
 	}
@@ -336,23 +375,34 @@ func (s *Service) Preview(ctx context.Context, editorID uint64, in PolicyInput) 
 		if err != nil {
 			return nil, err
 		}
-		switch fam {
-		case scope.FamilyInstance:
-			res.Counts.Instance = &c
-		case scope.FamilyNetwork:
-			res.Counts.Network = &c
-		case scope.FamilyFirewall:
-			res.Counts.Firewall = &c
-		case scope.FamilyDatabase:
-			res.Counts.Database = &c
-		}
+		res.Counts.set(fam, c)
 	}
 	return res, nil
 }
 
+func (c *PreviewCounts) set(fam scope.Family, n int64) {
+	switch fam {
+	case scope.FamilyInstance:
+		c.Instance = &n
+	case scope.FamilyNetwork:
+		c.Network = &n
+	case scope.FamilyFirewall:
+		c.Firewall = &n
+	case scope.FamilyDatabase:
+		c.Database = &n
+	}
+}
+
 // Effective lists the policies that currently apply to a live user, with
-// their source. A disabled user has none.
+// their source. A disabled user has none. Each policy is evaluated with
+// scope.PolicyGrants against its account's liveness and enabled regions
+// (read in the same statement), so exactly the policies Resolve drops are
+// skipped and Regions shows only the regions still in effect. A malformed
+// policy fails the whole listing, as it fails Resolve.
 func (s *Service) Effective(ctx context.Context, userID uint64) ([]EffectiveGrant, error) {
+	if !validID(userID) {
+		return nil, apperr.New(apperr.CodeNotFound, "common.not_found", "user not found")
+	}
 	live, err := s.repo.UserLive(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -369,6 +419,17 @@ func (s *Service) Effective(ctx context.Context, userID uint64) ([]EffectiveGran
 		v, err := toView(r)
 		if err != nil {
 			return nil, err
+		}
+		g, err := scope.PolicyGrants(policyOf(r), r.AccountLive, r.AccountRegions)
+		if err != nil {
+			return nil, apperr.Wrap(err, apperr.CodeInternal, "common.internal", "stored data policy is malformed")
+		}
+		switch {
+		case len(g.Read) == 1:
+			v.Regions = nonNil(g.Read[0].Regions)
+		case len(g.Actions) == 1:
+		default:
+			continue // grants nothing (deleted account, every region removed)
 		}
 		out = append(out, EffectiveGrant{Policy: v, Source: r.Source, SourceName: r.SubjectName})
 	}
@@ -442,7 +503,17 @@ func toView(r ViewRow) (PolicyView, error) {
 	return v, nil
 }
 
-func nonNil(a models.StringArray) []string {
+// policyOf rebuilds the stored policy from a view row for scope evaluation.
+func policyOf(r ViewRow) models.AssetAccessPolicy {
+	return models.AssetAccessPolicy{
+		ID: r.ID, UserID: r.UserID, GroupID: r.GroupID, RoleID: r.RoleID, Kind: r.Kind,
+		AccountMode: r.AccountMode, CloudAccountID: r.CloudAccountID, Families: r.Families,
+		Regions: r.Regions, TagPresent: r.TagPresent, NamePattern: r.NamePattern,
+		TagExact: datatypes.JSON(r.TagExact), Action: r.Action,
+	}
+}
+
+func nonNil(a []string) []string {
 	if a == nil {
 		return []string{}
 	}

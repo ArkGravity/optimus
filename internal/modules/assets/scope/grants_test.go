@@ -245,7 +245,7 @@ func TestActionPredicate_MatchesCan(t *testing.T) {
 	require.Equal(t, "TRUE", sql)
 }
 
-func TestCandidateGrants(t *testing.T) {
+func TestPolicyGrants(t *testing.T) {
 	acct := acctA
 	pattern := "db_*"
 	p := models.AssetAccessPolicy{
@@ -253,19 +253,24 @@ func TestCandidateGrants(t *testing.T) {
 		Families: models.StringArray{"database"}, Regions: models.StringArray{"r1", "r2"},
 		NamePattern: &pattern, TagExact: []byte(`{}`), TagPresent: models.StringArray{},
 	}
-	g, err := CandidateGrants(p, true, []string{"r1"})
+	g, err := PolicyGrants(p, true, []string{"r1"})
 	require.NoError(t, err)
 	require.Len(t, g.Read, 1)
 	require.Equal(t, []string{"r1"}, g.Read[0].Regions)
 	require.Equal(t, acctA, g.Read[0].AccountID)
 
 	// No region left enabled: matches nothing (never all regions).
-	g, err = CandidateGrants(p, true, []string{"r9"})
+	g, err = PolicyGrants(p, true, []string{"r9"})
+	require.NoError(t, err)
+	require.Empty(t, g.Read)
+
+	// A policy on a deleted account grants nothing.
+	g, err = PolicyGrants(p, false, []string{"r1"})
 	require.NoError(t, err)
 	require.Empty(t, g.Read)
 
 	// Malformed: conditions on a family that does not allow them.
 	p.Families = models.StringArray{"network"}
-	_, err = CandidateGrants(p, true, []string{"r1"})
+	_, err = PolicyGrants(p, true, []string{"r1"})
 	require.Error(t, err)
 }

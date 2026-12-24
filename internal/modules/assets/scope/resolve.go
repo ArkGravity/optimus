@@ -92,12 +92,16 @@ func (r *Resolver) Resolve(ctx context.Context, db *gorm.DB, userID uint64) (Gra
 	return g, nil
 }
 
-// CandidateGrants evaluates one policy alone, through the same decoder and
-// validation Resolve uses, as a one-policy Grants (policy previews).
-// accountLive and accountRegions describe the policy's target account; they
-// are ignored for all-accounts policies. A candidate may not have a subject
-// yet, so the subject columns are not checked. A malformed policy is an error.
-func CandidateGrants(p models.AssetAccessPolicy, accountLive bool, accountRegions []string) (Grants, error) {
+// PolicyGrants evaluates one policy alone, through the same decoder and
+// validation Resolve uses, as a one-policy Grants: policy previews evaluate a
+// draft, and effective-grant listings use it to drop exactly the policies
+// Resolve drops (deleted account, every region removed) and to report the
+// regions still in effect. accountLive and accountRegions describe the
+// policy's target account; they are ignored for all-accounts policies. The
+// subject columns are not checked (a draft may not have a subject yet). A
+// malformed policy is an error; an empty result means the policy grants
+// nothing.
+func PolicyGrants(p models.AssetAccessPolicy, accountLive bool, accountRegions []string) (Grants, error) {
 	row := policyRow{
 		ID: p.ID, Kind: p.Kind, AccountMode: p.AccountMode, CloudAccountID: p.CloudAccountID,
 		Families: p.Families, Regions: p.Regions, NamePattern: p.NamePattern,
