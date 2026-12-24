@@ -144,9 +144,15 @@ func (s *Service) Get(ctx context.Context, id uint64) (*Detail, error) {
 
 // GetForSync loads the account for the manual sync trigger without a scope
 // check; the caller must authorize ActionOperate first. The result is never
-// serialised to the caller.
+// serialised to the caller. It reads only the live account row: no key name
+// and no sync history, which an operate-only caller may not see.
 func (s *Service) GetForSync(ctx context.Context, id uint64) (*Detail, error) {
-	return s.detail(ctx, id)
+	row, err := s.repo.FindByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	detail := toDetail(*row, "", nil, "")
+	return &detail, nil
 }
 
 func (s *Service) Update(ctx context.Context, actorID uint64, ip, userAgent string, id uint64, req UpdateRequest) (*Detail, error) {

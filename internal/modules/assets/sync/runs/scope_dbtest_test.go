@@ -39,6 +39,11 @@ func TestSyncRuns_WholeAccountReadOnly(t *testing.T) {
 	}{
 		{"zero grants", scope.Grants{}, nil},
 		{"single family", scope.Grants{Read: []scope.ReadGrant{{AccountID: a.ID, Families: []scope.Family{scope.FamilyInstance}}}}, nil},
+		{"database only", scope.Grants{Read: []scope.ReadGrant{{AccountID: a.ID, Families: []scope.Family{scope.FamilyDatabase}}}}, nil},
+		{"partial grants not merged", scope.Grants{Read: []scope.ReadGrant{
+			{PolicyID: 1, AccountID: a.ID, Families: []scope.Family{scope.FamilyDatabase, scope.FamilyFirewall}},
+			{PolicyID: 2, AccountID: a.ID, Families: []scope.Family{scope.FamilyInstance, scope.FamilyNetwork}},
+		}}, nil},
 		{"conditioned", scope.Grants{Read: []scope.ReadGrant{{AccountID: a.ID, Families: all, NamePattern: "db-*"}}}, nil},
 		{"action only", scope.Grants{Actions: []scope.ActionGrant{{AccountID: a.ID, Action: scope.ActionManage}}}, nil},
 		{"whole account", scope.Grants{Read: []scope.ReadGrant{{AccountID: a.ID, Families: all}}}, []uint64{runA.ID}},

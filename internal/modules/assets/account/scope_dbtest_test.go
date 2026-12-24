@@ -595,3 +595,27 @@ func TestRepoList_LimitedRowsSkipSyncRunLookup(t *testing.T) {
 	require.NotNil(t, byID[whole.ID].LastSyncAt)
 	require.Equal(t, "success", byID[whole.ID].LastSyncStatus)
 }
+
+// TestGetForSync_OperateOnlyReadsNoSyncHistory pins that the manual-sync lookup
+// returns Enabled without querying assets_sync_runs or the key name.
+func TestGetForSync_OperateOnlyReadsNoSyncHistory(t *testing.T) {
+	svc, repo, _, key := setupSvc(t)
+	gdb := repo.DB()
+	a := seedScopedAccount(t, gdb, "operate-only", key)
+	var touched []string
+	name := "t7_count_" + t.Name()
+	require.NoError(t, gdb.Callback().Query().After("gorm:query").Register(name, func(d *gorm.DB) {
+		touched = append(touched, d.Statement.SQL.String())
+	}))
+	t.Cleanup(func() { _ = gdb.Callback().Query().Remove(name) })
+
+	g := scope.Grants{Actions: []scope.ActionGrant{actionGrant(a.ID, scope.ActionOperate)}}
+	detail, err := svc.GetForSync(grantsCtx(g), a.ID)
+	require.NoError(t, err)
+	require.True(t, detail.Enabled)
+	require.NotEmpty(t, touched)
+	for _, q := range touched {
+		require.NotContains(t, q, "assets_sync_runs")
+		require.NotContains(t, q, "credential_cloud_keys")
+	}
+}
