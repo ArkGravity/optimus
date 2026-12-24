@@ -23,7 +23,8 @@ export function resourceEmptyKey(filters: AssetFilterState, latestSyncFailed: bo
 }
 
 // The controller owns request generations. Rows and totals are never workspace state.
-// afterLoad runs after every reload with whether the current request succeeded.
+// afterLoad runs only for the current request: after it succeeds (true) or
+// fails (false). A superseded request never calls it.
 export function useListData<T>(controller: AssetFiltersController, request: () => Promise<ListResponse<T>>, afterLoad?: (loaded: boolean, total: number) => void) {
   const items = shallowRef<T[]>([])
   const total = ref(0)
@@ -32,10 +33,15 @@ export function useListData<T>(controller: AssetFiltersController, request: () =
   async function reload() {
     items.value = []
     total.value = 0
-    let loaded = false
+    let loaded: boolean
     try {
+      // false: the request was superseded and its result discarded.
       loaded = await controller.runRequest(request, result => { items.value = result.items; total.value = result.total })
-    } catch { /* The current error is rendered locally; obsolete failures are discarded by the controller. */ }
+      if (!loaded) return
+    } catch {
+      // runRequest rethrows only the current request's failure; it is rendered locally.
+      loaded = false
+    }
     afterLoad?.(loaded, total.value)
   }
   function onPageChange(page: number, size: number) {

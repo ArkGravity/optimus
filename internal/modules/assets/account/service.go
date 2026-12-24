@@ -73,11 +73,40 @@ func setFlags(s *Summary, g scope.Grants) {
 	s.CanManage = g.Can(scope.ActionManage, s.ID)
 }
 
+// WriteOption tunes the response of a write.
+type WriteOption func(*writeOptions)
+
+type writeOptions struct{ idOnly bool }
+
+// IDOnlyResponse tells a write that its caller receives only {id}: the
+// detail is not read, so a failing detail read cannot roll the write back.
+// Handlers decide this before the write from the caller's read permission.
+func IDOnlyResponse() WriteOption { return func(o *writeOptions) { o.idOnly = true } }
+
+func applyWriteOptions(opts []WriteOption) writeOptions {
+	var o writeOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return o
+}
+
+// detailFor is the write response: the detail read through tx when the
+// caller receives it (no IDOnlyResponse and a detail grant on the account),
+// otherwise {id} without any read.
+func (s *Service) detailFor(ctx context.Context, tx *gorm.DB, o writeOptions, id uint64) (*Detail, error) {
+	if o.idOnly || !CanReadDetail(scope.FromContext(ctx), id) {
+		return &Detail{Summary: Summary{ID: id}}, nil
+	}
+	return s.detailTx(ctx, tx, id)
+}
+
 func permissionDeniedError() error {
 	return apperr.New(apperr.CodePermissionDenied, "auth.permission_denied", "permission denied")
 }
 
-func (s *Service) Create(ctx context.Context, actorID uint64, ip, userAgent string, req CreateRequest) (*Detail, error) {
+func (s *Service) Create(ctx context.Context, actorID uint64, ip, userAgent string, req CreateRequest, opts ...WriteOption) (*Detail, error) {
+	o := applyWriteOptions(opts)
 	if !scope.FromContext(ctx).CanCreateAccount() {
 		return nil, permissionDeniedError()
 	}
@@ -126,7 +155,7 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, userAgent stri
 		}
 		// Read the response inside the transaction: a failed read rolls the
 		// create back instead of reporting a committed account as failed.
-		out, err = s.detailTx(ctx, tx, row.ID)
+		out, err = s.detailFor(ctx, tx, o, row.ID)
 		return err
 	}); err != nil {
 		return nil, err
@@ -162,7 +191,8 @@ func (s *Service) GetForSync(ctx context.Context, id uint64) (*Detail, error) {
 	return &detail, nil
 }
 
-func (s *Service) Update(ctx context.Context, actorID uint64, ip, userAgent string, id uint64, req UpdateRequest) (*Detail, error) {
+func (s *Service) Update(ctx context.Context, actorID uint64, ip, userAgent string, id uint64, req UpdateRequest, opts ...WriteOption) (*Detail, error) {
+	o := applyWriteOptions(opts)
 	if err := AuthorizeAction(ctx, id, scope.ActionManage); err != nil {
 		return nil, err
 	}
@@ -247,7 +277,7 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, userAgent stri
 			}
 		}
 		// Read the response inside the transaction (see Create).
-		out, err = s.detailTx(ctx, tx, id)
+		out, err = s.detailFor(ctx, tx, o, id)
 		return err
 	})
 	if err != nil {

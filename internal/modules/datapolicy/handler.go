@@ -49,12 +49,22 @@ func (h *Handler) actor(c *gin.Context) uint64 { return c.GetUint64(middleware.C
 // writeView returns the full policy only when the caller holds
 // system:data_policy:read; otherwise, or when the permission cannot be
 // determined, the response is {id}.
-func (h *Handler) writeView(c *gin.Context, v *PolicyView) {
-	if !h.canRead(c) {
+func (h *Handler) writeView(c *gin.Context, v *PolicyView, read bool) {
+	if !read {
 		response.Success(c, IDResponse{ID: v.ID})
 		return
 	}
 	response.Success(c, v)
+}
+
+// responseOptions decides the response shape before the write, so a caller
+// who receives {id} never depends on the view read. The read permission is resolved
+// once per request and reused for the response.
+func (h *Handler) responseOptions(read bool) []WriteOption {
+	if !read {
+		return []WriteOption{IDOnlyResponse()}
+	}
+	return nil
 }
 
 func (h *Handler) canRead(c *gin.Context) bool {
@@ -163,12 +173,13 @@ func (h *Handler) create(c *gin.Context) {
 		response.Error(c, err)
 		return
 	}
-	out, err := h.svc.Create(c.Request.Context(), h.actor(c), c.ClientIP(), c.Request.UserAgent(), in)
+	read := h.canRead(c)
+	out, err := h.svc.Create(c.Request.Context(), h.actor(c), c.ClientIP(), c.Request.UserAgent(), in, h.responseOptions(read)...)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
-	h.writeView(c, out)
+	h.writeView(c, out, read)
 }
 
 // update replaces a data policy.
@@ -198,12 +209,13 @@ func (h *Handler) update(c *gin.Context) {
 		response.Error(c, err)
 		return
 	}
-	out, err := h.svc.Update(c.Request.Context(), h.actor(c), c.ClientIP(), c.Request.UserAgent(), id, in)
+	read := h.canRead(c)
+	out, err := h.svc.Update(c.Request.Context(), h.actor(c), c.ClientIP(), c.Request.UserAgent(), id, in, h.responseOptions(read)...)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
-	h.writeView(c, out)
+	h.writeView(c, out, read)
 }
 
 // delete deletes a data policy.

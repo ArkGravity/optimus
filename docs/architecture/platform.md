@@ -128,16 +128,19 @@ Feature areas are described in the other [architecture](README.md) documents.
   `/system/data-policies/effective?user_id=` lists, with source (direct, group
   or role), only the grants the resolver would apply.
 - Write responses for cloud accounts, user groups and data policies are `{id}`
-  unless the caller holds the matching read code. The full response is read
-  inside the write transaction, so a failed read rolls the write back rather
-  than reporting a committed change as failed, and a member replacement
-  returns exactly the set it committed.
+  unless the caller holds the matching read code. The handler decides the
+  shape before the write: an `{id}` write never reads the detail, so a
+  failing read cannot affect it. A full response is read inside the write
+  transaction, so a failed read rolls the write back rather than reporting a
+  committed change as failed, and a member replacement returns exactly the
+  set it committed. The handler trims again with the same permission answer.
 - Deleting a user, group or role takes `FOR NO KEY UPDATE` on the subject and
   deletes its policies (and memberships) in the same transaction with audit;
   policy writes lock the subject `FOR SHARE`. Subject and account deletion
   share one cascade step (`datapolicy/policyrows`): while holding the parent
   lock it locks the matching policy rows `FOR UPDATE` in ascending ID order,
-  then deletes the locked rows, so overlapping cascades wait instead of
+  then deletes the locked rows (bound as one `bigint[]` parameter, so any
+  number of policies fits), so overlapping cascades wait instead of
   deadlocking. Group, membership and policy
   mutations are audited with summaries (IDs, kind, target), not full
   conditions.

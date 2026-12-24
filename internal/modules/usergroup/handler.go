@@ -38,12 +38,22 @@ type IDResponse struct {
 // writeDetail returns the full detail (including members) only when the
 // caller holds system:user_group:read; otherwise, or when the permission
 // cannot be determined, the response is {id}.
-func (h *Handler) writeDetail(c *gin.Context, d *Detail) {
-	if !h.canRead(c) {
+func (h *Handler) writeDetail(c *gin.Context, d *Detail, read bool) {
+	if !read {
 		response.Success(c, IDResponse{ID: d.ID})
 		return
 	}
 	response.Success(c, d)
+}
+
+// responseOptions decides the response shape before the write, so a caller
+// who receives {id} never depends on the detail read. The read permission is resolved
+// once per request and reused for the response.
+func (h *Handler) responseOptions(read bool) []WriteOption {
+	if !read {
+		return []WriteOption{IDOnlyResponse()}
+	}
+	return nil
 }
 
 func (h *Handler) canRead(c *gin.Context) bool {
@@ -141,12 +151,13 @@ func (h *Handler) create(c *gin.Context) {
 		validationError(c)
 		return
 	}
-	out, err := h.svc.Create(c.Request.Context(), h.actor(c), c.ClientIP(), c.Request.UserAgent(), req)
+	read := h.canRead(c)
+	out, err := h.svc.Create(c.Request.Context(), h.actor(c), c.ClientIP(), c.Request.UserAgent(), req, h.responseOptions(read)...)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
-	h.writeDetail(c, out)
+	h.writeDetail(c, out, read)
 }
 
 // update changes a user group's name or description; the code is immutable.
@@ -174,12 +185,13 @@ func (h *Handler) update(c *gin.Context) {
 		validationError(c)
 		return
 	}
-	out, err := h.svc.Update(c.Request.Context(), h.actor(c), c.ClientIP(), c.Request.UserAgent(), id, req)
+	read := h.canRead(c)
+	out, err := h.svc.Update(c.Request.Context(), h.actor(c), c.ClientIP(), c.Request.UserAgent(), id, req, h.responseOptions(read)...)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
-	h.writeDetail(c, out)
+	h.writeDetail(c, out, read)
 }
 
 // setMembers replaces a user group's member set.
@@ -207,12 +219,13 @@ func (h *Handler) setMembers(c *gin.Context) {
 		validationError(c)
 		return
 	}
-	out, err := h.svc.SetMembers(c.Request.Context(), h.actor(c), c.ClientIP(), c.Request.UserAgent(), id, req.UserIDs)
+	read := h.canRead(c)
+	out, err := h.svc.SetMembers(c.Request.Context(), h.actor(c), c.ClientIP(), c.Request.UserAgent(), id, req.UserIDs, h.responseOptions(read)...)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
-	h.writeDetail(c, out)
+	h.writeDetail(c, out, read)
 }
 
 // delete soft-deletes a user group and removes its memberships and data

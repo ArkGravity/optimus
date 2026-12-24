@@ -6,6 +6,8 @@ package policyrows
 
 import (
 	"slices"
+	"strconv"
+	"strings"
 
 	"gorm.io/gorm"
 )
@@ -47,11 +49,27 @@ func DeleteTx(tx *gorm.DB, col Column, id uint64) ([]uint64, error) {
 	if len(locked) == 0 {
 		return []uint64{}, nil
 	}
+	// The locked IDs travel as one bigint[] literal: a slice would expand to
+	// one bind parameter per ID and overflow the protocol's 65,535 limit.
 	deleted := []uint64{}
-	if err := tx.Raw(`DELETE FROM asset_access_policies WHERE id IN ? AND `+string(col)+` = ? RETURNING id`, locked, id).
-		Scan(&deleted).Error; err != nil {
+	if err := tx.Raw(`DELETE FROM asset_access_policies WHERE id = ANY(?::bigint[]) AND `+string(col)+` = ? RETURNING id`,
+		bigintArray(locked), id).Scan(&deleted).Error; err != nil {
 		return nil, err
 	}
 	slices.Sort(deleted)
 	return deleted, nil
+}
+
+// bigintArray renders ids as a PostgreSQL array literal, e.g. {1,2,3}.
+func bigintArray(ids []uint64) string {
+	var b strings.Builder
+	b.WriteByte('{')
+	for i, id := range ids {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.FormatUint(id, 10))
+	}
+	b.WriteByte('}')
+	return b.String()
 }

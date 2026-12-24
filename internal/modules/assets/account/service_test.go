@@ -464,3 +464,36 @@ func TestRepo_ListCountAndPageShareSnapshot(t *testing.T) {
 	require.Equal(t, int64(len(items)), total, "total and page disagree")
 	require.Zero(t, total)
 }
+
+// A create or update whose caller receives only {id} never reads the detail,
+// so a failing detail read cannot undo it: the write commits and audits once.
+func TestService_IDOnlyWritesSkipDetailRead(t *testing.T) {
+	svc, repo, recorder, cloudKey := setupSvc(t)
+	gdb := repo.DB()
+	var fail atomic.Bool
+	require.NoError(t, gdb.Callback().Query().Before("gorm:query").Register("test:fail_sync_runs_id_only", func(tx *gorm.DB) {
+		if fail.Load() && tx.Statement.Table == "assets_sync_runs" {
+			_ = tx.AddError(errors.New("injected detail read failure"))
+		}
+	}))
+	fail.Store(true)
+
+	created, err := svc.Create(sysCtx(), 7, "", "", CreateRequest{
+		Name: "prod", Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"},
+	}, IDOnlyResponse())
+	require.NoError(t, err)
+	require.NotZero(t, created.ID)
+	desc := "changed"
+	updated, err := svc.Update(sysCtx(), 7, "", "", created.ID, UpdateRequest{Description: &desc}, IDOnlyResponse())
+	require.NoError(t, err)
+	require.Equal(t, created.ID, updated.ID)
+
+	fail.Store(false)
+	got, err := svc.Get(sysCtx(), created.ID)
+	require.NoError(t, err)
+	require.Equal(t, "changed", got.Description)
+	events := recorder.snapshot()
+	require.Len(t, events, 2)
+	require.Equal(t, "assets.cloud_account.create", events[0].Action)
+	require.Equal(t, "assets.cloud_account.update", events[1].Action)
+}

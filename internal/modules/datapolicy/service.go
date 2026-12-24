@@ -52,6 +52,33 @@ func NewService(repo *Repo, accounts AccountLocker, resolver GrantsResolver, cou
 
 const targetType = "data_policy"
 
+// WriteOption tunes the response of a write.
+type WriteOption func(*writeOptions)
+
+type writeOptions struct{ idOnly bool }
+
+// IDOnlyResponse tells a write that its caller receives only {id}: the
+// detail is not read, so a failing detail read cannot roll the write back.
+// Handlers decide this before the write from the caller's read permission.
+func IDOnlyResponse() WriteOption { return func(o *writeOptions) { o.idOnly = true } }
+
+func applyWriteOptions(opts []WriteOption) writeOptions {
+	var o writeOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return o
+}
+
+// view is the write response: {id} only when the caller cannot read
+// policies, otherwise the view read inside the write transaction.
+func (o writeOptions) view(tx *gorm.DB, id uint64) (*PolicyView, error) {
+	if o.idOnly {
+		return &PolicyView{ID: id}, nil
+	}
+	return viewOf(tx, id)
+}
+
 // maxUpdateAttempts bounds retries when a policy's target changes between
 // reading it and locking it.
 const maxUpdateAttempts = 3
@@ -204,7 +231,8 @@ func (s *Service) lockTargets(ctx context.Context, tx *gorm.DB, n *normalized, o
 	return acc, nil
 }
 
-func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, in PolicyInput) (*PolicyView, error) {
+func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, in PolicyInput, opts ...WriteOption) (*PolicyView, error) {
+	o := applyWriteOptions(opts)
 	n, err := validate(in, true)
 	if err != nil {
 		return nil, err
@@ -228,7 +256,7 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, in 
 		}); err != nil {
 			return err
 		}
-		view, err = viewOf(tx, p.ID)
+		view, err = o.view(tx, p.ID)
 		return err
 	})
 	if err != nil {
@@ -242,7 +270,8 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, in 
 // carry the updated_at of the version the editor opened; once the policy row
 // is locked a different stored value fails with 46103 (optimistic
 // concurrency), so a full save never reverts another editor's change.
-func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id uint64, in PolicyInput) (*PolicyView, error) {
+func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id uint64, in PolicyInput, opts ...WriteOption) (*PolicyView, error) {
+	o := applyWriteOptions(opts)
 	if !validID(id) {
 		return nil, errNotFound()
 	}
@@ -290,7 +319,7 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 			}); err != nil {
 				return err
 			}
-			view, err = viewOf(tx, id)
+			view, err = o.view(tx, id)
 			return err
 		})
 		if errors.Is(err, errTargetMoved) && attempt+1 < maxUpdateAttempts {

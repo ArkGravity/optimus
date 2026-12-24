@@ -5,9 +5,11 @@ package datapolicy_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -719,4 +721,54 @@ func TestRetarget_RetriesWhenTargetMoves(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(logs[0].Payload, &payload))
 	require.Equal(t, r.c.ID, payload.Before.Target.CloudAccountID)
+}
+
+// failViewReads makes every policy view read fail while on is set.
+func failViewReads(t *testing.T, gdb *gorm.DB) *atomic.Bool {
+	t.Helper()
+	var on atomic.Bool
+	require.NoError(t, gdb.Callback().Row().Before("gorm:row").Register("test:fail_view_reads", func(tx *gorm.DB) {
+		if on.Load() && strings.Contains(tx.Statement.SQL.String(), "AS subject_name") {
+			_ = tx.AddError(errors.New("injected view read failure"))
+		}
+	}))
+	return &on
+}
+
+// An id-only write never reads the view and commits; a write that needs the
+// view rolls back with its audit when the read fails.
+func TestPolicy_ViewReadOnlyWhenNeeded(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	acc := dbtest.SeedCloudAccount(t, e.gdb, e.key, "acc", "us-east-1")
+	alice := dbtest.SeedUser(t, e.gdb, "alice")
+	fail := failViewReads(t, e.gdb)
+	fail.Store(true)
+
+	_, err := e.svc.Create(ctx, e.actor, "", "", readInput("user", alice.ID, acc.ID))
+	require.Error(t, err)
+	var n int64
+	require.NoError(t, e.gdb.Model(&models.AssetAccessPolicy{}).Count(&n).Error)
+	require.Zero(t, n, "a failed view read must roll the create back")
+	require.NoError(t, e.gdb.Model(&models.AuditLog{}).Where("target_type = ?", "data_policy").Count(&n).Error)
+	require.Zero(t, n)
+
+	created, err := e.svc.Create(ctx, e.actor, "", "", readInput("user", alice.ID, acc.ID), datapolicy.IDOnlyResponse())
+	require.NoError(t, err)
+	require.NotZero(t, created.ID)
+	var stored models.AssetAccessPolicy
+	require.NoError(t, e.gdb.First(&stored, created.ID).Error)
+	upd := readInput("user", alice.ID, acc.ID)
+	upd.Name = "renamed"
+	upd.ExpectedUpdatedAt = &stored.UpdatedAt
+	updated, err := e.svc.Update(ctx, e.actor, "", "", created.ID, upd, datapolicy.IDOnlyResponse())
+	require.NoError(t, err)
+	require.Equal(t, created.ID, updated.ID)
+
+	fail.Store(false)
+	got, err := e.svc.Get(ctx, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, "renamed", got.Name)
+	require.NoError(t, e.gdb.Model(&models.AuditLog{}).Where("target_type = ?", "data_policy").Count(&n).Error)
+	require.Equal(t, int64(2), n)
 }

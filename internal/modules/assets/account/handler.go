@@ -174,38 +174,50 @@ func (h *Handler) Create(c *gin.Context) {
 		response.Error(c, apperr.New(apperr.CodeValidation, "common.validation", err.Error()))
 		return
 	}
+	read := h.holdsReadCode(c)
 	detail, err := h.svc.Create(
 		c.Request.Context(),
 		c.GetUint64(middleware.CtxKeyUserID),
 		c.ClientIP(),
 		c.Request.UserAgent(),
 		request,
+		h.responseOptions(read)...,
 	)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
-	h.writeDetail(c, detail)
+	h.writeDetail(c, detail, read)
 }
 
 // writeDetail returns the full detail only when the caller holds
 // assets:account:read and a detail grant on the account; otherwise, or when
 // the permission cannot be determined, the response is {id}.
-func (h *Handler) writeDetail(c *gin.Context, detail *Detail) {
-	if !h.canReadDetail(c, detail.ID) {
+func (h *Handler) writeDetail(c *gin.Context, detail *Detail, read bool) {
+	if !read || !CanReadDetail(scope.FromContext(c.Request.Context()), detail.ID) {
 		response.Success(c, IDResponse{ID: detail.ID})
 		return
 	}
 	response.Success(c, detail)
 }
 
-func (h *Handler) canReadDetail(c *gin.Context, id uint64) bool {
-	ctx := c.Request.Context()
-	if h.permissions == nil || !CanReadDetail(scope.FromContext(ctx), id) {
+func (h *Handler) holdsReadCode(c *gin.Context) bool {
+	if h.permissions == nil {
 		return false
 	}
-	codes, err := h.permissions(ctx, c.GetUint64(middleware.CtxKeyUserID))
+	codes, err := h.permissions(c.Request.Context(), c.GetUint64(middleware.CtxKeyUserID))
 	return err == nil && slices.Contains(codes, "assets:account:read")
+}
+
+// responseOptions decides the response shape before the write: a caller
+// without assets:account:read receives {id}, so the service skips the
+// detail read (the service also skips it without a detail grant). The
+// code is resolved once per request and reused by writeDetail.
+func (h *Handler) responseOptions(read bool) []WriteOption {
+	if !read {
+		return []WriteOption{IDOnlyResponse()}
+	}
+	return nil
 }
 
 // IDResponse is the trimmed write response.
@@ -240,6 +252,7 @@ func (h *Handler) Update(c *gin.Context) {
 		response.Error(c, apperr.New(apperr.CodeValidation, "common.validation", err.Error()))
 		return
 	}
+	read := h.holdsReadCode(c)
 	detail, err := h.svc.Update(
 		c.Request.Context(),
 		c.GetUint64(middleware.CtxKeyUserID),
@@ -247,12 +260,13 @@ func (h *Handler) Update(c *gin.Context) {
 		c.Request.UserAgent(),
 		id,
 		request,
+		h.responseOptions(read)...,
 	)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
-	h.writeDetail(c, detail)
+	h.writeDetail(c, detail, read)
 }
 
 // Delete soft-deletes a cloud account and its discovered resources.

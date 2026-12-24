@@ -266,6 +266,33 @@ describe('resource list empty states', () => {
     expect(wrapper.get('.table-empty').text()).toBe('assets.empty.none')
   })
 
+  it('keeps the current sync-failure hint when an older list request finishes late', async () => {
+    useAuthStore().setPermissions(syncReaders)
+    let releaseOld!: (v: { items: never[]; total: number }) => void
+    const listInstances = vi.fn()
+      .mockReturnValueOnce(new Promise(res => { releaseOld = res }))
+      .mockResolvedValue({ items: [], total: 0 })
+    const Filters = defineComponent({ name: 'AssetFilters', emits: ['change'], setup: () => () => h('div') })
+    const wrapper = mount(InstancesList, { global: {
+      provide: {
+        assetsResourceApi: { listInstances },
+        assetsAccountApi: { list: vi.fn().mockResolvedValue({ items: [], total: 0 }) },
+        assetsSyncApi: { listRuns: vi.fn().mockResolvedValue({ items: [{ status: 'failed' }], total: 1 }) },
+      },
+      stubs: { 'a-card': { template: '<div><slot/></div>' }, 'a-alert': true, 'a-pagination': true, AssetFilters: Filters, 'a-table': EmptyTable },
+    } })
+    await flushPromises()
+    // A newer request starts and finishes first, with an empty result.
+    wrapper.findComponent(Filters).vm.$emit('change')
+    await flushPromises()
+    expect(wrapper.get('.table-empty').text()).toBe('assets.empty.sync_failed')
+    // The older request finishes late: it must not touch the hint.
+    releaseOld({ items: [], total: 0 })
+    await flushPromises()
+    expect(wrapper.get('.table-empty').text()).toBe('assets.empty.sync_failed')
+    wrapper.unmount()
+  })
+
   it.each([
     [{}, false, 'assets.empty.none'],
     [{}, true, 'assets.empty.sync_failed'],

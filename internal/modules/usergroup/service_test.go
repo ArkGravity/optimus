@@ -324,3 +324,31 @@ func TestUserGroup_DetailReadFailureRollsBackWrite(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "dba", retry.Code)
 }
+
+// A write whose caller receives only {id} never reads the detail, so a
+// failing detail read cannot undo it: the write commits and audits once.
+func TestUserGroup_IDOnlyWritesSkipDetailRead(t *testing.T) {
+	svc, gdb, actor := newSvc(t)
+	ctx := context.Background()
+	alice := dbtest.SeedUser(t, gdb, "alice")
+	fail := failMemberReads(t, gdb)
+	fail.Store(true)
+
+	g, err := svc.Create(ctx, actor, "", "", usergroup.CreateRequest{Code: "ops", Name: "Ops"}, usergroup.IDOnlyResponse())
+	require.NoError(t, err)
+	require.NotZero(t, g.ID)
+	name := "Renamed"
+	out, err := svc.Update(ctx, actor, "", "", g.ID, usergroup.UpdateRequest{Name: &name}, usergroup.IDOnlyResponse())
+	require.NoError(t, err)
+	require.Equal(t, g.ID, out.ID)
+	out, err = svc.SetMembers(ctx, actor, "", "", g.ID, []uint64{alice.ID}, usergroup.IDOnlyResponse())
+	require.NoError(t, err)
+	require.Equal(t, g.ID, out.ID)
+
+	fail.Store(false)
+	got, err := svc.Get(ctx, g.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Renamed", got.Name)
+	require.Len(t, got.Members, 1)
+	require.Equal(t, []string{"user_group.create", "user_group.update", "user_group.set_members"}, auditActions(t, gdb, g.ID))
+}

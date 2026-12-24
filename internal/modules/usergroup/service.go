@@ -30,6 +30,24 @@ func (s *Service) Repo() *Repo { return s.repo }
 
 const targetType = "user_group"
 
+// WriteOption tunes the response of a write.
+type WriteOption func(*writeOptions)
+
+type writeOptions struct{ idOnly bool }
+
+// IDOnlyResponse tells a write that its caller receives only {id}: the
+// detail is not read, so a failing detail read cannot roll the write back.
+// Handlers decide this before the write from the caller's read permission.
+func IDOnlyResponse() WriteOption { return func(o *writeOptions) { o.idOnly = true } }
+
+func applyWriteOptions(opts []WriteOption) writeOptions {
+	var o writeOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return o
+}
+
 func errNotFound() error {
 	return apperr.New(apperr.CodeNotFound, "common.not_found", "user group not found")
 }
@@ -67,6 +85,17 @@ func (s *Service) Get(ctx context.Context, id uint64) (*Detail, error) {
 	return d, nil
 }
 
+// detail is the write response: {id} only when the caller cannot read
+// groups, otherwise the detail read inside the write transaction.
+func (o writeOptions) detail(tx *gorm.DB, id uint64) (*Detail, error) {
+	if o.idOnly {
+		return idOnlyDetail(id), nil
+	}
+	return detailOf(tx, id)
+}
+
+func idOnlyDetail(id uint64) *Detail { return &Detail{Summary: Summary{ID: id}} }
+
 // detailOf reads a group and its members through db. Writes call it inside
 // their transaction, so the response reflects exactly what they committed
 // and a failed read rolls the write back instead of reporting a committed
@@ -85,7 +114,8 @@ func detailOf(db *gorm.DB, id uint64) (*Detail, error) {
 	return &Detail{Summary: sum, Members: members}, nil
 }
 
-func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, req CreateRequest) (*Detail, error) {
+func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, req CreateRequest, opts ...WriteOption) (*Detail, error) {
+	o := applyWriteOptions(opts)
 	taken, err := s.repo.CodeInUse(ctx, req.Code)
 	if err != nil {
 		return nil, err
@@ -106,7 +136,7 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, req
 		}); err != nil {
 			return err
 		}
-		out, err = detailOf(tx, m.ID)
+		out, err = o.detail(tx, m.ID)
 		return err
 	})
 	if errors.Is(err, errCodeTaken) {
@@ -118,7 +148,8 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, ua string, req
 	return out, nil
 }
 
-func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id uint64, req UpdateRequest) (*Detail, error) {
+func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id uint64, req UpdateRequest, opts ...WriteOption) (*Detail, error) {
+	o := applyWriteOptions(opts)
 	fields := map[string]any{}
 	if req.Name != nil {
 		fields["name"] = *req.Name
@@ -128,6 +159,12 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 	}
 	if len(fields) == 0 {
 		// Nothing to change: no write and no audit event.
+		if o.idOnly {
+			if _, err := s.repo.Get(ctx, id); err != nil {
+				return nil, mapNotFound(err)
+			}
+			return idOnlyDetail(id), nil
+		}
 		return s.Get(ctx, id)
 	}
 	var out *Detail
@@ -146,7 +183,7 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 			return err
 		}
 		var err error
-		out, err = detailOf(tx, id)
+		out, err = o.detail(tx, id)
 		return err
 	})
 	if err != nil {
@@ -157,7 +194,8 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 
 // SetMembers replaces the group's member set. Every ID must name a live user;
 // otherwise nothing changes.
-func (s *Service) SetMembers(ctx context.Context, actorID uint64, ip, ua string, id uint64, userIDs []uint64) (*Detail, error) {
+func (s *Service) SetMembers(ctx context.Context, actorID uint64, ip, ua string, id uint64, userIDs []uint64, opts ...WriteOption) (*Detail, error) {
+	o := applyWriteOptions(opts)
 	want := slices.Clone(userIDs)
 	slices.Sort(want)
 	want = slices.Compact(want)
@@ -186,7 +224,7 @@ func (s *Service) SetMembers(ctx context.Context, actorID uint64, ip, ua string,
 		}
 		// Read back under the group lock, so a concurrent replacement can
 		// never show up in this response.
-		out, err = detailOf(tx, id)
+		out, err = o.detail(tx, id)
 		return err
 	})
 	if err != nil {
