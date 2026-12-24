@@ -149,3 +149,8 @@ func TestGitRepo45xxxCodes(t *testing.T) {
 		require.Equal(t, tc.status, apperr.HTTPStatus(tc.code), "code %d", tc.value)
 	}
 }
+
+func TestUserGroup46xxxCodes(t *testing.T) {
+	require.Equal(t, apperr.Code(46001), apperr.CodeUserGroupAlreadyExists)
+	require.Equal(t, 409, apperr.HTTPStatus(apperr.CodeUserGroupAlreadyExists))
+}

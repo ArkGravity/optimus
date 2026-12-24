@@ -2,8 +2,10 @@ package user
 
 import (
 	"context"
+	"slices"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/ArkGravity/optimus/internal/infra/pagination"
 	"github.com/ArkGravity/optimus/internal/models"
@@ -72,18 +74,52 @@ func (r *Repo) Update(ctx context.Context, id uint64, fields map[string]any) err
 	return r.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", id).Updates(fields).Error
 }
 
-// SoftDelete soft-deletes the user AND hard-deletes associations (user_roles, refresh_tokens)
-// in a single transaction (cascading FKs don't fire on soft delete).
+// SoftDelete soft-deletes the user and removes its associations in one
+// transaction (see SoftDeleteTx).
 func (r *Repo) SoftDelete(ctx context.Context, id uint64) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("user_id = ?", id).Delete(&models.UserRole{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("user_id = ?", id).Delete(&models.RefreshToken{}).Error; err != nil {
-			return err
-		}
-		return tx.Delete(&models.User{}, id).Error
+		_, err := SoftDeleteTx(tx, id)
+		return err
 	})
+}
+
+// DeletedRefs lists the rows SoftDeleteTx removed that reference the user.
+type DeletedRefs struct {
+	PolicyIDs []uint64
+	GroupIDs  []uint64
+}
+
+// SoftDeleteTx locks the live user row, hard-deletes its associations
+// (user_roles, refresh_tokens, user group memberships and asset access
+// policies naming the user) and soft-deletes the user. Cascading FKs do not
+// fire on soft delete. The row lock is taken first so a concurrent policy or
+// membership write that locks the user serialises with the delete. Returns
+// gorm.ErrRecordNotFound when the user is missing or already deleted.
+func SoftDeleteTx(tx *gorm.DB, id uint64) (DeletedRefs, error) {
+	var refs DeletedRefs
+	var u models.User
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&u, id).Error; err != nil {
+		return refs, err
+	}
+	if err := tx.Where("user_id = ?", id).Delete(&models.UserRole{}).Error; err != nil {
+		return refs, err
+	}
+	if err := tx.Where("user_id = ?", id).Delete(&models.RefreshToken{}).Error; err != nil {
+		return refs, err
+	}
+	refs.GroupIDs = []uint64{}
+	if err := tx.Raw(`DELETE FROM user_group_members WHERE user_id = ? RETURNING group_id`, id).
+		Scan(&refs.GroupIDs).Error; err != nil {
+		return refs, err
+	}
+	refs.PolicyIDs = []uint64{}
+	if err := tx.Raw(`DELETE FROM asset_access_policies WHERE user_id = ? RETURNING id`, id).
+		Scan(&refs.PolicyIDs).Error; err != nil {
+		return refs, err
+	}
+	slices.Sort(refs.GroupIDs)
+	slices.Sort(refs.PolicyIDs)
+	return refs, tx.Delete(&models.User{}, id).Error
 }
 
 // SetRoles replaces the user's role bindings atomically.

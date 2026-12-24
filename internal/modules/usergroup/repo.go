@@ -1,0 +1,146 @@
+package usergroup
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/ArkGravity/optimus/internal/models"
+)
+
+// errCodeTaken reports a unique violation on the live-code index.
+var errCodeTaken = errors.New("usergroup: code taken")
+
+type Repo struct {
+	db *gorm.DB
+}
+
+func NewRepo(db *gorm.DB) *Repo { return &Repo{db: db} }
+func (r *Repo) DB() *gorm.DB    { return r.db }
+
+// SummaryRow is a live group with its live member count.
+type SummaryRow struct {
+	models.UserGroup
+	MemberCount int64
+}
+
+// List returns live groups ordered by code, each with its live member count.
+func (r *Repo) List(ctx context.Context) ([]SummaryRow, error) {
+	var rows []SummaryRow
+	err := r.db.WithContext(ctx).Model(&models.UserGroup{}).
+		Select(`user_groups.*, (
+			SELECT count(*) FROM user_group_members m
+			JOIN users u ON u.id = m.user_id AND u.deleted_at IS NULL
+			WHERE m.group_id = user_groups.id) AS member_count`).
+		Order("user_groups.code ASC, user_groups.id ASC").
+		Scan(&rows).Error
+	return rows, err
+}
+
+// Get returns a live group.
+func (r *Repo) Get(ctx context.Context, id uint64) (*models.UserGroup, error) {
+	var m models.UserGroup
+	if err := r.db.WithContext(ctx).First(&m, id).Error; err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+// Members returns the group's live members ordered by username.
+func (r *Repo) Members(ctx context.Context, groupID uint64) ([]Member, error) {
+	out := []Member{}
+	err := r.db.WithContext(ctx).Table("user_group_members m").
+		Select("u.id, u.username, u.display_name").
+		Joins("JOIN users u ON u.id = m.user_id AND u.deleted_at IS NULL").
+		Where("m.group_id = ?", groupID).
+		Order("u.username ASC, u.id ASC").
+		Scan(&out).Error
+	return out, err
+}
+
+// CodeInUse reports whether a live group already uses code.
+func (r *Repo) CodeInUse(ctx context.Context, code string) (bool, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Model(&models.UserGroup{}).Where("code = ?", code).Count(&n).Error
+	return n > 0, err
+}
+
+// CreateTx inserts the group, mapping a live-code unique violation to
+// errCodeTaken.
+func CreateTx(tx *gorm.DB, m *models.UserGroup) error {
+	if err := tx.Create(m).Error; err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "user_groups_code_uniq" {
+			return errCodeTaken
+		}
+		return err
+	}
+	return nil
+}
+
+// LockTx locks a live group row for the rest of the transaction, so member
+// changes, policy creation and deletion serialise on it.
+func LockTx(tx *gorm.DB, id uint64) (*models.UserGroup, error) {
+	var m models.UserGroup
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&m, id).Error; err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+// MemberIDsTx returns the current member user IDs in ascending order.
+func MemberIDsTx(tx *gorm.DB, groupID uint64) ([]uint64, error) {
+	ids := []uint64{}
+	err := tx.Model(&models.UserGroupMember{}).Where("group_id = ?", groupID).
+		Order("user_id ASC").Pluck("user_id", &ids).Error
+	return ids, err
+}
+
+// LiveUserIDsTx returns which of ids belong to live users, locking those rows
+// against a concurrent delete (FOR SHARE) until the transaction ends.
+func LiveUserIDsTx(tx *gorm.DB, ids []uint64) ([]uint64, error) {
+	found := []uint64{}
+	if len(ids) == 0 {
+		return found, nil
+	}
+	err := tx.Model(&models.User{}).Clauses(clause.Locking{Strength: "SHARE"}).
+		Where("id IN ?", ids).Order("id ASC").Pluck("id", &found).Error
+	return found, err
+}
+
+// ReplaceMembersTx replaces the group's member set with userIDs.
+func ReplaceMembersTx(tx *gorm.DB, groupID uint64, userIDs []uint64) error {
+	if err := tx.Where("group_id = ?", groupID).Delete(&models.UserGroupMember{}).Error; err != nil {
+		return err
+	}
+	if len(userIDs) == 0 {
+		return nil
+	}
+	rows := make([]models.UserGroupMember, 0, len(userIDs))
+	for _, uid := range userIDs {
+		rows = append(rows, models.UserGroupMember{GroupID: groupID, UserID: uid})
+	}
+	return tx.Create(&rows).Error
+}
+
+// SoftDeleteTx deletes the group's memberships and data policies and
+// soft-deletes the group. The caller must hold the group lock (LockTx).
+// It returns the removed policy IDs and the number of removed memberships.
+func SoftDeleteTx(tx *gorm.DB, id uint64) ([]uint64, int64, error) {
+	res := tx.Where("group_id = ?", id).Delete(&models.UserGroupMember{})
+	if res.Error != nil {
+		return nil, 0, res.Error
+	}
+	policyIDs := []uint64{}
+	if err := tx.Raw(`DELETE FROM asset_access_policies WHERE group_id = ? RETURNING id`, id).
+		Scan(&policyIDs).Error; err != nil {
+		return nil, 0, err
+	}
+	if err := tx.Delete(&models.UserGroup{}, id).Error; err != nil {
+		return nil, 0, err
+	}
+	return policyIDs, res.RowsAffected, nil
+}

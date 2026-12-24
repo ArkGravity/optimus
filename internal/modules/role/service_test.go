@@ -4,11 +4,14 @@ package role_test
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"gorm.io/datatypes"
 
 	"github.com/ArkGravity/optimus/internal/infra/db"
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
@@ -112,4 +115,54 @@ func TestService_SetPermissions_InvalidatesAllBoundUsers(t *testing.T) {
 		require.NoError(t, err)
 		require.Contains(t, codes, "system:user:read")
 	}
+}
+
+func TestRoleDelete_RemovesRolePolicies(t *testing.T) {
+	svc, td, _ := newSvc(t)
+	defer td()
+	ctx := context.Background()
+	gdb := svc.Repo().DB()
+
+	out, err := svc.Create(ctx, 1, "", "", role.CreateRequest{Code: "dba", Name: "DBA"})
+	require.NoError(t, err)
+	other, err := svc.Create(ctx, 1, "", "", role.CreateRequest{Code: "ops", Name: "Ops"})
+	require.NoError(t, err)
+	newPolicy := func(rid uint64) *models.AssetAccessPolicy {
+		p := &models.AssetAccessPolicy{
+			Name: "p", RoleID: &rid, Kind: "resource_read", AccountMode: "all",
+			Families: models.StringArray{"database"}, Regions: models.StringArray{},
+			TagPresent: models.StringArray{}, TagExact: datatypes.JSON(`{}`),
+		}
+		require.NoError(t, gdb.Create(p).Error)
+		return p
+	}
+	p := newPolicy(out.ID)
+	keep := newPolicy(other.ID)
+
+	require.NoError(t, svc.Delete(ctx, 1, "", "", out.ID))
+
+	var n int64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Where("id = ?", p.ID).Count(&n).Error)
+	require.Zero(t, n)
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Where("id = ?", keep.ID).Count(&n).Error)
+	require.Equal(t, int64(1), n)
+
+	var log models.AuditLog
+	require.NoError(t, gdb.Where("action = ? AND target_id = ?", "role.delete", strconv.FormatUint(out.ID, 10)).First(&log).Error)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal(log.Payload, &payload))
+	require.Equal(t, []any{float64(p.ID)}, payload["policy_ids"])
+}
+
+func TestRoleDelete_RollsBackWhenAuditFails(t *testing.T) {
+	svc, td, _ := newSvc(t)
+	defer td()
+	ctx := context.Background()
+	gdb := svc.Repo().DB()
+	out, err := svc.Create(ctx, 1, "", "", role.CreateRequest{Code: "dba", Name: "DBA"})
+	require.NoError(t, err)
+	require.NoError(t, gdb.Exec(`ALTER TABLE audit_logs ADD CONSTRAINT t_block CHECK (action <> 'role.delete')`).Error)
+	require.Error(t, svc.Delete(ctx, 1, "", "", out.ID))
+	_, err = svc.Get(ctx, out.ID)
+	require.NoError(t, err)
 }

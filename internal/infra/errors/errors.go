@@ -51,7 +51,8 @@ func HTTPStatus(c Code) int {
 		c == CodeDockerHostInUse || c == CodeDockerResourceConflict ||
 		c == CodeDockerComposeInUse || c == CodeDockerComposeProjectExists ||
 		c == CodeDockerDeploymentBusy || c == CodeDockerHostKeyMismatch ||
-		c == CodeGitRepoInUse || c == CodeGitRepoSSHKeyInUse:
+		c == CodeGitRepoInUse || c == CodeGitRepoSSHKeyInUse ||
+		c == CodeUserGroupAlreadyExists:
 		return 409
 	case c == CodeAssetsCloudAccountNotFound || c == CodeAssetsVPCNotFound || c == CodeGitRefNotFound:
 		return 404

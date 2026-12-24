@@ -4,11 +4,14 @@ package user_test
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"gorm.io/datatypes"
 
 	"github.com/ArkGravity/optimus/internal/infra/crypto"
 	"github.com/ArkGravity/optimus/internal/infra/db"
@@ -299,4 +302,63 @@ func TestService_SetStatusInvalidatesCache(t *testing.T) {
 	active, err = cache.Active(ctx, out.ID)
 	require.NoError(t, err)
 	require.True(t, active)
+}
+
+func TestUserDelete_RemovesUserPolicies(t *testing.T) {
+	svc, td, _ := newSvc(t)
+	defer td()
+	ctx := context.Background()
+	gdb := svc.Repo().DB()
+
+	out, err := svc.Create(ctx, 1, "", "", user.CreateRequest{Username: "dave", Email: "d@x", Password: "Pass1234"})
+	require.NoError(t, err)
+	keepUser, err := svc.Create(ctx, 1, "", "", user.CreateRequest{Username: "erin", Email: "e@x", Password: "Pass1234"})
+	require.NoError(t, err)
+	g := &models.UserGroup{Code: "dba", Name: "DBA"}
+	require.NoError(t, gdb.Create(g).Error)
+	require.NoError(t, gdb.Create(&models.UserGroupMember{GroupID: g.ID, UserID: out.ID}).Error)
+	require.NoError(t, gdb.Create(&models.UserGroupMember{GroupID: g.ID, UserID: keepUser.ID}).Error)
+	newPolicy := func(uid uint64) *models.AssetAccessPolicy {
+		p := &models.AssetAccessPolicy{
+			Name: "p", UserID: &uid, Kind: "resource_read", AccountMode: "all",
+			Families: models.StringArray{"instance"}, Regions: models.StringArray{},
+			TagPresent: models.StringArray{}, TagExact: datatypes.JSON(`{}`),
+		}
+		require.NoError(t, gdb.Create(p).Error)
+		return p
+	}
+	p := newPolicy(out.ID)
+	keep := newPolicy(keepUser.ID)
+
+	require.NoError(t, svc.Delete(ctx, 1, "", "", out.ID))
+
+	var n int64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Where("id = ?", p.ID).Count(&n).Error)
+	require.Zero(t, n)
+	require.NoError(t, gdb.Model(&models.UserGroupMember{}).Where("user_id = ?", out.ID).Count(&n).Error)
+	require.Zero(t, n)
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Where("id = ?", keep.ID).Count(&n).Error)
+	require.Equal(t, int64(1), n)
+	require.NoError(t, gdb.Model(&models.UserGroupMember{}).Where("user_id = ?", keepUser.ID).Count(&n).Error)
+	require.Equal(t, int64(1), n)
+
+	var log models.AuditLog
+	require.NoError(t, gdb.Where("action = ? AND target_id = ?", "user.delete", strconv.FormatUint(out.ID, 10)).First(&log).Error)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal(log.Payload, &payload))
+	require.Equal(t, []any{float64(p.ID)}, payload["policy_ids"])
+	require.Equal(t, []any{float64(g.ID)}, payload["group_ids"])
+}
+
+func TestUserDelete_RollsBackWhenAuditFails(t *testing.T) {
+	svc, td, _ := newSvc(t)
+	defer td()
+	ctx := context.Background()
+	gdb := svc.Repo().DB()
+	out, err := svc.Create(ctx, 1, "", "", user.CreateRequest{Username: "dave", Email: "d@x", Password: "Pass1234"})
+	require.NoError(t, err)
+	require.NoError(t, gdb.Exec(`ALTER TABLE audit_logs ADD CONSTRAINT t_block CHECK (action <> 'user.delete')`).Error)
+	require.Error(t, svc.Delete(ctx, 1, "", "", out.ID))
+	_, err = svc.Get(ctx, out.ID)
+	require.NoError(t, err)
 }

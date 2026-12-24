@@ -107,16 +107,27 @@ func (s *Service) Delete(ctx context.Context, actorID uint64, ip, ua string, id 
 	if before.IsBuiltin {
 		return apperr.New(apperr.CodeBuiltinRoleImmutable, "role.builtin", "built-in role cannot be deleted")
 	}
-	if _, err := s.repo.SoftDelete(ctx, id); err != nil {
+	// The soft delete, removal of the role's data policies and the audit
+	// event commit or roll back together.
+	err = s.repo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		_, policyIDs, err := SoftDeleteTx(tx, id)
+		if err != nil {
+			return err
+		}
+		return s.audit.WithTx(tx).Record(ctx, audit.Event{
+			UserID: &actorID, Action: "role.delete", TargetType: "role", TargetID: strconv.FormatUint(before.ID, 10),
+			Payload: map[string]any{"before": map[string]any{"code": before.Code}, "policy_ids": policyIDs},
+			IP:      ip, UserAgent: ua,
+		})
+	})
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return apperr.New(apperr.CodeNotFound, "common.not_found", "role not found")
+		}
 		return err
 	}
 	// Bump the generation even for roles without members.
 	s.cache.InvalidateAll()
-	_ = s.audit.Record(ctx, audit.Event{
-		UserID: &actorID, Action: "role.delete", TargetType: "role", TargetID: strconv.FormatUint(before.ID, 10),
-		Payload: map[string]any{"before": map[string]any{"code": before.Code}},
-		IP:      ip, UserAgent: ua,
-	})
 	return nil
 }
 

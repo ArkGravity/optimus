@@ -2,8 +2,10 @@ package role
 
 import (
 	"context"
+	"slices"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/ArkGravity/optimus/internal/models"
 )
@@ -54,24 +56,49 @@ func (r *Repo) Update(ctx context.Context, id uint64, fields map[string]any) err
 	return r.db.WithContext(ctx).Model(&models.Role{}).Where("id = ?", id).Updates(fields).Error
 }
 
-// SoftDelete soft-deletes the role and hard-deletes its user_roles and
-// role_permissions bindings in one transaction. Returns the user IDs that
-// were affected so the caller can invalidate their permission caches.
+// SoftDelete soft-deletes the role and removes its bindings in one
+// transaction (see SoftDeleteTx). Returns the user IDs that were affected so
+// the caller can invalidate their permission caches.
 func (r *Repo) SoftDelete(ctx context.Context, id uint64) ([]uint64, error) {
 	var affected []uint64
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&models.UserRole{}).Where("role_id = ?", id).Pluck("user_id", &affected).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("role_id = ?", id).Delete(&models.UserRole{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("role_id = ?", id).Delete(&models.RolePermission{}).Error; err != nil {
-			return err
-		}
-		return tx.Delete(&models.Role{}, id).Error
+		var err error
+		affected, _, err = SoftDeleteTx(tx, id)
+		return err
 	})
 	return affected, err
+}
+
+// SoftDeleteTx locks the live role row, hard-deletes its user_roles and
+// role_permissions bindings and the asset access policies naming the role,
+// and soft-deletes the role. The row lock is taken first so a concurrent
+// policy write that locks the role serialises with the delete. Returns the
+// affected user IDs and the removed policy IDs; gorm.ErrRecordNotFound when
+// the role is missing or already deleted.
+func SoftDeleteTx(tx *gorm.DB, id uint64) (affected, policyIDs []uint64, err error) {
+	var m models.Role
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&m, id).Error; err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Model(&models.UserRole{}).Where("role_id = ?", id).Pluck("user_id", &affected).Error; err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Where("role_id = ?", id).Delete(&models.UserRole{}).Error; err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Where("role_id = ?", id).Delete(&models.RolePermission{}).Error; err != nil {
+		return nil, nil, err
+	}
+	policyIDs = []uint64{}
+	if err := tx.Raw(`DELETE FROM asset_access_policies WHERE role_id = ? RETURNING id`, id).
+		Scan(&policyIDs).Error; err != nil {
+		return nil, nil, err
+	}
+	slices.Sort(policyIDs)
+	if err := tx.Delete(&models.Role{}, id).Error; err != nil {
+		return nil, nil, err
+	}
+	return affected, policyIDs, nil
 }
 
 func (r *Repo) ListPermissionCodes(ctx context.Context, roleID uint64) ([]string, error) {

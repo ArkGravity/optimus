@@ -44,6 +44,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/modules/rbac"
 	"github.com/ArkGravity/optimus/internal/modules/role"
 	"github.com/ArkGravity/optimus/internal/modules/user"
+	"github.com/ArkGravity/optimus/internal/modules/usergroup"
 	"github.com/ArkGravity/optimus/web"
 )
 
@@ -182,6 +183,11 @@ func runServer(args []string) {
 	roleSvc := role.NewService(role.NewRepo(gdb), permCache, auditRec)
 	roleHandler := role.NewHandler(roleSvc)
 	mountRoleRoutes(protected, roleHandler, permCache)
+
+	// User groups carry only asset data policies; they never touch permCache
+	// (the cache is used here only for the RequirePermission gates).
+	userGroupSvc := usergroup.NewService(usergroup.NewRepo(gdb), auditRec)
+	mountUserGroupRoutes(protected, usergroup.NewHandler(userGroupSvc), permCache)
 
 	permHandler := permission.NewHandler(gdb)
 	mountPermissionRoutes(protected, permHandler, permCache)
@@ -356,6 +362,23 @@ func mountRoleRoutes(protected *gin.RouterGroup, h *role.Handler, cache *rbac.Pe
 	wr.PUT("/:id/permissions", h.HandleSetPermissions())
 
 	del := g.Group("", middleware.RequirePermission(cache, "system:role:delete"))
+	del.DELETE("/:id", h.HandleDelete())
+}
+
+// mountUserGroupRoutes mounts /system/user-groups with per-route RBAC gates.
+func mountUserGroupRoutes(protected *gin.RouterGroup, h *usergroup.Handler, cache *rbac.PermissionCache) {
+	g := protected.Group("/system/user-groups")
+
+	rd := g.Group("", middleware.RequirePermission(cache, "system:user_group:read"))
+	rd.GET("", h.HandleList())
+	rd.GET("/:id", h.HandleGet())
+
+	wr := g.Group("", middleware.RequirePermission(cache, "system:user_group:write"))
+	wr.POST("", h.HandleCreate())
+	wr.PUT("/:id", h.HandleUpdate())
+	wr.PUT("/:id/members", h.HandleSetMembers())
+
+	del := g.Group("", middleware.RequirePermission(cache, "system:user_group:delete"))
 	del.DELETE("/:id", h.HandleDelete())
 }
 
