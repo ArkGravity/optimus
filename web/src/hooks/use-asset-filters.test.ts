@@ -10,7 +10,7 @@ function deferred<T>() {
   const promise = new Promise<T>(done => { resolve = done })
   return { promise, resolve }
 }
-const account = (id: number, provider: 'aws' | 'gcp'): CloudAccountSummary => ({ id, name: `Account ${id}`, provider, project_id: provider === 'gcp' ? 'target' : '', external_account_id: '', scope_revision: 1, cloudkey_id: 2, cloudkey_name: 'key', regions_count: 1, enabled: true, created_at: '', updated_at: '' })
+const account = (id: number, provider: 'aws' | 'gcp'): CloudAccountSummary => ({ id, name: `Account ${id}`, provider, project_id: provider === 'gcp' ? 'target' : '', external_account_id: '', scope_revision: 1, cloudkey_id: 2, cloudkey_name: 'key', regions_count: 1, enabled: true, created_at: '', updated_at: '', limited: false, can_sync: true, can_manage: true })
 function setup(canReadAccounts = ref(true), list = vi.fn().mockResolvedValue({ items: [], total: 0 }), values: Record<string, unknown> = {}) {
   let filters!: ReturnType<typeof useAssetFilters>
   const state = { values }

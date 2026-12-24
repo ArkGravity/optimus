@@ -653,6 +653,10 @@
         "purpose": "用途",
         "private_ip_google_access": "Google 私有访问"
       }
+    },
+    "scope": {
+      "none": "尚未授予资产范围，已有资产未被删除",
+      "configure": "配置数据权限"
     }
   },
   "form": {

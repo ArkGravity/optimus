@@ -31,6 +31,7 @@
       />
       <a-button data-testid="reset-filters" @click="resetFilters">{{ t('common.reset') }}</a-button>
       <a-button
+        v-if="canCreate"
         v-permission="'assets:account:write'"
         data-testid="create-account"
         type="primary"
@@ -49,6 +50,7 @@
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'provider'">{{ providerLabel(record.provider) }}</template>
+        <template v-else-if="record.limited && limitedHiddenKeys.has(column.key)">—</template>
         <template v-else-if="column.key === 'project_id' || column.key === 'external_account_id'">{{ record[column.key] || t('assets.detail.not_applicable') }}</template>
         <template v-else-if="column.key === 'enabled'">
           <a-tag :color="record.enabled ? 'green' : 'default'">{{ record.enabled ? '✓' : '—' }}</a-tag>
@@ -65,6 +67,7 @@
         <template v-else-if="column.key === 'actions'">
           <a-space>
             <a-button
+              v-if="record.can_sync"
               v-permission="'assets:account:write'"
               :data-testid="`sync-${record.id}`"
               type="link"
@@ -73,12 +76,13 @@
               @click="syncNow(record)"
             >{{ t('assets.account.actions.sync_now') }}</a-button>
             <a-button
+              v-if="record.can_manage"
               v-permission="'assets:account:write'"
               :data-testid="`edit-${record.id}`"
               type="link"
               @click="openEdit(record)"
             >{{ t('assets.account.actions.edit') }}</a-button>
-            <a-popconfirm :title="t('assets.account.delete_confirm', { name: record.name })" @confirm="remove(record)">
+            <a-popconfirm v-if="record.can_manage" :title="t('assets.account.delete_confirm', { name: record.name })" @confirm="remove(record)">
               <a
                 v-permission="'assets:account:delete'"
                 :data-testid="`delete-${record.id}`"
@@ -106,7 +110,7 @@
 
 <script setup lang="ts">
 import { usePageState } from '@/hooks/usePageState'
-import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
 import { message } from 'ant-design-vue'
 import type { AssetsAccountApi, AssetsAccountListParams } from '@/api/assets/account'
 import { useI18n } from '@/hooks/useI18n'
@@ -114,17 +118,24 @@ import { useAssetsStore } from '@/stores/assets'
 import type { CloudAccountDetail, CloudAccountSummary, Provider } from '@/types/assets'
 import { isBizError } from '@/utils/http-error'
 import Form from './Form.vue'
+import { assetsScopeKey } from '../scope'
 import { formatDateTime } from '@/utils/date-time'
 import { providerLabel, providerOptions } from '@/utils/cloud-provider'
 
 const accountApi = inject<AssetsAccountApi>('assetsAccountApi')!
 const { t } = useI18n()
 const store = useAssetsStore()
+const scope = inject(assetsScopeKey, ref(null) as Ref<null>)
+// Creating needs manage on all accounts; an unknown scope never offers it.
+const canCreate = computed(() => scope.value?.can_create_account === true)
+// Limited rows carry only id, name, provider and the capability flags.
+const limitedHiddenKeys = new Set(['project_id', 'external_account_id', 'scope_revision', 'cloudkey_name', 'regions_count', 'enabled', 'last_sync_at', 'last_sync_status'])
 const searchInput = ref('')
 const enabledFilter = ref<boolean | undefined>()
 const providerFilter = ref<Provider | undefined>()
 const formOpen = ref(false)
 const editing = ref<CloudAccountDetail | null>(null)
+const ACCOUNT_NOT_FOUND = 43002
 let editGeneration = 0
 let listGeneration = 0
 let alive = true
@@ -222,7 +233,10 @@ async function openEdit(account: CloudAccountSummary) {
     editing.value = result
     formOpen.value = true
   } catch (error) {
-    if (alive && generation === editGeneration) showError(error)
+    if (!alive || generation !== editGeneration) return
+    showError(error)
+    // The account is gone or no longer visible: drop the stale row.
+    if (isBizError(error) && error.code === ACCOUNT_NOT_FOUND) await reloadTable()
   }
 }
 async function onSaved() { closeForm(); await reloadTable() }

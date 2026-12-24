@@ -653,6 +653,10 @@
         "purpose": "Purpose",
         "private_ip_google_access": "Private Google access"
       }
+    },
+    "scope": {
+      "none": "No asset scope has been granted yet; existing assets are not deleted",
+      "configure": "Configure data policies"
     }
   },
   "form": {

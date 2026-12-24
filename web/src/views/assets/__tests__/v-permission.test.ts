@@ -15,7 +15,7 @@ function vueFiles(dir: string, files: string[] = []): string[] {
 }
 
 const expectedGates: Record<string, string[]> = {
-  'Inventory.vue': [],
+  'Inventory.vue': ['system:data_policy:write', 'system:data_policy:write'],
   'cloud-accounts/Form.vue': [],
   'components/AssetFilters.vue': [],
   'components/AssetDetail.vue': [],

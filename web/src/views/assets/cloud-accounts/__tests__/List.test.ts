@@ -1,9 +1,10 @@
 /* eslint-disable vue/one-component-per-file, vue/require-prop-types */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { defineComponent, h, nextTick } from 'vue'
+import { defineComponent, h, nextTick, ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import List from '../List.vue'
+import { assetsScopeKey } from '../../scope'
 import { permissionDirective } from '@/directives/permission'
 import { useAssetsStore } from '@/stores/assets'
 import { useAuthStore } from '@/stores/auth'
@@ -16,6 +17,7 @@ const row = {
   id: 3, name: 'prod', provider: 'aws' as const, cloudkey_id: 8, cloudkey_name: 'key-prod',
   regions_count: 2, enabled: true, last_sync_at: '2026-07-16T10:00:00Z', last_sync_status: 'success',
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  limited: false as const, can_sync: true, can_manage: true,
 }
 function makeApi() {
   return {
@@ -69,7 +71,7 @@ describe('CloudAccount List', () => {
     useAuthStore().setPermissions(permissions)
     return mount(List, {
       global: {
-        provide: { assetsAccountApi: api }, stubs,
+        provide: { assetsAccountApi: api, [assetsScopeKey as symbol]: ref({ has_read_grant: true, families: [], can_create_account: true }) }, stubs,
         directives: { permission: permissionDirective },
       },
     })

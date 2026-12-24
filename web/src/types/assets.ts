@@ -103,7 +103,14 @@ export interface RegionOptionsResponse { items: RegionOption[] }
 // Shapes mirror the backend assets DTOs. Field names intentionally remain
 // snake_case so the TypeScript contracts match the JSON wire format directly.
 
-export interface CloudAccountSummary {
+// Every account row carries the caller's capability flags for that account.
+interface CloudAccountFlags {
+  can_sync: boolean
+  can_manage: boolean
+}
+
+// A full row is returned to callers who may read the whole account.
+export interface CloudAccountFullSummary extends CloudAccountFlags {
   id: number
   name: string
   provider: Provider
@@ -118,11 +125,32 @@ export interface CloudAccountSummary {
   last_sync_status?: string
   created_at: string
   updated_at: string
+  limited: false
 }
 
-export interface CloudAccountDetail extends CloudAccountSummary {
+// A limited row is a whitelist: every other field is absent on the wire.
+export interface CloudAccountLimitedSummary extends CloudAccountFlags {
+  id: number
+  name: string
+  provider: Provider
+  limited: true
+}
+
+export type CloudAccountSummary = CloudAccountFullSummary | CloudAccountLimitedSummary
+
+export interface CloudAccountDetail extends CloudAccountFullSummary {
   enabled_regions: string[]
   description: string
+}
+
+// Create and update return the full detail only to account readers.
+export type CloudAccountWriteResult = CloudAccountDetail | { id: number }
+
+// AssetsScopeSummary mirrors GET /assets/scope; it never exposes policy detail.
+export interface AssetsScopeSummary {
+  has_read_grant: boolean
+  families: string[]
+  can_create_account: boolean
 }
 
 export interface CreateCloudAccountRequest {

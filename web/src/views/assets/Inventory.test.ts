@@ -19,6 +19,7 @@ async function setup(permissions: string[] = [...inventoryPermissions]) {
   await router.isReady()
   const wrapper = mount(Inventory, { global: {
     plugins: [pinia, router], mocks: { $t: (key: string) => key },
+    provide: { assetsScopeApi: { get: () => Promise.resolve({ has_read_grant: true, families: [], can_create_account: false }) } },
     stubs: { Accounts: true, VPCs: true, Firewalls: true, Instances: true, Databases: true, SyncRuns: true, 'a-empty': true },
   } })
   return { wrapper, router, auth }

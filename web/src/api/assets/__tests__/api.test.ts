@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { makeAssetsAccountApi } from '../account'
 import { makeAssetsResourceApi } from '../resource'
+import { makeAssetsScopeApi } from '../scope'
 import { makeAssetsSyncApi } from '../sync'
 
 function envelope<T>(data: T) {
@@ -94,6 +95,17 @@ describe('assets API factories', () => {
     methods.post.mockResolvedValueOnce(envelope({ queued: true, started_at: '2026-07-16T00:00:00Z' }))
     await expect(api.triggerSync(7)).resolves.toMatchObject({ queued: true })
     expect(methods.post).toHaveBeenLastCalledWith('/assets/cloud-accounts/7/sync')
+  })
+
+  it('reads the caller scope summary and addresses existing accounts by ID for regions', async () => {
+    const { methods, client } = makeClient()
+    const summary = { has_read_grant: false, families: [], can_create_account: false }
+    methods.get.mockResolvedValueOnce(envelope(summary))
+    await expect(makeAssetsScopeApi(client).get()).resolves.toEqual(summary)
+    expect(methods.get).toHaveBeenLastCalledWith('/assets/scope')
+    methods.get.mockResolvedValueOnce(envelope({ items: [] }))
+    await makeAssetsAccountApi(client).regionOptions({ account_id: 7 })
+    expect(methods.get).toHaveBeenLastCalledWith('/assets/cloud-accounts/region-options', { params: { account_id: 7 } })
   })
 
   it('uses resource paths and forwards each resource query unchanged', async () => {
