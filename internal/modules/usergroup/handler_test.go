@@ -4,6 +4,7 @@ package usergroup_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -27,7 +28,7 @@ type envelope struct {
 func TestHandler_UserGroupRoutes(t *testing.T) {
 	svc, gdb, actor := newSvc(t)
 	member := dbtest.SeedUser(t, gdb, "frank")
-	h := usergroup.NewHandler(svc)
+	h := usergroup.NewHandler(svc, func(context.Context, uint64) ([]string, error) { return []string{"system:user_group:read"}, nil })
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	g := r.Group("/system/user-groups", func(c *gin.Context) { c.Set(middleware.CtxKeyUserID, actor) })

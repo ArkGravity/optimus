@@ -45,6 +45,21 @@ func TestGroupRevocation_NextRequest(t *testing.T) {
 		require.Empty(t, grants.Actions)
 	})
 
+	// The resolver itself ignores a soft-deleted group even if its
+	// membership row was left behind (defence in depth for Delete).
+	t.Run("group soft-deleted with membership left", func(t *testing.T) {
+		svc, r, _, uid, gid := setup(t)
+		gdb := svc.Repo().DB()
+		require.NoError(t, gdb.Exec(`UPDATE user_groups SET deleted_at = now() WHERE id = ?`, gid).Error)
+		var members int64
+		require.NoError(t, gdb.Table("user_group_members").Where("group_id = ? AND user_id = ?", gid, uid).Count(&members).Error)
+		require.Equal(t, int64(1), members)
+		grants, err := r.Resolve(ctx, nil, uid)
+		require.NoError(t, err)
+		require.Empty(t, grants.Read)
+		require.Empty(t, grants.Actions)
+	})
+
 	t.Run("group soft-deleted", func(t *testing.T) {
 		svc, r, actor, uid, gid := setup(t)
 		require.NoError(t, svc.Delete(ctx, actor, "", "", gid))

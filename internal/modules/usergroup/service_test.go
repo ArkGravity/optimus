@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"gorm.io/datatypes"
@@ -17,6 +18,7 @@ import (
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
+	"github.com/ArkGravity/optimus/internal/modules/user"
 	"github.com/ArkGravity/optimus/internal/modules/usergroup"
 	"github.com/ArkGravity/optimus/tests/dbtest"
 )
@@ -76,6 +78,15 @@ func TestUserGroup_CRUDAudited(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, name, updated.Name)
 	require.Equal(t, "db team", updated.Description)
+
+	// An empty update changes nothing and records no audit event.
+	same, err := svc.Update(ctx, actor, "", "", created.ID, usergroup.UpdateRequest{})
+	require.NoError(t, err)
+	require.Equal(t, name, same.Name)
+	_, err = svc.Update(ctx, actor, "", "", 999999, usergroup.UpdateRequest{})
+	be, ok = apperr.AsBiz(err)
+	require.True(t, ok)
+	require.Equal(t, apperr.CodeNotFound, be.Code)
 
 	detail, err := svc.SetMembers(ctx, actor, "", "", created.ID, []uint64{bob.ID, alice.ID, alice.ID})
 	require.NoError(t, err)
@@ -175,17 +186,83 @@ func TestUserGroup_DeleteRemovesMembershipsAndPolicies(t *testing.T) {
 func TestUserGroup_DeleteRollsBackWhenAuditFails(t *testing.T) {
 	svc, gdb, actor := newSvc(t)
 	ctx := context.Background()
+	alice := dbtest.SeedUser(t, gdb, "alice")
 	g, err := svc.Create(ctx, actor, "", "", usergroup.CreateRequest{Code: "ops", Name: "Ops"})
+	require.NoError(t, err)
+	_, err = svc.SetMembers(ctx, actor, "", "", g.ID, []uint64{alice.ID})
 	require.NoError(t, err)
 	p := groupPolicy(t, gdb, g.ID)
 
-	// Make every audit insert fail; the delete must roll back as a whole.
+	// Make the delete audit insert fail; the delete must roll back as a whole.
 	require.NoError(t, gdb.Exec(`ALTER TABLE audit_logs ADD CONSTRAINT t_block CHECK (action <> 'user_group.delete')`).Error)
 	require.Error(t, svc.Delete(ctx, actor, "", "", g.ID))
 
 	_, err = svc.Get(ctx, g.ID)
 	require.NoError(t, err)
-	var n int64
-	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Where("id = ?", p.ID).Count(&n).Error)
-	require.Equal(t, int64(1), n)
+	var policyIDs, memberIDs []uint64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Where("group_id = ?", g.ID).Pluck("id", &policyIDs).Error)
+	require.Equal(t, []uint64{p.ID}, policyIDs)
+	require.NoError(t, gdb.Model(&models.UserGroupMember{}).Where("group_id = ?", g.ID).Pluck("user_id", &memberIDs).Error)
+	require.Equal(t, []uint64{alice.ID}, memberIDs)
+	var audits int64
+	require.NoError(t, gdb.Model(&models.AuditLog{}).Where("action = ?", "user_group.delete").Count(&audits).Error)
+	require.Zero(t, audits)
+}
+
+func setMembersPayload(t *testing.T, gdb *gorm.DB, groupID uint64) map[string][]uint64 {
+	t.Helper()
+	var log models.AuditLog
+	require.NoError(t, gdb.Where("action = ? AND target_id = ?", "user_group.set_members", uintStr(groupID)).
+		Order("id DESC").First(&log).Error)
+	var payload map[string][]uint64
+	require.NoError(t, json.Unmarshal(log.Payload, &payload))
+	return payload
+}
+
+func TestUserGroup_SetMembersAuditsAddedAndRemoved(t *testing.T) {
+	svc, gdb, actor := newSvc(t)
+	ctx := context.Background()
+	alice := dbtest.SeedUser(t, gdb, "alice")
+	bob := dbtest.SeedUser(t, gdb, "bob")
+	g, err := svc.Create(ctx, actor, "", "", usergroup.CreateRequest{Code: "ops", Name: "Ops"})
+	require.NoError(t, err)
+	_, err = svc.SetMembers(ctx, actor, "", "", g.ID, []uint64{alice.ID})
+	require.NoError(t, err)
+	_, err = svc.SetMembers(ctx, actor, "", "", g.ID, []uint64{bob.ID})
+	require.NoError(t, err)
+	require.Equal(t, map[string][]uint64{"added": {bob.ID}, "removed": {alice.ID}}, setMembersPayload(t, gdb, g.ID))
+}
+
+// A member removed by a concurrent user delete is not reported again as
+// removed by the member replacement that waited for it.
+func TestUserGroup_SetMembersDoesNotReattributeConcurrentRemoval(t *testing.T) {
+	svc, gdb, actor := newSvc(t)
+	ctx := context.Background()
+	alice := dbtest.SeedUser(t, gdb, "alice")
+	bob := dbtest.SeedUser(t, gdb, "bob")
+	g, err := svc.Create(ctx, actor, "", "", usergroup.CreateRequest{Code: "ops", Name: "Ops"})
+	require.NoError(t, err)
+	_, err = svc.SetMembers(ctx, actor, "", "", g.ID, []uint64{alice.ID, bob.ID})
+	require.NoError(t, err)
+
+	// Hold an uncommitted user delete of alice.
+	tx := gdb.Begin()
+	_, err = user.SoftDeleteTx(tx, alice.ID)
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.SetMembers(ctx, actor, "", "", g.ID, []uint64{})
+		done <- err
+	}()
+	// Wait until the replacement blocks on alice's membership row.
+	require.Eventually(t, func() bool {
+		var waiting int64
+		_ = gdb.Raw(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%user_group_members%'`).Scan(&waiting).Error
+		return waiting > 0
+	}, 10*time.Second, 20*time.Millisecond)
+	require.NoError(t, tx.Commit().Error)
+	require.NoError(t, <-done)
+
+	require.Equal(t, map[string][]uint64{"added": {}, "removed": {bob.ID}}, setMembersPayload(t, gdb, g.ID))
 }

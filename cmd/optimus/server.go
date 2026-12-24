@@ -187,7 +187,7 @@ func runServer(args []string) {
 	// User groups carry only asset data policies; they never touch permCache
 	// (the cache is used here only for the RequirePermission gates).
 	userGroupSvc := usergroup.NewService(usergroup.NewRepo(gdb), auditRec)
-	mountUserGroupRoutes(protected, usergroup.NewHandler(userGroupSvc), permCache)
+	mountUserGroupRoutes(protected, usergroup.NewHandler(userGroupSvc, permCache.Get), permCache)
 
 	permHandler := permission.NewHandler(gdb)
 	mountPermissionRoutes(protected, permHandler, permCache)

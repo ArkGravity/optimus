@@ -1,6 +1,8 @@
 package usergroup
 
 import (
+	"context"
+	"slices"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -10,11 +12,47 @@ import (
 	"github.com/ArkGravity/optimus/internal/infra/response"
 )
 
+// PermissionLookup returns the user's function permission codes from the
+// shared RBAC permission cache.
+type PermissionLookup func(ctx context.Context, userID uint64) ([]string, error)
+
+// readCode is the permission a caller needs to see a group's detail.
+const readCode = "system:user_group:read"
+
 type Handler struct {
-	svc *Service
+	svc         *Service
+	permissions PermissionLookup
 }
 
-func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
+// NewHandler wires the service and the shared permission lookup used to trim
+// write responses. A nil lookup trims every write response to {id}.
+func NewHandler(svc *Service, permissions PermissionLookup) *Handler {
+	return &Handler{svc: svc, permissions: permissions}
+}
+
+// IDResponse is the trimmed write response.
+type IDResponse struct {
+	ID uint64 `json:"id"`
+}
+
+// writeDetail returns the full detail (including members) only when the
+// caller holds system:user_group:read; otherwise, or when the permission
+// cannot be determined, the response is {id}.
+func (h *Handler) writeDetail(c *gin.Context, d *Detail) {
+	if !h.canRead(c) {
+		response.Success(c, IDResponse{ID: d.ID})
+		return
+	}
+	response.Success(c, d)
+}
+
+func (h *Handler) canRead(c *gin.Context) bool {
+	if h.permissions == nil {
+		return false
+	}
+	codes, err := h.permissions(c.Request.Context(), h.actor(c))
+	return err == nil && slices.Contains(codes, readCode)
+}
 
 // Public wrappers used by server.go to register handlers under nested groups
 // gated by middleware.RequirePermission.
@@ -95,6 +133,7 @@ func (h *Handler) get(c *gin.Context) {
 // @Failure  401  {object} response.Envelope
 // @Failure  403  {object} response.Envelope
 // @Failure  409  {object} response.Envelope
+// @Description Returns the full detail only to callers holding system:user_group:read; otherwise data is {id}.
 // @Router   /system/user-groups [post]
 func (h *Handler) create(c *gin.Context) {
 	var req CreateRequest
@@ -107,7 +146,7 @@ func (h *Handler) create(c *gin.Context) {
 		response.Error(c, err)
 		return
 	}
-	response.Success(c, out)
+	h.writeDetail(c, out)
 }
 
 // update changes a user group's name or description; the code is immutable.
@@ -123,6 +162,7 @@ func (h *Handler) create(c *gin.Context) {
 // @Failure  401  {object} response.Envelope
 // @Failure  403  {object} response.Envelope
 // @Failure  404  {object} response.Envelope
+// @Description Returns the full detail only to callers holding system:user_group:read; otherwise data is {id}.
 // @Router   /system/user-groups/{id} [put]
 func (h *Handler) update(c *gin.Context) {
 	id, ok := h.parseID(c)
@@ -139,7 +179,7 @@ func (h *Handler) update(c *gin.Context) {
 		response.Error(c, err)
 		return
 	}
-	response.Success(c, out)
+	h.writeDetail(c, out)
 }
 
 // setMembers replaces a user group's member set.
@@ -155,6 +195,7 @@ func (h *Handler) update(c *gin.Context) {
 // @Failure  401  {object} response.Envelope
 // @Failure  403  {object} response.Envelope
 // @Failure  404  {object} response.Envelope
+// @Description Returns the full detail only to callers holding system:user_group:read; otherwise data is {id}.
 // @Router   /system/user-groups/{id}/members [put]
 func (h *Handler) setMembers(c *gin.Context) {
 	id, ok := h.parseID(c)
@@ -171,7 +212,7 @@ func (h *Handler) setMembers(c *gin.Context) {
 		response.Error(c, err)
 		return
 	}
-	response.Success(c, out)
+	h.writeDetail(c, out)
 }
 
 // delete soft-deletes a user group and removes its memberships and data

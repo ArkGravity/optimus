@@ -161,8 +161,28 @@ func TestRoleDelete_RollsBackWhenAuditFails(t *testing.T) {
 	gdb := svc.Repo().DB()
 	out, err := svc.Create(ctx, 1, "", "", role.CreateRequest{Code: "dba", Name: "DBA"})
 	require.NoError(t, err)
+	u := &models.User{Username: "dave", Email: "d@x", PasswordHash: "h", Status: "enabled"}
+	require.NoError(t, gdb.Create(u).Error)
+	require.NoError(t, gdb.Create(&models.UserRole{UserID: u.ID, RoleID: out.ID}).Error)
+	rid := out.ID
+	p := &models.AssetAccessPolicy{
+		Name: "p", RoleID: &rid, Kind: "resource_read", AccountMode: "all",
+		Families: models.StringArray{"database"}, Regions: models.StringArray{},
+		TagPresent: models.StringArray{}, TagExact: datatypes.JSON(`{}`),
+	}
+	require.NoError(t, gdb.Create(p).Error)
+
 	require.NoError(t, gdb.Exec(`ALTER TABLE audit_logs ADD CONSTRAINT t_block CHECK (action <> 'role.delete')`).Error)
 	require.Error(t, svc.Delete(ctx, 1, "", "", out.ID))
+
 	_, err = svc.Get(ctx, out.ID)
 	require.NoError(t, err)
+	var policyIDs, userIDs []uint64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Where("role_id = ?", out.ID).Pluck("id", &policyIDs).Error)
+	require.Equal(t, []uint64{p.ID}, policyIDs)
+	require.NoError(t, gdb.Model(&models.UserRole{}).Where("role_id = ?", out.ID).Pluck("user_id", &userIDs).Error)
+	require.Equal(t, []uint64{u.ID}, userIDs)
+	var audits int64
+	require.NoError(t, gdb.Model(&models.AuditLog{}).Where("action = ?", "role.delete").Count(&audits).Error)
+	require.Zero(t, audits)
 }

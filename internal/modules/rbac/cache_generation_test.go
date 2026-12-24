@@ -16,7 +16,7 @@ func TestPermissionCache_StaleLoadDoesNotRefill(t *testing.T) {
 	var calls atomic.Int32
 	started := make(chan struct{})
 	release := make(chan struct{})
-	cache.SetLoaderForTest(func(ctx context.Context, uid uint64) ([]string, bool, error) {
+	cache.SetLoaderForTest(func(_ context.Context, _ uint64) ([]string, bool, error) {
 		if calls.Add(1) == 1 {
 			close(started)
 			<-release
@@ -45,7 +45,7 @@ func TestPermissionCache_StaleLoadDoesNotRefill(t *testing.T) {
 func TestPermissionCache_InvalidateUserBumpsGeneration(t *testing.T) {
 	cache := rbac.NewPermissionCache(nil, time.Minute)
 	var calls atomic.Int32
-	cache.SetLoaderForTest(func(ctx context.Context, uid uint64) ([]string, bool, error) {
+	cache.SetLoaderForTest(func(_ context.Context, _ uint64) ([]string, bool, error) {
 		calls.Add(1)
 		return []string{"a"}, true, nil
 	})
@@ -59,7 +59,7 @@ func TestPermissionCache_InvalidateUserBumpsGeneration(t *testing.T) {
 
 func TestPermissionCache_InactiveUserHasNoCodes(t *testing.T) {
 	cache := rbac.NewPermissionCache(nil, time.Minute)
-	cache.SetLoaderForTest(func(ctx context.Context, uid uint64) ([]string, bool, error) {
+	cache.SetLoaderForTest(func(_ context.Context, _ uint64) ([]string, bool, error) {
 		return nil, false, nil
 	})
 	codes, err := cache.Get(context.Background(), 1)
@@ -74,7 +74,7 @@ func TestPermissionCache_RepeatedInvalidationReturnsError(t *testing.T) {
 	cache := rbac.NewPermissionCache(nil, time.Minute)
 	var churn atomic.Bool
 	churn.Store(true)
-	cache.SetLoaderForTest(func(ctx context.Context, uid uint64) ([]string, bool, error) {
+	cache.SetLoaderForTest(func(_ context.Context, _ uint64) ([]string, bool, error) {
 		if churn.Load() {
 			cache.InvalidateAll() // revocation lands during every load
 		}
@@ -96,7 +96,7 @@ func TestPermissionCache_RepeatedInvalidationReturnsError(t *testing.T) {
 func TestPermissionCache_OldLoadCannotOverwriteNewerEntry(t *testing.T) {
 	cache := rbac.NewPermissionCache(nil, time.Minute)
 	var calls atomic.Int32
-	cache.SetLoaderForTest(func(ctx context.Context, uid uint64) ([]string, bool, error) {
+	cache.SetLoaderForTest(func(_ context.Context, _ uint64) ([]string, bool, error) {
 		if calls.Add(1) == 1 {
 			return []string{"old"}, true, nil
 		}

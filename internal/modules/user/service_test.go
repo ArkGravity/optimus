@@ -357,8 +357,28 @@ func TestUserDelete_RollsBackWhenAuditFails(t *testing.T) {
 	gdb := svc.Repo().DB()
 	out, err := svc.Create(ctx, 1, "", "", user.CreateRequest{Username: "dave", Email: "d@x", Password: "Pass1234"})
 	require.NoError(t, err)
+	g := &models.UserGroup{Code: "dba", Name: "DBA"}
+	require.NoError(t, gdb.Create(g).Error)
+	require.NoError(t, gdb.Create(&models.UserGroupMember{GroupID: g.ID, UserID: out.ID}).Error)
+	uid := out.ID
+	p := &models.AssetAccessPolicy{
+		Name: "p", UserID: &uid, Kind: "resource_read", AccountMode: "all",
+		Families: models.StringArray{"instance"}, Regions: models.StringArray{},
+		TagPresent: models.StringArray{}, TagExact: datatypes.JSON(`{}`),
+	}
+	require.NoError(t, gdb.Create(p).Error)
+
 	require.NoError(t, gdb.Exec(`ALTER TABLE audit_logs ADD CONSTRAINT t_block CHECK (action <> 'user.delete')`).Error)
 	require.Error(t, svc.Delete(ctx, 1, "", "", out.ID))
+
 	_, err = svc.Get(ctx, out.ID)
 	require.NoError(t, err)
+	var policyIDs, groupIDs []uint64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Where("user_id = ?", out.ID).Pluck("id", &policyIDs).Error)
+	require.Equal(t, []uint64{p.ID}, policyIDs)
+	require.NoError(t, gdb.Model(&models.UserGroupMember{}).Where("user_id = ?", out.ID).Pluck("group_id", &groupIDs).Error)
+	require.Equal(t, []uint64{g.ID}, groupIDs)
+	var audits int64
+	require.NoError(t, gdb.Model(&models.AuditLog{}).Where("action = ?", "user.delete").Count(&audits).Error)
+	require.Zero(t, audits)
 }

@@ -26,6 +26,8 @@ func NewService(repo *Repo, rec *audit.Recorder) *Service {
 	return &Service{repo: repo, audit: rec}
 }
 
+func (s *Service) Repo() *Repo { return s.repo }
+
 const targetType = "user_group"
 
 func errNotFound() error {
@@ -107,14 +109,16 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, ua string, id 
 	if req.Description != nil {
 		fields["description"] = *req.Description
 	}
+	if len(fields) == 0 {
+		// Nothing to change: no write and no audit event.
+		return s.Get(ctx, id)
+	}
 	err := s.repo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := LockTx(tx, id); err != nil {
 			return err
 		}
-		if len(fields) > 0 {
-			if err := tx.Model(&models.UserGroup{}).Where("id = ?", id).Updates(fields).Error; err != nil {
-				return err
-			}
+		if err := tx.Model(&models.UserGroup{}).Where("id = ?", id).Updates(fields).Error; err != nil {
+			return err
 		}
 		return s.audit.WithTx(tx).Record(ctx, audit.Event{
 			UserID: &actorID, Action: "user_group.update", TargetType: targetType, TargetID: idStr(id),
@@ -145,11 +149,8 @@ func (s *Service) SetMembers(ctx context.Context, actorID uint64, ip, ua string,
 		if len(live) != len(want) {
 			return apperr.New(apperr.CodeValidation, "user_group.invalid_members", "one or more users do not exist")
 		}
-		before, err := MemberIDsTx(tx, id)
+		before, err := ReplaceMembersTx(tx, id, want)
 		if err != nil {
-			return err
-		}
-		if err := ReplaceMembersTx(tx, id, want); err != nil {
 			return err
 		}
 		return s.audit.WithTx(tx).Record(ctx, audit.Event{

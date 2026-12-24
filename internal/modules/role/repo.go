@@ -72,12 +72,13 @@ func (r *Repo) SoftDelete(ctx context.Context, id uint64) ([]uint64, error) {
 // SoftDeleteTx locks the live role row, hard-deletes its user_roles and
 // role_permissions bindings and the asset access policies naming the role,
 // and soft-deletes the role. The row lock is taken first so a concurrent
-// policy write that locks the role serialises with the delete. Returns the
+// policy write that locks the role FOR SHARE serialises with the delete. It
+// is NO KEY UPDATE so it does not conflict with foreign-key KEY SHARE locks. Returns the
 // affected user IDs and the removed policy IDs; gorm.ErrRecordNotFound when
 // the role is missing or already deleted.
 func SoftDeleteTx(tx *gorm.DB, id uint64) (affected, policyIDs []uint64, err error) {
 	var m models.Role
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&m, id).Error; err != nil {
+	if err := tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Select("id").First(&m, id).Error; err != nil {
 		return nil, nil, err
 	}
 	if err := tx.Model(&models.UserRole{}).Where("role_id = ?", id).Pluck("user_id", &affected).Error; err != nil {

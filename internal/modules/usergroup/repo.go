@@ -3,6 +3,7 @@ package usergroup
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -81,22 +82,16 @@ func CreateTx(tx *gorm.DB, m *models.UserGroup) error {
 	return nil
 }
 
-// LockTx locks a live group row for the rest of the transaction, so member
-// changes, policy creation and deletion serialise on it.
+// LockTx locks a live group row (FOR NO KEY UPDATE) for the rest of the
+// transaction, so member changes and deletion serialise on it. NO KEY UPDATE
+// does not conflict with foreign-key KEY SHARE locks; a policy writer must
+// lock the group FOR SHARE, which does conflict with it.
 func LockTx(tx *gorm.DB, id uint64) (*models.UserGroup, error) {
 	var m models.UserGroup
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&m, id).Error; err != nil {
+	if err := tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).First(&m, id).Error; err != nil {
 		return nil, err
 	}
 	return &m, nil
-}
-
-// MemberIDsTx returns the current member user IDs in ascending order.
-func MemberIDsTx(tx *gorm.DB, groupID uint64) ([]uint64, error) {
-	ids := []uint64{}
-	err := tx.Model(&models.UserGroupMember{}).Where("group_id = ?", groupID).
-		Order("user_id ASC").Pluck("user_id", &ids).Error
-	return ids, err
 }
 
 // LiveUserIDsTx returns which of ids belong to live users, locking those rows
@@ -111,19 +106,24 @@ func LiveUserIDsTx(tx *gorm.DB, ids []uint64) ([]uint64, error) {
 	return found, err
 }
 
-// ReplaceMembersTx replaces the group's member set with userIDs.
-func ReplaceMembersTx(tx *gorm.DB, groupID uint64, userIDs []uint64) error {
-	if err := tx.Where("group_id = ?", groupID).Delete(&models.UserGroupMember{}).Error; err != nil {
-		return err
+// ReplaceMembersTx replaces the group's member set with userIDs and returns
+// the user IDs whose membership rows it deleted (DELETE ... RETURNING, so a
+// row removed concurrently by a user delete is not reported again).
+func ReplaceMembersTx(tx *gorm.DB, groupID uint64, userIDs []uint64) ([]uint64, error) {
+	deleted := []uint64{}
+	if err := tx.Raw(`DELETE FROM user_group_members WHERE group_id = ? RETURNING user_id`, groupID).
+		Scan(&deleted).Error; err != nil {
+		return nil, err
 	}
+	slices.Sort(deleted)
 	if len(userIDs) == 0 {
-		return nil
+		return deleted, nil
 	}
 	rows := make([]models.UserGroupMember, 0, len(userIDs))
 	for _, uid := range userIDs {
 		rows = append(rows, models.UserGroupMember{GroupID: groupID, UserID: uid})
 	}
-	return tx.Create(&rows).Error
+	return deleted, tx.Create(&rows).Error
 }
 
 // SoftDeleteTx deletes the group's memberships and data policies and

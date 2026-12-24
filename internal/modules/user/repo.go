@@ -93,12 +93,16 @@ type DeletedRefs struct {
 // (user_roles, refresh_tokens, user group memberships and asset access
 // policies naming the user) and soft-deletes the user. Cascading FKs do not
 // fire on soft delete. The row lock is taken first so a concurrent policy or
-// membership write that locks the user serialises with the delete. Returns
-// gorm.ErrRecordNotFound when the user is missing or already deleted.
+// membership write that locks the user FOR SHARE serialises with the delete.
+// The lock is NO KEY UPDATE, not UPDATE: the audit insert in the same kind of
+// transaction takes a FOR KEY SHARE lock on the actor's users row through its
+// foreign key, and FOR UPDATE would conflict with it and let two concurrent
+// deletes deadlock. Returns gorm.ErrRecordNotFound when the user is missing
+// or already deleted.
 func SoftDeleteTx(tx *gorm.DB, id uint64) (DeletedRefs, error) {
 	var refs DeletedRefs
 	var u models.User
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&u, id).Error; err != nil {
+	if err := tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Select("id").First(&u, id).Error; err != nil {
 		return refs, err
 	}
 	if err := tx.Where("user_id = ?", id).Delete(&models.UserRole{}).Error; err != nil {
