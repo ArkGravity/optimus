@@ -150,10 +150,16 @@ func TestNativeAssetMigrationsPreserveAWSAndDowngradeOnlyOwnTables(t *testing.T)
 		require.NoError(t, database.QueryRow(fmt.Sprintf(`SELECT row_to_json(r)::text FROM %s r WHERE id=701`, table)).Scan(&snapshot))
 		snapshots[table] = snapshot
 	}
-	assertPreserved := func() {
+	// afterUp is true while 00026 is applied: its nullable tags_observed_at key is
+	// dropped before comparing; once rolled back the full row must match.
+	assertPreserved := func(afterUp bool) {
 		for table, snapshot := range snapshots {
 			var actual string
 			require.NoError(t, database.QueryRow(fmt.Sprintf(`SELECT row_to_json(r)::text FROM %s r WHERE id=701`, table)).Scan(&actual))
+			if afterUp {
+				actual = rowWithoutTagsObserved(t, actual)
+				snapshot = normalizeRowJSON(t, snapshot)
+			}
 			require.Equal(t, snapshot, actual)
 		}
 		var access, secret []byte
@@ -165,8 +171,8 @@ func TestNativeAssetMigrationsPreserveAWSAndDowngradeOnlyOwnTables(t *testing.T)
 	require.NoError(t, runGoose(database, "up"))
 	version, err := goose.GetDBVersion(database)
 	require.NoError(t, err)
-	require.EqualValues(t, 25, version)
-	assertPreserved()
+	require.EqualValues(t, 26, version)
+	assertPreserved(true)
 	require.NoError(t, goose.DownTo(database, ".", 17))
 	// Downgrading past 00024/00025 drops the access tables it created.
 	for _, name := range []string{"user_groups", "user_group_members", "asset_access_policies"} {
@@ -185,7 +191,7 @@ func TestNativeAssetMigrationsPreserveAWSAndDowngradeOnlyOwnTables(t *testing.T)
 		require.NoError(t, database.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, table.name).Scan(&exists))
 		require.False(t, exists, table.name)
 	}
-	assertPreserved()
+	assertPreserved(false)
 	require.NoError(t, runGoose(database, "up"))
 }
 

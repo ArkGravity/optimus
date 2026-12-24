@@ -35,6 +35,7 @@ type AWSSecurityGroup struct {
 	OutboundRules  datatypes.JSON `gorm:"type:jsonb;not null;default:'[]'"`
 	Tags           datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt     time.Time      `gorm:"not null"`
+	TagsObservedAt *time.Time     `gorm:"column:tags_observed_at"`
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	DeletedAt      gorm.DeletedAt `gorm:"index"`

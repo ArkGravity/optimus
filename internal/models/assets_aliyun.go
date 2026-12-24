@@ -20,6 +20,7 @@ type AliyunInstance struct {
 	Tags              datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	NativeDetails     datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt        time.Time      `gorm:"not null"`
+	TagsObservedAt    *time.Time     `gorm:"column:tags_observed_at"`
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 	DeletedAt         gorm.DeletedAt `gorm:"index"`
@@ -39,6 +40,7 @@ type AliyunVPC struct {
 	Tags           datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	NativeDetails  datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt     time.Time      `gorm:"not null"`
+	TagsObservedAt *time.Time     `gorm:"column:tags_observed_at"`
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	DeletedAt      gorm.DeletedAt `gorm:"index"`
@@ -58,6 +60,7 @@ type AliyunVSwitch struct {
 	Tags           datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	NativeDetails  datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt     time.Time      `gorm:"not null"`
+	TagsObservedAt *time.Time     `gorm:"column:tags_observed_at"`
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	DeletedAt      gorm.DeletedAt `gorm:"index"`
@@ -84,6 +87,7 @@ type AliyunDatabase struct {
 	Tags               datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	NativeDetails      datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt         time.Time      `gorm:"not null"`
+	TagsObservedAt     *time.Time     `gorm:"column:tags_observed_at"`
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 	DeletedAt          gorm.DeletedAt `gorm:"index"`
@@ -104,6 +108,7 @@ type AliyunSecurityGroup struct {
 	Tags           datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	NativeDetails  datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt     time.Time      `gorm:"not null"`
+	TagsObservedAt *time.Time     `gorm:"column:tags_observed_at"`
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	DeletedAt      gorm.DeletedAt `gorm:"index"`

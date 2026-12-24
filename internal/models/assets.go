@@ -43,6 +43,7 @@ type AWSInstance struct {
 	LaunchTime       *time.Time
 	Tags             datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt       time.Time      `gorm:"not null"`
+	TagsObservedAt   *time.Time     `gorm:"column:tags_observed_at"`
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	DeletedAt        gorm.DeletedAt `gorm:"index"`
@@ -61,6 +62,7 @@ type AWSVPC struct {
 	State          string         `gorm:"size:16;not null;default:''"`
 	Tags           datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt     time.Time      `gorm:"not null"`
+	TagsObservedAt *time.Time     `gorm:"column:tags_observed_at"`
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	DeletedAt      gorm.DeletedAt `gorm:"index"`
@@ -79,6 +81,7 @@ type AWSSubnet struct {
 	Name             string         `gorm:"type:text;not null;default:''"`
 	Tags             datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt       time.Time      `gorm:"not null"`
+	TagsObservedAt   *time.Time     `gorm:"column:tags_observed_at"`
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	DeletedAt        gorm.DeletedAt `gorm:"index"`
@@ -102,6 +105,7 @@ type AWSDatabase struct {
 	StorageGB          *int32         `gorm:"column:storage_gb"`
 	Tags               datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt         time.Time      `gorm:"not null"`
+	TagsObservedAt     *time.Time     `gorm:"column:tags_observed_at"`
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 	DeletedAt          gorm.DeletedAt `gorm:"index"`

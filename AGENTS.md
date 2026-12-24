@@ -31,9 +31,9 @@ mappings for historical paths.
   and Docker Compose GitOps; evidence in `docs/releases/records/v0.1.6.md`.
   Only v0.1.5 and v0.1.6 remain on GitHub; see
   [history](docs/history.md#releases) before touching releases or tags.
-- Schema head: `00025_create_asset_access_policies.sql`; the next migration is
-  00026. The published 00001–00023 migrations are the only supported lineage;
-  00024–00025 (user groups, asset data policies) are merged to main but
+- Schema head: `00026_add_tags_observed_at.sql`; the next migration is
+  00027. The published 00001–00023 migrations are the only supported lineage;
+  00024–00026 (user groups, asset data policies, tag evidence) are
   unreleased.
 - Environments: Dev and Production (UAT skipped). Production is being
   installed fresh from v0.1.6 by the operator. Earlier acceptance records are in

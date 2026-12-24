@@ -80,7 +80,7 @@ func TestMulticloudFreshBaselineAndSeedAcceptance(t *testing.T) {
 				require.NoError(t, err)
 				version, err := goose.GetDBVersion(database)
 				require.NoError(t, err)
-				require.EqualValues(t, 25, version)
+				require.EqualValues(t, 26, version)
 				for table, want := range snapshots {
 					var actual string
 					require.NoError(t, database.QueryRow(fmt.Sprintf(`SELECT row_to_json(r)::text FROM %s r WHERE id=7001`, table)).Scan(&actual))
@@ -146,7 +146,7 @@ func TestMulticloudValidServiceAccountBaselineAcceptance(t *testing.T) {
 	require.NoError(t, runGoose(database, "up"))
 	version, err := goose.GetDBVersion(database)
 	require.NoError(t, err)
-	require.EqualValues(t, 25, version)
+	require.EqualValues(t, 26, version)
 	var stored []byte
 	require.NoError(t, database.QueryRow(`SELECT service_account_json_enc FROM credentials_cloud_keys WHERE id=$1`, id).Scan(&stored))
 	require.Equal(t, sealed, stored)
@@ -246,7 +246,7 @@ func TestFreshBaselinePopulatedDownAndReinitialize(t *testing.T) {
 	}
 	version, err = goose.GetDBVersion(database)
 	require.NoError(t, err)
-	require.EqualValues(t, 25, version)
+	require.EqualValues(t, 26, version)
 	var menus int64
 	require.NoError(t, gdb.Model(&models.Menu{}).Where("code = ?", "assets.inventory").Count(&menus).Error)
 	require.EqualValues(t, 1, menus)
