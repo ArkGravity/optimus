@@ -92,6 +92,25 @@ func (r *Resolver) Resolve(ctx context.Context, db *gorm.DB, userID uint64) (Gra
 	return g, nil
 }
 
+// CandidateGrants evaluates one policy alone, through the same decoder and
+// validation Resolve uses, as a one-policy Grants (policy previews).
+// accountLive and accountRegions describe the policy's target account; they
+// are ignored for all-accounts policies. A candidate may not have a subject
+// yet, so the subject columns are not checked. A malformed policy is an error.
+func CandidateGrants(p models.AssetAccessPolicy, accountLive bool, accountRegions []string) (Grants, error) {
+	row := policyRow{
+		ID: p.ID, Kind: p.Kind, AccountMode: p.AccountMode, CloudAccountID: p.CloudAccountID,
+		Families: p.Families, Regions: p.Regions, NamePattern: p.NamePattern,
+		TagExact: string(p.TagExact), TagPresent: p.TagPresent, Action: p.Action,
+		SubjectCount: 1, AccountLive: accountLive, AccountRegions: accountRegions,
+	}
+	var g Grants
+	if err := g.add(row); err != nil {
+		return Grants{}, err
+	}
+	return g, nil
+}
+
 // add decodes and validates one row, appending its grant unless the grant can
 // no longer match anything (deleted account, all regions removed). The row is
 // validated in full before it may be dropped, so a malformed row always fails

@@ -62,7 +62,8 @@ func HTTPStatus(c Code) int {
 		c == CodeAssetsCloudAccountDisabled ||
 		c == CodeAssetsCloudKeyNotFound || c == CodeAssetsConfig ||
 		c == CodeDockerHostConfigInvalid ||
-		c == CodeDockerComposeInvalid || c == CodeDockerComposeUnavailable:
+		c == CodeDockerComposeInvalid || c == CodeDockerComposeUnavailable ||
+		c == CodeDataPolicyTargetInvalid || c == CodeDataPolicySubjectInvalid:
 		return 422
 	case c >= 40400 && c < 40500:
 		return 404

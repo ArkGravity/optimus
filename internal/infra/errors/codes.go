@@ -131,5 +131,7 @@ const (
 
 	// 46xxx Asset data permissions. 46001-46099 user groups; 46100-46199 data
 	// policies.
-	CodeUserGroupAlreadyExists Code = 46001 // a live user group already uses this code
+	CodeUserGroupAlreadyExists   Code = 46001 // a live user group already uses this code
+	CodeDataPolicyTargetInvalid  Code = 46101 // policy target account missing or deleted
+	CodeDataPolicySubjectInvalid Code = 46102 // policy subject (user, group, role) missing or deleted
 )

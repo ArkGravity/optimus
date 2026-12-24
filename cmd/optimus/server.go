@@ -31,11 +31,15 @@ import (
 	appsmodule "github.com/ArkGravity/optimus/internal/modules/apps/module"
 	"github.com/ArkGravity/optimus/internal/modules/apps/release"
 	apprepo "github.com/ArkGravity/optimus/internal/modules/apps/repo"
+	assetsaccount "github.com/ArkGravity/optimus/internal/modules/assets/account"
 	assetsmodule "github.com/ArkGravity/optimus/internal/modules/assets/module"
+	assetsquery "github.com/ArkGravity/optimus/internal/modules/assets/query"
+	assetsscope "github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 	"github.com/ArkGravity/optimus/internal/modules/auth"
 	"github.com/ArkGravity/optimus/internal/modules/credentials"
 	"github.com/ArkGravity/optimus/internal/modules/credentials/vault"
+	"github.com/ArkGravity/optimus/internal/modules/datapolicy"
 	"github.com/ArkGravity/optimus/internal/modules/docker"
 	"github.com/ArkGravity/optimus/internal/modules/health"
 	"github.com/ArkGravity/optimus/internal/modules/k8s"
@@ -188,6 +192,13 @@ func runServer(args []string) {
 	// (the cache is used here only for the RequirePermission gates).
 	userGroupSvc := usergroup.NewService(usergroup.NewRepo(gdb), auditRec)
 	mountUserGroupRoutes(protected, usergroup.NewHandler(userGroupSvc, permCache.Get), permCache)
+
+	// Data policies: grants are resolved per request (no cache), so policy
+	// changes never touch permCache. Create and retarget lock the target
+	// account row through the account repository.
+	dataPolicySvc := datapolicy.NewService(datapolicy.NewRepo(gdb), assetsaccount.NewRepo(gdb),
+		assetsscope.NewResolver(gdb), assetsquery.NewRepo(gdb), auditRec)
+	mountDataPolicyRoutes(protected, datapolicy.NewHandler(dataPolicySvc, permCache.Get), permCache)
 
 	permHandler := permission.NewHandler(gdb)
 	mountPermissionRoutes(protected, permHandler, permCache)
@@ -379,6 +390,27 @@ func mountUserGroupRoutes(protected *gin.RouterGroup, h *usergroup.Handler, cach
 	wr.PUT("/:id/members", h.HandleSetMembers())
 
 	del := g.Group("", middleware.RequirePermission(cache, "system:user_group:delete"))
+	del.DELETE("/:id", h.HandleDelete())
+}
+
+// mountDataPolicyRoutes mounts /system/data-policies with per-route RBAC
+// gates. Preview is a write-gated POST: it evaluates a draft policy.
+func mountDataPolicyRoutes(protected *gin.RouterGroup, h *datapolicy.Handler, cache *rbac.PermissionCache) {
+	g := protected.Group("/system/data-policies")
+
+	rd := g.Group("", middleware.RequirePermission(cache, "system:data_policy:read"))
+	rd.GET("", h.HandleList())
+	rd.GET("/options/accounts", h.HandleAccountOptions())
+	rd.GET("/options/subjects", h.HandleSubjectOptions())
+	rd.GET("/effective", h.HandleEffective())
+	rd.GET("/:id", h.HandleGet())
+
+	wr := g.Group("", middleware.RequirePermission(cache, "system:data_policy:write"))
+	wr.POST("", h.HandleCreate())
+	wr.POST("/preview", h.HandlePreview())
+	wr.PUT("/:id", h.HandleUpdate())
+
+	del := g.Group("", middleware.RequirePermission(cache, "system:data_policy:delete"))
 	del.DELETE("/:id", h.HandleDelete())
 }
 
