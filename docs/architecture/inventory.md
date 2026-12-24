@@ -78,6 +78,10 @@ Runs. Optimus never creates, changes or deletes cloud resources.
 - `assets.Consumer` is the non-HTTP lookup seam for other modules
   (instance by private IP, scoped by account/network when IPs repeat, by ID,
   by VPC). It returns `ErrAssetsInstanceNotFound` when nothing matches.
+  Every method takes the caller's `scope.Grants` (a user's, or
+  `scope.System()` for trusted background work); rows outside the instance
+  scope and rows of soft-deleted accounts are filtered before ambiguity is
+  judged.
 - Provider values are lowercase slugs (`aws`, `aliyun`, `gcp`) in storage,
   check constraints, API payloads and filters. The UI shows brand names
   (AWS, Aliyun, GCP) only through `web/src/utils/cloud-provider.ts`, on

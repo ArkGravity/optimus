@@ -66,9 +66,26 @@ func fromProjection(row query.VPC) Summary {
 	}
 	return item
 }
-func (r *Repo) FindByID(ctx context.Context, id uint64) (*models.AWSVPC, error) {
+
+// FindByID loads a live AWS VPC by row ID within the network read scope. A
+// hidden parent, or one on a soft-deleted account, is gorm.ErrRecordNotFound
+// like a missing one.
+func (r *Repo) FindByID(ctx context.Context, g scope.Grants, id uint64) (*models.AWSVPC, error) {
+	pred, args := g.PredicateCols(scope.FamilyNetwork, scope.Columns{
+		Account: "aws_vpcs.cloud_account_id",
+		Region:  "aws_vpcs.region",
+		Name:    "aws_vpcs.name",
+		Tags:    "aws_vpcs.tags",
+	})
+	if pred == "FALSE" {
+		return nil, gorm.ErrRecordNotFound
+	}
 	var row models.AWSVPC
-	if err := r.db.WithContext(ctx).First(&row, id).Error; err != nil {
+	err := r.db.WithContext(ctx).
+		Joins("JOIN cloud_accounts ON cloud_accounts.id = aws_vpcs.cloud_account_id AND cloud_accounts.deleted_at IS NULL").
+		Where(pred, args...).
+		First(&row, "aws_vpcs.id = ?", id).Error
+	if err != nil {
 		return nil, err
 	}
 	return &row, nil

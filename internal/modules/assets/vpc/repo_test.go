@@ -82,7 +82,7 @@ func TestRepoListSubnetsScopesMapsFiltersAndFindExcludesDeletedVPC(t *testing.T)
 	require.NoError(t, gdb.Delete(&rows[1]).Error)
 
 	repo := NewRepo(gdb)
-	found, err := repo.FindByID(context.Background(), vpc.ID)
+	found, err := repo.FindByID(context.Background(), scope.System(), vpc.ID)
 	require.NoError(t, err)
 	require.Equal(t, vpc.VPCID, found.VPCID)
 
@@ -106,6 +106,6 @@ func TestRepoListSubnetsScopesMapsFiltersAndFindExcludesDeletedVPC(t *testing.T)
 	require.True(t, items[1].Deleted)
 
 	require.NoError(t, gdb.Delete(vpc).Error)
-	_, err = repo.FindByID(context.Background(), vpc.ID)
+	_, err = repo.FindByID(context.Background(), scope.System(), vpc.ID)
 	require.Error(t, err)
 }

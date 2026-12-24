@@ -11,6 +11,8 @@ import (
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 
 	"github.com/stretchr/testify/require"
+
+	datascope "github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 func TestErrAssetsInstanceNotFoundSupportsErrorsIs(t *testing.T) {
@@ -25,39 +27,39 @@ func TestConsumerRejectsInvalidInputsBeforeQuerying(t *testing.T) {
 		call func() error
 	}{
 		{name: "invalid IP", call: func() error {
-			_, err := c.LookupInstanceByPrivateIP(context.Background(), netip.Addr{})
+			_, err := c.LookupInstanceByPrivateIP(context.Background(), datascope.System(), netip.Addr{})
 			return err
 		}},
 		{name: "zero account ID for lookup", call: func() error {
-			_, err := c.LookupInstanceByID(context.Background(), 0, "us-east-1", "i-a")
+			_, err := c.LookupInstanceByID(context.Background(), datascope.System(), 0, "us-east-1", "i-a")
 			return err
 		}},
 		{name: "negative account ID for lookup", call: func() error {
-			_, err := c.LookupInstanceByID(context.Background(), -1, "us-east-1", "i-a")
+			_, err := c.LookupInstanceByID(context.Background(), datascope.System(), -1, "us-east-1", "i-a")
 			return err
 		}},
 		{name: "blank lookup region", call: func() error {
-			_, err := c.LookupInstanceByID(context.Background(), 1, " \t", "i-a")
+			_, err := c.LookupInstanceByID(context.Background(), datascope.System(), 1, " \t", "i-a")
 			return err
 		}},
 		{name: "blank instance ID", call: func() error {
-			_, err := c.LookupInstanceByID(context.Background(), 1, "us-east-1", "\n")
+			_, err := c.LookupInstanceByID(context.Background(), datascope.System(), 1, "us-east-1", "\n")
 			return err
 		}},
 		{name: "zero account ID for list", call: func() error {
-			_, err := c.ListInstancesByVPC(context.Background(), 0, "us-east-1", "vpc-a")
+			_, err := c.ListInstancesByVPC(context.Background(), datascope.System(), 0, "us-east-1", "vpc-a")
 			return err
 		}},
 		{name: "negative account ID for list", call: func() error {
-			_, err := c.ListInstancesByVPC(context.Background(), math.MinInt64, "us-east-1", "vpc-a")
+			_, err := c.ListInstancesByVPC(context.Background(), datascope.System(), math.MinInt64, "us-east-1", "vpc-a")
 			return err
 		}},
 		{name: "blank list region", call: func() error {
-			_, err := c.ListInstancesByVPC(context.Background(), math.MaxInt64, "", "vpc-a")
+			_, err := c.ListInstancesByVPC(context.Background(), datascope.System(), math.MaxInt64, "", "vpc-a")
 			return err
 		}},
 		{name: "blank VPC ID", call: func() error {
-			_, err := c.ListInstancesByVPC(context.Background(), math.MaxInt64, "us-east-1", " ")
+			_, err := c.ListInstancesByVPC(context.Background(), datascope.System(), math.MaxInt64, "us-east-1", " ")
 			return err
 		}},
 	}
@@ -110,7 +112,7 @@ func TestConsumerScopedLookupRejectsInvalidScopeBeforeDatabase(t *testing.T) {
 		{netip.MustParseAddr("10.0.0.1"), InstanceScope{CloudAccountID: &zero}},
 		{netip.MustParseAddr("10.0.0.1"), InstanceScope{CloudAccountID: &overflow}},
 	} {
-		_, err := c.LookupInstanceByPrivateIPScoped(context.Background(), input.ip, input.scope)
+		_, err := c.LookupInstanceByPrivateIPScoped(context.Background(), datascope.System(), input.ip, input.scope)
 		var biz *apperr.BizError
 		require.ErrorAs(t, err, &biz)
 		require.Equal(t, apperr.CodeValidation, biz.Code)

@@ -23,7 +23,7 @@ const (
 
 type repository interface {
 	List(context.Context, scope.Grants, ListFilter) ([]Summary, int64, error)
-	FindByID(context.Context, uint64) (*models.AWSVPC, error)
+	FindByID(context.Context, scope.Grants, uint64) (*models.AWSVPC, error)
 	ListSubnets(context.Context, scope.Grants, SubnetListFilter) ([]SubnetSummary, int64, error)
 }
 
@@ -54,14 +54,15 @@ func (s *Service) ListSubnetsByVPCRowID(ctx context.Context, vpcRowID uint64, qu
 	if err != nil {
 		return nil, err
 	}
-	vpc, err := s.repo.FindByID(ctx, vpcRowID)
+	g := scope.FromContext(ctx)
+	vpc, err := s.repo.FindByID(ctx, g, vpcRowID)
 	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && vpc == nil) {
 		return nil, apperr.Wrap(err, errs.CodeAssetsVPCNotFound, errs.KeyVPCNotFound, "VPC not found")
 	}
 	if err != nil {
 		return nil, databaseError(err)
 	}
-	items, total, err := s.repo.ListSubnets(ctx, scope.FromContext(ctx), SubnetListFilter{
+	items, total, err := s.repo.ListSubnets(ctx, g, SubnetListFilter{
 		CloudAccountID: vpc.CloudAccountID, Region: vpc.Region, VPCID: vpc.VPCID,
 		Q: strings.TrimSpace(query.Q), IncludeDeleted: query.IncludeDeleted, Page: page, Size: size,
 	})

@@ -33,7 +33,7 @@ func (r *stubRepo) List(_ context.Context, _ scope.Grants, filter ListFilter) ([
 	return r.vpcs, r.vpcTotal, r.listErr
 }
 
-func (r *stubRepo) FindByID(_ context.Context, _ uint64) (*models.AWSVPC, error) {
+func (r *stubRepo) FindByID(_ context.Context, _ scope.Grants, _ uint64) (*models.AWSVPC, error) {
 	return r.vpc, r.findErr
 }
 
