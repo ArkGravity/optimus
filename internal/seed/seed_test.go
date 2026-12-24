@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -863,4 +864,64 @@ func TestSeed_PreUpgradeDatabaseWithoutAdminRoleGetsNoPolicies(t *testing.T) {
 	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Count(&n).Error)
 	require.Zero(t, n)
 	require.Zero(t, countInitEvents(t, gdb))
+}
+
+func requireOneInitialisation(t *testing.T, gdb *gorm.DB) {
+	t.Helper()
+	var reads, manages int64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Where("kind = 'resource_read'").Count(&reads).Error)
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Where("kind = 'account_action' AND action = 'manage'").Count(&manages).Error)
+	require.Equal(t, int64(1), reads)
+	require.Equal(t, int64(1), manages)
+	require.Equal(t, int64(1), countInitEvents(t, gdb))
+}
+
+// A run that saw a fresh database but finds the admin role committed by
+// another run before it creates roles must not initialise.
+func TestSeed_AdminCommittedAfterFreshCheckGetsNoPolicies(t *testing.T) {
+	gdb := seedPoliciesDB(t)
+	restore := seed.SetAfterFreshCheck(func() {
+		// Committed outside the seed transaction (and outside its lock).
+		require.NoError(t, gdb.Create(&models.Role{Code: "admin", Name: "role.admin", IsBuiltin: true}).Error)
+	})
+	runSeed(t, gdb)
+	restore()
+
+	var n int64
+	require.NoError(t, gdb.Model(&models.AssetAccessPolicy{}).Count(&n).Error)
+	require.Zero(t, n)
+	require.Zero(t, countInitEvents(t, gdb))
+}
+
+// Two first seeds: A passes the fresh check and pauses; B starts and must wait
+// for A's seed lock; once A commits, B finds an existing install.
+func TestSeed_ConcurrentFirstSeedsInitialiseOnce(t *testing.T) {
+	gdb := seedPoliciesDB(t)
+	paused := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	restore := seed.SetAfterFreshCheck(func() {
+		once.Do(func() {
+			close(paused)
+			<-release
+		})
+	})
+	defer restore()
+
+	opts := seed.Options{AdminUsername: "admin", AdminEmail: "admin@example.com", BcryptCost: 4}
+	errA := make(chan error, 1)
+	go func() { _, err := seed.Run(context.Background(), gdb, opts); errA <- err }()
+	<-paused
+	errB := make(chan error, 1)
+	go func() { _, err := seed.Run(context.Background(), gdb, opts); errB <- err }()
+	require.Eventually(t, func() bool {
+		var waiting int64
+		require.NoError(t, gdb.Raw(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'`).Scan(&waiting).Error)
+		return waiting == 1
+	}, 10*time.Second, 20*time.Millisecond, "second seed must wait on the seed lock")
+	close(release)
+	require.NoError(t, <-errA)
+	require.NoError(t, <-errB)
+
+	requireOneInitialisation(t, gdb)
 }

@@ -12,6 +12,7 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
+	"github.com/ArkGravity/optimus/internal/infra/advisorylock"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
 )
@@ -33,18 +34,28 @@ func Run(ctx context.Context, gdb *gorm.DB, opts Options) (*Result, error) {
 	result := &Result{}
 
 	if err := gdb.Transaction(func(tx *gorm.DB) error {
+		// Concurrent seeds run one after the other.
+		if err := advisorylock.LockSeed(ctx, tx); err != nil {
+			return err
+		}
 		// Decide before creating anything whether this is a fresh install.
 		fresh, err := isFreshInstall(ctx, tx)
 		if err != nil {
 			return err
 		}
-		if err := ensureBuiltinRoles(ctx, tx); err != nil {
+		if afterFreshCheck != nil {
+			afterFreshCheck()
+		}
+		adminCreated, err := ensureBuiltinRoles(ctx, tx)
+		if err != nil {
 			return err
 		}
 		if err := bindAdminPermissions(ctx, tx); err != nil {
 			return err
 		}
-		if fresh {
+		// Initialise only when this transaction itself created the admin role
+		// of a fresh install; a role another run committed meanwhile does not count.
+		if fresh && adminCreated {
 			if err := ensureInitialAdminPolicies(ctx, tx); err != nil {
 				return err
 			}
@@ -91,37 +102,45 @@ func isFreshInstall(ctx context.Context, tx *gorm.DB) (bool, error) {
 	return true, nil
 }
 
-// ensureBuiltinRoles creates or repairs the builtin roles.
-func ensureBuiltinRoles(ctx context.Context, tx *gorm.DB) error {
+// afterFreshCheck is a test hook that runs between the fresh-install check and
+// role creation; nil in production.
+var afterFreshCheck func()
+
+// ensureBuiltinRoles creates or repairs the builtin roles and reports whether
+// this transaction inserted the admin role.
+func ensureBuiltinRoles(ctx context.Context, tx *gorm.DB) (bool, error) {
 	roles := []models.Role{
 		{Code: "admin", Name: "role.admin", Description: "Full access", IsBuiltin: true},
 		{Code: "viewer", Name: "role.viewer", Description: "Read-only", IsBuiltin: true},
 		{Code: "editor", Name: "role.editor", Description: "Full access except system administration", IsBuiltin: true},
 	}
+	adminCreated := false
 	for i := range roles {
 		var existing models.Role
 		err := tx.WithContext(ctx).Where("code = ?", roles[i].Code).First(&existing).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			if err := tx.Create(&roles[i]).Error; err != nil {
-				return err
+				return false, err
 			}
+			adminCreated = adminCreated || roles[i].Code == "admin"
 			continue
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
 		if err := tx.WithContext(ctx).Model(&existing).Updates(map[string]any{
 			"name": roles[i].Name, "description": roles[i].Description, "is_builtin": true,
 		}).Error; err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return adminCreated, nil
 }
 
 // ensureInitialAdminPolicies gives the admin role of a fresh install full asset
 // data scope: read on every family of every account, and manage on every
-// account. It runs only when isFreshInstall held, so a rerun, a restored
+// account. It runs only when isFreshInstall held and this run created the
+// admin role, so a rerun, a restored
 // backup or a repaired role never re-adds deleted policies, and an upgraded
 // installation gets none (the operator creates them by hand).
 func ensureInitialAdminPolicies(ctx context.Context, tx *gorm.DB) error {
