@@ -65,6 +65,8 @@ func HTTPStatus(c Code) int {
 		c == CodeDockerComposeInvalid || c == CodeDockerComposeUnavailable ||
 		c == CodeDataPolicyTargetInvalid || c == CodeDataPolicySubjectInvalid:
 		return 422
+	case c == CodeAssetsUnexpectedResponse:
+		return 502
 	case c >= 40400 && c < 40500:
 		return 404
 	case c >= 40300 && c < 40400:

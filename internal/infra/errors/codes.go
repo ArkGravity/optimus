@@ -83,6 +83,8 @@ const (
 	CodeAssetsAPIDisabled      Code = 43207
 	CodeAssetsOther            Code = 43208
 	CodeAssetsIdentityMismatch Code = 43209
+	// The cloud API answered, but its response failed local validation.
+	CodeAssetsUnexpectedResponse Code = 43210
 
 	// 43001-43099 cloud account / domain
 	CodeAssetsCloudAccountInUse        Code = 43001 // cloudkey delete blocked: referenced by CloudAccount

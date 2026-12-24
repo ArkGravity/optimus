@@ -25,7 +25,7 @@ func (p *Provider) databases(ctx context.Context, client *sqladmin.Service, proj
 			return nil, requestError(ctx, err)
 		}
 		if page == nil {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		// SQL warnings have no documented empty-page success code. Even a warning
 		// about an unselected region prevents claiming a complete project listing.
@@ -34,13 +34,13 @@ func (p *Provider) databases(ctx context.Context, client *sqladmin.Service, proj
 		}
 		for _, item := range page.Items {
 			if item == nil || !nativeName.MatchString(item.Name) || item.Project != project {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			if err := pagination.unique(item.Name); err != nil {
 				return nil, err
 			}
 			if item.SelfLink != "" && !sqlSelfLink(item.SelfLink, project, item.Name) {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			// The SQL API also lists external database registrations. They are not
 			// managed Cloud SQL inventory and need not have any GCP region.
@@ -48,16 +48,16 @@ func (p *Provider) databases(ctx context.Context, client *sqladmin.Service, proj
 				continue
 			}
 			if !regionID.MatchString(item.Region) {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			if item.GceZone != "" && (!zoneID.MatchString(item.GceZone) || !strings.HasPrefix(item.GceZone, item.Region+"-")) {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			if item.SecondaryGceZone != "" && (!zoneID.MatchString(item.SecondaryGceZone) || !strings.HasPrefix(item.SecondaryGceZone, item.Region+"-")) {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			if item.ConnectionName != "" && item.ConnectionName != project+":"+item.Region+":"+item.Name {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			row, err := databaseRow(item)
 			if err != nil {
@@ -106,7 +106,7 @@ func databaseRow(item *sqladmin.DatabaseInstance) (models.GCPDatabase, error) {
 	if item.Ipv6Address != "" {
 		ip, err := netip.ParseAddr(item.Ipv6Address)
 		if err != nil || !ip.Is6() || ip.Is4In6() || ip.Zone() != "" {
-			return models.GCPDatabase{}, configError()
+			return models.GCPDatabase{}, unexpectedResponse()
 		}
 		facts.IPv6Address = ip.String()
 	}
@@ -114,16 +114,16 @@ func databaseRow(item *sqladmin.DatabaseInstance) (models.GCPDatabase, error) {
 	seen := map[string]bool{}
 	for _, ip := range item.IpAddresses {
 		if ip == nil {
-			return models.GCPDatabase{}, configError()
+			return models.GCPDatabase{}, unexpectedResponse()
 		}
 		address, err := netip.ParseAddr(ip.IpAddress)
 		if err != nil || address.Zone() != "" {
-			return models.GCPDatabase{}, configError()
+			return models.GCPDatabase{}, unexpectedResponse()
 		}
 		value := address.Unmap().String()
 		identity := ip.Type + "/" + value
 		if seen[identity] {
-			return models.GCPDatabase{}, configError()
+			return models.GCPDatabase{}, unexpectedResponse()
 		}
 		seen[identity] = true
 		facts.GCPIPAddresses = append(facts.GCPIPAddresses, query.GCPDatabaseIPAddress{Address: value, Type: ip.Type})
@@ -137,14 +137,14 @@ func databaseRow(item *sqladmin.DatabaseInstance) (models.GCPDatabase, error) {
 	}
 	for _, dns := range item.DnsNames {
 		if dns == nil || dns.Name == "" {
-			return models.GCPDatabase{}, configError()
+			return models.GCPDatabase{}, unexpectedResponse()
 		}
 		facts.GCPDNSNames = append(facts.GCPDNSNames, query.GCPDatabaseDNSName{Name: dns.Name, ConnectionType: dns.ConnectionType, DNSScope: dns.DnsScope, RecordManager: dns.RecordManager})
 	}
 	labels := map[string]string{}
 	if settings := item.Settings; settings != nil {
 		if settings.DataDiskSizeGb < 0 {
-			return models.GCPDatabase{}, configError()
+			return models.GCPDatabase{}, unexpectedResponse()
 		}
 		if settings.DataDiskSizeGb > 0 {
 			size := settings.DataDiskSizeGb

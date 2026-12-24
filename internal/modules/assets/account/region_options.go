@@ -115,7 +115,7 @@ func safeRegionCatalogError(err error) error {
 	safe := errs.ProviderError(errs.CodeAssetsConfig)
 	if biz, ok := apperr.AsBiz(err); ok {
 		switch biz.Code {
-		case errs.CodeAssetsUnauthorized, errs.CodeAssetsForbidden, errs.CodeAssetsUnreachable, errs.CodeAssetsThrottled, errs.CodeAssetsConfig, errs.CodeAssetsPartial, errs.CodeAssetsAPIDisabled, errs.CodeAssetsOther, errs.CodeAssetsIdentityMismatch:
+		case errs.CodeAssetsUnauthorized, errs.CodeAssetsForbidden, errs.CodeAssetsUnreachable, errs.CodeAssetsThrottled, errs.CodeAssetsConfig, errs.CodeAssetsPartial, errs.CodeAssetsAPIDisabled, errs.CodeAssetsOther, errs.CodeAssetsIdentityMismatch, errs.CodeAssetsUnexpectedResponse:
 			safe = errs.ProviderError(biz.Code)
 		case errs.CodeAssetsAWSUnauthorized:
 			safe = apperr.New(biz.Code, errs.KeyAWSUnauthorized, "AWS credentials invalid or expired")

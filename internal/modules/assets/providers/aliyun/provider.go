@@ -119,13 +119,13 @@ func (r RegionCatalog) Regions(ctx context.Context, key *credentials.CloudKey, _
 		return nil, safeError(err)
 	}
 	if response == nil || response.Body == nil || response.Body.Regions == nil {
-		return nil, configError()
+		return nil, unexpectedResponse()
 	}
 	items := []account.RegionOption{}
 	seen := map[string]bool{}
 	for _, region := range response.Body.Regions.Region {
 		if region == nil || !regionID.MatchString(dara.StringValue(region.RegionId)) {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		id := dara.StringValue(region.RegionId)
 		if seen[id] {

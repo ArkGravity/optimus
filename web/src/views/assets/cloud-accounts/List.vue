@@ -248,7 +248,8 @@ async function syncNow(account: CloudAccountSummary) {
   window.setTimeout(() => store.clearSyncStarted(account.id), 30_000)
   try {
     await accountApi.triggerSync(account.id)
-    message.success(t('assets.account.sync_queued'))
+    // Short-lived and keyed: rapid clicks across accounts replace one toast instead of stacking.
+    message.success({ content: t('assets.account.sync_queued'), key: 'assets-sync-queued', duration: 1.5 })
   } catch (error) {
     showError(error)
   }

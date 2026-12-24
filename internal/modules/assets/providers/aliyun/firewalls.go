@@ -31,11 +31,11 @@ func (p *Provider) firewalls(ctx context.Context, key *credentials.CloudKey, reg
 			return nil, safeError(err)
 		}
 		if response == nil || response.Body == nil || response.Body.SecurityGroups == nil {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		body := response.Body
 		if dara.StringValue(body.NextToken) != "" || (body.RegionId != nil && *body.RegionId != region) {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		done, err := pagination.accept(page, body.PageNumber, body.PageSize, body.TotalCount, len(body.SecurityGroups.SecurityGroup))
 		if err != nil {
@@ -43,7 +43,7 @@ func (p *Provider) firewalls(ctx context.Context, key *credentials.CloudKey, reg
 		}
 		for _, item := range body.SecurityGroups.SecurityGroup {
 			if item == nil {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			id := dara.StringValue(item.SecurityGroupId)
 			if err := pagination.unique(id); err != nil {
@@ -53,7 +53,7 @@ func (p *Provider) firewalls(ctx context.Context, key *credentials.CloudKey, reg
 			if item.Tags != nil {
 				for _, tag := range item.Tags.Tag {
 					if tag == nil {
-						return nil, configError()
+						return nil, unexpectedResponse()
 					}
 					tags[dara.StringValue(tag.TagKey)] = dara.StringValue(tag.TagValue)
 				}
@@ -79,7 +79,7 @@ func (p *Provider) firewallRules(ctx context.Context, key *credentials.CloudKey,
 	in, out := []resource.Rule{}, []resource.Rule{}
 	details := query.FirewallNativeDetails{}
 	if err := json.Unmarshal(row.NativeDetails, &details); err != nil {
-		return configError()
+		return unexpectedResponse()
 	}
 	seenIDs := map[string]bool{}
 	seenRules := map[string]bool{}
@@ -92,7 +92,7 @@ func (p *Provider) firewallRules(ctx context.Context, key *credentials.CloudKey,
 		seenTokens := map[string]bool{}
 		for page := 0; ; page++ {
 			if page >= 10000 {
-				return configError()
+				return unexpectedResponse()
 			}
 			request := &ecs.DescribeSecurityGroupAttributeRequest{RegionId: dara.String(region), SecurityGroupId: dara.String(row.FirewallID), Direction: dara.String("all"), NicType: dara.String(nic), MaxResults: dara.Int32(1000)}
 			if token != "" {
@@ -106,35 +106,35 @@ func (p *Provider) firewallRules(ctx context.Context, key *credentials.CloudKey,
 				return safeError(err)
 			}
 			if response == nil || response.Body == nil || response.Body.Permissions == nil {
-				return configError()
+				return unexpectedResponse()
 			}
 			body := response.Body
 			if dara.StringValue(body.SecurityGroupId) != row.FirewallID || (body.RegionId != nil && *body.RegionId != region) || (body.VpcId != nil && *body.VpcId != row.NetworkRef) {
-				return configError()
+				return unexpectedResponse()
 			}
 			if body.InnerAccessPolicy != nil {
 				if details.InnerAccessPolicy != "" && details.InnerAccessPolicy != *body.InnerAccessPolicy {
-					return configError()
+					return unexpectedResponse()
 				}
 				details.InnerAccessPolicy = *body.InnerAccessPolicy
 			}
 			if len(body.Permissions.Permission) > 1000 {
-				return configError()
+				return unexpectedResponse()
 			}
 			for _, permission := range body.Permissions.Permission {
 				if permission == nil {
-					return configError()
+					return unexpectedResponse()
 				}
 				id := dara.StringValue(permission.SecurityGroupRuleId)
 				if id != "" {
 					if seenIDs[id] {
-						return configError()
+						return unexpectedResponse()
 					}
 					seenIDs[id] = true
 				}
 				fingerprint := string(jsonValue(permission))
 				if seenRules[fingerprint] {
-					return configError()
+					return unexpectedResponse()
 				}
 				seenRules[fingerprint] = true
 				rules, facts, err := mapPermission(permission)
@@ -159,7 +159,7 @@ func (p *Provider) firewallRules(ctx context.Context, key *credentials.CloudKey,
 				break
 			}
 			if seenTokens[next] || len(body.Permissions.Permission) == 0 {
-				return configError()
+				return unexpectedResponse()
 			}
 			seenTokens[next] = true
 			token = next
@@ -182,7 +182,7 @@ func mapPermission(item *ecs.DescribeSecurityGroupAttributeResponseBodyPermissio
 	case "egress":
 		rule.Direction = "outbound"
 	default:
-		return nil, facts, configError()
+		return nil, facts, unexpectedResponse()
 	}
 	switch dara.StringValue(item.Policy) {
 	case "Accept":
@@ -190,15 +190,15 @@ func mapPermission(item *ecs.DescribeSecurityGroupAttributeResponseBodyPermissio
 	case "Drop":
 		rule.Action = "deny"
 	default:
-		return nil, facts, configError()
+		return nil, facts, unexpectedResponse()
 	}
 	if rule.Protocol == "" {
-		return nil, facts, configError()
+		return nil, facts, unexpectedResponse()
 	}
 	if item.Priority != nil && *item.Priority != "" {
 		priority, err := strconv.ParseInt(*item.Priority, 10, 32)
 		if err != nil || priority < 1 || priority > 100 {
-			return nil, facts, configError()
+			return nil, facts, unexpectedResponse()
 		}
 		value := int32(priority)
 		rule.Priority = &value
@@ -206,7 +206,7 @@ func mapPermission(item *ecs.DescribeSecurityGroupAttributeResponseBodyPermissio
 	if item.PortRange != nil && *item.PortRange != "" {
 		parts := strings.Split(*item.PortRange, "/")
 		if len(parts) != 2 {
-			return nil, facts, configError()
+			return nil, facts, unexpectedResponse()
 		}
 		from, err1 := strconv.ParseInt(parts[0], 10, 32)
 		to, err2 := strconv.ParseInt(parts[1], 10, 32)
@@ -216,7 +216,7 @@ func mapPermission(item *ecs.DescribeSecurityGroupAttributeResponseBodyPermissio
 			limit = 255
 		}
 		if err1 != nil || err2 != nil || from < -1 || to < -1 || from > limit || to > limit || (!icmp && from > to) {
-			return nil, facts, configError()
+			return nil, facts, unexpectedResponse()
 		}
 		f, t := int32(from), int32(to)
 		if icmp {
@@ -238,7 +238,7 @@ func mapPermission(item *ecs.DescribeSecurityGroupAttributeResponseBodyPermissio
 		}
 		prefix, err := netip.ParsePrefix(raw)
 		if err != nil || prefix.Addr().Is6() != entry.ipv6 {
-			return nil, facts, configError()
+			return nil, facts, unexpectedResponse()
 		}
 		value := prefix.Masked().String()
 		if entry.source {
@@ -265,7 +265,7 @@ func mapPermission(item *ecs.DescribeSecurityGroupAttributeResponseBodyPermissio
 		targets = append(targets, ruleTarget{"prefix_list", value})
 	}
 	if len(targets) == 0 {
-		return nil, facts, configError()
+		return nil, facts, unexpectedResponse()
 	}
 	rules := make([]resource.Rule, 0, len(targets))
 	for _, target := range targets {

@@ -96,7 +96,7 @@ describe('CloudAccount List', () => {
     expect(useAssetsStore().syncInFlight[3]).toBeUndefined()
     resolveSync({ queued: true, started_at: '2026-07-16T10:01:00Z' })
     await vi.runAllTicks(); await nextTick()
-    expect(success).toHaveBeenCalledWith('assets.account.sync_queued')
+    expect(success).toHaveBeenCalledWith({ content: 'assets.account.sync_queued', key: 'assets-sync-queued', duration: 1.5 })
   })
 
   it('reports delete cascade count and reloads the table', async () => {

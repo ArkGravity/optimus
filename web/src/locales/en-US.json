@@ -120,6 +120,7 @@
     "43207": "Cloud API is not enabled",
     "43208": "Asset collection failed",
     "43209": "Verified provider identity does not match this cloud account",
+    "43210": "Cloud API returned an unexpected response",
     "46001": "A user group with this code already exists",
     "46101": "Data policy target cloud account not found",
     "46102": "Data policy subject not found"

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	"github.com/alibabacloud-go/tea/dara"
 	"github.com/stretchr/testify/require"
 )
@@ -45,4 +46,40 @@ func TestOfficialSDKErrorsUseNeutralCodesAndNeverRetainSecrets(t *testing.T) {
 	raw := dara.NewSDKError(map[string]interface{}{"code": "Forbidden", "statusCode": 403, "message": "synthetic-secret"})
 	require.NotContains(t, safeError(errors.Join(errors.New("token"), raw)).Error(), "token")
 	require.False(t, strings.Contains(safeError(raw).Error(), "synthetic"))
+}
+
+func TestResponseValidationReportsUnexpectedResponseWithSite(t *testing.T) {
+	p := New(Options{Transport: instanceFixture(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Header.Get("x-acs-action") != "DescribeNetworkInterfaces" {
+			return false
+		}
+		_, _ = w.Write([]byte(`{"PageNumber":1,"PageSize":2,"TotalCount":0,"NetworkInterfaceSets":{}}`))
+		return true
+	})})
+	_, err := p.Fetch(context.Background(), fixtureUnit("instance"), fixtureKey())
+	biz, ok := apperr.AsBiz(err)
+	require.True(t, ok)
+	require.Equal(t, errs.CodeAssetsUnexpectedResponse, biz.Code)
+	diagnosis, ok := errs.DiagnosisOf(err)
+	require.True(t, ok)
+	require.Regexp(t, `^aliyun/instances\.go:\d+$`, diagnosis.Site)
+}
+
+func TestSDKConfigErrorKeepsNativeCodeForLogs(t *testing.T) {
+	p := New(Options{Transport: databaseFixture(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Header.Get("x-acs-action") != "DescribeDBInstances" {
+			return false
+		}
+		w.WriteHeader(400)
+		_, _ = w.Write([]byte(`{"Code":"InvalidParameter.PageSize","Message":"synthetic-secret"}`))
+		return true
+	})})
+	_, err := p.Fetch(context.Background(), fixtureUnit("database"), fixtureKey())
+	biz, ok := apperr.AsBiz(err)
+	require.True(t, ok)
+	require.Equal(t, errs.CodeAssetsConfig, biz.Code)
+	require.NotContains(t, err.Error(), "synthetic")
+	diagnosis, ok := errs.DiagnosisOf(err)
+	require.True(t, ok)
+	require.Equal(t, errs.Diagnosis{NativeCode: "InvalidParameter.PageSize", Status: 400}, diagnosis)
 }

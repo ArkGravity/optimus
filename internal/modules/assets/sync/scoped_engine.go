@@ -187,6 +187,7 @@ func (e *Engine) insertScopedRun(ctx context.Context, unit Unit, trigger string,
 
 func (e *Engine) finishScopedFailure(ctx context.Context, runID uint64, cause error) error {
 	safe := safeProviderError(cause)
+	e.logUnitFailure(runID, safe, cause)
 	finishErr := e.finishRun(ctx, runID, runs.FinishRequest{Status: "failed", Error: safe.Message, ErrorCode: saturatingInt32(int64(safe.Code))})
 	var canceled error
 	if errors.Is(cause, context.Canceled) {
@@ -198,6 +199,28 @@ func (e *Engine) finishScopedFailure(ctx context.Context, runID uint64, cause er
 	return errors.Join(safe, finishErr, canceled)
 }
 
+// logUnitFailure writes the safe code plus any payload-free provider diagnosis
+// (validating source site, filtered native SDK code, HTTP status). The cause's
+// own text is never logged.
+func (e *Engine) logUnitFailure(runID uint64, safe *apperr.BizError, cause error) {
+	if e.logger == nil {
+		return
+	}
+	attrs := []any{"run_id", runID, "code", int(safe.Code)}
+	if diagnosis, ok := errs.DiagnosisOf(cause); ok {
+		if diagnosis.Site != "" {
+			attrs = append(attrs, "site", diagnosis.Site)
+		}
+		if diagnosis.NativeCode != "" {
+			attrs = append(attrs, "native_code", diagnosis.NativeCode)
+		}
+		if diagnosis.Status != 0 {
+			attrs = append(attrs, "status", diagnosis.Status)
+		}
+	}
+	e.logger.Warn("assets.sync.unit.failed", attrs...)
+}
+
 func safeProviderError(cause error) *apperr.BizError {
 	if errors.Is(cause, ErrIncompleteSnapshot) {
 		return apperr.New(errs.CodeAssetsPartial, errs.KeyPartial, "asset snapshot is incomplete")
@@ -207,7 +230,7 @@ func safeProviderError(cause error) *apperr.BizError {
 	}
 	if biz, ok := apperr.AsBiz(cause); ok {
 		switch biz.Code {
-		case errs.CodeAssetsUnauthorized, errs.CodeAssetsForbidden, errs.CodeAssetsUnreachable, errs.CodeAssetsThrottled, errs.CodeAssetsAPIDisabled:
+		case errs.CodeAssetsUnauthorized, errs.CodeAssetsForbidden, errs.CodeAssetsUnreachable, errs.CodeAssetsThrottled, errs.CodeAssetsAPIDisabled, errs.CodeAssetsUnexpectedResponse:
 			return errs.ProviderError(biz.Code)
 		case errs.CodeAssetsConfig:
 			return planConfigError()

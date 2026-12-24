@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -41,7 +42,7 @@ func (t firewallTransport) RoundTrip(request *http.Request) (*http.Response, err
 		return nil, err
 	}
 	if len(raw) > maxFirewallPageBytes {
-		return nil, configError()
+		return nil, unexpectedResponse()
 	}
 	var page struct {
 		Items []struct {
@@ -50,20 +51,20 @@ func (t firewallTransport) RoundTrip(request *http.Request) (*http.Response, err
 		} `json:"items"`
 	}
 	if json.Unmarshal(raw, &page) != nil {
-		return nil, configError()
+		return nil, unexpectedResponse()
 	}
 	values := make(map[string]int32, len(page.Items))
 	for _, item := range page.Items {
 		if item.ID == "" {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		if _, exists := values[item.ID]; exists {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		priority := int32(1000) // Documented API default; explicit zero is distinct.
 		if len(item.Priority) != 0 {
 			if string(item.Priority) == "null" || json.Unmarshal(item.Priority, &priority) != nil || priority < 0 || priority > 65535 {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 		}
 		values[item.ID] = priority
@@ -98,7 +99,7 @@ func (p *Provider) firewalls(ctx context.Context, client *compute.Service, prese
 			return nil, requestError(ctx, err)
 		}
 		if page == nil || len(presence.values) != len(page.Items) {
-			return nil, configError()
+			return nil, unexpectedResponse()
 		}
 		if page.Warning != nil {
 			if err := partialWarning(page.Warning.Code, len(page.Items)); err != nil {
@@ -107,7 +108,7 @@ func (p *Provider) firewalls(ctx context.Context, client *compute.Service, prese
 		}
 		for _, item := range page.Items {
 			if item == nil || item.Id == 0 || !firewallName.MatchString(item.Name) {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			id := strconv.FormatUint(item.Id, 10)
 			if err := pagination.unique(id); err != nil {
@@ -118,12 +119,12 @@ func (p *Provider) firewalls(ctx context.Context, client *compute.Service, prese
 			}
 			priority, ok := presence.values[id]
 			if !ok {
-				return nil, configError()
+				return nil, unexpectedResponse()
 			}
 			if item.SelfLink != "" {
 				ref, err := canonicalRef(item.SelfLink, project, "firewalls")
 				if err != nil || ref != "projects/"+project+"/global/firewalls/"+item.Name {
-					return nil, configError()
+					return nil, unexpectedResponse()
 				}
 			}
 			network, err := canonicalRef(item.Network, project, "networks")
@@ -166,38 +167,38 @@ func firewallRules(item *compute.Firewall, priority int32) ([]resource.Rule, str
 	case "EGRESS":
 		direction = "outbound"
 	default:
-		return nil, "", configError()
+		return nil, "", unexpectedResponse()
 	}
 	if (len(item.Allowed) == 0) == (len(item.Denied) == 0) {
-		return nil, "", configError()
+		return nil, "", unexpectedResponse()
 	}
 	if direction == "outbound" && (len(item.SourceTags) != 0 || len(item.SourceServiceAccounts) != 0 || len(item.SourceRanges) != 0) {
-		return nil, "", configError()
+		return nil, "", unexpectedResponse()
 	}
 	if (len(item.SourceServiceAccounts) != 0 || len(item.TargetServiceAccounts) != 0) && (len(item.SourceTags) != 0 || len(item.TargetTags) != 0) {
-		return nil, "", configError()
+		return nil, "", unexpectedResponse()
 	}
 	sources, destinations := []string{}, []string{}
 	for _, raw := range item.SourceRanges {
 		if raw == "" {
-			return nil, "", configError()
+			return nil, "", unexpectedResponse()
 		}
-		if err := appendCIDR(&sources, raw); err != nil {
+		if err := appendFirewallRange(&sources, raw); err != nil {
 			return nil, "", err
 		}
 	}
 	for _, raw := range item.DestinationRanges {
 		if raw == "" {
-			return nil, "", configError()
+			return nil, "", unexpectedResponse()
 		}
-		if err := appendCIDR(&destinations, raw); err != nil {
+		if err := appendFirewallRange(&destinations, raw); err != nil {
 			return nil, "", err
 		}
 	}
 	for _, values := range [][]string{item.SourceTags, item.TargetTags, item.SourceServiceAccounts, item.TargetServiceAccounts} {
 		for _, value := range values {
 			if strings.TrimSpace(value) == "" {
-				return nil, "", configError()
+				return nil, "", unexpectedResponse()
 			}
 		}
 	}
@@ -206,10 +207,10 @@ func firewallRules(item *compute.Firewall, priority int32) ([]resource.Rule, str
 	rules := []resource.Rule{}
 	appendRules := func(protocol string, ports []string, action string) error {
 		if !validProtocol(protocol) {
-			return configError()
+			return unexpectedResponse()
 		}
 		if len(ports) > 0 && protocol != "tcp" && protocol != "udp" && protocol != "6" && protocol != "17" {
-			return configError()
+			return unexpectedResponse()
 		}
 		allPorts := len(ports) == 0
 		if allPorts {
@@ -222,24 +223,24 @@ func firewallRules(item *compute.Firewall, priority int32) ([]resource.Rule, str
 			if raw != "" {
 				parts := strings.Split(raw, "-")
 				if len(parts) > 2 {
-					return configError()
+					return unexpectedResponse()
 				}
 				from, err := strconv.ParseUint(parts[0], 10, 16)
 				if err != nil {
-					return configError()
+					return unexpectedResponse()
 				}
 				to := from
 				if len(parts) == 2 {
 					to, err = strconv.ParseUint(parts[1], 10, 16)
 					if err != nil || to < from {
-						return configError()
+						return unexpectedResponse()
 					}
 				}
 				low, high := int32(from), int32(to)
 				rule.FromPort = &low
 				rule.ToPort = &high
 			} else if !allPorts {
-				return configError()
+				return unexpectedResponse()
 			}
 			rules = append(rules, rule)
 		}
@@ -247,7 +248,7 @@ func firewallRules(item *compute.Firewall, priority int32) ([]resource.Rule, str
 	}
 	for _, entry := range item.Allowed {
 		if entry == nil {
-			return nil, "", configError()
+			return nil, "", unexpectedResponse()
 		}
 		if err := appendRules(entry.IPProtocol, entry.Ports, "allow"); err != nil {
 			return nil, "", err
@@ -255,13 +256,26 @@ func firewallRules(item *compute.Firewall, priority int32) ([]resource.Rule, str
 	}
 	for _, entry := range item.Denied {
 		if entry == nil {
-			return nil, "", configError()
+			return nil, "", unexpectedResponse()
 		}
 		if err := appendRules(entry.IPProtocol, entry.Ports, "deny"); err != nil {
 			return nil, "", err
 		}
 	}
 	return rules, direction, nil
+}
+
+// Firewall ranges accept a bare host address (GKE-managed rules return them),
+// which the API treats as a single-host prefix. Subnet CIDRs stay strict.
+func appendFirewallRange(rows *[]string, raw string) error {
+	if !strings.Contains(raw, "/") {
+		addr, err := netip.ParseAddr(raw)
+		if err != nil || addr.Zone() != "" {
+			return unexpectedResponse()
+		}
+		raw = netip.PrefixFrom(addr, addr.BitLen()).String()
+	}
+	return appendCIDR(rows, raw)
 }
 
 func validProtocol(value string) bool {

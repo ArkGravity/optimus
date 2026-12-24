@@ -71,11 +71,23 @@ Runs. Optimus never creates, changes or deletes cloud resources.
   mark missing resources deleted. Partial pages, failed detail calls or zone
   catalog failures keep the previous snapshot (`43206` Partial). VPC and subnet
   sweeps are one transaction and one `network` unit.
-- Provider failures map to `43201`–`43209` (Unauthorized, Forbidden,
+- Provider failures map to `43201`–`43210` (Unauthorized, Forbidden,
   Unreachable, Throttled, Config, Partial, APIDisabled, Other,
-  IdentityMismatch); AWS also keeps `43102`–`43107`. Raw SDK payloads, SA
-  JSON, tokens and AK/SK are never logged or returned, and collectors never
-  change process-wide environment variables.
+  IdentityMismatch, UnexpectedResponse); AWS also keeps `43102`–`43107`.
+  `43205` Config is for input, scope, key-shape and region problems and for
+  SDK errors the provider classifies as invalid parameters (Aliyun
+  `InvalidParameter*`/`InvalidRegion*`, GCP 400/404). Aliyun and GCP response
+  bodies that fail local validation (missing sets, inconsistent pagination,
+  unexpected cursors, malformed addresses or references) return `43210`
+  (HTTP 502), which the operator cannot fix in configuration.
+- Failed units log `assets.sync.unit.failed` with `run_id`, the safe `code`
+  and a payload-free diagnosis: `site` (the validating
+  `<provider>/<file>.go:<line>` for `43210`), `native_code` (the provider
+  error code, filtered to `[A-Za-z0-9._-]{1,64}`) and `status`. The diagnosis
+  is never returned by the API or stored in `assets_sync_runs`; the Sync Runs
+  tooltip shows the localized code text. Raw SDK payloads, SA JSON, tokens and
+  AK/SK are never logged or returned, and collectors never change process-wide
+  environment variables.
 
 ## Storage and reads
 
@@ -90,6 +102,9 @@ Runs. Optimus never creates, changes or deletes cloud resources.
   static `UNION ALL` over the provider tables. Public identifiers are
   `provider:family:rowID` asset keys (`/assets/<family>/:asset_key`).
   GCP networks and firewalls are global and appear once per project.
+  GCP firewall source/destination ranges accept a bare host address (as
+  GKE-managed rules return them) and store it as `/32` or `/128`; subnet
+  CIDRs still require an explicit prefix length.
 - Network interfaces keep all private/public IPv4/IPv6 addresses; IP search
   uses address equality, not substring matching.
 - `assets.Consumer` is the non-HTTP lookup seam for other modules

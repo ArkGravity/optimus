@@ -255,3 +255,22 @@ func TestFirewallsRejectIncompleteOrContradictorySnapshots(t *testing.T) {
 		})
 	}
 }
+
+// GKE-managed rules return bare host addresses, which the API accepts as /32 or /128.
+func TestFirewallsAcceptBareHostAddresses(t *testing.T) {
+	key, private := fixtureKey(t)
+	transport, _ := fixtureTransport(t, private, func(_ *http.Request) (int, string) {
+		return 200, `{"items":[{"id":"1","name":"gke-lb","network":"global/networks/main","sourceRanges":["0.0.0.0/0","192.0.2.9"],"destinationRanges":["10.173.35.199","2001:db8::1"],"allowed":[{"IPProtocol":"tcp","ports":["25","465"]}]}]}`
+	})
+	p := New(Options{Transport: transport})
+	client, presence, err := p.firewallClient(context.Background(), key)
+	require.NoError(t, err)
+	rows, err := p.firewalls(context.Background(), client, presence, "target-project")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	var rules []resource.Rule
+	require.NoError(t, json.Unmarshal(rows[0].InboundRules, &rules))
+	require.Len(t, rules, 2)
+	require.Equal(t, []string{"0.0.0.0/0", "192.0.2.9/32"}, rules[0].SourceRanges)
+	require.Equal(t, []string{"10.173.35.199/32", "2001:db8::1/128"}, rules[0].DestinationRanges)
+}
