@@ -572,3 +572,26 @@ func TestAccountRecreatedSameName_DoesNotInheritPolicies(t *testing.T) {
 
 // sysCtx carries the unrestricted scope for tests that predate data scope.
 func sysCtx() context.Context { return grantsCtx(scope.System()) }
+
+// TestRepoList_LimitedRowsSkipSyncRunLookup pins that sync activity is read
+// only for rows the caller may see in detail, before any later limit().
+func TestRepoList_LimitedRowsSkipSyncRunLookup(t *testing.T) {
+	_, repo, _, key := setupSvc(t)
+	gdb := repo.DB()
+	limited := seedScopedAccount(t, gdb, "limited-sync", key)
+	whole := seedScopedAccount(t, gdb, "whole-sync", key)
+	for _, id := range []uint64{limited.ID, whole.ID} {
+		require.NoError(t, gdb.Create(&models.AssetsSyncRun{CloudAccountID: id, Provider: "aws", LocationType: "region", Location: "us-east-1", ScopeRevision: 3, Region: "us-east-1", ResourceType: "instance", Status: "success", Trigger: "manual", StartedAt: time.Now()}).Error)
+	}
+	g := scope.Grants{Read: []scope.ReadGrant{readGrant(limited.ID, scope.FamilyDatabase), readGrant(whole.ID, allFamilies...)}}
+	items, _, err := repo.List(context.Background(), ListQuery{Page: 1, Size: 20}, g)
+	require.NoError(t, err)
+	byID := map[uint64]Summary{}
+	for _, it := range items {
+		byID[it.ID] = it
+	}
+	require.Nil(t, byID[limited.ID].LastSyncAt)
+	require.Empty(t, byID[limited.ID].LastSyncStatus)
+	require.NotNil(t, byID[whole.ID].LastSyncAt)
+	require.Equal(t, "success", byID[whole.ID].LastSyncStatus)
+}

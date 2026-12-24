@@ -152,9 +152,12 @@ func (r *Repo) List(ctx context.Context, q ListQuery, g scope.Grants) ([]Summary
 		return nil, 0, err
 	}
 
+	// Sync activity is detail-only: limited rows never query it.
 	accountIDs := make([]uint64, 0, len(rows))
 	for i := range rows {
-		accountIDs = append(accountIDs, rows[i].ID)
+		if CanReadDetail(g, rows[i].ID) {
+			accountIDs = append(accountIDs, rows[i].ID)
+		}
 	}
 	latest, err := r.latestSyncRuns(ctx, accountIDs)
 	if err != nil {

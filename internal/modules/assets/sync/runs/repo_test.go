@@ -12,6 +12,7 @@ import (
 
 	"github.com/ArkGravity/optimus/internal/infra/db"
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/tests/dbtest"
 )
 
@@ -61,27 +62,40 @@ func TestRepoScopeDefaultsUseAuthoritativeDeletedAccountAndFilters(t *testing.T)
 	key := dbtest.SeedCloudKey(t, gdb, "scope-default-key")
 	account := dbtest.SeedCloudAccount(t, gdb, key.ID, "scope-default-account", "us-east-1")
 	require.NoError(t, gdb.Model(account).Updates(map[string]any{"provider": "aliyun", "scope_revision": 7}).Error)
-	require.NoError(t, gdb.Delete(account).Error)
 	repo := NewRepo(gdb)
 	id, err := repo.Insert(context.Background(), InsertRequest{CloudAccountID: account.ID, Region: "us-east-1", ResourceType: "instance", Trigger: "test"})
 	require.NoError(t, err)
 	require.NoError(t, repo.Finish(context.Background(), id, FinishRequest{Status: "skipped"}))
-	items, total, err := repo.List(context.Background(), ListFilter{Provider: "aliyun", LocationType: "region", Location: "us-east-1", Page: 1, Size: 20})
+	items, total, err := repo.List(context.Background(), scope.System(), ListFilter{Provider: "aliyun", LocationType: "region", Location: "us-east-1", Page: 1, Size: 20})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, items, 1)
 	require.Equal(t, "aliyun", items[0].Provider)
 	require.EqualValues(t, 7, items[0].ScopeRevision)
+	// Insert still reads authoritative metadata from a deleted account, but
+	// reads hide the deleted account's runs.
+	require.NoError(t, gdb.Delete(account).Error)
+	late, err := repo.Insert(context.Background(), InsertRequest{CloudAccountID: account.ID, Region: "us-east-1", ResourceType: "network", Trigger: "test"})
+	require.NoError(t, err)
+	var lateRow models.AssetsSyncRun
+	require.NoError(t, gdb.First(&lateRow, late).Error)
+	require.Equal(t, "aliyun", lateRow.Provider)
+	require.EqualValues(t, 7, lateRow.ScopeRevision)
+	items, total, err = repo.List(context.Background(), scope.System(), ListFilter{Page: 1, Size: 20})
+	require.NoError(t, err)
+	require.Zero(t, total)
+	require.Empty(t, items)
+	require.NoError(t, gdb.Unscoped().Model(account).Update("deleted_at", nil).Error)
 	for _, filter := range []ListFilter{{Provider: "aws"}, {LocationType: "global"}, {Location: "other"}} {
 		filter.Page, filter.Size = 1, 20
-		items, total, err := repo.List(context.Background(), filter)
+		items, total, err := repo.List(context.Background(), scope.System(), filter)
 		require.NoError(t, err)
 		require.Zero(t, total)
 		require.Empty(t, items)
 	}
 }
 
-func TestRepoListFiltersOrdersPaginatesAndJoinsSoftDeletedAccount(t *testing.T) {
+func TestRepoListFiltersOrdersPaginatesAndJoinsAccountName(t *testing.T) {
 	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "..", "..", "..", "migrations"))
 	t.Cleanup(teardown)
 	key := dbtest.SeedCloudKey(t, gdb, "list-key")
@@ -100,11 +114,10 @@ func TestRepoListFiltersOrdersPaginatesAndJoinsSoftDeletedAccount(t *testing.T) 
 	// Same timestamp proves the ID tiebreaker is stable.
 	tied := models.AssetsSyncRun{CloudAccountID: first.ID, Region: "us-east-1", Provider: "aws", LocationType: "region", Location: "us-east-1", ScopeRevision: 1, ResourceType: "instance", StartedAt: base.Add(time.Minute), Status: "success", Trigger: "cron"}
 	require.NoError(t, gdb.Create(&tied).Error)
-	require.NoError(t, gdb.Delete(first).Error)
 
 	repo := NewRepo(gdb)
 	startedAfter := base.Add(time.Minute)
-	items, total, err := repo.List(context.Background(), ListFilter{
+	items, total, err := repo.List(context.Background(), scope.System(), ListFilter{
 		AccountID: first.ID, ResourceType: "instance", Status: "success", StartedAfter: &startedAfter, Page: 1, Size: 1,
 	})
 	require.NoError(t, err)
@@ -125,7 +138,7 @@ func TestRepoListFiltersOrdersPaginatesAndJoinsSoftDeletedAccount(t *testing.T) 
 	}
 	for _, test := range filterCases {
 		t.Run(test.name, func(t *testing.T) {
-			filtered, filteredTotal, listErr := repo.List(context.Background(), test.filter)
+			filtered, filteredTotal, listErr := repo.List(context.Background(), scope.System(), test.filter)
 			require.NoError(t, listErr)
 			require.EqualValues(t, 1, filteredTotal)
 			require.Len(t, filtered, 1)
@@ -133,7 +146,7 @@ func TestRepoListFiltersOrdersPaginatesAndJoinsSoftDeletedAccount(t *testing.T) 
 		})
 	}
 
-	items, total, err = repo.List(context.Background(), ListFilter{AccountID: first.ID, Page: 1, Size: 20})
+	items, total, err = repo.List(context.Background(), scope.System(), ListFilter{AccountID: first.ID, Page: 1, Size: 20})
 	require.NoError(t, err)
 	require.EqualValues(t, 4, total)
 	require.Len(t, items, 4)
@@ -141,4 +154,22 @@ func TestRepoListFiltersOrdersPaginatesAndJoinsSoftDeletedAccount(t *testing.T) 
 		items[0].ID, items[1].ID, items[2].ID, items[3].ID,
 	})
 	require.EqualValues(t, 4, items[2].ItemsSoftDeleted)
+}
+
+func TestRepoListHidesSoftDeletedAccountRuns(t *testing.T) {
+	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "..", "..", "..", "migrations"))
+	t.Cleanup(teardown)
+	key := dbtest.SeedCloudKey(t, gdb, "deleted-key")
+	account := dbtest.SeedCloudAccount(t, gdb, key.ID, "deleted-account", "us-east-1")
+	repo := NewRepo(gdb)
+	id, err := repo.Insert(context.Background(), InsertRequest{CloudAccountID: account.ID, Region: "us-east-1", ResourceType: "instance", Trigger: "test"})
+	require.NoError(t, err)
+	require.NoError(t, gdb.Delete(account).Error)
+	items, total, err := repo.List(context.Background(), scope.System(), ListFilter{Page: 1, Size: 20})
+	require.NoError(t, err)
+	require.Zero(t, total)
+	require.Empty(t, items)
+	var count int64
+	require.NoError(t, gdb.Model(&models.AssetsSyncRun{}).Where("id = ?", id).Count(&count).Error)
+	require.EqualValues(t, 1, count, "history rows stay in the table")
 }

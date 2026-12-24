@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 type Repo struct{ db *gorm.DB }
@@ -16,28 +17,37 @@ var ErrRunNotRunning = errors.New("sync run is missing or no longer running")
 
 func NewRepo(db *gorm.DB) *Repo { return &Repo{db: db} }
 
-func (r *Repo) List(ctx context.Context, filter ListFilter) ([]Summary, int64, error) {
-	query := r.db.WithContext(ctx).Table("assets_sync_runs")
+// List returns runs of live accounts that g reads in whole. Runs reveal an
+// account's sync activity across all families, so partial-grant holders and
+// action-only holders see none.
+func (r *Repo) List(ctx context.Context, g scope.Grants, filter ListFilter) ([]Summary, int64, error) {
+	readable, readableArgs := g.WholeAccountReadPredicate("r.cloud_account_id")
+	if readable == "FALSE" {
+		return []Summary{}, 0, nil
+	}
+	query := r.db.WithContext(ctx).Table("assets_sync_runs AS r").
+		Joins("JOIN cloud_accounts ON cloud_accounts.id = r.cloud_account_id AND cloud_accounts.deleted_at IS NULL").
+		Where(readable, readableArgs...)
 	if filter.Provider != "" {
-		query = query.Where("assets_sync_runs.provider = ?", filter.Provider)
+		query = query.Where("r.provider = ?", filter.Provider)
 	}
 	if filter.LocationType != "" {
-		query = query.Where("assets_sync_runs.location_type = ?", filter.LocationType)
+		query = query.Where("r.location_type = ?", filter.LocationType)
 	}
 	if filter.Location != "" {
-		query = query.Where("assets_sync_runs.location = ?", filter.Location)
+		query = query.Where("r.location = ?", filter.Location)
 	}
 	if filter.AccountID != 0 {
-		query = query.Where("assets_sync_runs.cloud_account_id = ?", filter.AccountID)
+		query = query.Where("r.cloud_account_id = ?", filter.AccountID)
 	}
 	if filter.ResourceType != "" {
-		query = query.Where("assets_sync_runs.resource_type = ?", filter.ResourceType)
+		query = query.Where("r.resource_type = ?", filter.ResourceType)
 	}
 	if filter.Status != "" {
-		query = query.Where("assets_sync_runs.status = ?", filter.Status)
+		query = query.Where("r.status = ?", filter.Status)
 	}
 	if filter.StartedAfter != nil {
-		query = query.Where("assets_sync_runs.started_at >= ?", *filter.StartedAfter)
+		query = query.Where("r.started_at >= ?", *filter.StartedAfter)
 	}
 
 	var total int64
@@ -50,9 +60,8 @@ func (r *Repo) List(ctx context.Context, filter ListFilter) ([]Summary, int64, e
 		CloudAccountName string `gorm:"column:cloud_account_name"`
 	}
 	err := query.
-		Select("assets_sync_runs.*, cloud_accounts.name AS cloud_account_name").
-		Joins("LEFT JOIN cloud_accounts ON cloud_accounts.id = assets_sync_runs.cloud_account_id").
-		Order("assets_sync_runs.started_at DESC, assets_sync_runs.id DESC").
+		Select("r.*, cloud_accounts.name AS cloud_account_name").
+		Order("r.started_at DESC, r.id DESC").
 		Offset((filter.Page - 1) * filter.Size).
 		Limit(filter.Size).
 		Scan(&rows).Error

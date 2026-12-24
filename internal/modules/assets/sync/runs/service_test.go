@@ -8,6 +8,7 @@ import (
 	"time"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 type stubListRepo struct {
@@ -17,7 +18,7 @@ type stubListRepo struct {
 	filter ListFilter
 }
 
-func (r *stubListRepo) List(_ context.Context, filter ListFilter) ([]Summary, int64, error) {
+func (r *stubListRepo) List(_ context.Context, _ scope.Grants, filter ListFilter) ([]Summary, int64, error) {
 	r.filter = filter
 	return r.items, r.total, r.err
 }

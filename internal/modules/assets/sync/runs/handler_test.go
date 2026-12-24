@@ -69,13 +69,13 @@ func TestHandlerListInvalidQueryUsesValidationEnvelope(t *testing.T) {
 func TestHandlerMountRegistersSyncReadPermission(t *testing.T) {
 	handler := NewHandler(NewService(&stubListRepo{}))
 	router := gin.New()
-	var permission string
+	var permissions []string
 	handler.Mount(router.Group("/api/v1/assets"), func(code string) gin.HandlerFunc {
-		permission = code
+		permissions = append(permissions, code)
 		return func(c *gin.Context) { c.Next() }
 	})
-	if permission != "assets:sync:read" {
-		t.Fatalf("permission = %q", permission)
+	if len(permissions) != 2 || permissions[0] != "assets:sync:read" || permissions[1] != "assets:resource:read" {
+		t.Fatalf("permissions = %q", permissions)
 	}
 	routes := router.Routes()
 	if len(routes) != 1 || routes[0].Method != http.MethodGet || routes[0].Path != "/api/v1/assets/sync-runs" {
