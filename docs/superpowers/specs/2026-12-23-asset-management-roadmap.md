@@ -2,7 +2,8 @@
 
 Date: 2026-12-23 · Baseline: ad189e2. Agreed direction from the multi-cloud
 asset platform research and two design rounds (Claude × Codex). Each phase gets
-its own spec and plan before implementation.
+its own spec and plan before implementation; merged phases are folded into the
+architecture documents and their spec and plan are deleted (Git keeps them).
 
 ## Principle
 
@@ -17,7 +18,7 @@ credentials only through `credentials.Consumer`, append-only migrations.
 
 | Phase | Scope |
 |---|---|
-| 0 | Asset data permissions: user groups (carry data policies only); resource read grants (user/group/role → account + families, with optional region/name/tag conditions for instances and databases) compiled into one SQL predicate; separate account action grants (operate/manage). See [design](2026-12-23-asset-data-permissions-design.md). |
+| 0 | Asset data permissions: user groups (carry data policies only); resource read grants (user/group/role → account + families, with optional region/name/tag conditions for instances and databases) compiled into one SQL predicate; separate account action grants (operate/manage). **Merged** (PR #41, `eb38da4`); rules in [inventory](../../architecture/inventory.md#data-scope) and [platform](../../architecture/platform.md#user-groups-and-data-policies); design and plan readable at `a1946b9:docs/superpowers/`. |
 | 1A | Sync health summary from existing runs; cross-family search via a narrow `UNION ALL` view (no materialized index until measured); per-row `tags_observed_at` for governed families; missing/empty/exact tag filters; fill tag collection gaps (Aliyun RDS, GCP network/subnet/firewall). Search entry in the header tool area, results at `/assets/inventory/search`. |
 | 1B | Sync rounds (planning row as head, nullable `parent_run_id`, planned unit list); settle the run inside the publish transaction; Sync Center menu (accounts, rounds, runs); minimal change records (`assets_changes`) written in the publish transaction and in account cascades. |
 | 2 | Read-time one-hop relationships; change timeline and change list; overview page; EIP, NAT gateway, route table/route families; Docker host / Kubernetes node → instance lookup via `assets.Consumer`. |
