@@ -166,7 +166,8 @@ Run as the admin unless noted; use a disposable database.
    found, never 403 with details. **Include deleted** shows no deleted rows
    for a partial grant.
 4. Add a name pattern or tag condition and confirm only matching rows remain;
-   Aliyun databases never match a tag condition. Delete the policy: the next
+   Aliyun databases match a tag condition only after a sync that read their
+   tags (`tag_status` `observed`). Delete the policy: the next
    request shows nothing. Repeat with the policy attached to a user group and
    directly to the user; the user detail shows each grant's source.
 5. Add `assets:account:write` to the dba role (Sync now needs the write code

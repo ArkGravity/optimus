@@ -235,24 +235,29 @@ func TestResolve_TruthTable(t *testing.T) {
 	t.Run("predicate executes against PostgreSQL", func(t *testing.T) {
 		require.NoError(t, gdb.Exec(`CREATE TABLE scope_proj (
 			id BIGSERIAL PRIMARY KEY, cloud_account_id BIGINT NOT NULL, region TEXT NOT NULL,
-			name TEXT NOT NULL, tags JSONB NOT NULL DEFAULT '{}', provider TEXT NOT NULL)`).Error)
+			name TEXT NOT NULL, tags JSONB NOT NULL DEFAULT '{}', provider TEXT NOT NULL,
+			tags_observed_at TIMESTAMPTZ NULL)`).Error)
 		type row struct {
 			acct           uint64
 			region, name   string
 			tags, provider string
+			observed       bool
 		}
 		rows := []row{
-			{acctB.ID, "eu-west-1", "db_prod%-1", `{"env":"prod","owner":"x"}`, "aws"},    // literal match
-			{acctB.ID, "eu-west-1", "dbXprodY-1", `{"env":"prod","owner":"x"}`, "aws"},    // _ and % as wildcards would match
-			{acctB.ID, "eu-west-1", "DB_PROD%Z", `{"env":"prod","owner":"x"}`, "aws"},     // ILIKE is case-insensitive
-			{acctB.ID, "eu-west-1", "db_prod%-2", `{"env":"prod"}`, "aws"},                // missing owner
-			{acctB.ID, "eu-west-1", "db_prod%-3", `{"env":"dev","owner":"x"}`, "aws"},     // wrong env
-			{acctB.ID, "eu-west-1", "db_prod%-4", `{"env":"prod","owner":"x"}`, "aliyun"}, // tagless provider
-			{acctA.ID, "eu-west-1", "db_prod%-5", `{"env":"prod","owner":"x"}`, "aws"},    // other account
+			{acctB.ID, "eu-west-1", "db_prod%-1", `{"env":"prod","owner":"x"}`, "aws", false},    // literal match, historic tags
+			{acctB.ID, "eu-west-1", "dbXprodY-1", `{"env":"prod","owner":"x"}`, "aws", false},    // _ and % as wildcards would match
+			{acctB.ID, "eu-west-1", "DB_PROD%Z", `{"env":"prod","owner":"x"}`, "aws", false},     // ILIKE is case-insensitive
+			{acctB.ID, "eu-west-1", "db_prod%-2", `{"env":"prod"}`, "aws", false},                // missing owner
+			{acctB.ID, "eu-west-1", "db_prod%-3", `{"env":"dev","owner":"x"}`, "aws", false},     // wrong env
+			{acctB.ID, "eu-west-1", "db_prod%-4", `{"env":"prod","owner":"x"}`, "aliyun", false}, // aliyun without tag evidence
+			{acctA.ID, "eu-west-1", "db_prod%-5", `{"env":"prod","owner":"x"}`, "aws", false},    // other account
+			{acctB.ID, "eu-west-1", "db_prod%-6", `{"env":"prod","owner":"x"}`, "aliyun", true},  // aliyun with tag evidence
+			{acctB.ID, "eu-west-1", "db_prod%-7", `{"env":"prod","owner":"x"}`, "gcp", false},    // gcp, historic tags
 		}
 		for _, rw := range rows {
-			require.NoError(t, gdb.Exec(`INSERT INTO scope_proj (cloud_account_id, region, name, tags, provider) VALUES (?, ?, ?, ?::jsonb, ?)`,
-				rw.acct, rw.region, rw.name, rw.tags, rw.provider).Error)
+			require.NoError(t, gdb.Exec(`INSERT INTO scope_proj (cloud_account_id, region, name, tags, provider, tags_observed_at)
+				VALUES (?, ?, ?, ?::jsonb, ?, CASE WHEN ? THEN now() END)`,
+				rw.acct, rw.region, rw.name, rw.tags, rw.provider, rw.observed).Error)
 		}
 		names := func(g scope.Grants, f scope.Family) []string {
 			sql, args := g.Predicate(f)
@@ -262,10 +267,11 @@ func TestResolve_TruthTable(t *testing.T) {
 		}
 
 		// Only the group policy grants databases on account B; account A has
-		// the whole-account direct grant.
+		// the whole-account direct grant. The Aliyun row matches only with
+		// tag evidence.
 		g, err := r.Resolve(ctx, gdb, alice.ID)
 		require.NoError(t, err)
-		require.Equal(t, []string{"DB_PROD%Z", "db_prod%-1", "db_prod%-5"}, names(g, scope.FamilyDatabase))
+		require.Equal(t, []string{"DB_PROD%Z", "db_prod%-1", "db_prod%-5", "db_prod%-6", "db_prod%-7"}, names(g, scope.FamilyDatabase))
 
 		// Literal backslash.
 		require.NoError(t, gdb.Exec(`INSERT INTO scope_proj (cloud_account_id, region, name, provider) VALUES (?, 'r', ?, 'aws'), (?, 'r', ?, 'aws')`,

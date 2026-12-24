@@ -334,3 +334,66 @@ func TestFirewallDetailStripsPeerGroupIdentity(t *testing.T) {
 	require.NoError(t, gdb.Unscoped().Delete(&groupB).Error)
 	t.Run("peer unmanaged", check)
 }
+
+// TestTagGrantEvidenceAliyunDatabase: a tag grant matches Aliyun database rows
+// only once their tags were observed, while AWS, GCP and Aliyun ECS rows keep
+// matching historic tags. Repo.Count agrees with the list totals.
+func TestTagGrantEvidenceAliyunDatabase(t *testing.T) {
+	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "..", "..", "migrations"))
+	t.Cleanup(teardown)
+	key := dbtest.SeedCloudKey(t, gdb, "evidence-key")
+	acct := dbtest.SeedCloudAccount(t, gdb, key.ID, "evidence-a", "us-east-1").ID
+	now := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	prod := datatypes.JSON(`{"env":"prod"}`)
+	empty, list := datatypes.JSON(`{}`), datatypes.JSON(`[]`)
+	for _, row := range []any{
+		&models.AliyunDatabase{CloudAccountID: acct, Region: "us-east-1", DatabaseID: "ali-null", Name: "ali-null", Endpoints: list, Tags: prod, NativeDetails: empty, LastSeenAt: now},
+		&models.AliyunDatabase{CloudAccountID: acct, Region: "us-east-1", DatabaseID: "ali-seen", Name: "ali-seen", Endpoints: list, Tags: prod, NativeDetails: empty, LastSeenAt: now, TagsObservedAt: &now},
+		&models.AliyunDatabase{CloudAccountID: acct, Region: "us-east-1", DatabaseID: "ali-dev", Name: "ali-dev", Endpoints: list, Tags: datatypes.JSON(`{"env":"dev"}`), NativeDetails: empty, LastSeenAt: now, TagsObservedAt: &now},
+		&models.AWSDatabase{CloudAccountID: acct, Region: "us-east-1", DBInstanceID: "aws-null", Tags: prod, LastSeenAt: now},
+		&models.GCPDatabase{CloudAccountID: acct, Region: "us-east-1", DatabaseID: "gcp-null", Name: "gcp-null", Endpoints: list, Tags: prod, NativeDetails: empty, LastSeenAt: now},
+		&models.AliyunInstance{CloudAccountID: acct, Region: "us-east-1", InstanceID: "ecs-null", Name: "ecs-null", NetworkInterfaces: list, Tags: prod, NativeDetails: empty, LastSeenAt: now},
+		&models.AWSInstance{CloudAccountID: acct, Region: "us-east-1", InstanceID: "ec2-null", Name: "ec2-null", Tags: prod, LastSeenAt: now},
+		&models.GCPNetwork{CloudAccountID: acct, NetworkID: "gcp-net", Name: "gcp-net", CIDRBlocks: list, Tags: empty, NativeDetails: empty, LastSeenAt: now},
+	} {
+		require.NoError(t, gdb.Create(row).Error)
+	}
+	repo := NewRepo(gdb)
+	ctx := context.Background()
+	tagged := scope.Grants{Read: []scope.ReadGrant{{
+		PolicyID: 1, AccountID: acct, Families: []scope.Family{scope.FamilyDatabase, scope.FamilyInstance},
+		TagExact: map[string]string{"env": "prod"},
+	}}}
+
+	require.Equal(t, []string{"ali-seen", "aws-null", "gcp-null"}, scopedList(t, repo, tagged, "database", false))
+	require.Equal(t, []string{"ec2-null", "ecs-null"}, scopedList(t, repo, tagged, "instance", false))
+	for fam, want := range map[scope.Family]int64{scope.FamilyDatabase: 3, scope.FamilyInstance: 2} {
+		n, err := repo.Count(ctx, fam, tagged)
+		require.NoError(t, err)
+		require.Equal(t, want, n, fam)
+	}
+
+	// Rows carry the evidence time and the derived tag status.
+	dbs, _, err := repo.ListDatabases(ctx, scope.System(), Filter{Page: 1, Size: 50})
+	require.NoError(t, err)
+	status := map[string]string{}
+	for _, d := range dbs {
+		status[d.Name] = d.TagStatus
+		if d.Name == "ali-seen" {
+			require.NotNil(t, d.TagsObservedAt)
+			require.True(t, now.Equal(*d.TagsObservedAt))
+		}
+		if d.Name == "ali-null" {
+			require.Nil(t, d.TagsObservedAt)
+		}
+	}
+	require.Equal(t, map[string]string{"ali-null": "unknown", "ali-seen": "observed", "ali-dev": "observed", "aws-null": "unknown", "gcp-null": "unknown"}, status)
+	vpcs, _, err := repo.ListVPCs(ctx, scope.System(), Filter{Page: 1, Size: 50})
+	require.NoError(t, err)
+	require.Len(t, vpcs, 1)
+	require.Equal(t, "not_applicable", vpcs[0].TagStatus)
+	require.Nil(t, vpcs[0].TagsObservedAt)
+	found, err := repo.FindDatabase(ctx, scope.System(), dbs[0].AssetKey, false)
+	require.NoError(t, err)
+	require.Equal(t, dbs[0].TagStatus, found.TagStatus)
+}

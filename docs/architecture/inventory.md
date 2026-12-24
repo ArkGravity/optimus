@@ -159,8 +159,16 @@ nothing. Role grants apply even when that role carries no asset function code.
   conditions) or an `OR` of per-grant `AND`s over `cloud_account_id`,
   `region = ANY(...)` (global rows have an empty region and never match a
   region list), `name ILIKE ... ESCAPE` on the projected name and
-  `tags @> ...`/`jsonb_exists`. A tag condition never matches a family or
-  provider that does not collect tags (Aliyun databases). List, count and
+  `tags @> ...`/`jsonb_exists`. Tag coverage derives from the static
+  capability table in `internal/modules/assets/resource/tagcap.go`: a tag
+  condition never matches a provider whose tags are `not_applicable` for the
+  family (GCP networks, subnets and firewalls), and Aliyun databases, whose
+  tags are collected only since Phase 1A, match only rows with
+  `tags_observed_at` set (`provider <> 'aliyun' OR tags_observed_at IS NOT
+  NULL`). AWS, GCP and Aliyun ECS rows keep matching historic tags without
+  evidence. Projections carry `tags_observed_at` (`NULL` for GCP networks,
+  subnets and firewalls, which have no column) and a derived `tag_status`
+  (`observed`, `unknown` or the non-supported capability). List, count and
   detail share the predicate, so totals equal the readable set; client
   filters are ANDed outside it and only narrow. The scope is a required
   argument of every read; the zero value denies. `scope.System()` is the

@@ -84,6 +84,8 @@ type Base struct {
 	NativeStatus     string            `json:"native_status"`
 	Name             string            `json:"name"`
 	Tags             map[string]string `json:"tags"`
+	TagsObservedAt   *time.Time        `json:"tags_observed_at"`
+	TagStatus        string            `json:"tag_status"`
 	LastSeenAt       time.Time         `json:"last_seen_at"`
 	Deleted          bool              `json:"deleted"`
 }
@@ -102,6 +104,7 @@ type projectionRow struct {
 	NativeStatus     string
 	Name             string
 	Tags             datatypes.JSON
+	TagsObservedAt   *time.Time
 	LastSeenAt       time.Time
 	DeletedAt        *time.Time
 	Facts            datatypes.JSON
@@ -118,12 +121,19 @@ func (row projectionRow) base(family string) Base {
 	if tags == nil {
 		tags = map[string]string{}
 	}
-	return Base{ID: row.ID, AssetKey: (resource.AssetKey{Provider: row.Provider, Family: family, ID: row.ID}).String(), Provider: row.Provider, CloudAccountID: row.CloudAccountID, CloudAccountName: row.CloudAccountName, ProjectID: row.ProjectID, LocationType: row.LocationType, Location: row.Location, Region: row.Region, Zone: row.Zone, NativeID: row.NativeID, NativeStatus: row.NativeStatus, Name: row.Name, Tags: tags, LastSeenAt: row.LastSeenAt, Deleted: row.DeletedAt != nil}
+	return Base{ID: row.ID, AssetKey: (resource.AssetKey{Provider: row.Provider, Family: family, ID: row.ID}).String(), Provider: row.Provider, CloudAccountID: row.CloudAccountID, CloudAccountName: row.CloudAccountName, ProjectID: row.ProjectID, LocationType: row.LocationType, Location: row.Location, Region: row.Region, Zone: row.Zone, NativeID: row.NativeID, NativeStatus: row.NativeStatus, Name: row.Name, Tags: tags, TagsObservedAt: row.TagsObservedAt, TagStatus: string(resource.RowTagStatus(row.Provider, family, row.TagsObservedAt)), LastSeenAt: row.LastSeenAt, Deleted: row.DeletedAt != nil}
 }
+
+// Tag evidence expressions for projection: tables with the tags_observed_at
+// column, and the sources whose tags are not applicable (no column).
+const (
+	tagsObserved   = "r.tags_observed_at"
+	noTagsObserved = "NULL::timestamptz"
+)
 
 // All arguments here originate in static family definitions, never in request input.
 // Rows of a soft-deleted account are excluded for every caller, System() included.
-func projection(provider, table, nativeID, name, status, zone, locationScope, facts, details string) string {
+func projection(provider, table, nativeID, name, status, zone, locationScope, facts, details, observed string) string {
 	locationType, location := "'region'", "r.region"
 	if locationScope == "global" {
 		locationType, location = "'global'", "'global'"
@@ -131,7 +141,7 @@ func projection(provider, table, nativeID, name, status, zone, locationScope, fa
 	if locationScope == "zone" {
 		locationType, location = "'zone'", zone
 	}
-	return "SELECT r.id, '" + provider + "'::text AS provider, r.cloud_account_id, COALESCE(a.name,'') AS cloud_account_name, COALESCE(a.project_id,'') AS project_id, r.region::text, " + zone + "::text AS zone, " + locationType + "::text AS location_type, " + location + "::text AS location, " + nativeID + "::text AS native_id, " + status + "::text AS native_status, " + name + "::text AS name, r.tags, r.last_seen_at, r.deleted_at, " + facts + " AS facts, " + details + " AS native_details FROM " + table + " r LEFT JOIN cloud_accounts a ON a.id = r.cloud_account_id WHERE a.deleted_at IS NULL"
+	return "SELECT r.id, '" + provider + "'::text AS provider, r.cloud_account_id, COALESCE(a.name,'') AS cloud_account_name, COALESCE(a.project_id,'') AS project_id, r.region::text, " + zone + "::text AS zone, " + locationType + "::text AS location_type, " + location + "::text AS location, " + nativeID + "::text AS native_id, " + status + "::text AS native_status, " + name + "::text AS name, r.tags, " + observed + " AS tags_observed_at, r.last_seen_at, r.deleted_at, " + facts + " AS facts, " + details + " AS native_details FROM " + table + " r LEFT JOIN cloud_accounts a ON a.id = r.cloud_account_id WHERE a.deleted_at IS NULL"
 }
 
 func union(sources map[string]string, provider string) string {

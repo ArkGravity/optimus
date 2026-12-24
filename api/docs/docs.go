@@ -9010,11 +9010,17 @@ const docTemplate = `{
                 "region": {
                     "type": "string"
                 },
+                "tag_status": {
+                    "type": "string"
+                },
                 "tags": {
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "tags_observed_at": {
+                    "type": "string"
                 },
                 "vpc_id": {
                     "type": "string"
@@ -9121,11 +9127,17 @@ const docTemplate = `{
                 "region": {
                     "type": "string"
                 },
+                "tag_status": {
+                    "type": "string"
+                },
                 "tags": {
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "tags_observed_at": {
+                    "type": "string"
                 },
                 "vpc_id": {
                     "type": "string"
