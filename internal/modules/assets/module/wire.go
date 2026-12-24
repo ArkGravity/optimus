@@ -230,11 +230,23 @@ func newManualSyncTrigger(rootCtx context.Context, service accountSyncService, e
 			response.Error(c, err)
 			return
 		}
+		// The enabled flag and the running state are detail-only. Callers
+		// without detail access get one neutral answer for both states.
+		precise := account.CanReadDetail(scope.FromContext(c.Request.Context()), accountID)
+		unavailable := apperr.New(asseterrs.CodeAssetsSyncUnavailable, asseterrs.KeySyncUnavailable, "sync unavailable for this account right now")
 		if !detail.Enabled {
+			if !precise {
+				response.Error(c, unavailable)
+				return
+			}
 			response.Error(c, apperr.New(asseterrs.CodeAssetsCloudAccountDisabled, asseterrs.KeyCloudAccountDisabled, "cloud account is disabled"))
 			return
 		}
 		if !engine.TryLock(accountID) {
+			if !precise {
+				response.Error(c, unavailable)
+				return
+			}
 			response.Error(c, apperr.New(asseterrs.CodeAssetsSyncBusy, asseterrs.KeySyncBusy, "asset sync already running"))
 			return
 		}

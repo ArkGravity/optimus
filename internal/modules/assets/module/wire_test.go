@@ -293,3 +293,59 @@ func TestScopeSummary(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
 	require.Equal(t, int(apperr.CodeTokenInvalid), envelopeCode(t, rec))
 }
+
+// Callers without detail access (whole-account read or manage) must not learn
+// whether the account is disabled or a sync is already running: both states
+// return one neutral outcome. Detail readers keep the precise codes.
+func TestManualSync_NeutralOutcomeWithoutDetailAccess(t *testing.T) {
+	operate := scope.Grants{Actions: []scope.ActionGrant{{AccountID: 42, Action: scope.ActionOperate}}}
+	partialRead := scope.Grants{
+		Read:    []scope.ReadGrant{{AccountID: 42, Families: []scope.Family{scope.FamilyInstance}}},
+		Actions: []scope.ActionGrant{{AccountID: 42, Action: scope.ActionOperate}},
+	}
+	wholeRead := scope.Grants{
+		Read:    []scope.ReadGrant{{AccountID: 42, Families: []scope.Family{scope.FamilyDatabase, scope.FamilyFirewall, scope.FamilyInstance, scope.FamilyNetwork}}},
+		Actions: []scope.ActionGrant{{AccountID: 42, Action: scope.ActionOperate}},
+	}
+	manage := scope.Grants{Actions: []scope.ActionGrant{{AccountID: 42, Action: scope.ActionManage}}}
+	disabled := &account.Detail{Summary: account.Summary{Enabled: false}}
+
+	type outcome struct {
+		status int
+		code   apperr.Code
+		key    string
+	}
+	neutral := outcome{http.StatusConflict, asseterrs.CodeAssetsSyncUnavailable, asseterrs.KeySyncUnavailable}
+	cases := map[string]struct {
+		grants   scope.Grants
+		detail   *account.Detail
+		unlocked bool
+		want     outcome
+	}{
+		"operateDisabled":     {operate, disabled, false, neutral},
+		"operateBusy":         {operate, enabledAccount("us-east-1"), true, neutral},
+		"partialReadDisabled": {partialRead, disabled, false, neutral},
+		"partialReadBusy":     {partialRead, enabledAccount("us-east-1"), true, neutral},
+		"wholeReadDisabled":   {wholeRead, disabled, false, outcome{http.StatusUnprocessableEntity, asseterrs.CodeAssetsCloudAccountDisabled, asseterrs.KeyCloudAccountDisabled}},
+		"wholeReadBusy":       {wholeRead, enabledAccount("us-east-1"), true, outcome{http.StatusConflict, asseterrs.CodeAssetsSyncBusy, asseterrs.KeySyncBusy}},
+		"manageDisabled":      {manage, disabled, false, outcome{http.StatusUnprocessableEntity, asseterrs.CodeAssetsCloudAccountDisabled, asseterrs.KeyCloudAccountDisabled}},
+		"manageBusy":          {manage, enabledAccount("us-east-1"), true, outcome{http.StatusConflict, asseterrs.CodeAssetsSyncBusy, asseterrs.KeySyncBusy}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			svc := &fakeAccountSyncService{detail: tc.detail}
+			engine := &fakeSyncEngine{locked: !tc.unlocked, runStarted: make(chan context.Context, 1)}
+			c, rec, cancel := testContext(t)
+			defer cancel()
+			c.Request = c.Request.WithContext(scope.WithGrants(c.Request.Context(), tc.grants))
+			newManualSyncTrigger(context.Background(), svc, engine, nil, &workerGroup{}, assetsync.DefaultAccountTimeout)(c, 42)
+			var env response.Envelope
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &env))
+			require.Equal(t, tc.want.status, rec.Code, rec.Body.String())
+			require.Equal(t, int(tc.want.code), env.Code)
+			require.Equal(t, tc.want.key, env.MessageKey)
+			require.Zero(t, svc.auditCalls)
+			require.Empty(t, engine.runStarted)
+		})
+	}
+}

@@ -47,7 +47,7 @@ func HTTPStatus(c Code) int {
 		return 500
 	case c == CodeRateLimited:
 		return 429
-	case c == CodeAssetsCloudAccountInUse || c == CodeAssetsSyncBusy || c == CodeAssetsIdentityMismatch ||
+	case c == CodeAssetsCloudAccountInUse || c == CodeAssetsSyncBusy || c == CodeAssetsSyncUnavailable || c == CodeAssetsIdentityMismatch ||
 		c == CodeDockerHostInUse || c == CodeDockerResourceConflict ||
 		c == CodeDockerComposeInUse || c == CodeDockerComposeProjectExists ||
 		c == CodeDockerDeploymentBusy || c == CodeDockerHostKeyMismatch ||

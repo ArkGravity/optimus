@@ -104,6 +104,7 @@
     "43006": "Cloud account is disabled; cannot trigger sync",
     "43008": "Referenced cloud key not found",
     "43009": "VPC not found",
+    "43010": "Sync is unavailable for this account right now",
     "43101": "Sync already in progress for this account",
     "43102": "AWS credentials invalid or expired",
     "43103": "AWS API access denied (insufficient IAM permissions)",
