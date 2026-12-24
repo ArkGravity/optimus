@@ -106,6 +106,10 @@ type projectionRow struct {
 	DeletedAt        *time.Time
 	Facts            datatypes.JSON
 	NativeDetails    datatypes.JSON
+	// identityHidden is set after the scan when the caller lacks detail
+	// access to the row's account; projections then blank account
+	// identifiers such as the AWS owner ID.
+	identityHidden bool
 }
 
 func (row projectionRow) base(family string) Base {
@@ -199,11 +203,35 @@ func scopedWhere(g scope.Grants, fam scope.Family, f Filter, extra string, extra
 			args = append(args, wholeArgs...)
 		}
 	}
+	if f.ProjectID != "" {
+		// The project ID is an account identifier: filtering by it must not
+		// confirm a project the caller may not read.
+		detail, detailArgs := g.AccountDetailPredicate("cloud_account_id")
+		switch detail {
+		case "TRUE":
+		case "FALSE":
+			return "", nil, false
+		default:
+			where += " AND " + detail
+			args = append(args, detailArgs...)
+		}
+	}
 	if extra != "" {
 		where += " AND (" + extra + ")"
 		args = append(args, extraArgs...)
 	}
 	return where, args, true
+}
+
+// hideAccountIdentity blanks the account identifiers of rows whose account
+// the caller cannot read in detail, matching the limited account rows.
+func hideAccountIdentity(g scope.Grants, rows []projectionRow) {
+	for i := range rows {
+		if !g.ReadsAccountDetail(rows[i].CloudAccountID) {
+			rows[i].ProjectID = ""
+			rows[i].identityHidden = true
+		}
+	}
 }
 
 func (r *Repo) page(ctx context.Context, g scope.Grants, fam scope.Family, sources map[string]string, f Filter, extra string, extraArgs []any) ([]projectionRow, int64, error) {
@@ -225,7 +253,11 @@ func (r *Repo) page(ctx context.Context, g scope.Grants, fam scope.Family, sourc
 		pageArgs := append(append([]any{}, args...), f.Size, (f.Page-1)*f.Size)
 		return tx.Raw("SELECT *"+base+" ORDER BY "+stableOrder+" LIMIT ? OFFSET ?", pageArgs...).Scan(&rows).Error
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	return rows, total, err
+	if err != nil {
+		return nil, 0, err
+	}
+	hideAccountIdentity(g, rows)
+	return rows, total, nil
 }
 
 func (r *Repo) find(ctx context.Context, g scope.Grants, fam scope.Family, sources map[string]string, key, family string, includeDeleted bool) (*projectionRow, error) {

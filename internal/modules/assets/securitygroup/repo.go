@@ -78,7 +78,18 @@ func (r *Repo) List(ctx context.Context, g scope.Grants, q ListQuery) ([]Summary
 	if err != nil {
 		return nil, 0, err
 	}
+	for i := range items {
+		hideOwner(g, &items[i])
+	}
 	return items, total, nil
+}
+
+// hideOwner blanks the owner (the AWS account ID itself) unless the caller
+// reads the account in detail, matching the limited account rows.
+func hideOwner(g scope.Grants, item *Summary) {
+	if !g.ReadsAccountDetail(item.CloudAccountID) {
+		item.OwnerID = ""
+	}
 }
 
 func listFilters(query *gorm.DB, q ListQuery) *gorm.DB {
@@ -119,6 +130,7 @@ func (r *Repo) Get(ctx context.Context, g scope.Grants, id uint64) (*Detail, err
 	if result.RowsAffected == 0 {
 		return nil, gorm.ErrRecordNotFound
 	}
+	hideOwner(g, &row.Summary)
 	detail := &Detail{Summary: row.Summary, Tags: map[string]string{}, InboundRules: []Rule{}, OutboundRules: []Rule{}}
 	for _, field := range []struct {
 		raw []byte

@@ -101,4 +101,12 @@ export function observedNetworks(nics: NetworkInterface[]) { return [...new Set(
 
 export function formatEndpoints(endpoints: DatabaseEndpoint[]) { return endpoints.map(endpoint => `${endpoint.type}: ${endpoint.address}${endpoint.port == null ? '' : `:${endpoint.port}`}`).join(', ') }
 
+// Account identifiers (GCP project, AWS owner account) are blanked by the API
+// for callers without detail access to the row's account. Show a dash where
+// the provider has the identifier, and leave it undefined where it does not.
+export function accountIdentity(provider: string, key: 'project_id' | 'owner_id', value: string | undefined): string | undefined {
+  if (value) return value
+  const applicable = key === 'project_id' ? provider === 'gcp' : provider === 'aws'
+  return applicable ? '—' : undefined
+}
 export function scalarFact(value: unknown, t: (key: string) => string) { return value == null || value === '' ? t('assets.detail.not_applicable') : value }

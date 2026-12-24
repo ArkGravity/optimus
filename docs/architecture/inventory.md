@@ -169,7 +169,12 @@ nothing. Role grants apply even when that role carries no asset function code.
   (mapped to `firewall`), numeric AWS VPC lookups, VPC subnets (the parent
   must be visible, otherwise not found), firewall rules (inside the parent
   detail; peer group names and owner accounts are stripped), accounts, sync
-  runs and `assets.Consumer` all take the scope. The dashboard uses API totals
+  runs and `assets.Consumer` all take the scope. Resource rows carry the
+  account identifiers (`project_id`, the AWS `owner_id` of security groups and
+  firewalls, unified and legacy) only when the caller has detail access to the
+  row's account (whole-account read or `manage`); otherwise the keys stay in
+  the JSON with empty values (the UI shows "—") and the `project_id` filter
+  matches only such accounts. The dashboard uses API totals
   only. `GET /assets/scope` returns `{has_read_grant, families,
   can_create_account}` for the UI without exposing policy detail.
 - **UI states.** Without any read grant the resource sections show "no asset
