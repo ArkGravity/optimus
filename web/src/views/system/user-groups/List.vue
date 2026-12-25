@@ -59,11 +59,16 @@
             mode="multiple"
             :options="memberOptions"
             :filter-option="false"
-            :placeholder="$t('system.user_groups.members_placeholder')"
+            :placeholder="$t(canSearchUsers ? 'system.user_groups.members_placeholder' : 'system.user_groups.members_remove_placeholder')"
             :disabled="savingMembers"
-            show-search
-            @search="searchUsers"
+            :show-search="canSearchUsers"
+                       @search="searchUsers"
           />
+          <!-- Adding members searches the user directory (system:user:read);
+               without it the select only removes existing members. -->
+          <p v-if="!canSearchUsers" class="member-hint" data-testid="members-add-forbidden">
+            {{ $t('system.user_groups.members_add_forbidden') }}
+          </p>
           <a-button class="save-members u-mt-16" type="primary" :loading="savingMembers" @click="saveMembers">
             {{ $t('system.user_groups.members_save') }}
           </a-button>
@@ -261,6 +266,11 @@ onMounted(reload)
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+.member-hint {
+  margin: 8px 0 0;
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
 }
 .member-editor-label {
   margin-bottom: 8px;

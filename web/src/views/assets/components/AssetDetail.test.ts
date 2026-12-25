@@ -12,7 +12,8 @@ vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key })
 const permission = reactive({ allowed: true })
 vi.mock('@/hooks/usePermission', () => ({ usePermission: () => ({ has: () => permission.allowed }) }))
 const push = vi.fn()
-vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
+const routerHistory: { state: Record<string, unknown> } = { state: {} }
+vi.mock('vue-router', () => ({ useRouter: () => ({ push, options: { history: routerHistory } }) }))
 const stubs = { 'a-card': { template: '<section><slot/></section>' }, 'a-spin': { template: '<div><slot/></div>' }, 'a-alert': { props: ['message'], template: '<p role="alert">{{ message }}</p>' }, 'a-button': { template: '<button v-bind="$attrs"><slot/></button>' }, PageHeader: { props: ['title'], template: '<header>{{ title }}<slot/></header>' } }
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (reason: Error) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 function setup(props: { family: 'instance' | 'vpc' | 'database' | 'firewall'; assetKey: string | number; open?: boolean }, api: Partial<AssetsResourceApi> = {}) {
@@ -21,7 +22,7 @@ function setup(props: { family: 'instance' | 'vpc' | 'database' | 'firewall'; as
   const wrapper = mount(AssetDetail, { props, global: { provide: { assetsResourceApi: resourceApi, [pageStateKey as symbol]: state }, stubs } })
   return { wrapper, api: resourceApi, state }
 }
-beforeEach(() => { permission.allowed = true; push.mockReset() })
+beforeEach(() => { permission.allowed = true; push.mockReset(); routerHistory.state = {} })
 describe('shared asset details', () => {
   it.each([
     ['instance', '/assets/inventory/instances'],
@@ -197,5 +198,21 @@ describe('shared asset details', () => {
     expect(vm.get('[data-field="labels"] dd').text()).toBe('label=value')
     expect(vm.get('[data-field="network_tags"] li').text()).toBe('network-tag')
     vm.unmount()
+  })
+  it('returns to the search that opened the detail, with its query and paging', async () => {
+    routerHistory.state = { assetsSearchFrom: '/assets/inventory/search?q=10.0.0.1&instance_page=2' }
+    const { wrapper } = setup({ family: 'instance', assetKey: 'gcp:instance:42' })
+    await flushPromises()
+    await wrapper.get('[data-testid="asset-detail-back"]').trigger('click')
+    expect(push).toHaveBeenCalledWith('/assets/inventory/search?q=10.0.0.1&instance_page=2')
+    wrapper.unmount()
+  })
+  it.each(['https://evil.example/assets/inventory/search?q=x', '//evil.example/assets/inventory/search', '/\\evil.example/assets/inventory/search', '/assets/inventory/instances?q=x', 'javascript:alert(1)', 42])('falls back to the family list for a recorded source %s', async (from) => {
+    routerHistory.state = { assetsSearchFrom: from }
+    const { wrapper } = setup({ family: 'instance', assetKey: 'gcp:instance:42' })
+    await flushPromises()
+    await wrapper.get('[data-testid="asset-detail-back"]').trigger('click')
+    expect(push).toHaveBeenCalledWith('/assets/inventory/instances')
+    wrapper.unmount()
   })
 })

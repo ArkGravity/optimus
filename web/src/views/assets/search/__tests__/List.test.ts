@@ -221,7 +221,8 @@ describe('asset search page', () => {
     const routes: Record<string, string> = { instance: 'assets.instances.detail', database: 'assets.databases.detail', vpc: 'assets.vpcs.detail', firewall: 'assets.firewalls.detail' }
     for (const [family, name] of Object.entries(routes)) {
       const link = wrapper.get(`[data-testid="group-${family}"] [data-row="gcp:${family}:9"] a`)
-      expect(JSON.parse(link.attributes('data-to')!)).toEqual({ name, params: { id: `gcp:${family}:9` } })
+      // The link records this search (query and paging) for the detail's Back.
+      expect(JSON.parse(link.attributes('data-to')!)).toEqual({ name, params: { id: `gcp:${family}:9` }, state: { assetsSearchFrom: '/assets/inventory/search?q=web' } })
     }
     const subnet = wrapper.get('[data-testid="group-subnet"] [data-row="gcp:subnet:9"]')
     expect(subnet.find('a').exists()).toBe(false)
@@ -376,5 +377,30 @@ describe('asset search page', () => {
     await flushPromises()
     expect(input.element.value).toBe('other')
     expect(accountApi.list).not.toHaveBeenCalled()
+  })
+
+  it('clamps a group page beyond its shrunken total and re-requests the last page', async () => {
+    const search = vi.fn((params: SearchParams) => Promise.resolve(response(params.family, (params.page ?? 1) <= 1 ? [row(params.family, 1)] : [], 'text', 5)))
+    const { wrapper, router } = await setup({ query: { q: 'web', instance_page: '2', vpc_page: '4', vpc_size: '20' }, families: ['instance', 'network'], search })
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ q: 'web', vpc_size: '20' })
+    expect(search).toHaveBeenCalledWith({ family: 'instance', q: 'web', page: 2, size: 10 })
+    expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 }))
+    expect(search.mock.calls.filter(call => call[0].family === 'instance').at(-1)![0]).toEqual({ family: 'instance', q: 'web', page: 1, size: 10 })
+    expect(search.mock.calls.filter(call => call[0].family === 'vpc').at(-1)![0]).toEqual({ family: 'vpc', q: 'web', page: 1, size: 20 })
+    for (const family of ['instance', 'vpc']) {
+      expect(wrapper.get(`[data-testid="group-${family}"]`).getComponent(Pagination).props('current')).toBe(1)
+      expect(wrapper.get(`[data-testid="group-${family}"]`).text()).toContain(`${family}-native-1`)
+    }
+  })
+
+  it('clamps to the last valid page rather than the first', async () => {
+    const search = vi.fn((params: SearchParams) => Promise.resolve(response(params.family, [row(params.family, params.page ?? 1)], 'text', 25)))
+    const { wrapper, router } = await setup({ query: { q: 'web', instance_page: '7' }, families: ['instance'], search })
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ q: 'web', instance_page: '3' })
+    expect(search).toHaveBeenLastCalledWith({ family: 'instance', q: 'web', page: 3, size: 10 })
+    expect(wrapper.get('[data-testid="group-instance"]').getComponent(Pagination).props('current')).toBe(3)
+    expect(wrapper.get('[data-testid="group-instance"]').text()).toContain('instance-native-3')
   })
 })

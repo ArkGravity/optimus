@@ -744,7 +744,8 @@
     "required": "Required",
     "invalid_email": "Invalid email format",
     "min_length": "At least {n} characters",
-    "max_length": "At most {n} characters"
+    "max_length": "At most {n} characters",
+    "length_range": "Must be {min}–{max} characters"
   },
   "confirm": {
     "delete_title": "Delete?",
@@ -846,7 +847,9 @@
       "members_ok": "Members updated",
       "create_ok": "Created",
       "update_ok": "Saved",
-      "delete_ok": "Deleted"
+      "delete_ok": "Deleted",
+      "members_add_forbidden": "You cannot add members: that needs permission to read the user directory (system:user:read). You can still remove existing members.",
+      "members_remove_placeholder": "Current members (remove only)"
     },
     "data_policies": {
       "create": "New data policy",

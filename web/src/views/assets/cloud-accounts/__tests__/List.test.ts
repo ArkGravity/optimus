@@ -2,14 +2,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h, nextTick, ref } from 'vue'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import List from '../List.vue'
 import { assetsScopeKey } from '../../scope'
 import { permissionDirective } from '@/directives/permission'
 import { useAssetsStore } from '@/stores/assets'
 import { useAuthStore } from '@/stores/auth'
+import { BizError } from '@/utils/http-error'
 
-vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string, args?: { count?: number }) => args?.count === undefined ? key : `${key}:${args.count}` }) }))
+const knownKeys = new Set<string>()
+vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string, args?: { count?: number }) => args?.count === undefined ? key : `${key}:${args.count}`, te: (key: string) => knownKeys.has(key) }) }))
 const { success, showError } = vi.hoisted(() => ({ success: vi.fn(), showError: vi.fn() }))
 vi.mock('ant-design-vue', () => ({ message: { success, error: showError } }))
 
@@ -65,6 +67,7 @@ describe('CloudAccount List', () => {
     setActivePinia(createPinia())
     success.mockClear()
     showError.mockClear()
+    knownKeys.clear()
   })
   afterEach(() => { vi.useRealTimers() })
 
@@ -98,6 +101,21 @@ describe('CloudAccount List', () => {
     resolveSync({ queued: true, started_at: '2026-07-16T10:01:00Z' })
     await vi.runAllTicks(); await nextTick()
     expect(success).toHaveBeenCalledWith({ content: 'assets.account.sync_queued', key: 'assets-sync-queued', duration: 1.5 })
+  })
+
+  it.each([
+    { name: 'the shared error.<code> text when the message key has no locale', known: ['error.43010'], shown: 'error.43010' },
+    { name: 'the message key when the locale has it', known: ['assets.sync.unavailable', 'error.43010'], shown: 'assets.sync.unavailable' },
+    { name: 'the server message when neither is localised', known: [], shown: 'sync unavailable for this account right now' },
+  ])('localises a refused manual sync (43010) using $name', async ({ known, shown }) => {
+    known.forEach(key => knownKeys.add(key))
+    const api = makeApi()
+    api.triggerSync.mockRejectedValueOnce(new BizError(43010, 'sync unavailable for this account right now', 'assets.sync.unavailable'))
+    const wrapper = mountList(api, ['assets:account:write'])
+    await flushPromises()
+    await wrapper.find('[data-testid="sync-3"]').trigger('click')
+    await flushPromises()
+    expect(showError).toHaveBeenCalledWith(shown)
   })
 
   it('reports delete cascade count and reloads the table', async () => {

@@ -123,7 +123,7 @@ import { usePermission } from '@/hooks/usePermission'
 import { useAssetsStore } from '@/stores/assets'
 import { canViewSyncHistory, type CloudAccountDetail, type CloudAccountSummary, type Provider } from '@/types/assets'
 import { canOpenSection } from '@/utils/section-access'
-import { isBizError } from '@/utils/http-error'
+import { bizErrorText, isBizError } from '@/utils/http-error'
 import Form from './Form.vue'
 import { assetsScopeKey } from '../scope'
 import { syncRunsSection } from '../sections'
@@ -131,7 +131,7 @@ import { formatDateTime } from '@/utils/date-time'
 import { providerLabel, providerOptions } from '@/utils/cloud-provider'
 
 const accountApi = inject<AssetsAccountApi>('assetsAccountApi')!
-const { t } = useI18n()
+const { t, te } = useI18n()
 const store = useAssetsStore()
 const { has } = usePermission()
 const scope = inject(assetsScopeKey, ref(null) as Ref<null>)
@@ -202,7 +202,7 @@ const columns = computed(() => [
 ])
 
 function showError(error: unknown) {
-  message.error(isBizError(error) ? error.message : t('network.error'))
+  message.error(isBizError(error) ? bizErrorText(error, t, te) : t('network.error'))
 }
 async function runTableAction(action: () => Promise<unknown>) {
   try {

@@ -79,8 +79,13 @@ Assets / 资产管理 has one built-in sidebar child:
   group's page and size and retries only what failed (the scope lookup, a
   rejected query or the failed groups). Searches wait for a fresh scope
   summary: a failed lookup is shown with a retry, and a rejected query is
-  reported once above the groups. Rows link to the named detail routes;
-  subnets show their network reference without a link. The header search box opens this section.
+  reported once above the groups. A group whose total shrinks below its URL
+  page is moved (URL replace) to its last valid page and re-requested. Rows
+  link to the named detail routes and record the search location in the
+  history entry's state, so the detail's in-page Back returns to that search
+  (only an internal `/assets/inventory/search` location is honoured; a
+  detail opened any other way returns to its family list). Subnets show
+  their network reference without a link. The header search box opens this section.
 - Sync Runs has a `Runs | Health` switch above the toolbar. Runs keeps its
   in-memory filters; Health (`?view=health`) keeps its account, provider,
   resource type, state and paging filters in the URL, so the Cloud Accounts

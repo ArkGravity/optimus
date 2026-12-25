@@ -18,7 +18,7 @@ import { resourceEmptyKey } from '../components/use-asset-list'
 import InstancesList from '../instances/List.vue'
 import Dashboard from '@/views/dashboard/Index.vue'
 
-vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key, te: () => false }) }))
 const { success, showError } = vi.hoisted(() => ({ success: vi.fn(), showError: vi.fn() }))
 vi.mock('ant-design-vue', () => ({ message: { success, error: showError } }))
 

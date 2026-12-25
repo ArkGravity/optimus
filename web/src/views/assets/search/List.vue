@@ -86,7 +86,7 @@
         >
           <template #bodyCell="{ column, record }">
             <template v-if="column.key === 'native_id'">
-              <RouterLink v-if="group.route" :to="{ name: group.route, params: { id: record.asset_key } }">{{ record.native_id }}</RouterLink>
+              <RouterLink v-if="group.route" :to="{ name: group.route, params: { id: record.asset_key }, state: { [searchFromState]: route.fullPath } }">{{ record.native_id }}</RouterLink>
               <span v-else>{{ record.native_id }}</span>
             </template>
             <template v-else-if="column.key === 'provider'">{{ providerLabel(record.provider) }}</template>
@@ -119,6 +119,7 @@ import type { Provider, SearchFamily, SearchMatch, SearchRow, TagOp } from '@/ty
 import { providerLabel, providerOptions } from '@/utils/cloud-provider'
 import { isBizError } from '@/utils/http-error'
 import { assetsScopeKey, assetsScopeStatusKey } from '../scope'
+import { searchFromState } from '../components/detail-back'
 import TagsCell from '../components/TagsCell.vue'
 import { locationLabel, scalarFact, tagFilterIncomplete } from '../components/use-asset-list'
 
@@ -313,8 +314,17 @@ async function loadGroup(family: SearchFamily) {
   g.loading = true
   const current = () => alive && token === g.generation
   try {
-    const result = await api.searchAssets(params(family))
+    const sent = params(family)
+    const result = await api.searchAssets(sent)
     if (!current()) return
+    // A total that shrank below the URL page: move the URL to the last
+    // valid page (the route watcher re-requests it), so the highlighted
+    // page, the URL and the request agree.
+    const last = Math.max(1, Math.ceil(result.total / (sent.size ?? DEFAULT_SIZE)))
+    if ((sent.page ?? 1) > last) {
+      clampPage(family, last, sent.size ?? DEFAULT_SIZE)
+      return
+    }
     g.items = result.items
     g.total = result.total
     match.value = result.match
@@ -343,19 +353,33 @@ function retryFailed() {
   for (const group of groups) if (groupState[group.family].error) void loadGroup(group.family)
 }
 
+// The current URL query with one group's page and size replaced.
+function pagingQuery(family: SearchFamily, page: number, size: number, base: LocationQuery | Record<string, string> = route.query): Record<string, string> {
+  const query: Record<string, string> = {}
+  for (const [key, value] of Object.entries(base)) {
+    const raw = Array.isArray(value) ? value[0] : value
+    if (raw != null && key !== `${family}_page` && key !== `${family}_size`) query[key] = raw
+  }
+  if (page !== 1) query[`${family}_page`] = String(page)
+  if (size !== DEFAULT_SIZE) query[`${family}_size`] = String(size)
+  return query
+}
+
+// Clamps of several groups can land before the first replace finishes;
+// each builds on the pending query so none is lost.
+let pendingClamp: Record<string, string> | undefined
+function clampPage(family: SearchFamily, page: number, size: number) {
+  const query = pagingQuery(family, page, size, pendingClamp ?? route.query)
+  pendingClamp = query
+  void router.replace({ path: route.path, query }).finally(() => { if (pendingClamp === query) pendingClamp = undefined })
+}
+
 // Paging goes through the URL like every other choice.
 function onPageChange(family: SearchFamily, page: number, size: number) {
   const current = paging.value[family]
   const nextPage = size !== current.size ? 1 : page
   if (nextPage === current.page && size === current.size) return
-  const query: Record<string, string> = {}
-  for (const [key, value] of Object.entries(route.query)) {
-    const raw = Array.isArray(value) ? value[0] : value
-    if (raw != null && key !== `${family}_page` && key !== `${family}_size`) query[key] = raw
-  }
-  if (nextPage !== 1) query[`${family}_page`] = String(nextPage)
-  if (size !== DEFAULT_SIZE) query[`${family}_size`] = String(size)
-  void router.push({ path: route.path, query })
+  void router.push({ path: route.path, query: pagingQuery(family, nextPage, size) })
 }
 
 // The request key: query and filters, scope summary, identity and each

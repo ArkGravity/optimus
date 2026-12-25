@@ -61,7 +61,11 @@ const form = reactive({
 let initialSnapshot = { email: '', display_name: '', avatar_url: '' }
 
 const rules = computed(() => ({
-  username: [{ required: true, min: 3, max: 64, message: t('form.required') }],
+  // Required and length are separate rules so each shows its own message.
+  username: [
+    { required: true, message: t('form.required') },
+    { min: 3, max: 64, message: t('form.length_range', { min: 3, max: 64 }) },
+  ],
   email: [{ required: true, type: 'email', message: t('form.invalid_email') }],
   password: isEdit.value ? [] : [{ required: true, min: 8, message: t('form.min_length', { n: 8 }) }],
   display_name: [{ max: 128 }]
