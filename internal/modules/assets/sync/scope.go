@@ -14,6 +14,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/modules/assets/account"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
+	"github.com/ArkGravity/optimus/internal/modules/assets/unitspec"
 )
 
 const DefaultAccountTimeout = 15 * time.Minute
@@ -53,41 +54,19 @@ func validatePlan(row models.CloudAccount, plan Plan) error {
 	keys := make(map[string]bool, len(plan.Units))
 	scopes := make(map[string]bool, len(plan.Units))
 	for _, unit := range plan.Units {
-		location := unitLocation(unit)
-		if !unitKeyPattern.MatchString(unit.Key) || keys[unit.Key] || location.Validate() != nil || unit.Budget <= 0 || unit.Budget > DefaultAccountTimeout {
+		spec := unitspec.Unit{Provider: row.Provider, ResourceType: unit.ResourceType, LocationType: unit.LocationType, Location: unit.Location, Region: unit.Region, Zone: unit.Zone}
+		if !unitKeyPattern.MatchString(unit.Key) || keys[unit.Key] || unit.Budget <= 0 || unit.Budget > DefaultAccountTimeout {
 			return planConfigError()
 		}
 		keys[unit.Key] = true
-		switch unit.ResourceType {
-		case "instance", "network", "database", "security_group", "subnet", "firewall":
-		default:
+		// The shared matrix owns type, location and region/zone rules.
+		if unitspec.Validate(spec) != nil {
 			return planConfigError()
 		}
-		if row.Provider != "gcp" && location.Type != "region" {
+		if unit.LocationType != "global" && !slices.Contains([]string(row.EnabledRegions), unit.Region) {
 			return planConfigError()
 		}
-		if location.Type != "global" && !slices.Contains([]string(row.EnabledRegions), unit.Region) {
-			return planConfigError()
-		}
-		if row.Provider == "gcp" {
-			switch unit.ResourceType {
-			case "network", "firewall":
-				if location.Type != "global" {
-					return planConfigError()
-				}
-			case "subnet", "database":
-				if location.Type != "region" {
-					return planConfigError()
-				}
-			case "instance":
-				if location.Type != "zone" || len(unit.Zone) <= len(unit.Region)+1 || unit.Zone[:len(unit.Region)+1] != unit.Region+"-" {
-					return planConfigError()
-				}
-			default:
-				return planConfigError()
-			}
-		}
-		scopeKey := unit.ResourceType + "/" + unit.LocationType + "/" + unit.Location
+		scopeKey := unitspec.Identity(spec)
 		if scopes[scopeKey] {
 			return planConfigError()
 		}

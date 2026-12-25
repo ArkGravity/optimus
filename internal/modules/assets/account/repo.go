@@ -247,6 +247,31 @@ func countByCloudKeyID(ctx context.Context, db *gorm.DB, cloudKeyID uint64) (int
 	return count, err
 }
 
+type cascadeTarget struct {
+	model  any
+	global bool
+}
+
+// cascadeTargets is the fixed cascade allowlist; a test asserts it equals
+// unitspec.Tables() with global set exactly for the GCP global families.
+var cascadeTargets = []cascadeTarget{
+	{&models.AWSSecurityGroup{}, false},
+	{&models.AWSInstance{}, false},
+	{&models.AWSVPC{}, false},
+	{&models.AWSSubnet{}, false},
+	{&models.AWSDatabase{}, false},
+	{&models.AliyunInstance{}, false},
+	{&models.AliyunVPC{}, false},
+	{&models.AliyunVSwitch{}, false},
+	{&models.AliyunDatabase{}, false},
+	{&models.AliyunSecurityGroup{}, false},
+	{&models.GCPInstance{}, false},
+	{&models.GCPNetwork{}, true},
+	{&models.GCPSubnet{}, false},
+	{&models.GCPDatabase{}, false},
+	{&models.GCPFirewall{}, true},
+}
+
 // CascadeSoftDeleteResources uses a fixed model allowlist. Region removal skips
 // global GCP families; deleting an account covers every provider family.
 func (r *Repo) CascadeSoftDeleteResources(ctx context.Context, tx *gorm.DB, accountID uint64, regions []string) (int64, error) {
@@ -262,28 +287,8 @@ func (r *Repo) CascadeSoftDeleteResources(ctx context.Context, tx *gorm.DB, acco
 	// Context makes Session clone the statement before clearing inherited Unscoped.
 	tx = tx.Session(&gorm.Session{NewDB: true, Context: ctx})
 	tx.Statement.Unscoped = false
-	targets := []struct {
-		model  any
-		global bool
-	}{
-		{&models.AWSSecurityGroup{}, false},
-		{&models.AWSInstance{}, false},
-		{&models.AWSVPC{}, false},
-		{&models.AWSSubnet{}, false},
-		{&models.AWSDatabase{}, false},
-		{&models.AliyunInstance{}, false},
-		{&models.AliyunVPC{}, false},
-		{&models.AliyunVSwitch{}, false},
-		{&models.AliyunDatabase{}, false},
-		{&models.AliyunSecurityGroup{}, false},
-		{&models.GCPInstance{}, false},
-		{&models.GCPNetwork{}, true},
-		{&models.GCPSubnet{}, false},
-		{&models.GCPDatabase{}, false},
-		{&models.GCPFirewall{}, true},
-	}
 	var total int64
-	for _, target := range targets {
+	for _, target := range cascadeTargets {
 		if len(regions) > 0 && target.global {
 			continue
 		}
