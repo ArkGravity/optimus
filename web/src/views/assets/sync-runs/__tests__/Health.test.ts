@@ -6,6 +6,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Button, Input, InputNumber, Pagination, Select } from 'ant-design-vue'
 import { useAuthStore } from '@/stores/auth'
+import { formatDateTime } from '@/utils/date-time'
 import type { HealthItem, HealthResponse, PlanningItem } from '@/types/assets'
 import { choose, listStubs, pending } from '../../components/__tests__/resource-list-contract'
 import List from '../List.vue'
@@ -68,13 +69,14 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function setup(options: { query?: Record<string, string>; health?: ReturnType<typeof vi.fn>; permissions?: string[] } = {}) {
+async function setup(options: { query?: Record<string, string>; health?: ReturnType<typeof vi.fn>; permissions?: string[]; accountList?: ReturnType<typeof vi.fn> } = {}) {
   const pinia = createPinia()
   setActivePinia(pinia)
-  useAuthStore().setPermissions(options.permissions ?? ['assets:sync:read', 'assets:resource:read', 'assets:account:read'])
+  const auth = useAuthStore()
+  auth.setPermissions(options.permissions ?? ['assets:sync:read', 'assets:resource:read', 'assets:account:read'])
   const health = options.health ?? vi.fn().mockResolvedValue({ items: [unit()], total: 1, planning: [planning()] } satisfies HealthResponse)
   const listRuns = vi.fn().mockResolvedValue({ items: [], total: 0 })
-  const accountApi = { list: vi.fn().mockResolvedValue({ items: [{ id: 7, name: 'account-seven' }], total: 1 }) }
+  const accountApi = { list: options.accountList ?? vi.fn().mockResolvedValue({ items: [{ id: 7, name: 'account-seven' }], total: 1 }) }
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: syncPath, component: { template: '<div />' } }] })
   await router.push({ path: syncPath, query: options.query ?? { view: 'health' } })
   await router.isReady()
@@ -82,11 +84,11 @@ async function setup(options: { query?: Record<string, string>; health?: ReturnT
     plugins: [pinia, router],
     provide: { assetsSyncApi: { listRuns, getSyncHealth: health }, assetsAccountApi: accountApi },
     components: { AInput: Input, AInputNumber: InputNumber, ASelect: Select, APagination: Pagination, AButton: Button },
-    stubs: { ...listStubs, 'a-table': HealthTable, 'a-segmented': Segmented, 'a-date-picker': true, 'a-tooltip': { props: ['title'], template: '<span class="tooltip" :data-title="title"><slot/></span>' } },
+    stubs: { ...listStubs, 'a-alert': { props: ['message'], template: '<div><p role="alert">{{ message }}</p><slot name="action" /></div>' }, 'a-table': HealthTable, 'a-segmented': Segmented, 'a-date-picker': true, 'a-tooltip': { props: ['title'], template: '<span class="tooltip" :data-title="title"><slot/></span>' } },
   } })
   mounted.push(wrapper)
   await flushPromises()
-  return { wrapper, router, health, listRuns, accountApi }
+  return { wrapper, router, health, listRuns, accountApi, auth }
 }
 
 describe('sync health view', () => {
@@ -170,6 +172,52 @@ describe('sync health view', () => {
     expect(health).toHaveBeenCalledTimes(1)
     await wrapper.get('[data-view="runs"]').trigger('click'); await flushPromises()
     expect(router.currentRoute.value.query).toEqual({})
+  })
+
+  it('shows a failed load with a retry instead of an empty state, and the empty text only after a successful load', async () => {
+    const health = vi.fn()
+      .mockResolvedValueOnce({ items: [unit()], total: 1, planning: [] })
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce({ items: [], total: 0, planning: [] })
+    const { wrapper } = await setup({ health })
+    expect(wrapper.find('[data-row]').exists()).toBe(true)
+    await choose(wrapper, 'health-provider', 'GCP')
+    expect(wrapper.get('[data-testid="health-error"]').text()).toContain('network.error')
+    expect(wrapper.find('[data-testid="table-empty"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('assets.sync_health.empty_records')
+    expect(wrapper.text()).not.toContain('account-seven')
+    await wrapper.get('[data-testid="health-retry"]').trigger('click'); await flushPromises()
+    expect(health).toHaveBeenCalledTimes(3)
+    expect(health).toHaveBeenLastCalledWith({ provider: 'gcp', page: 1, size: 20 })
+    expect(wrapper.find('[data-testid="health-error"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="table-empty"]').text()).toBe('assets.sync_health.empty_records')
+  })
+
+  it('dates banners by finished_at for failed planning (else started_at) and localises the code', async () => {
+    const health = vi.fn().mockResolvedValue({ items: [], total: 0, planning: [
+      planning({ status: 'failed', state: 'failed', error_code: 43202, started_at: '2026-12-24T09:00:00Z', finished_at: '2026-12-24T09:05:00Z' }),
+      planning({ cloud_account_id: 8, cloud_account_name: 'account-eight', status: 'failed', state: 'failed', error_code: null, started_at: '2026-12-24T08:00:00Z', finished_at: null }),
+      planning({ cloud_account_id: 9, cloud_account_name: 'account-nine', status: 'running', state: 'interrupted', started_at: '2026-12-24T07:00:00Z', finished_at: null }),
+    ] })
+    const { wrapper } = await setup({ health })
+    const banners = wrapper.findAll('[data-testid="planning-banner"]').map(node => node.text())
+    const message = (time: string) => `assets.sync_health.planning_failed:${JSON.stringify({ time: formatDateTime(time, '—') })}`
+    expect(banners[0]).toBe(`assets.sync_health.planning_banner_code:${JSON.stringify({ account: 'account-seven', message: message('2026-12-24T09:05:00Z'), code: 'assets.sync_health.error_code:{"code":43202}' })}`)
+    expect(banners[1]).toBe(`assets.sync_health.planning_banner:${JSON.stringify({ account: 'account-eight', message: message('2026-12-24T08:00:00Z') })}`)
+    expect(banners[2]).toBe(`assets.sync_health.planning_banner:${JSON.stringify({ account: 'account-nine', message: message('2026-12-24T07:00:00Z') })}`)
+  })
+
+  it('drops pending account options when the identity changes', async () => {
+    const first = pending<{ items: Array<{ id: number; name: string }>; total: number }>()
+    const accountList = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue({ items: [{ id: 8, name: 'account-eight' }], total: 1 })
+    const { wrapper, auth } = await setup({ accountList })
+    auth.setUser({ id: 2 } as Parameters<typeof auth.setUser>[0])
+    await flushPromises()
+    expect(accountList).toHaveBeenCalledTimes(2)
+    first.resolve({ items: [{ id: 7, name: 'account-seven' }], total: 1 }); await flushPromises()
+    const options = await openOptions(wrapper, 'health-account')
+    expect(options).toContain('account-eight')
+    expect(options).not.toContain('account-seven')
   })
 })
 

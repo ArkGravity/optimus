@@ -134,8 +134,12 @@ const stateOptions = ['pending', 'running', 'stopping', 'stopped', 'suspended', 
 // The four family lists filter tags; the nested subnet list does not.
 const hasTagFilters = computed(() => props.controller.family !== 'subnet')
 const tagOpOptions = computed(() => tagOps.map(value => ({ value, label: t(`assets.tags.op.${value}`) })))
-// A value is meaningful only for the legacy (absent) operator and equals.
-const tagValueAllowed = computed(() => !props.controller.filters.value.tag_op || props.controller.filters.value.tag_op === 'equals')
+// A value is meaningful only with a key, for the legacy (absent) operator
+// and equals.
+const tagValueAllowed = computed(() => {
+  const filters = props.controller.filters.value
+  return !!filters.tag_key?.trim() && (!filters.tag_op || filters.tag_op === 'equals')
+})
 const advancedFields = computed(() => {
   const fields: Array<keyof AssetFilterState> = [...scopeFields]
   if (props.controller.family === 'instance') fields.push('state', ...instanceFields)
@@ -154,7 +158,12 @@ function setProvider(value: Provider | undefined) { update({ provider: value }) 
 function setAccount(value: number | string | null | undefined) { update({ account_id: value == null || value === '' ? undefined : Number(value) }) }
 function setValue(field: 'state', value: string | undefined) { update({ [field]: value }) }
 function setTagOp(value: TagOp | undefined) { update({ tag_op: value || undefined }) }
-function setText(field: keyof AssetFilterState, event: Event) { update({ [field]: (event.target as HTMLInputElement).value.trim() || undefined }) }
+function setText(field: keyof AssetFilterState, event: Event) {
+  const value = (event.target as HTMLInputElement).value.trim() || undefined
+  // Clearing the key clears the operator and value that depend on it.
+  if (field === 'tag_key' && !value) update({ tag_key: undefined, tag_op: undefined, tag_value: undefined })
+  else update({ [field]: value })
+}
 function setDeleted(event: { target?: { checked?: boolean } }) { update({ include_deleted: event.target?.checked || undefined }) }
 function resetFilters() {
   props.controller.resetFilters()

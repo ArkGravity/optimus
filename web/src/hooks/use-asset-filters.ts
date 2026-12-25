@@ -43,6 +43,40 @@ export async function fetchAccountChoices(api: Pick<AssetsAccountApi, 'list'>, p
   return choices
 }
 
+// useAccountChoices owns the account selector options of a URL-driven view
+// (search, sync health). Options belong to one identity, permission and
+// provider: any change clears them at once and drops a pending load.
+export function useAccountChoices(options: {
+  accountApi?: Pick<AssetsAccountApi, 'list'>
+  canReadAccounts: MaybeRefOrGetter<boolean>
+  provider: () => ResourceListParams['provider']
+  identity: () => unknown
+}) {
+  const accountOptions = ref<AccountChoice[]>([])
+  const loadingAccounts = ref(false)
+  let generation = 0
+  let alive = true
+  async function load() {
+    const token = ++generation
+    accountOptions.value = []
+    loadingAccounts.value = false
+    if (!toValue(options.canReadAccounts) || !options.accountApi) return
+    loadingAccounts.value = true
+    const current = () => alive && token === generation
+    try {
+      const choices = await fetchAccountChoices(options.accountApi, options.provider(), current)
+      if (choices && current()) accountOptions.value = choices
+    } catch {
+      // The selector stays empty; the other filters still work.
+    } finally {
+      if (current()) loadingAccounts.value = false
+    }
+  }
+  watch([() => toValue(options.canReadAccounts), options.provider, options.identity], () => { void load() }, { immediate: true, flush: 'sync' })
+  onScopeDispose(() => { alive = false; generation += 1; accountOptions.value = []; loadingAccounts.value = false })
+  return { accountOptions, loadingAccounts }
+}
+
 // Only controls are restored. Responses, options and request generations are ephemeral.
 export function useAssetFilters(options: AssetFiltersOptions) {
   const filters = ref<AssetFilterState>({ ...options.defaultFilters })

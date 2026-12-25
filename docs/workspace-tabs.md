@@ -65,14 +65,20 @@ Assets / 资产管理 has one built-in sidebar child:
   `assets:resource:read` (every section needs one of them).
 - Search (`/assets/inventory/search`, `assets:resource:read`) is appended
   after Databases, so `/assets/inventory` keeps its default landing. All of
-  its state (`q`, `q_mode`, provider, account, region, tag key/operator/value)
-  lives in the URL, not in page state; the echoed `match` is shown as a chip
+  its state (`q`, `q_mode`, provider, account, region, tag key/operator/value
+  and each group's page and size) lives in the URL, not in page state; the echoed `match` is shown as a chip
   and never written back. Result groups (Instances, Databases, VPCs, Subnets,
   Firewalls) render and request only for families in the scope summary
   (`network` covers VPCs and Subnets), page independently and drop late
-  responses after query, filter, scope, identity, page or size changes. Rows
-  link to the named detail routes; subnets show their network reference
-  without a link. The header search box opens this section.
+  responses after query, filter, scope, identity, page or size changes. Each
+  group's non-default page and size are in the URL as `<family>_page` and
+  `<family>_size` (for example `vpc_page=3&vpc_size=20`), so Back from a
+  detail and reload restore every group's page; paging one group reloads only
+  that group, and a criterion edit drops every group's page. Submitting the
+  unchanged query retries what failed. Searches wait for a fresh scope
+  summary: a failed lookup is shown with a retry, and a rejected query is
+  reported once above the groups. Rows link to the named detail routes;
+  subnets show their network reference without a link. The header search box opens this section.
 - Sync Runs has a `Runs | Health` switch above the toolbar. Runs keeps its
   in-memory filters; Health (`?view=health`) keeps its account, provider,
   resource type, state and paging filters in the URL, so the Cloud Accounts

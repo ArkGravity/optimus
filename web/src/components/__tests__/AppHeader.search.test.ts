@@ -52,6 +52,21 @@ describe('header asset search', () => {
     wrapper.unmount()
   })
 
+  it('ignores Enter while an IME composition is active', async () => {
+    const { wrapper, router } = await mountHeader(['assets:resource:read'])
+    const push = vi.spyOn(router, 'push')
+    const input = wrapper.get<HTMLInputElement>('[data-testid="header-search-input"]')
+    await input.setValue('ceshi')
+    await input.trigger('keydown', { key: 'Enter', isComposing: true })
+    await input.trigger('keydown', { key: 'Enter', keyCode: 229 })
+    await flushPromises()
+    expect(push).not.toHaveBeenCalled()
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ q: 'ceshi' })
+    wrapper.unmount()
+  })
+
   it('does nothing for an empty or blank query', async () => {
     const { wrapper, router } = await mountHeader(['assets:resource:read'])
     const push = vi.spyOn(router, 'push')

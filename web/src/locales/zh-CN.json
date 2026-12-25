@@ -46,7 +46,9 @@
     "account_menu": "账户菜单",
     "selected": "已选择",
     "report_issue": "在 GitHub 上反馈问题",
-    "submit_issue": "提交 Issue"
+    "submit_issue": "提交 Issue",
+    "retry": "重试",
+    "validation": "请求参数无效"
   },
   "placeholder": {
     "coming_soon": "敬请期待",
@@ -680,7 +682,8 @@
         "empty": "为空",
         "missing": "缺失",
         "help": "不选运算符时，填写值按键值对精确匹配，不填值则匹配存在该键的资源。标签尚未观测或云厂商无标签的资源永远不会匹配“为空”或“缺失”。",
-        "value_required": "“等于”需要填写标签值。"
+        "value_required": "“等于”需要填写标签值。",
+        "key_required": "请先输入标签键，再选择运算符或填写值。"
       }
     },
     "search": {
@@ -707,7 +710,8 @@
         "vpc": "VPC",
         "subnet": "子网",
         "firewall": "防火墙"
-      }
+      },
+      "scope_failed": "无法加载您的资产数据范围，搜索未发送。"
     },
     "sync_health": {
       "view": {
@@ -730,7 +734,10 @@
       "never": "保留期内无成功记录",
       "planning_failed": "范围规划于 {time} 失败",
       "empty_units": "没有匹配的资源单元",
-      "empty_records": "没有可见的同步记录"
+      "empty_records": "没有可见的同步记录",
+      "planning_banner": "{account}：{message}",
+      "planning_banner_code": "{account}：{message}（{code}）",
+      "error_code": "错误码 {code}"
     }
   },
   "form": {

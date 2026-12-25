@@ -5,13 +5,14 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Button, Checkbox, Input, InputNumber, Pagination, Select } from 'ant-design-vue'
 import { useAuthStore } from '@/stores/auth'
+import { BizError } from '@/utils/http-error'
 import type { AssetsScopeSummary, SearchFamily, SearchResponse, SearchRow } from '@/types/assets'
 import type { SearchParams } from '@/api/assets/search'
 import { assetsScopeKey } from '../../scope'
 import { choose, listStubs, pending } from '../../components/__tests__/resource-list-contract'
 import List from '../List.vue'
 
-vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key, te: (key: string) => key.startsWith('common.') }) }))
 
 const allFamilies = ['database', 'firewall', 'instance', 'network']
 const searchPath = '/assets/inventory/search'
@@ -43,6 +44,7 @@ async function setup(options: {
   families?: string[] | null
   permissions?: string[]
   search?: ReturnType<typeof vi.fn>
+  accountList?: ReturnType<typeof vi.fn>
 } = {}) {
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -50,23 +52,30 @@ async function setup(options: {
   auth.setPermissions(options.permissions ?? ['assets:resource:read', 'assets:account:read'])
   const scope = ref<AssetsScopeSummary | null>(options.families === null ? null : { has_read_grant: true, families: options.families ?? allFamilies, can_create_account: false })
   const search = options.search ?? vi.fn((params: SearchParams) => Promise.resolve(response(params.family)))
-  const accountApi = { list: vi.fn().mockResolvedValue({ items: [{ id: 7, name: 'account-seven' }], total: 1 }) }
+  const accountApi = { list: options.accountList ?? vi.fn().mockResolvedValue({ items: [{ id: 7, name: 'account-seven' }], total: 1 }) }
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: searchPath, component: { template: '<div />' } },
     ...['instances', 'databases', 'vpcs', 'firewalls'].map(path => ({ path: `/assets/${path}/:id`, name: `assets.${path}.detail`, component: { template: '<div />' } })),
   ] })
   await router.push({ path: searchPath, query: options.query ?? {} })
   await router.isReady()
-  const wrapper = mount(List, { attachTo: document.body, global: {
-    plugins: [pinia, router],
-    provide: { assetsSearchApi: { searchAssets: search }, assetsAccountApi: accountApi, [assetsScopeKey as symbol]: scope },
-    components: { AInput: Input, ASelect: Select, AInputNumber: InputNumber, ACheckbox: Checkbox, APagination: Pagination, AButton: Button },
-    stubs: { ...listStubs, 'a-tooltip': { template: '<span><slot/></span>' }, 'a-empty': { props: ['description'], template: '<p data-testid="empty">{{ description }}</p>' } },
-  } })
-  mounted.push(wrapper)
+  const remount = () => {
+    const wrapper = mount(List, { attachTo: document.body, global: {
+      plugins: [pinia, router],
+      provide: { assetsSearchApi: { searchAssets: search }, assetsAccountApi: accountApi, [assetsScopeKey as symbol]: scope },
+      components: { AInput: Input, ASelect: Select, AInputNumber: InputNumber, ACheckbox: Checkbox, APagination: Pagination, AButton: Button },
+      stubs: { ...listStubs, 'a-alert': alertStub, 'a-tooltip': { template: '<span><slot/></span>' }, 'a-empty': { props: ['description'], template: '<p data-testid="empty">{{ description }}</p>' } },
+    } })
+    mounted.push(wrapper)
+    return wrapper
+  }
+  const wrapper = remount()
   await flushPromises()
-  return { wrapper, router, search, accountApi, scope, auth }
+  return { wrapper, router, search, accountApi, scope, auth, remount }
 }
+
+// Renders the message, description and action slot like a-alert does.
+const alertStub = { props: ['message', 'description'], template: '<div role="alert">{{ message }}<span v-if="description" class="alert-description">{{ description }}</span><slot name="action" /></div>' }
 
 function families(search: ReturnType<typeof vi.fn>) {
   return search.mock.calls.map(call => (call[0] as SearchParams).family)
@@ -138,16 +147,17 @@ describe('asset search page', () => {
   })
 
   it('drops a late response after fast paging', async () => {
-    const pageTwo = pending<SearchResponse>()
-    const pageThree = pending<SearchResponse>()
-    const search = vi.fn().mockResolvedValueOnce(response('instance', [row('instance', 1)], 'text', 40)).mockReturnValueOnce(pageTwo.promise).mockReturnValueOnce(pageThree.promise)
+    const pages = new Map([[2, pending<SearchResponse>()], [3, pending<SearchResponse>()]])
+    const search = vi.fn((params: SearchParams) => pages.get(params.page ?? 1)?.promise ?? Promise.resolve(response('instance', [row('instance', 1)], 'text', 40)))
     const { wrapper } = await setup({ query: { q: 'web' }, families: ['instance'], search })
     const pagination = wrapper.get('[data-testid="group-instance"]').getComponent(Pagination)
     pagination.vm.$emit('change', 2, 10)
+    await flushPromises()
     pagination.vm.$emit('change', 3, 10)
     await flushPromises()
-    pageThree.resolve(response('instance', [row('instance', 3, { native_id: 'page-three' })], 'text', 40)); await flushPromises()
-    pageTwo.resolve(response('instance', [row('instance', 2, { native_id: 'page-two' })], 'text', 40)); await flushPromises()
+    pages.get(3)!.resolve(response('instance', [row('instance', 3, { native_id: 'page-three' })], 'text', 40)); await flushPromises()
+    pages.get(2)!.resolve(response('instance', [row('instance', 2, { native_id: 'page-two' })], 'text', 40)); await flushPromises()
+    expect(search).toHaveBeenLastCalledWith({ family: 'instance', q: 'web', page: 3, size: 10 })
     expect(wrapper.text()).toContain('page-three')
     expect(wrapper.text()).not.toContain('page-two')
   })
@@ -237,5 +247,87 @@ describe('asset search page', () => {
     await wrapper.get('[data-testid="search-submit"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.query).toEqual({ q: 'web', account_id: '7' })
+  })
+
+  it('keeps each group page and size in the URL and restores both after a detail round trip', async () => {
+    const search = vi.fn((params: SearchParams) => Promise.resolve(response(params.family, [row(params.family, params.page ?? 1)], 'text', 200)))
+    const { wrapper, router, remount } = await setup({ query: { q: 'web' }, search })
+    wrapper.get('[data-testid="group-instance"]').getComponent(Pagination).vm.$emit('change', 2, 10)
+    await flushPromises()
+    wrapper.get('[data-testid="group-vpc"]').getComponent(Pagination).vm.$emit('change', 1, 20)
+    await flushPromises()
+    wrapper.get('[data-testid="group-vpc"]').getComponent(Pagination).vm.$emit('change', 3, 20)
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ q: 'web', instance_page: '2', vpc_page: '3', vpc_size: '20' })
+    // Open a detail, which unmounts the workspace view, then go Back. A
+    // second app keeps the router installed while the view is gone.
+    mounted.push(mount({ template: '<div />' }, { global: { plugins: [router] } }))
+    mounted.splice(mounted.indexOf(wrapper), 1)
+    wrapper.unmount()
+    await router.push({ name: 'assets.vpcs.detail', params: { id: 'gcp:vpc:3' } })
+    router.back()
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe(searchPath))
+    search.mockClear()
+    const restored = remount()
+    await flushPromises()
+    expect(search).toHaveBeenCalledWith({ family: 'instance', q: 'web', page: 2, size: 10 })
+    expect(search).toHaveBeenCalledWith({ family: 'vpc', q: 'web', page: 3, size: 20 })
+    expect(search).toHaveBeenCalledWith({ family: 'database', q: 'web', page: 1, size: 10 })
+    expect(restored.get('[data-testid="group-vpc"]').text()).toContain('vpc-native-3')
+    expect(restored.get('[data-testid="group-instance"]').text()).toContain('instance-native-2')
+    // A criterion edit drops every group page.
+    await restored.get('[data-testid="search-q"] input, input[data-testid="search-q"]').setValue('api')
+    await restored.get('[data-testid="search-submit"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ q: 'api' })
+    expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'api', page: 1, size: 10 }))
+  })
+
+  it('shows a validation rejection once with its message key instead of a network error per group', async () => {
+    const search = vi.fn((params: SearchParams) => params.q === '10.0.0.1/8'
+      ? Promise.reject(new BizError(40002, 'cidr has host bits set', 'common.validation'))
+      : params.family === 'vpc' ? Promise.reject(new Error('offline')) : Promise.resolve(response(params.family)))
+    const { wrapper, router } = await setup({ query: { q: '10.0.0.1/8' }, search })
+    expect(wrapper.findAll('[data-testid="search-query-error"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="search-query-error"]').text()).toContain('common.validation')
+    expect(wrapper.get('[data-testid="search-query-error"]').text()).toContain('cidr has host bits set')
+    expect(wrapper.text()).not.toContain('network.error')
+    // Network failures stay on their own group.
+    await router.push({ path: searchPath, query: { q: 'web' } })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="search-query-error"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="search-group-error"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="group-vpc"]').text()).toContain('network.error')
+  })
+
+  it('retries failed groups when the unchanged query is submitted again', async () => {
+    let failVpc = true
+    const search = vi.fn((params: SearchParams) => params.family === 'vpc' && failVpc ? Promise.reject(new Error('offline')) : Promise.resolve(response(params.family)))
+    const { wrapper, router } = await setup({ query: { q: 'web' }, search })
+    expect(wrapper.get('[data-testid="group-vpc"]').text()).toContain('network.error')
+    search.mockClear()
+    failVpc = false
+    await wrapper.get('[data-testid="search-submit"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ q: 'web' })
+    expect(families(search)).toEqual(['vpc'])
+    expect(wrapper.get('[data-testid="group-vpc"]').text()).not.toContain('network.error')
+    expect(wrapper.get('[data-testid="group-vpc"]').text()).toContain('vpc-native-1')
+  })
+
+  it('drops pending account options when the identity changes', async () => {
+    const first = pending<{ items: Array<{ id: number; name: string }>; total: number }>()
+    const accountList = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue({ items: [{ id: 8, name: 'account-eight' }], total: 1 })
+    const { wrapper, auth } = await setup({ families: ['instance'], accountList })
+    auth.setUser({ id: 2 } as Parameters<typeof auth.setUser>[0])
+    await flushPromises()
+    expect(accountList).toHaveBeenCalledTimes(2)
+    first.resolve({ items: [{ id: 7, name: 'account-seven' }], total: 1 })
+    await flushPromises()
+    await wrapper.get('[data-testid="search-account"] .ant-select-selector').trigger('mousedown')
+    await flushPromises()
+    const labels = [...document.body.querySelectorAll('.ant-select-item-option')].map(node => node.textContent?.trim())
+    expect(labels).toContain('account-eight')
+    expect(labels).not.toContain('account-seven')
   })
 })

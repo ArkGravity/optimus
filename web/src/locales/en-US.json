@@ -46,7 +46,9 @@
     "account_menu": "Account menu",
     "selected": "Selected",
     "report_issue": "Report an issue on GitHub",
-    "submit_issue": "Submit issue"
+    "submit_issue": "Submit issue",
+    "retry": "Retry",
+    "validation": "The request was rejected as invalid"
   },
   "placeholder": {
     "coming_soon": "Coming soon",
@@ -680,7 +682,8 @@
         "empty": "Empty",
         "missing": "Missing",
         "help": "Without an operator, a value matches the exact pair and no value matches the key. Rows whose tags were not yet observed, or whose provider has no tags, never match Empty or Missing.",
-        "value_required": "Enter a tag value for Equals."
+        "value_required": "Enter a tag value for Equals.",
+        "key_required": "Enter a tag key before an operator or value."
       }
     },
     "search": {
@@ -707,7 +710,8 @@
         "vpc": "VPCs",
         "subnet": "Subnets",
         "firewall": "Firewalls"
-      }
+      },
+      "scope_failed": "Could not load your asset data scope, so no search was sent."
     },
     "sync_health": {
       "view": {
@@ -730,7 +734,10 @@
       "never": "None within retention",
       "planning_failed": "Planning failed at {time}",
       "empty_units": "No matching resource units",
-      "empty_records": "No visible sync records"
+      "empty_records": "No visible sync records",
+      "planning_banner": "{account}: {message}",
+      "planning_banner_code": "{account}: {message} ({code})",
+      "error_code": "code {code}"
     }
   },
   "form": {

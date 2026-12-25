@@ -66,11 +66,20 @@
 
     <a-empty v-if="incomplete" :description="t('assets.tags.op.value_required')" />
     <a-empty v-else-if="!hasCriterion" :description="t('assets.search.prompt')" />
+    <!-- Searches wait for a fresh scope summary; a failed lookup is shown
+         with a retry instead of silently rendering no groups. -->
+    <a-alert v-else-if="scopeFailed" data-testid="search-scope-error" type="error" show-icon :message="t('assets.search.scope_failed')">
+      <template #action>
+        <a-button size="small" data-testid="search-scope-retry" @click="retryScope">{{ t('common.retry') }}</a-button>
+      </template>
+    </a-alert>
     <a-empty v-else-if="scope && visibleGroups.length === 0" :description="t('assets.search.no_groups')" />
+    <!-- A rejected query fails every group the same way: say so once. -->
+    <a-alert v-else-if="queryError" data-testid="search-query-error" type="error" show-icon :message="queryError.title" :description="queryError.detail" />
     <template v-else>
       <a-card v-for="group in visibleGroups" :key="group.family" :data-testid="`group-${group.family}`" size="small" :title="t(group.label)">
         <template #extra><span class="group-total">{{ groupState[group.family].total }}</span></template>
-        <a-alert v-if="groupState[group.family].error" type="error" :message="t('network.error')" show-icon class="u-mb-16" />
+        <a-alert v-if="groupState[group.family].error" data-testid="search-group-error" type="error" :message="t('network.error')" show-icon class="u-mb-16" />
         <a-table
           :columns="columnsFor(group.family)" :data-source="groupState[group.family].items" :loading="groupState[group.family].loading"
           :pagination="false" :locale="{ emptyText: t('assets.search.empty') }" row-key="asset_key" size="small" :scroll="{ x: 'max-content' }"
@@ -88,7 +97,7 @@
           </template>
         </a-table>
         <a-pagination
-          class="u-mt-16" size="small" :current="groupState[group.family].page" :page-size="groupState[group.family].size"
+          class="u-mt-16" size="small" :current="paging[group.family].page" :page-size="paging[group.family].size"
           :total="groupState[group.family].total" :page-size-options="pageSizeOptions" show-size-changer
           @change="(page: number, size: number) => onPageChange(group.family, page, size)"
         />
@@ -102,13 +111,14 @@ import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter, type LocationQuery } from 'vue-router'
 import type { AssetsAccountApi } from '@/api/assets/account'
 import type { AssetsSearchApi, SearchParams } from '@/api/assets/search'
-import { fetchAccountChoices, type AccountChoice } from '@/hooks/use-asset-filters'
+import { useAccountChoices } from '@/hooks/use-asset-filters'
 import { useI18n } from '@/hooks/useI18n'
 import { usePermission } from '@/hooks/usePermission'
 import { useAuthStore } from '@/stores/auth'
 import type { Provider, SearchFamily, SearchMatch, SearchRow, TagOp } from '@/types/assets'
 import { providerLabel, providerOptions } from '@/utils/cloud-provider'
-import { assetsScopeKey } from '../scope'
+import { isBizError } from '@/utils/http-error'
+import { assetsScopeKey, assetsScopeStatusKey } from '../scope'
 import TagsCell from '../components/TagsCell.vue'
 import { locationLabel, scalarFact, tagFilterIncomplete } from '../components/use-asset-list'
 
@@ -136,10 +146,13 @@ const groups: GroupSpec[] = [
 ]
 const DEFAULT_SIZE = 10
 const pageSizeOptions = ['10', '20', '50']
+const pageSizes = pageSizeOptions.map(Number)
+// The server's validation code: the query itself was rejected.
+const CODE_VALIDATION = 40002
 const providers = providerOptions.map(option => option.value as string)
 const tagOps: TagOp[] = ['exists', 'equals', 'empty', 'missing']
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
@@ -147,6 +160,9 @@ const { has } = usePermission()
 const api = inject<AssetsSearchApi>('assetsSearchApi')!
 const accountApi = inject<AssetsAccountApi | undefined>('assetsAccountApi', undefined)
 const scope = inject(assetsScopeKey, ref(null))
+const scopeStatus = inject(assetsScopeStatusKey, undefined)
+const scopeFailed = computed(() => !!scopeStatus?.failed.value)
+function retryScope() { scopeStatus?.retry() }
 const canReadAccounts = computed(() => has('assets:account:read'))
 
 function text(value: LocationQuery[string] | undefined): string | undefined {
@@ -177,6 +193,20 @@ function readQuery(query: LocationQuery): SearchState {
     if (value && (!state.tag_op || state.tag_op === 'equals')) state.tag_value = value
   }
   return state
+}
+
+// Each group's non-default page and size live in the URL as
+// <family>_page and <family>_size, so Back and reload restore them.
+interface Paging { page: number; size: number }
+function readPaging(query: LocationQuery): Record<SearchFamily, Paging> {
+  return Object.fromEntries(groups.map(({ family }) => {
+    const page = text(query[`${family}_page`])
+    const size = Number(text(query[`${family}_size`]))
+    return [family, {
+      page: page && /^[1-9]\d{0,8}$/.test(page) ? Number(page) : 1,
+      size: pageSizes.includes(size) ? size : DEFAULT_SIZE,
+    }]
+  })) as Record<SearchFamily, Paging>
 }
 
 function toQuery(state: SearchState): Record<string, string> {
@@ -213,31 +243,22 @@ function setTagOp(value: TagOp | undefined) {
 }
 
 // submit writes the user's choices to the URL; the route watcher loads.
+// Criterion edits drop every group's page. Submitting the current query
+// unchanged retries what failed (the scope lookup, the query or a group).
 function submit() {
   const query = toQuery(readQuery(toQuery({ ...draft, q: draft.q?.trim(), region: draft.region?.trim(), tag_key: draft.tag_key?.trim(), tag_value: draft.tag_value?.trim() })))
+  if (JSON.stringify(query) === JSON.stringify(toQuery(state.value)) && JSON.stringify(paging.value) === JSON.stringify(readPaging({}))) {
+    retryFailed()
+    return
+  }
   void router.push({ path: route.path, query })
 }
 
 // Accounts for the selector, for account readers only.
-const accountOptions = ref<AccountChoice[]>([])
-const loadingAccounts = ref(false)
-let accountGeneration = 0
-async function loadAccounts() {
-  const token = ++accountGeneration
-  accountOptions.value = []
-  loadingAccounts.value = false
-  if (!canReadAccounts.value || !accountApi) return
-  loadingAccounts.value = true
-  const current = () => alive && canReadAccounts.value && token === accountGeneration
-  try {
-    const choices = await fetchAccountChoices(accountApi, draft.provider, current)
-    if (choices && current()) accountOptions.value = choices
-  } catch {
-    // The selector stays empty; searches still work with the other filters.
-  } finally {
-    if (current()) loadingAccounts.value = false
-  }
-}
+const { accountOptions, loadingAccounts } = useAccountChoices({
+  accountApi, canReadAccounts, provider: () => draft.provider,
+  identity: () => `${auth.user?.id ?? ''}|${auth.permissions.join('|')}`,
+})
 
 const hasCriterion = computed(() => !!state.value.q || !!state.value.tag_key)
 const incomplete = computed(() => tagFilterIncomplete(state.value))
@@ -246,9 +267,12 @@ const visibleGroups = computed(() => {
   return summary ? groups.filter(group => summary.families.includes(group.scope)) : []
 })
 
-interface GroupState { items: SearchRow[]; total: number; page: number; size: number; loading: boolean; error: boolean; generation: number }
-const groupState = reactive(Object.fromEntries(groups.map(group => [group.family, { items: [], total: 0, page: 1, size: DEFAULT_SIZE, loading: false, error: false, generation: 0 }])) as unknown as Record<SearchFamily, GroupState>)
+const paging = computed(() => readPaging(route.query))
+interface GroupState { items: SearchRow[]; total: number; loading: boolean; error: boolean; generation: number }
+const groupState = reactive(Object.fromEntries(groups.map(group => [group.family, { items: [], total: 0, loading: false, error: false, generation: 0 }])) as unknown as Record<SearchFamily, GroupState>)
 const match = ref<SearchMatch>()
+// A validation rejection of the query, shown once above the groups.
+const queryError = ref<{ title: string; detail?: string }>()
 let alive = true
 
 function params(family: SearchFamily): SearchParams {
@@ -261,8 +285,8 @@ function params(family: SearchFamily): SearchParams {
   for (const key of ['provider', 'account_id', 'region', 'tag_key', 'tag_op', 'tag_value'] as const) {
     if (s[key] !== undefined) Object.assign(out, { [key]: s[key] })
   }
-  out.page = groupState[family].page
-  out.size = groupState[family].size
+  out.page = paging.value[family].page
+  out.size = paging.value[family].size
   return out
 }
 
@@ -285,8 +309,14 @@ async function loadGroup(family: SearchFamily) {
     g.items = result.items
     g.total = result.total
     match.value = result.match
-  } catch {
-    if (current()) g.error = true
+  } catch (cause) {
+    if (!current()) return
+    if (isBizError(cause) && cause.code === CODE_VALIDATION) {
+      const key = cause.messageKey
+      queryError.value = { title: key && te(key) ? t(key) : t('common.validation'), detail: cause.message || undefined }
+    } else {
+      g.error = true
+    }
   } finally {
     if (current()) g.loading = false
   }
@@ -294,31 +324,47 @@ async function loadGroup(family: SearchFamily) {
 
 function reloadAll() {
   match.value = undefined
-  for (const group of groups) {
-    groupState[group.family].page = 1
-    void loadGroup(group.family)
-  }
+  queryError.value = undefined
+  for (const group of groups) void loadGroup(group.family)
 }
 
+function retryFailed() {
+  if (scopeFailed.value) { retryScope(); return }
+  if (queryError.value) { reloadAll(); return }
+  for (const group of groups) if (groupState[group.family].error) void loadGroup(group.family)
+}
+
+// Paging goes through the URL like every other choice.
 function onPageChange(family: SearchFamily, page: number, size: number) {
-  const g = groupState[family]
-  const nextPage = size !== g.size ? 1 : page
-  if (nextPage === g.page && size === g.size) return
-  g.page = nextPage
-  g.size = size
-  void loadGroup(family)
+  const current = paging.value[family]
+  const nextPage = size !== current.size ? 1 : page
+  if (nextPage === current.page && size === current.size) return
+  const query: Record<string, string> = {}
+  for (const [key, value] of Object.entries(route.query)) {
+    const raw = Array.isArray(value) ? value[0] : value
+    if (raw != null && key !== `${family}_page` && key !== `${family}_size`) query[key] = raw
+  }
+  if (nextPage !== 1) query[`${family}_page`] = String(nextPage)
+  if (size !== DEFAULT_SIZE) query[`${family}_size`] = String(size)
+  void router.push({ path: route.path, query })
 }
 
-// The request key: query and filters, scope summary and identity.
+// The request key: query and filters, scope summary, identity and each
+// group's page and size. A paging-only change reloads only that group.
 watch(
-  [() => JSON.stringify(state.value), () => scope.value, () => auth.user?.id, () => auth.permissions.join('|')],
-  reloadAll,
+  [() => JSON.stringify(state.value), () => scope.value, () => auth.user?.id, () => auth.permissions.join('|'), () => JSON.stringify(paging.value)],
+  (next, previous) => {
+    if (!previous || next.slice(0, 4).some((value, index) => value !== previous[index])) { reloadAll(); return }
+    const before = JSON.parse(previous[4] as string) as Record<SearchFamily, Paging>
+    for (const group of groups) {
+      const now = paging.value[group.family]
+      if (now.page !== before[group.family].page || now.size !== before[group.family].size) void loadGroup(group.family)
+    }
+  },
   { immediate: true },
 )
-watch([canReadAccounts, () => draft.provider], () => { void loadAccounts() }, { immediate: true })
 onBeforeUnmount(() => {
   alive = false
-  accountGeneration += 1
   for (const group of groups) groupState[group.family].generation += 1
 })
 

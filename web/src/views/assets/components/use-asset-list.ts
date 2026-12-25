@@ -22,9 +22,12 @@ export function resourceEmptyKey(filters: AssetFilterState, latestSyncFailed: bo
   return latestSyncFailed ? 'assets.empty.sync_failed' : 'assets.empty.none'
 }
 
-// tagFilterIncomplete reports an equals operator still waiting for its value;
-// the server refuses it, so no request is sent until the value is entered.
+// tagFilterIncomplete reports a tag filter the server refuses: an equals
+// operator still waiting for its value, or an operator or value (for example
+// restored from page state) without a key. No request is sent until it is
+// completed. A key alone keeps the legacy existence match.
 export function tagFilterIncomplete(filters: Pick<AssetFilterState, 'tag_key' | 'tag_op' | 'tag_value'>): boolean {
+  if (!filters.tag_key?.trim()) return !!filters.tag_op || !!filters.tag_value?.trim()
   return filters.tag_op === 'equals' && !filters.tag_value?.trim()
 }
 
@@ -99,7 +102,7 @@ export function useResourceList<T>(family: Exclude<AssetFamily, 'subnet'>, fetch
   }, (loaded, count) => { void checkLatestSync(loaded, count) }, () => !tagFilterIncomplete(controller.filters.value))
   const emptyText = computed(() => {
     if (data.errorMessage.value) return data.errorMessage.value
-    if (tagFilterIncomplete(controller.filters.value)) return t('assets.tags.op.value_required')
+    if (tagFilterIncomplete(controller.filters.value)) return t(controller.filters.value.tag_key?.trim() ? 'assets.tags.op.value_required' : 'assets.tags.op.key_required')
     return t(resourceEmptyKey(controller.filters.value, latestSyncFailed.value))
   })
   return { controller, ...data, emptyText }

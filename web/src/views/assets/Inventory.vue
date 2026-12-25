@@ -35,7 +35,7 @@ import type { AssetsScopeApi } from '@/api/assets/scope'
 import { useAuthStore } from '@/stores/auth'
 import { sectionGroups, useSections } from '@/hooks/useSectionNav'
 import type { AssetsScopeSummary } from '@/types/assets'
-import { assetsScopeKey } from '@/views/assets/scope'
+import { assetsScopeKey, assetsScopeStatusKey } from '@/views/assets/scope'
 import { sectionFamilies } from '@/views/assets/sections'
 import Accounts from '@/views/assets/cloud-accounts/List.vue'
 import VPCs from '@/views/assets/vpcs/List.vue'
@@ -51,7 +51,10 @@ const { active } = useSections(sectionGroups.inventory)
 
 const scopeApi = inject<AssetsScopeApi>('assetsScopeApi')!
 const scope = ref<AssetsScopeSummary | null>(null)
+const scopeLoading = ref(false)
+const scopeFailed = ref(false)
 provide(assetsScopeKey, scope)
+provide(assetsScopeStatusKey, { loading: scopeLoading, failed: scopeFailed, retry: () => { void loadScope() } })
 // Only a fetched summary without a read grant shows the notice; an unknown
 // scope (loading or failed) leaves the lists to report their own state.
 const noScope = computed(() => scope.value?.has_read_grant === false)
@@ -66,13 +69,20 @@ let alive = true
 
 async function loadScope() {
   const token = ++scopeGeneration
+  const current = () => alive && token === scopeGeneration
   scope.value = null
+  scopeFailed.value = false
+  scopeLoading.value = true
   try {
     const summary = await scopeApi.get()
-    if (alive && token === scopeGeneration) scope.value = summary
+    if (current()) scope.value = summary
   } catch {
     // An unknown scope hides the notice and the create action; the lists
-    // still surface their own request errors.
+    // still surface their own request errors, and search shows the failure
+    // with a retry.
+    if (current()) scopeFailed.value = true
+  } finally {
+    if (current()) scopeLoading.value = false
   }
 }
 // The summary belongs to one identity and permission set.

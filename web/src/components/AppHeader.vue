@@ -36,7 +36,7 @@
             data-testid="header-search-input"
             :placeholder="t('assets.search.header_placeholder')"
             :aria-label="t('assets.search.header_placeholder')"
-            @keydown.enter.prevent="submitSearch"
+            @keydown.enter="onSearchEnter"
             @keydown.esc="closeSearch"
             @blur="onSearchBlur"
           >
@@ -101,6 +101,13 @@ function closeSearch() {
 }
 function onSearchBlur() {
   if (!searchText.value.trim()) searchOpen.value = false
+}
+// Enter that confirms an IME candidate (zh-CN pinyin and the like) belongs
+// to the composition, not to the search; keyCode 229 covers older engines.
+function onSearchEnter(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  submitSearch()
 }
 function submitSearch() {
   const q = searchText.value.trim()

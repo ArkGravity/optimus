@@ -29,9 +29,16 @@
       v-for="entry in banners" :key="entry.cloud_account_id" data-testid="planning-banner"
       type="warning" show-icon class="u-mb-16" :message="bannerText(entry)"
     />
-    <a-alert v-if="failed" type="error" :message="t('network.error')" show-icon class="u-mb-16" />
+    <!-- A failed load is no evidence of an empty history: show the error
+         with a retry instead of the table and its empty text. -->
+    <a-alert v-if="failed" data-testid="health-error" type="error" :message="t('network.error')" show-icon class="u-mb-16">
+      <template #action>
+        <a-button size="small" data-testid="health-retry" @click="load">{{ t('common.retry') }}</a-button>
+      </template>
+    </a-alert>
 
     <a-table
+      v-else
       :columns="columns" :data-source="rows" :loading="loading" :pagination="false" row-key="key"
       :locale="{ emptyText }" :scroll="{ x: 'max-content' }"
     >
@@ -58,7 +65,7 @@
     </a-table>
 
     <a-pagination
-      class="u-mt-16" :current="state.page" :page-size="state.size" :total="total" show-size-changer
+      v-if="!failed" class="u-mt-16" :current="state.page" :page-size="state.size" :total="total" show-size-changer
       @change="onPageChange"
     />
   </a-card>
@@ -69,7 +76,7 @@ import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQuery } from 'vue-router'
 import type { AssetsAccountApi } from '@/api/assets/account'
 import type { AssetsSyncApi, SyncHealthParams } from '@/api/assets/sync'
-import { fetchAccountChoices, type AccountChoice } from '@/hooks/use-asset-filters'
+import { useAccountChoices } from '@/hooks/use-asset-filters'
 import { useI18n } from '@/hooks/useI18n'
 import { usePermission } from '@/hooks/usePermission'
 import { useAuthStore } from '@/stores/auth'
@@ -159,6 +166,8 @@ const planning = ref<PlanningItem[]>([])
 const total = ref(0)
 const loading = ref(false)
 const failed = ref(false)
+// Empty-state text is chosen only after a successful load.
+const loaded = ref(false)
 let generation = 0
 let alive = true
 
@@ -166,9 +175,12 @@ const rows = computed(() => items.value.map(item => ({ ...item, key: `${item.clo
 // Only failed or interrupted planning attempts need attention.
 const banners = computed(() => planning.value.filter(entry => entry.state === 'failed' || entry.state === 'interrupted'))
 // "No visible sync records" only when neither units nor planning are visible.
-const emptyText = computed(() => items.value.length === 0 && planning.value.length === 0
-  ? t('assets.sync_health.empty_records')
-  : t('assets.sync_health.empty_units'))
+const emptyText = computed(() => {
+  if (!loaded.value) return ''
+  return items.value.length === 0 && planning.value.length === 0
+    ? t('assets.sync_health.empty_records')
+    : t('assets.sync_health.empty_units')
+})
 
 function params(): SyncHealthParams {
   const s = state.value
@@ -190,6 +202,7 @@ async function load() {
   planning.value = []
   total.value = 0
   failed.value = false
+  loaded.value = false
   loading.value = true
   try {
     const result = await api.getSyncHealth(params())
@@ -197,6 +210,7 @@ async function load() {
     items.value = result.items
     planning.value = result.planning
     total.value = result.total
+    loaded.value = true
   } catch {
     if (current()) failed.value = true
   } finally {
@@ -205,29 +219,13 @@ async function load() {
 }
 
 // Accounts for the selector, for account readers only.
-const accountOptions = ref<AccountChoice[]>([])
-const loadingAccounts = ref(false)
-let accountGeneration = 0
-async function loadAccounts() {
-  const token = ++accountGeneration
-  accountOptions.value = []
-  loadingAccounts.value = false
-  if (!canReadAccounts.value || !accountApi) return
-  loadingAccounts.value = true
-  const current = () => alive && canReadAccounts.value && token === accountGeneration
-  try {
-    const choices = await fetchAccountChoices(accountApi, state.value.provider, current)
-    if (choices && current()) accountOptions.value = choices
-  } catch {
-    // The selector stays empty; the other filters still work.
-  } finally {
-    if (current()) loadingAccounts.value = false
-  }
-}
+const { accountOptions, loadingAccounts } = useAccountChoices({
+  accountApi, canReadAccounts, provider: () => state.value.provider,
+  identity: () => `${auth.user?.id ?? ''}|${auth.permissions.join('|')}`,
+})
 
 watch([() => JSON.stringify(state.value), () => auth.user?.id, () => auth.permissions.join('|')], () => { void load() }, { immediate: true })
-watch([canReadAccounts, () => state.value.provider], () => { void loadAccounts() }, { immediate: true })
-onBeforeUnmount(() => { alive = false; generation += 1; accountGeneration += 1 })
+onBeforeUnmount(() => { alive = false; generation += 1 })
 
 const resourceTypeOptions = computed(() => resourceTypes.map(value => ({ value, label: t(`assets.sync.resource_types.${value}`) })))
 const stateOptions = computed(() => states.map(value => ({ value, label: t(`assets.sync_health.state.${value}`) })))
@@ -243,15 +241,21 @@ const columns = computed(() => [
 ])
 
 function formatTime(value: string | null | undefined) { return formatDateTime(value ?? '', '—') }
+// A known collection code reads through the shared error locale; any other
+// code is still labelled as a code.
 function errorText(code: number) {
   const key = `error.${code}`
-  return te(key) ? t(key) : String(code)
+  return te(key) ? t(key) : t('assets.sync_health.error_code', { code })
 }
 function bannerText(entry: PlanningItem) {
+  // A failed attempt is dated by its finish (falling back to its start); an
+  // interrupted one never finished, so it is dated by its start.
   const at = formatTime(entry.state === 'failed' ? entry.finished_at ?? entry.started_at : entry.started_at)
   const message = t('assets.sync_health.planning_failed', { time: at })
-  const code = entry.error_code != null ? ` (${entry.error_code})` : ''
-  return `${entry.cloud_account_name || entry.cloud_account_id}: ${message}${code}`
+  const account = entry.cloud_account_name || String(entry.cloud_account_id)
+  return entry.error_code != null
+    ? t('assets.sync_health.planning_banner_code', { account, message, code: errorText(entry.error_code) })
+    : t('assets.sync_health.planning_banner', { account, message })
 }
 </script>
 
