@@ -82,7 +82,8 @@ func Wire(rootCtx context.Context, in Input) *Module {
 		accountTimeout = assetsync.DefaultAccountTimeout
 	}
 	accountService.SetRegionCatalogs(regionCatalogs(in, timeout))
-	runsRepo := runs.NewRepo(in.DB)
+	// The legacy expiry bound equals the health bound of this process.
+	runsRepo := runs.NewRepo(in.DB).WithLegacyBound(accountTimeout + healthRunningGrace)
 	registry := providerRegistry(in, timeout)
 	engine := assetsync.NewProviderEngine(in.DB, runsRepo, registry, in.CredentialsConsumer, timeout, accountTimeout)
 	engine.SetLogger(in.Logger)

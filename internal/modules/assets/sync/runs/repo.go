@@ -6,13 +6,18 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
+	"github.com/ArkGravity/optimus/internal/modules/assets/unitspec"
 )
 
-type Repo struct{ db *gorm.DB }
+type Repo struct {
+	db          *gorm.DB
+	legacyBound time.Duration
+}
 
 var ErrRunNotRunning = errors.New("sync run is missing or no longer running")
 
@@ -170,28 +175,144 @@ type UnitRun struct {
 var ErrAdmissionRefused = errors.New("round head refused the unit")
 
 // InsertUnit admits a unit run in one statement: the attempt token comes from
-// the sequence and the sweep time from the DB clock, and the expiry is copied
-// from the head. No row is written unless the head is a planning run of the
-// same account.
+// the sequence, the sweep time from the DB clock and the expiry from the head.
+// The head is locked FOR SHARE first (conflicting with the closure's FOR
+// UPDATE), and no row is written unless, evaluated after that lock, the head
+// is a successful, open, unexpired planning head of the same account,
+// provider and scope revision whose plan names this unit. A second child for
+// the same identity is refused by the partial unique index.
 func (r *Repo) InsertUnit(ctx context.Context, req UnitRequest) (UnitRun, error) {
+	element := unitspec.Element(unitspec.Unit{Provider: req.Provider, ResourceType: req.ResourceType, LocationType: req.LocationType, Location: req.Location, Region: req.Region, Zone: req.Zone})
+	expired, expiredArgs := r.expiredSQL("h", "clock_timestamp()")
+	args := []any{req.ParentRunID,
+		req.CloudAccountID, req.Provider, req.LocationType, req.Location, req.ScopeRevision, req.Region, req.ResourceType,
+		req.Trigger, req.TriggeredByUserID,
+		req.CloudAccountID, req.Provider, req.ScopeRevision, element}
+	args = append(args, expiredArgs...)
 	var rows []UnitRun
-	err := r.db.WithContext(ctx).Raw(`INSERT INTO assets_sync_runs
+	err := r.db.WithContext(ctx).Raw(`WITH h AS MATERIALIZED (
+  SELECT id, resource_type, status, closed_at, expires_at, started_at, cloud_account_id, provider, scope_revision, planned_units
+  FROM assets_sync_runs WHERE id = ? FOR SHARE)
+INSERT INTO assets_sync_runs
   (cloud_account_id, provider, location_type, location, scope_revision, region, resource_type,
    status, trigger, triggered_by_user_id, parent_run_id, attempt, started_at, expires_at, round_version)
 SELECT ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, h.id,
        nextval('assets_sync_attempt_seq'), date_trunc('microseconds', clock_timestamp()), h.expires_at, 1
-FROM assets_sync_runs h
-WHERE h.id = ? AND h.resource_type = 'planning' AND h.cloud_account_id = ?
-RETURNING id, attempt, started_at, expires_at`,
-		req.CloudAccountID, req.Provider, req.LocationType, req.Location, req.ScopeRevision, req.Region, req.ResourceType,
-		req.Trigger, req.TriggeredByUserID, req.ParentRunID, req.CloudAccountID).Scan(&rows).Error
+FROM h
+WHERE h.resource_type = 'planning' AND h.status = 'success' AND h.closed_at IS NULL
+  AND h.cloud_account_id = ? AND h.provider = ? AND h.scope_revision = ?
+  AND ?::text = ANY(h.planned_units)
+  AND NOT (`+expired+`)
+RETURNING id, attempt, started_at, expires_at`, args...).Scan(&rows).Error
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return UnitRun{}, ErrAdmissionRefused
+		}
 		return UnitRun{}, err
 	}
 	if len(rows) != 1 {
 		return UnitRun{}, ErrAdmissionRefused
 	}
 	return rows[0], nil
+}
+
+// PlanningRequest opens a round. Timeout is the writer's own account timeout.
+type PlanningRequest struct {
+	CloudAccountID    uint64
+	Provider          string
+	ScopeRevision     int64
+	Trigger           string
+	TriggeredByUserID *uint64
+	Timeout           time.Duration
+}
+
+// Head is a round head as written: both times are DB values.
+type Head struct {
+	ID                   uint64
+	StartedAt, ExpiresAt time.Time
+}
+
+// InsertPlanning inserts a running planning head. started_at and expires_at
+// come from one DB instant: expires_at = started_at + Timeout + ExpiryMargin.
+func (r *Repo) InsertPlanning(ctx context.Context, req PlanningRequest) (Head, error) {
+	if req.Timeout <= 0 {
+		return Head{}, errors.New("planning timeout must be positive")
+	}
+	var rows []Head
+	err := r.db.WithContext(ctx).Raw(`WITH now AS (SELECT clock_timestamp() AS t)
+INSERT INTO assets_sync_runs
+  (cloud_account_id, provider, location_type, location, scope_revision, region, resource_type,
+   status, trigger, triggered_by_user_id, started_at, expires_at, round_version)
+SELECT ?, ?, 'global', 'global', ?, '', 'planning', 'running', ?, ?, now.t, now.t + make_interval(secs => ?), 1
+FROM now
+RETURNING id, started_at, expires_at`,
+		req.CloudAccountID, req.Provider, req.ScopeRevision, req.Trigger, req.TriggeredByUserID, (req.Timeout + ExpiryMargin).Seconds()).Scan(&rows).Error
+	if err != nil {
+		return Head{}, err
+	}
+	if len(rows) != 1 {
+		return Head{}, errors.New("planning head not returned")
+	}
+	return rows[0], nil
+}
+
+// FinishUnitFailed finalises a unit run as failed under the expiry
+// precedence; the attempt is verified under the row lock.
+func (r *Repo) FinishUnitFailed(ctx context.Context, runID uint64, attempt int64, req FinishRequest) (Outcome, error) {
+	var outcome Outcome
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		outcome, err = r.finishFailedTx(tx, runID, &attempt, false, req)
+		return err
+	})
+	return outcome, err
+}
+
+// FinishPlanningFailed finalises a planning head as failed and closes it
+// 'planning_failed' in the same statement, or interrupts it and closes it
+// 'expired' when it has expired.
+func (r *Repo) FinishPlanningFailed(ctx context.Context, headID uint64, req FinishRequest) (Outcome, error) {
+	var outcome Outcome
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		outcome, err = r.finishFailedTx(tx, headID, nil, true, req)
+		return err
+	})
+	return outcome, err
+}
+
+// FinishPlanningSuccessTx records planning success and the sorted plan inside
+// the caller's transaction (the identity pin's). An expired head returns
+// ErrRunInterrupted and a missing or terminal one ErrRunNotRunning; neither
+// writes anything, and the caller's failure path records the outcome.
+func (r *Repo) FinishPlanningSuccessTx(ctx context.Context, tx *gorm.DB, headID uint64, planned []string) error {
+	if len(planned) == 0 {
+		return errors.New("planning success needs a non-empty plan")
+	}
+	db := tx.WithContext(ctx)
+	locked, ok, err := lockRunTx(db, headID)
+	if err != nil {
+		return err
+	}
+	if !ok || locked.ResourceType != "planning" || locked.Status != "running" {
+		return ErrRunNotRunning
+	}
+	expired, args := r.expiredSQL("r", "clock_timestamp()")
+	result := db.Exec(`UPDATE assets_sync_runs r
+SET status = 'success', finished_at = clock_timestamp(), planned_units = ?::text[]
+WHERE r.id = ? AND r.status = 'running' AND NOT (`+expired+`)`,
+		append([]any{models.StringArray(planned), headID}, args...)...)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrRunInterrupted
+	}
+	if afterGuardedUpdate != nil {
+		afterGuardedUpdate(headID)
+	}
+	return nil
 }
 
 type FinishRequest struct {

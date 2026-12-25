@@ -13,6 +13,7 @@ const (
 	CodeAssetsOther                    = infraerrors.CodeAssetsOther
 	CodeAssetsIdentityMismatch         = infraerrors.CodeAssetsIdentityMismatch
 	CodeAssetsUnexpectedResponse       = infraerrors.CodeAssetsUnexpectedResponse
+	CodeAssetsInterrupted              = infraerrors.CodeAssetsInterrupted
 	CodeAssetsCloudAccountInUse        = infraerrors.CodeAssetsCloudAccountInUse
 	CodeAssetsCloudAccountNotFound     = infraerrors.CodeAssetsCloudAccountNotFound
 	CodeAssetsCloudAccountNameConflict = infraerrors.CodeAssetsCloudAccountNameConflict
@@ -42,6 +43,7 @@ const (
 	KeyOther                    = "assets.provider.other"
 	KeyIdentityMismatch         = "assets.provider.identity_mismatch"
 	KeyUnexpectedResponse       = "assets.provider.unexpected_response"
+	KeyInterrupted              = "assets.provider.interrupted"
 	KeyCloudAccountInUse        = "assets.cloud_account.in_use"
 	KeyCloudAccountNotFound     = "assets.cloud_account.not_found"
 	KeyCloudAccountNameConflict = "assets.cloud_account.name_conflict"

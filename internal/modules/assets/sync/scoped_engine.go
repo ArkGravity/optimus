@@ -13,6 +13,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/modules/assets/account"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
+	"github.com/ArkGravity/optimus/internal/modules/assets/unitspec"
 	"github.com/ArkGravity/optimus/internal/modules/credentials"
 )
 
@@ -35,20 +36,44 @@ func normalizeAccountTimeout(timeout time.Duration) time.Duration {
 	return timeout
 }
 
+// errSimulatedCrash is returned only by test failpoints: the engine returns at
+// once, as if the process stopped, with no finalisation and no closure.
+var errSimulatedCrash = errors.New("simulated process stop")
+
+// roundFailpoint is a test seam, nil in production. "after_pin" runs inside
+// the pin + planning-success transaction right after PinIdentityTx.
+var roundFailpoint func(stage string) error
+
+// headObserved is a test seam, nil in production, called with the inserted
+// head before the round deadline is computed.
+var headObserved func(*runs.Head)
+
+// roundDeadline converts the head's DB lifetime into a host deadline without
+// comparing host and DB clocks: only the DB duration expires_at - started_at
+// is used, measured from the host instant the head was returned.
+func roundDeadline(hostNow time.Time, head runs.Head) time.Time {
+	return hostNow.Add(head.ExpiresAt.Sub(head.StartedAt) - runs.ExpiryMargin)
+}
+
 func (e *Engine) runScopedAccount(ctx context.Context, row models.CloudAccount, trigger string, actor *uint64) error {
 	started := time.Now()
-	// Planning is account-level metadata, independent of a resource location.
-	planning := Unit{ResourceType: "planning", LocationType: "global", Location: "global", Scope: account.CaptureScope(row)}
-	runID, err := e.insertScopedRun(ctx, planning, trigger, actor)
+	captured := account.CaptureScope(row)
+	head, err := e.runs.InsertPlanning(ctx, runs.PlanningRequest{CloudAccountID: captured.AccountID, Provider: captured.Provider, ScopeRevision: captured.Revision, Trigger: trigger, TriggeredByUserID: actor, Timeout: e.accountTimeout})
 	if err != nil {
-		return err
+		return safeDatabaseError()
 	}
+	hostNow := time.Now()
+	if headObserved != nil {
+		headObserved(&head)
+	}
+	headDeadline := roundDeadline(hostNow, head)
+	planning := failTarget{runID: head.ID, planning: true}
 	provider, err := e.registry.Lookup(row.Provider)
 	if err != nil {
-		return e.finishScopedFailure(ctx, runID, err)
+		return e.finishScopedFailure(ctx, planning, err)
 	}
 	if !row.Enabled || row.CloudKeyID == 0 || (row.Provider == "gcp" && row.ProjectID == "") {
-		return e.finishScopedFailure(ctx, runID, planConfigError())
+		return e.finishScopedFailure(ctx, planning, planConfigError())
 	}
 	planCtx, cancel := context.WithTimeout(ctx, e.planningTimeout(provider))
 	plan, err := e.providerPlan(planCtx, provider, row, trigger, actor == nil)
@@ -60,29 +85,53 @@ func (e *Engine) runScopedAccount(ctx context.Context, row models.CloudAccount, 
 		err = validatePlan(row, plan)
 	}
 	if err == nil {
+		specs := make([]unitspec.Unit, len(plan.Units))
+		for i, unit := range plan.Units {
+			specs[i] = unitspec.Unit{Provider: row.Provider, ResourceType: unit.ResourceType, LocationType: unit.LocationType, Location: unit.Location, Region: unit.Region, Zone: unit.Zone}
+		}
+		planned := unitspec.SortedElements(specs)
+		// The identity pin and the planning success with its plan commit
+		// together, so a round never has a plan without the pin or vice versa.
+		var pinned *models.CloudAccount
 		err = e.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			updated, pinErr := account.NewRepo(e.db).PinIdentityTx(ctx, tx, account.CaptureScope(row), plan.ExternalAccountID)
 			if pinErr != nil {
 				return pinErr
 			}
-			// First pin changes ExternalAccountID. Every unit must capture the
-			// returned row so publication compares the newly verified identity.
-			row = *updated
+			if roundFailpoint != nil {
+				if fpErr := roundFailpoint("after_pin"); fpErr != nil {
+					return fpErr
+				}
+			}
+			if finishErr := e.runs.FinishPlanningSuccessTx(ctx, tx, head.ID, planned); finishErr != nil {
+				return finishErr
+			}
+			pinned = updated
 			return nil
 		})
+		if err == nil {
+			// First pin changes ExternalAccountID. Every unit must capture the
+			// returned row so publication compares the newly verified identity.
+			row = *pinned
+		}
+	}
+	if errors.Is(err, errSimulatedCrash) {
+		return err
 	}
 	if err != nil {
-		return e.finishScopedFailure(ctx, runID, err)
-	}
-	if err = e.finishRun(ctx, runID, runs.FinishRequest{Status: "success"}); err != nil {
-		return err
+		return e.finishScopedFailure(ctx, planning, err)
 	}
 	for i := range plan.Units {
 		plan.Units[i].Scope = account.CaptureScope(row)
 	}
 	// The inherited account deadline accounts for time already spent planning.
-	// Saturation bounds even a very large provider plan without duration overflow.
-	ctx, cancelUnits := context.WithDeadline(ctx, started.Add(boundedPlanBudget(plan, e.accountTimeout)))
+	// Saturation bounds even a very large provider plan without duration
+	// overflow. The round deadline keeps every unit inside the head's DB expiry.
+	deadline := started.Add(boundedPlanBudget(plan, e.accountTimeout))
+	if headDeadline.Before(deadline) {
+		deadline = headDeadline
+	}
+	ctx, cancelUnits := context.WithDeadline(ctx, deadline)
 	defer cancelUnits()
 	var failures []error
 	for _, unit := range plan.Units {
@@ -90,9 +139,9 @@ func (e *Engine) runScopedAccount(ctx context.Context, row models.CloudAccount, 
 			failures = append(failures, err)
 			break
 		}
-		if err := e.runUnit(ctx, provider, runID, unit, trigger, actor); err != nil {
+		if err := e.runUnit(ctx, provider, head.ID, unit, trigger, actor); err != nil {
 			failures = append(failures, err)
-			if errors.Is(err, ErrIdentityVerification) {
+			if errors.Is(err, ErrIdentityVerification) || errors.Is(err, runs.ErrAdmissionRefused) {
 				break
 			}
 			if biz, ok := apperr.AsBiz(err); ok && biz.Code == errs.CodeAssetsIdentityMismatch {
@@ -118,9 +167,14 @@ func (e *Engine) providerPlan(ctx context.Context, provider Provider, row models
 func (e *Engine) runUnit(ctx context.Context, provider Provider, parentRunID uint64, unit Unit, trigger string, actor *uint64) error {
 	run, err := e.runs.InsertUnit(ctx, runs.UnitRequest{ParentRunID: parentRunID, CloudAccountID: unit.Scope.AccountID, Provider: unit.Scope.Provider, ScopeRevision: unit.Scope.Revision, ResourceType: unit.ResourceType, LocationType: unit.LocationType, Location: unit.Location, Region: unit.Region, Zone: unit.Zone, Trigger: trigger, TriggeredByUserID: actor})
 	if err != nil {
+		if errors.Is(err, runs.ErrAdmissionRefused) {
+			// No run row exists; the refusal stops the round.
+			return errors.Join(safeDatabaseError(), runs.ErrAdmissionRefused)
+		}
 		return safeDatabaseError()
 	}
 	runID := run.ID
+	target := failTarget{runID: run.ID, attempt: run.Attempt}
 	// The DB token and DB sweep time travel with the unit into the provider's
 	// publisher; the host clock never decides the prune boundary.
 	unit.Attempt, unit.SweepAt = run.Attempt, run.StartedAt
@@ -132,7 +186,7 @@ func (e *Engine) runUnit(ctx context.Context, provider Provider, parentRunID uin
 		err = unitCtx.Err()
 	}
 	if err != nil {
-		finished := e.finishScopedFailure(unitCtx, runID, err)
+		finished := e.finishScopedFailure(unitCtx, target, err)
 		if errors.Is(err, ErrIdentityVerification) {
 			return errors.Join(finished, ErrIdentityVerification)
 		}
@@ -140,7 +194,7 @@ func (e *Engine) runUnit(ctx context.Context, provider Provider, parentRunID uin
 	}
 	stats, err := PublishSnapshot(unitCtx, e.db, PublishDeps{}, unit, snapshot, settlement)
 	if err != nil {
-		return e.finishScopedFailure(unitCtx, runID, err)
+		return e.finishScopedFailure(unitCtx, target, err)
 	}
 	// The degraded data is committed; a rolled-back publish never reaches here.
 	e.logUnitWarnings(runID, snapshot.Warnings)
@@ -184,18 +238,32 @@ func providerSyncPurpose(accountID uint64, provider, unit, trigger string, syste
 	return fmt.Sprintf("%sassets.sync.%s.account-%d.%s.%s", prefix, trigger, accountID, provider, unit)
 }
 
-func (e *Engine) insertScopedRun(ctx context.Context, unit Unit, trigger string, actor *uint64) (uint64, error) {
-	id, err := e.runs.Insert(ctx, runs.InsertRequest{CloudAccountID: unit.Scope.AccountID, Provider: unit.Scope.Provider, ScopeRevision: unit.Scope.Revision, Region: unit.Region, LocationType: unit.LocationType, Location: unit.Location, ResourceType: unit.ResourceType, Trigger: trigger, TriggeredByUserID: actor})
-	if err != nil {
-		return 0, safeDatabaseError()
-	}
-	return id, nil
+// failTarget names the run a failure finalises: a unit attempt, or a
+// planning head.
+type failTarget struct {
+	runID    uint64
+	attempt  int64
+	planning bool
 }
 
-func (e *Engine) finishScopedFailure(ctx context.Context, runID uint64, cause error) error {
+// finishScopedFailure stores the safe failure under the expiry precedence. An
+// expired run stores the interruption instead and the interruption is
+// returned; a run that is already final or belongs to another attempt is
+// left unchanged and only logged.
+func (e *Engine) finishScopedFailure(ctx context.Context, target failTarget, cause error) error {
 	safe := safeProviderError(cause)
-	e.logUnitFailure(runID, safe, cause)
-	finishErr := e.finishRun(ctx, runID, runs.FinishRequest{Status: "failed", Error: safe.Message, ErrorCode: saturatingInt32(int64(safe.Code))})
+	e.logUnitFailure(target.runID, safe, cause)
+	request := runs.FinishRequest{Status: "failed", Error: safe.Message, ErrorCode: saturatingInt32(int64(safe.Code))}
+	outcome, finishErr := e.finalise(ctx, target.runID, func(finishCtx context.Context) (runs.Outcome, error) {
+		if target.planning {
+			return e.runs.FinishPlanningFailed(finishCtx, target.runID, request)
+		}
+		return e.runs.FinishUnitFailed(finishCtx, target.runID, target.attempt, request)
+	})
+	var result error = safe
+	if finishErr == nil && outcome == runs.OutcomeInterrupted {
+		result = interruptedError()
+	}
 	var canceled error
 	if errors.Is(cause, context.Canceled) {
 		canceled = context.Canceled
@@ -203,7 +271,11 @@ func (e *Engine) finishScopedFailure(ctx context.Context, runID uint64, cause er
 	if errors.Is(cause, context.DeadlineExceeded) {
 		canceled = context.DeadlineExceeded
 	}
-	return errors.Join(safe, finishErr, canceled)
+	return errors.Join(result, finishErr, canceled)
+}
+
+func interruptedError() *apperr.BizError {
+	return apperr.New(errs.CodeAssetsInterrupted, errs.KeyInterrupted, "sync run interrupted")
 }
 
 // logUnitFailure writes the safe code plus any payload-free provider diagnosis
@@ -240,6 +312,12 @@ func (e *Engine) logUnitWarnings(runID uint64, warnings []SafeWarning) {
 }
 
 func safeProviderError(cause error) *apperr.BizError {
+	if errors.Is(cause, runs.ErrRunInterrupted) {
+		return interruptedError()
+	}
+	if errors.Is(cause, runs.ErrRunNotRunning) {
+		return apperr.New(apperr.CodeDBError, "common.database_error", "asset persistence failed")
+	}
 	if errors.Is(cause, ErrStaleAttempt) {
 		return apperr.New(errs.CodeAssetsSyncBusy, errs.KeySyncBusy, "a newer sync of this unit already committed")
 	}

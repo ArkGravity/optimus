@@ -16,6 +16,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/account"
 	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
+	"github.com/ArkGravity/optimus/internal/modules/assets/unitspec"
 	"github.com/ArkGravity/optimus/tests/dbtest"
 )
 
@@ -25,10 +26,13 @@ func admitTestUnit(t *testing.T, gdb *gorm.DB, unit Unit) (Unit, Settlement) {
 	t.Helper()
 	ctx := context.Background()
 	repo := runs.NewRepo(gdb)
-	head, err := repo.Insert(ctx, runs.InsertRequest{CloudAccountID: unit.Scope.AccountID, Provider: unit.Scope.Provider, ScopeRevision: unit.Scope.Revision, ResourceType: "planning", LocationType: "global", Location: "global", Trigger: "manual"})
+	head, err := repo.InsertPlanning(ctx, runs.PlanningRequest{CloudAccountID: unit.Scope.AccountID, Provider: unit.Scope.Provider, ScopeRevision: unit.Scope.Revision, Trigger: "manual", Timeout: 15 * time.Minute})
 	require.NoError(t, err)
-	require.NoError(t, repo.Finish(ctx, head, runs.FinishRequest{Status: "success"}))
-	run, err := repo.InsertUnit(ctx, runs.UnitRequest{ParentRunID: head, CloudAccountID: unit.Scope.AccountID, Provider: unit.Scope.Provider, ScopeRevision: unit.Scope.Revision, ResourceType: unit.ResourceType, LocationType: unit.LocationType, Location: unit.Location, Region: unit.Region, Zone: unit.Zone, Trigger: "manual"})
+	element := unitspec.Element(unitspec.Unit{Provider: unit.Scope.Provider, ResourceType: unit.ResourceType, LocationType: unit.LocationType, Location: unit.Location, Region: unit.Region, Zone: unit.Zone})
+	require.NoError(t, gdb.Transaction(func(tx *gorm.DB) error {
+		return repo.FinishPlanningSuccessTx(ctx, tx, head.ID, []string{element})
+	}))
+	run, err := repo.InsertUnit(ctx, runs.UnitRequest{ParentRunID: head.ID, CloudAccountID: unit.Scope.AccountID, Provider: unit.Scope.Provider, ScopeRevision: unit.Scope.Revision, ResourceType: unit.ResourceType, LocationType: unit.LocationType, Location: unit.Location, Region: unit.Region, Zone: unit.Zone, Trigger: "manual"})
 	require.NoError(t, err)
 	require.Positive(t, run.Attempt)
 	unit.Attempt, unit.SweepAt = run.Attempt, run.StartedAt

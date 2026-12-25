@@ -44,7 +44,10 @@ func fenceDBError(cause error) error {
 
 // checkFenceTx creates the unit's fence row on first use and accepts the
 // attempt only if its token and sweep time are strictly newer than the
-// accepted ones and the settlement matches the attempt's own run row. The
+// accepted ones and the settlement matches the attempt's own run row, which
+// must still be running and unexpired (unit runs always carry the head's
+// expires_at, so expired(r, t) reduces to expires_at <= t). A run already
+// finalised by the reaper or a failure path can therefore never publish. The
 // fence row stays locked until the publish transaction ends.
 func checkFenceTx(ctx context.Context, tx *gorm.DB, unit Unit, snap Snapshot, s Settlement) error {
 	ds, err := unitDescriptors(unit)
@@ -54,7 +57,9 @@ func checkFenceTx(ctx context.Context, tx *gorm.DB, unit Unit, snap Snapshot, s 
 	db := tx.WithContext(ctx)
 	// Rollout: a first 1B attempt must be newer than anything a pre-1B writer
 	// published, so the initial sweep time is the unit's newest last_seen_at
-	// over live rows and tombstones alike.
+	// over live rows and tombstones alike. The scan runs only while the unit
+	// row is missing; the account lock serialises creation and the conflict
+	// clause stays as a backstop.
 	maxParts := make([]string, 0, len(ds))
 	var args []any
 	spec := unitSpec(unit)
@@ -65,8 +70,11 @@ func checkFenceTx(ctx context.Context, tx *gorm.DB, unit Unit, snap Snapshot, s 
 	}
 	insert := `INSERT INTO assets_sync_units (cloud_account_id, resource_type, location_type, location, region, zone, accepted_sweep_at)
 SELECT ?, ?, ?, ?, ?, ?, COALESCE((SELECT max(m) FROM (` + strings.Join(maxParts, " UNION ALL ") + `) AS seen), '-infinity'::timestamptz)
+WHERE NOT EXISTS (SELECT 1 FROM assets_sync_units u
+                   WHERE u.cloud_account_id = ? AND u.resource_type = ? AND u.location_type = ? AND u.location = ?)
 ON CONFLICT (cloud_account_id, resource_type, location_type, location) DO NOTHING`
 	insertArgs := append([]any{unit.Scope.AccountID, unit.ResourceType, unit.LocationType, unit.Location, unit.Region, unit.Zone}, args...)
+	insertArgs = append(insertArgs, unit.Scope.AccountID, unit.ResourceType, unit.LocationType, unit.Location)
 	if err := db.Exec(insert, insertArgs...).Error; err != nil {
 		return fenceDBError(err)
 	}
@@ -78,6 +86,7 @@ ON CONFLICT (cloud_account_id, resource_type, location_type, location) DO NOTHIN
         AND ?::timestamptz > u.accepted_sweep_at
         AND EXISTS (SELECT 1 FROM assets_sync_runs r
                      WHERE r.id = ? AND r.attempt = ? AND r.started_at = ?::timestamptz
+                       AND r.status = 'running' AND r.expires_at > clock_timestamp()
                        AND r.cloud_account_id = u.cloud_account_id AND r.resource_type = u.resource_type
                        AND r.location_type = u.location_type AND r.location = u.location)) AS accepted
 FROM assets_sync_units u

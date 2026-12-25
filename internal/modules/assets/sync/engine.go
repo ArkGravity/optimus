@@ -122,20 +122,49 @@ func (e *Engine) insertRun(ctx context.Context, accountID uint64, region, resour
 	return id, nil
 }
 
-func (e *Engine) finishRun(ctx context.Context, runID uint64, request runs.FinishRequest) error {
-	// The request/fetch context commonly carries the cancellation that caused
-	// the sweep to fail. Finalization gets a small independent budget so a run
-	// does not remain "running" forever after cancellation or timeout.
+// finishContext gives finalisation a small budget independent of the
+// request/fetch context, which commonly carries the cancellation that caused
+// the sweep to fail, so a run does not remain "running" after cancellation.
+func finishContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	base := context.Background()
 	if ctx != nil {
 		base = context.WithoutCancel(ctx)
 	}
-	finishCtx, cancel := context.WithTimeout(base, syncRunFinishTimeout)
+	return context.WithTimeout(base, syncRunFinishTimeout)
+}
+
+func (e *Engine) finishRun(ctx context.Context, runID uint64, request runs.FinishRequest) error {
+	finishCtx, cancel := finishContext(ctx)
 	defer cancel()
 	if err := e.runs.Finish(finishCtx, runID, request); err != nil {
 		return safeDatabaseError()
 	}
 	return nil
+}
+
+// finalise runs a guarded finalisation and interprets its outcome. A run
+// that is already final, or belongs to another attempt, is left as stored and
+// only logged; other errors become the safe database error.
+func (e *Engine) finalise(ctx context.Context, runID uint64, finish func(context.Context) (runs.Outcome, error)) (runs.Outcome, error) {
+	finishCtx, cancel := finishContext(ctx)
+	defer cancel()
+	outcome, err := finish(finishCtx)
+	switch {
+	case errors.Is(err, runs.ErrAttemptMismatch):
+		e.logFinalisation(runID, "attempt_mismatch")
+		return runs.OutcomeAlreadyFinal, nil
+	case err != nil:
+		return outcome, safeDatabaseError()
+	case outcome == runs.OutcomeAlreadyFinal:
+		e.logFinalisation(runID, "already_final")
+	}
+	return outcome, nil
+}
+
+func (e *Engine) logFinalisation(runID uint64, reason string) {
+	if e.logger != nil {
+		e.logger.Info("assets.sync.run.finalisation_skipped", "run_id", runID, "reason", reason)
+	}
 }
 
 func safeSyncRunError(cause error) (apperr.Code, string) {
