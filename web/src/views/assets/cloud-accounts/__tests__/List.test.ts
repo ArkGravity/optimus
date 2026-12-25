@@ -210,12 +210,29 @@ describe('CloudAccount List', () => {
     })
 
     // The server omits last_round unless the caller holds both sync codes and
-    // reads the account whole; the component trusts that absence and never
-    // re-derives the rule from permissions.
+    // reads the account whole; the component trusts that absence.
     it('trusts the API: no round cell when the payload omits last_round', async () => {
       const wrapper = await mountRow({ ...row, can_view_sync_history: true }, syncCodes)
       expect(wrapper.find('[data-testid="last-round-3"]').exists()).toBe(false)
       expect(wrapper.find('.table-row').text()).not.toContain('assets.sync_rounds.state.')
+    })
+
+    // A stale or leaked payload may still carry last_round: the link also
+    // requires the history flag and both sync codes, like the health link.
+    it('renders no round link for a full row carrying last_round when any prerequisite is missing', async () => {
+      const cases: [Record<string, unknown>, string[]][] = [
+        [{ ...row, can_view_sync_history: false, last_round: lastRound }, syncCodes],
+        [{ ...row, last_round: lastRound }, syncCodes],
+        [{ ...row, can_view_sync_history: true, last_round: lastRound }, ['assets:resource:read']],
+        [{ ...row, can_view_sync_history: true, last_round: lastRound }, ['assets:sync:read']],
+        [{ ...row, can_view_sync_history: true, last_round: lastRound }, []],
+      ]
+      for (const [account, permissions] of cases) {
+        const wrapper = await mountRow(account, permissions)
+        expect(wrapper.find('[data-testid="last-round-3"]').exists()).toBe(false)
+        expect(wrapper.find('.table-row').text()).not.toContain('assets.sync_rounds.state.')
+        wrapper.unmount()
+      }
     })
 
     it('renders a dash, not the round link, for a limited row carrying a leaked last_round', async () => {

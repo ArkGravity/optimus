@@ -63,8 +63,10 @@
           <template v-else>{{ record.last_sync_at ? formatTime(record.last_sync_at) : '—' }}</template>
         </template>
         <template v-else-if="column.key === 'last_round'">
-          <!-- Present only under the server's rule: both sync codes and a whole-account read. -->
-          <RouterLink v-if="record.last_round" :data-testid="`last-round-${record.id}`" :to="roundLink(record.last_round)">
+          <!-- The server sends last_round only to whole-account readers holding both
+               sync codes; the link also checks the flag and codes itself, as the
+               health link does, so a stale payload cannot link past the route guard. -->
+          <RouterLink v-if="record.last_round && canOpenRound(record)" :data-testid="`last-round-${record.id}`" :to="roundLink(record.last_round)">
             <a-tag :color="roundStateColor[record.last_round.state as RoundState] ?? 'default'">
               {{ t(`assets.sync_rounds.state.${record.last_round.state}`) }}
             </a-tag>
@@ -132,11 +134,11 @@ import { useI18n } from '@/hooks/useI18n'
 import { usePermission } from '@/hooks/usePermission'
 import { useAssetsStore } from '@/stores/assets'
 import { canViewSyncHistory, type CloudAccountDetail, type CloudAccountLastRound, type CloudAccountSummary, type Provider, type RoundState } from '@/types/assets'
-import { canOpenSection } from '@/utils/section-access'
+import { canOpenSection, type SectionAccess } from '@/utils/section-access'
 import { bizErrorText, isBizError } from '@/utils/http-error'
 import Form from './Form.vue'
 import { assetsScopeKey } from '../scope'
-import { syncRunsSection } from '../sections'
+import { syncRoundsSection, syncRunsSection } from '../sections'
 import { roundStateColor } from '../sync-rounds/rounds'
 import { formatDateTime } from '@/utils/date-time'
 import { providerLabel, providerOptions } from '@/utils/cloud-provider'
@@ -289,8 +291,10 @@ function statusColor(status: string) {
   return ({ success: 'green', failed: 'red', running: 'blue', skipped: 'gold' } as Record<string, string>)[status] ?? 'default'
 }
 function formatTime(value: string) { return formatDateTime(value) }
-// The server flag (whole-account read) and the sync runs section codes.
-function canOpenHealth(account: CloudAccountSummary) { return canViewSyncHistory(account) && canOpenSection(syncRunsSection, has) }
+// The server flag (whole-account read) and the codes of the section linked to.
+function canOpenHistory(account: CloudAccountSummary, section: SectionAccess) { return canViewSyncHistory(account) && canOpenSection(section, has) }
+function canOpenHealth(account: CloudAccountSummary) { return canOpenHistory(account, syncRunsSection) }
+function canOpenRound(account: CloudAccountSummary) { return canOpenHistory(account, syncRoundsSection) }
 function healthLink(account: CloudAccountSummary) {
   return { path: '/assets/sync/runs', query: { view: 'health', account_id: String(account.id) } }
 }
