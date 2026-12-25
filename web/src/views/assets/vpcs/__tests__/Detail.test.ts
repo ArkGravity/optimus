@@ -33,7 +33,7 @@ describe('Assets VPC detail', () => {
   it('loads the native VPC detail and scopes subnets to the returned server key', async () => {
     routeID = 'gcp:vpc:42'
     const api = {
-      getVPC: vi.fn().mockResolvedValue({ asset_key: 'gcp:vpc:42', provider: 'gcp', project_id: 'host-project', location_type: 'global', location: '', zone: '', native_id: '9223372036854775807', native_status: '', cloud_account_id: 7, name: 'shared-network', tags: {}, cidr_blocks: [], network_ref: 'projects/host-project/global/networks/shared-network', native_details: { auto_create_subnetworks: false, mtu: 0 }, is_default: null }),
+      getVPC: vi.fn().mockResolvedValue({ asset_key: 'gcp:vpc:42', provider: 'gcp', project_id: 'host-project', location_type: 'global', location: '', zone: '', native_id: '9223372036854775807', native_status: '', cloud_account_id: 7, name: 'shared-network', tags: {}, tags_observed_at: null, tag_status: 'not_applicable', cidr_blocks: [], network_ref: 'projects/host-project/global/networks/shared-network', native_details: { auto_create_subnetworks: false, mtu: 0 }, is_default: null }),
       listSubnets: vi.fn().mockResolvedValue({ items: [], total: 0 }),
     }
     const wrapper = mount(Detail, { global: { provide: { assetsResourceApi: api }, stubs } })

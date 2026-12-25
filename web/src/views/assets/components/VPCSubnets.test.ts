@@ -103,4 +103,22 @@ describe('parent-scoped subnet details', () => {
     expect(wrapper.find('[role="alert"]').text()).toBe('network.error')
     wrapper.unmount()
   })
+  it('renders nested subnet tags through their evidence status', async () => {
+    const tooltip = { 'a-tooltip': { props: ['title'], template: '<span :data-title="title"><slot/></span>' } }
+    const rows: SubnetSummary[] = [
+      { ...subnet, asset_key: 'gcp:subnet:1' },
+      { ...subnet, asset_key: 'aliyun:subnet:2', provider: 'aliyun', tags: {}, tags_observed_at: '2026-11-04T12:00:00Z', tag_status: 'observed' },
+      { ...subnet, asset_key: 'aliyun:subnet:3', provider: 'aliyun', tags: {}, tags_observed_at: null, tag_status: 'unknown' },
+      { ...subnet, asset_key: 'aliyun:subnet:4', provider: 'aliyun', tags: { env: 'prod' }, tags_observed_at: null, tag_status: 'unknown' },
+    ]
+    const wrapper = mount(VPCSubnets, { props: { assetKey: 'gcp:vpc:42' }, global: { provide: { assetsResourceApi: { listSubnets: vi.fn().mockResolvedValue({ items: rows, total: 4 }) } }, stubs: { ...stubs, ...tooltip } } })
+    await flushPromises()
+    const cell = (key: string, label: string) => wrapper.get(`[data-section="${key}"] [data-field="${label}"] dd`)
+    expect(cell('gcp:subnet:1', 'labels').text()).toBe('—')
+    expect(cell('gcp:subnet:1', 'labels').get('[data-title]').attributes('data-title')).toBe('assets.tags.status.not_applicable')
+    expect(cell('aliyun:subnet:2', 'tags').text()).toBe('—')
+    expect(cell('aliyun:subnet:3', 'tags').text()).toBe('assets.tags.status.unknown')
+    expect(cell('aliyun:subnet:4', 'tags').text()).toMatch(/^env=prod\s*assets\.tags\.status\.unknown$/)
+    wrapper.unmount()
+  })
 })

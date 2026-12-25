@@ -172,4 +172,30 @@ describe('shared asset details', () => {
     expect(wrapper.find('[data-rule="inbound-1"]').text()).toContain('pl-1')
     wrapper.unmount()
   })
+  it('renders detail tags through their evidence status, keeping native network tags separate', async () => {
+    const tooltip = { 'a-tooltip': { props: ['title'], template: '<span :data-title="title"><slot/></span>' } }
+    const cases = [
+      [{ ...database, provider: 'aliyun', tags: {}, tags_observed_at: '2026-11-04T12:00:00Z', tag_status: 'observed' }, 'tags', '—'],
+      [{ ...database, provider: 'aliyun', tags: {}, tags_observed_at: null, tag_status: 'unknown' }, 'tags', 'assets.tags.status.unknown'],
+      [{ ...database, provider: 'aliyun', tags: { env: 'prod' }, tags_observed_at: null, tag_status: 'unknown' }, 'tags', 'env=prodassets.tags.status.unknown'],
+    ] as const
+    for (const [data, label, text] of cases) {
+      const resourceApi = { getDatabase: vi.fn().mockResolvedValue(data) }
+      const wrapper = mount(AssetDetail, { props: { family: 'database', assetKey: 'aliyun:database:42' }, global: { provide: { assetsResourceApi: resourceApi }, stubs: { ...stubs, ...tooltip } } })
+      await flushPromises()
+      expect(wrapper.get(`[data-field="${label}"] dd`).text()).toBe(text)
+      expect(wrapper.get(`[data-field="${label}"] dd`).text()).not.toContain('assets.detail.not_applicable')
+      wrapper.unmount()
+    }
+    const gcp = mount(AssetDetail, { props: { family: 'vpc', assetKey: 'gcp:vpc:42' }, global: { provide: { assetsResourceApi: { getVPC: vi.fn().mockResolvedValue({ ...vpc, tags: {}, tags_observed_at: null, tag_status: 'not_applicable' }), listSubnets: vi.fn().mockResolvedValue({ items: [], total: 0 }) } }, stubs: { ...stubs, ...tooltip } } })
+    await flushPromises()
+    expect(gcp.get('[data-section="common"] [data-field="labels"] dd').text()).toBe('—')
+    expect(gcp.get('[data-section="common"] [data-field="labels"] [data-title]').attributes('data-title')).toBe('assets.tags.status.not_applicable')
+    gcp.unmount()
+    const vm = mount(AssetDetail, { props: { family: 'instance', assetKey: 'gcp:instance:42' }, global: { provide: { assetsResourceApi: { getInstance: vi.fn().mockResolvedValue(instance) } }, stubs: { ...stubs, ...tooltip } } })
+    await flushPromises()
+    expect(vm.get('[data-field="labels"] dd').text()).toBe('label=value')
+    expect(vm.get('[data-field="network_tags"] li').text()).toBe('network-tag')
+    vm.unmount()
+  })
 })

@@ -1,14 +1,18 @@
-import type { AssetKey, DatabaseSummary, FirewallDetail, InstanceSummary, SubnetSummary, VPCSummary } from '@/types/assets'
+import type { AssetKey, DatabaseSummary, FirewallDetail, InstanceSummary, SubnetSummary, TagStatus, VPCSummary } from '@/types/assets'
 import { providerLabel } from '@/utils/cloud-provider'
 import { accountIdentity } from './use-asset-list'
 
 export type DetailFamily = 'instance' | 'vpc' | 'database' | 'firewall'
 export type DetailRecord = { family: 'instance'; data: InstanceSummary } | { family: 'vpc'; data: VPCSummary } | { family: 'database'; data: DatabaseSummary } | { family: 'firewall'; data: FirewallDetail }
 type FieldValue = string | number | boolean | null | undefined
-export interface DetailField { label: string; value: FieldValue | string[] }
+// Resource tags keep their evidence status so details render them like list cells.
+export interface TagsFieldValue { kind: 'tags'; tags: Record<string, string>; status: TagStatus }
+export interface DetailField { label: string; value: FieldValue | string[] | TagsFieldValue }
+export function isTagsValue(value: DetailField['value']): value is TagsFieldValue { return typeof value === 'object' && value !== null && !Array.isArray(value) && value.kind === 'tags' }
 export interface DetailSection { key: string; title: string; fields: DetailField[] }
 const field = (label: string, value: DetailField['value']): DetailField => ({ label, value })
 const section = (key: string, title: string, fields: DetailField[]): DetailSection => ({ key, title, fields })
+const tagsField = (data: { provider: string; tags: Record<string, string> | undefined; tag_status: TagStatus }) => field(data.provider === 'gcp' ? 'labels' : 'tags', { kind: 'tags', tags: data.tags ?? {}, status: data.tag_status })
 const pairs = (value: Record<string, string> | undefined) => Object.entries(value ?? {}).map(([key, value]) => `${key}=${value}`)
 
 // Canonical keys remain strings, including IDs beyond JavaScript's safe integer range.
@@ -29,7 +33,7 @@ export function detailSections(detail: DetailRecord): DetailSection[] {
   const sections = [section('common', 'common', [
     field('asset_key', data.asset_key), field('provider', providerLabel(data.provider)), field('account', data.cloud_account_name || data.cloud_account_id), field('project_id', accountIdentity(data.provider, 'project_id', data.project_id)),
     field('name', data.name), field('native_id', data.native_id), field('native_status', data.native_status), field('location_type', data.location_type), field('location', data.location), field('region', data.region), field('zone', data.zone),
-    field('last_seen_at', data.last_seen_at), field('deleted', data.deleted), field(data.provider === 'gcp' ? 'labels' : 'tags', pairs(data.tags)),
+    field('last_seen_at', data.last_seen_at), field('deleted', data.deleted), tagsField(data),
   ])]
   if (detail.family === 'instance') {
     const data = detail.data; const native = data.native_details
@@ -65,5 +69,5 @@ export function detailSections(detail: DetailRecord): DetailSection[] {
 }
 
 export function subnetSection(data: SubnetSummary): DetailSection {
-  return section(data.asset_key, 'subnet', [field('asset_key', data.asset_key), field('native_id', data.native_id), field('name', data.name), field('provider', providerLabel(data.provider)), field('account', data.cloud_account_name || data.cloud_account_id), field('project_id', accountIdentity(data.provider, 'project_id', data.project_id)), field('location_type', data.location_type), field('location', data.location), field('region', data.region), field('zone', data.zone), field('network_ref', data.network_ref), field('cidr_blocks', data.cidr_blocks), field('available_ip_count', data.native_details.available_ip_count), field('purpose', data.native_details.purpose), field('private_ip_google_access', data.native_details.private_ip_google_access), field(data.provider === 'gcp' ? 'labels' : 'tags', pairs(data.tags)), field('last_seen_at', data.last_seen_at), field('deleted', data.deleted)])
+  return section(data.asset_key, 'subnet', [field('asset_key', data.asset_key), field('native_id', data.native_id), field('name', data.name), field('provider', providerLabel(data.provider)), field('account', data.cloud_account_name || data.cloud_account_id), field('project_id', accountIdentity(data.provider, 'project_id', data.project_id)), field('location_type', data.location_type), field('location', data.location), field('region', data.region), field('zone', data.zone), field('network_ref', data.network_ref), field('cidr_blocks', data.cidr_blocks), field('available_ip_count', data.native_details.available_ip_count), field('purpose', data.native_details.purpose), field('private_ip_google_access', data.native_details.private_ip_google_access), tagsField(data), field('last_seen_at', data.last_seen_at), field('deleted', data.deleted)])
 }
