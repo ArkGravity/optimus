@@ -348,6 +348,21 @@ nothing. Role grants apply even when that role carries no asset function code.
   account banners ("Planning failed at …"). The table empty state reads "No
   visible sync records" only when both `items` and `planning` are empty,
   otherwise "No matching resource units".
+- **Sync rounds** (`GET /assets/sync-rounds`, `GET /assets/sync-rounds/:id`,
+  same codes and whole-account predicate) read planning heads and their unit
+  children in one read-only REPEATABLE READ transaction. `as_of =
+  clock_timestamp()` is captured first, bound into every query (the shared
+  expiry formula) and returned; callers reading no account whole get an
+  empty page from one clock read and no data query. Round state:
+  `legacy` (no `round_version`), `skipped`, `planning`,
+  `planning_interrupted` (running expired or `43211`), `planning_failed`,
+  `running` (successful, open, unexpired), else `complete`/`partial`; unit
+  states `ok|empty|failed|running|interrupted|pending|omitted` (an open
+  expired head shows `pending` as `omitted` and `close_reason` `expired`).
+  `latest` picks per account the highest-id round head, falling back to
+  legacy heads; pages are `id DESC`. Without `state` a page of heads is
+  derived; with it all selected heads are derived, filtered, counted and
+  paged. The detail is not found alike for anything but a visible head.
 - **Locking.** Creating or retargeting a policy locks its subject `FOR SHARE`
   and its target account(s) `FOR UPDATE` in ascending ID order, so it
   serialises with account deletion; a recreated account with the same name

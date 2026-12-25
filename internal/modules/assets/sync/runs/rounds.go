@@ -1,0 +1,409 @@
+package runs
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
+	"github.com/ArkGravity/optimus/internal/modules/assets/unitspec"
+)
+
+// ErrRoundNotFound: the id is not a planning head the caller may read.
+var ErrRoundNotFound = errors.New("sync round not found")
+
+// roundsBetweenReads is a test seam called inside the rounds transaction after
+// the count and before the page is read.
+var roundsBetweenReads func()
+
+type roundsRepository interface {
+	Rounds(context.Context, scope.Grants, RoundsFilter) (*RoundsPage, error)
+	Round(context.Context, scope.Grants, uint64) (*RoundDetail, error)
+}
+
+// Now returns the database clock (clock_timestamp()). It is the as_of of
+// responses that read no data.
+func (r *Repo) Now(ctx context.Context) (time.Time, error) {
+	var now time.Time
+	err := r.db.WithContext(ctx).Raw(`SELECT clock_timestamp()`).Scan(&now).Error
+	return now, err
+}
+
+// sqlBuf accumulates SQL text and its positional arguments together, so the
+// placeholders of a composed statement stay in order.
+type sqlBuf struct {
+	b    strings.Builder
+	args []any
+}
+
+func (s *sqlBuf) add(text string, args ...any) *sqlBuf {
+	s.b.WriteString(text)
+	s.args = append(s.args, args...)
+	return s
+}
+
+func (s *sqlBuf) clone() *sqlBuf {
+	c := &sqlBuf{args: append([]any{}, s.args...)}
+	c.b.WriteString(s.b.String())
+	return c
+}
+
+// roundsSource selects the heads a response may derive.
+type roundsSource struct {
+	readable     string
+	readableArgs []any
+	accountID    uint64
+	provider     string
+	headID       uint64
+	skipped      bool // include skipped heads
+	latest       bool
+}
+
+// roundsCTE renders the shared head selection, in the spec's query order:
+// readable live accounts → account/provider → heads (skips excluded when
+// asked) → the latest head per account by admission order. Every head row
+// carries expired and expiry evaluated at asOf. The result ends after the
+// "src" CTE (heads, or latest heads).
+func (r *Repo) roundsCTE(asOf time.Time, src roundsSource) *sqlBuf {
+	q := &sqlBuf{}
+	q.add(`WITH acc AS (
+  SELECT a.id, a.name, a.provider, a.scope_revision FROM cloud_accounts a
+  WHERE a.deleted_at IS NULL AND `+src.readable, src.readableArgs...)
+	if src.accountID != 0 {
+		q.add(` AND a.id = ?`, src.accountID)
+	}
+	if src.provider != "" {
+		q.add(` AND a.provider = ?`, src.provider)
+	}
+	expired, expiredArgs := r.expiredSQL("h", "?::timestamptz")
+	q.add(`
+), heads AS (
+  SELECT h.id, h.cloud_account_id, acc.name AS cloud_account_name, acc.provider, h.scope_revision,
+    acc.scope_revision AS current_revision, h.trigger, h.started_at, h.finished_at, h.status, h.error_code,
+    h.closed_at, h.close_reason, h.round_version, h.planned_units,
+    COALESCE(h.expires_at, h.started_at + make_interval(secs => ?)) AS expiry,
+    (`+expired+`) AS expired
+  FROM assets_sync_runs h JOIN acc ON acc.id = h.cloud_account_id
+  WHERE h.resource_type = 'planning' AND h.parent_run_id IS NULL`, r.legacy().Seconds())
+	q.args = append(q.args, expiredArgs...)
+	q.args = append(q.args, asOf)
+	if !src.skipped {
+		q.add(` AND h.status <> 'skipped'`)
+	}
+	if src.headID != 0 {
+		q.add(` AND h.id = ?`, src.headID)
+	}
+	q.add("\n)")
+	if src.latest {
+		// Admission order: any round head outranks legacy evidence, then the
+		// highest id. Timestamps are never compared.
+		q.add(`, src AS (
+  SELECT DISTINCT ON (cloud_account_id) * FROM heads
+  ORDER BY cloud_account_id, (round_version IS NULL), id DESC
+)`)
+	} else {
+		q.add(`, src AS (SELECT * FROM heads)`)
+	}
+	return q
+}
+
+// roundsDerive appends the one shared derivation over the relation named
+// rel (which must have the heads columns): per planned identity a unit state,
+// then per head the counts and the round state, as CTEs "units" and
+// "derived". It is used by the list (both paths) and the detail.
+func (r *Repo) roundsDerive(q *sqlBuf, rel string, asOf time.Time) {
+	childExpired, childArgs := r.expiredSQL("c", "?::timestamptz")
+	// Placeholders in order: the interrupted code, the child expiry (legacy
+	// bound, as_of), the interrupted code again.
+	q.args = append(q.args, int32(apperr.CodeAssetsInterrupted))
+	q.args = append(q.args, childArgs...)
+	q.args = append(q.args, asOf, int32(apperr.CodeAssetsInterrupted))
+	q.add(`, units AS (
+  SELECT h.id AS head_id, p.ord, p.e, c.id AS run_id, c.started_at AS run_started_at, c.finished_at AS run_finished_at,
+    c.items_seen AS run_items_seen, c.status AS run_status, c.error_code AS run_error_code,
+    CASE WHEN c.id IS NULL THEN CASE WHEN h.closed_at IS NOT NULL OR h.expired THEN 'omitted' ELSE 'pending' END
+         WHEN c.status = 'success' AND c.items_seen > 0 THEN 'ok'
+         WHEN c.status = 'success' THEN 'empty'
+         WHEN c.status = 'failed' AND c.error_code = ? THEN 'interrupted'
+         WHEN c.status = 'running' AND (` + childExpired + `) THEN 'interrupted'
+         WHEN c.status = 'running' THEN 'running'
+         ELSE 'failed' END AS state
+  FROM ` + rel + ` h
+  CROSS JOIN LATERAL unnest(COALESCE(h.planned_units, '{}'::text[])) WITH ORDINALITY AS p(e, ord)
+  LEFT JOIN assets_sync_runs c ON c.parent_run_id = h.id
+    AND c.resource_type = split_part(p.e, '/', 1) AND c.location_type = split_part(p.e, '/', 2)
+    AND c.location = split_part(p.e, '/', 3)
+), counts AS (
+  SELECT head_id, count(*) AS planned,
+    count(*) FILTER (WHERE state IN ('ok', 'empty')) AS succeeded,
+    count(*) FILTER (WHERE state = 'empty') AS empty,
+    count(*) FILTER (WHERE state = 'failed') AS failed,
+    count(*) FILTER (WHERE state = 'running') AS running,
+    count(*) FILTER (WHERE state = 'interrupted') AS interrupted,
+    count(*) FILTER (WHERE state = 'pending') AS pending,
+    count(*) FILTER (WHERE state = 'omitted') AS omitted
+  FROM units GROUP BY head_id
+), derived AS (
+  SELECT h.id, h.cloud_account_id, h.cloud_account_name, h.provider, h.scope_revision, h.current_revision,
+    h.trigger, h.started_at, h.finished_at, h.status, h.error_code, h.closed_at, h.close_reason,
+    h.round_version, h.expiry, h.expired,
+    COALESCE(n.planned, 0) AS planned, COALESCE(n.succeeded, 0) AS succeeded, COALESCE(n.empty, 0) AS empty,
+    COALESCE(n.failed, 0) AS failed, COALESCE(n.running, 0) AS running, COALESCE(n.interrupted, 0) AS interrupted,
+    COALESCE(n.pending, 0) AS pending, COALESCE(n.omitted, 0) AS omitted,
+    CASE WHEN h.round_version IS NULL THEN 'legacy'
+         WHEN h.status = 'skipped' THEN 'skipped'
+         WHEN h.status = 'running' AND NOT h.expired THEN 'planning'
+         WHEN h.status = 'running' OR (h.status = 'failed' AND h.error_code = ?) THEN 'planning_interrupted'
+         WHEN h.status = 'failed' THEN 'planning_failed'
+         WHEN h.closed_at IS NULL AND NOT h.expired THEN 'running'
+         WHEN COALESCE(n.planned, 0) > 0 AND n.succeeded = n.planned THEN 'complete'
+         ELSE 'partial' END AS state
+  FROM ` + rel + ` h LEFT JOIN counts n ON n.head_id = h.id
+)`)
+}
+
+const derivedColumns = `SELECT id, cloud_account_id, cloud_account_name, provider, scope_revision, current_revision,
+  trigger, started_at, finished_at, status, error_code, closed_at, close_reason, round_version, expiry, expired,
+  state, planned, succeeded, empty, failed, running, interrupted, pending, omitted FROM derived`
+
+// roundHeadRow is one derived head as scanned.
+type roundHeadRow struct {
+	ID               uint64
+	CloudAccountID   uint64
+	CloudAccountName string
+	Provider         string
+	ScopeRevision    int64
+	CurrentRevision  int64
+	Trigger          string
+	StartedAt        time.Time
+	FinishedAt       *time.Time
+	Status           string
+	ErrorCode        int32
+	ClosedAt         *time.Time
+	CloseReason      *string
+	RoundVersion     *int16
+	Expiry           time.Time
+	Expired          bool
+	State            string
+	Planned          int64
+	Succeeded        int64
+	Empty            int64
+	Failed           int64
+	Running          int64
+	Interrupted      int64
+	Pending          int64
+	Omitted          int64
+}
+
+// openExpired: a round head that is neither terminal nor closed and has
+// expired; it is displayed as closed 'expired' before the reaper closes it.
+func (h roundHeadRow) openExpired() bool {
+	return h.RoundVersion != nil && h.ClosedAt == nil && h.Expired && (h.Status == "running" || h.Status == "success")
+}
+
+// item renders the display values: finished_at is the head's finished_at for
+// skipped and failed (including interrupted) heads, closed_at for closed
+// heads, the expiry for open expired heads, otherwise null; legacy successful
+// heads keep their factual finished_at.
+func (h roundHeadRow) item() RoundItem {
+	it := RoundItem{
+		RoundID: h.ID, CloudAccountID: h.CloudAccountID, CloudAccountName: h.CloudAccountName, Provider: h.Provider,
+		ScopeRevision: h.ScopeRevision, CurrentRevision: h.CurrentRevision, Trigger: h.Trigger, StartedAt: h.StartedAt,
+		Planning: RoundPlanning{Status: h.Status, FinishedAt: h.FinishedAt},
+		State:    h.State, CloseReason: h.CloseReason,
+		Planned: h.Planned, Succeeded: h.Succeeded, Empty: h.Empty, Failed: h.Failed, Running: h.Running,
+		Interrupted: h.Interrupted, Pending: h.Pending, Omitted: h.Omitted,
+	}
+	if h.Status == "failed" {
+		code := h.ErrorCode
+		it.Planning.ErrorCode = &code
+	}
+	switch {
+	case h.Status == "skipped" || h.Status == "failed":
+		it.FinishedAt = h.FinishedAt
+	case h.ClosedAt != nil:
+		it.FinishedAt = h.ClosedAt
+	case h.RoundVersion == nil && h.Status == "success":
+		it.FinishedAt = h.FinishedAt
+	case h.Expired:
+		expiry := h.Expiry
+		it.FinishedAt = &expiry
+	}
+	if h.openExpired() {
+		reason := CloseExpired
+		it.CloseReason = &reason
+	}
+	switch h.State {
+	case RoundStateRunning, RoundStateComplete, RoundStatePartial:
+		if h.Planned > 0 {
+			coverage := float64(h.Succeeded) / float64(h.Planned)
+			it.Coverage = &coverage
+		}
+	}
+	return it
+}
+
+func (r *Repo) readTx(ctx context.Context, fn func(tx *gorm.DB, asOf time.Time) error) (time.Time, error) {
+	var asOf time.Time
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// as_of is captured first and bound into every query of the response.
+		if err := tx.Raw(`SELECT clock_timestamp()`).Scan(&asOf).Error; err != nil {
+			return err
+		}
+		return fn(tx, asOf)
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	return asOf, err
+}
+
+// Rounds lists round heads of live accounts that g reads whole, in one
+// read-only REPEATABLE READ transaction with one bound as_of. Without a state
+// filter a page of heads is selected first and only that page is derived;
+// with one, every selected head is derived, then filtered, counted and paged.
+// Pages are ordered by id DESC (admission order).
+func (r *Repo) Rounds(ctx context.Context, g scope.Grants, f RoundsFilter) (*RoundsPage, error) {
+	readable, readableArgs := g.WholeAccountReadPredicate("a.id")
+	if readable == "FALSE" {
+		now, err := r.Now(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return &RoundsPage{AsOf: now, Items: []RoundItem{}}, nil
+	}
+	src := roundsSource{readable: readable, readableArgs: readableArgs, accountID: f.AccountID, provider: f.Provider, skipped: f.Skipped, latest: f.Latest}
+	page := &RoundsPage{Items: []RoundItem{}}
+	asOf, err := r.readTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
+		offset := (f.Page - 1) * f.Size
+		var rows []roundHeadRow
+		if f.State == "" {
+			count := r.roundsCTE(asOf, src).add(` SELECT count(*) FROM src`)
+			if err := tx.Raw(count.b.String(), count.args...).Scan(&page.Total).Error; err != nil {
+				return err
+			}
+			if roundsBetweenReads != nil {
+				roundsBetweenReads()
+			}
+			q := r.roundsCTE(asOf, src).add(`, pg AS (SELECT * FROM src ORDER BY id DESC LIMIT ? OFFSET ?)`, f.Size, offset)
+			r.roundsDerive(q, "pg", asOf)
+			q.add(" " + derivedColumns + ` ORDER BY id DESC`)
+			if err := tx.Raw(q.b.String(), q.args...).Scan(&rows).Error; err != nil {
+				return err
+			}
+		} else {
+			if err := r.stateRounds(tx, asOf, src, f, &page.Total, &rows); err != nil {
+				return err
+			}
+		}
+		for _, row := range rows {
+			page.Items = append(page.Items, row.item())
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	page.AsOf = asOf
+	return page, nil
+}
+
+// stateRounds derives every selected head, then filters by state, counts and
+// pages it.
+func (r *Repo) stateRounds(tx *gorm.DB, asOf time.Time, src roundsSource, f RoundsFilter, total *int64, rows *[]roundHeadRow) error {
+	count := r.roundsCTE(asOf, src)
+	r.roundsDerive(count, "src", asOf)
+	count.add(` SELECT count(*) FROM derived WHERE state = ?`, f.State)
+	if err := tx.Raw(count.b.String(), count.args...).Scan(total).Error; err != nil {
+		return err
+	}
+	if roundsBetweenReads != nil {
+		roundsBetweenReads()
+	}
+	q := r.roundsCTE(asOf, src)
+	r.roundsDerive(q, "src", asOf)
+	q.add(" "+derivedColumns+` WHERE state = ? ORDER BY id DESC LIMIT ? OFFSET ?`, f.State, f.Size, (f.Page-1)*f.Size)
+	return tx.Raw(q.b.String(), q.args...).Scan(rows).Error
+}
+
+type roundUnitRow struct {
+	E             string
+	State         string
+	RunID         *uint64
+	RunStartedAt  *time.Time
+	RunFinishedAt *time.Time
+	RunItemsSeen  *int32
+	RunStatus     *string
+	RunErrorCode  *int32
+}
+
+// Round returns one round head of a live account that g reads whole, with its
+// units in plan order and child runs outside the plan, all derived at one
+// bound as_of. Any other id (a child run, a hidden or missing head) returns
+// ErrRoundNotFound.
+func (r *Repo) Round(ctx context.Context, g scope.Grants, id uint64) (*RoundDetail, error) {
+	readable, readableArgs := g.WholeAccountReadPredicate("a.id")
+	if readable == "FALSE" {
+		return nil, ErrRoundNotFound
+	}
+	src := roundsSource{readable: readable, readableArgs: readableArgs, headID: id, skipped: true}
+	var detail *RoundDetail
+	asOf, err := r.readTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
+		q := r.roundsCTE(asOf, src)
+		r.roundsDerive(q, "src", asOf)
+		head := q.clone().add(" " + derivedColumns)
+		var rows []roundHeadRow
+		if err := tx.Raw(head.b.String(), head.args...).Scan(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) != 1 {
+			return ErrRoundNotFound
+		}
+		detail = &RoundDetail{RoundItem: rows[0].item(), Units: []RoundUnit{}, UnplannedRuns: []Summary{}}
+
+		q.add(` SELECT e, state, run_id, run_started_at, run_finished_at, run_items_seen, run_status, run_error_code FROM units ORDER BY ord`)
+		var units []roundUnitRow
+		if err := tx.Raw(q.b.String(), q.args...).Scan(&units).Error; err != nil {
+			return err
+		}
+		for _, u := range units {
+			unit := RoundUnit{Identity: u.E, State: u.State, RunID: u.RunID, StartedAt: u.RunStartedAt, FinishedAt: u.RunFinishedAt, ItemsSeen: u.RunItemsSeen}
+			if parsed, err := unitspec.ParseElement(u.E); err == nil {
+				unit.Identity, unit.Region, unit.Zone = unitspec.Identity(parsed), parsed.Region, parsed.Zone
+			}
+			if u.RunStatus != nil && *u.RunStatus == "failed" {
+				unit.ErrorCode = u.RunErrorCode
+			}
+			detail.Units = append(detail.Units, unit)
+		}
+
+		var stray []struct {
+			models.AssetsSyncRun
+			CloudAccountName string `gorm:"column:cloud_account_name"`
+		}
+		err := tx.Raw(`SELECT c.*, a.name AS cloud_account_name
+FROM assets_sync_runs c
+JOIN assets_sync_runs h ON h.id = c.parent_run_id
+JOIN cloud_accounts a ON a.id = c.cloud_account_id
+WHERE c.parent_run_id = ? AND NOT EXISTS (
+  SELECT 1 FROM unnest(COALESCE(h.planned_units, '{}'::text[])) AS p(e)
+  WHERE c.resource_type = split_part(p.e, '/', 1) AND c.location_type = split_part(p.e, '/', 2)
+    AND c.location = split_part(p.e, '/', 3))
+ORDER BY c.id`, id).Scan(&stray).Error
+		if err != nil {
+			return err
+		}
+		for i := range stray {
+			detail.UnplannedRuns = append(detail.UnplannedRuns, toSummary(stray[i].AssetsSyncRun, stray[i].CloudAccountName))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	detail.AsOf = asOf
+	return detail, nil
+}

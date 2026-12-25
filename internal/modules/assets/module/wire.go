@@ -100,7 +100,7 @@ func Wire(rootCtx context.Context, in Input) *Module {
 		vpcHandler:           vpc.NewHandler(vpc.NewService(vpc.NewRepo(in.DB))),
 		securityGroupHandler: securitygroup.NewHandler(securitygroup.NewService(securitygroup.NewRepo(in.DB))),
 		databaseHandler:      assetdatabase.NewHandler(assetdatabase.NewService(assetdatabase.NewRepo(in.DB))),
-		runsHandler:          runs.NewHandler(runs.NewService(runsRepo).WithHealth(runsRepo, accountTimeout+healthRunningGrace)),
+		runsHandler:          runs.NewHandler(runs.NewService(runsRepo).WithHealth(runsRepo, accountTimeout+healthRunningGrace).WithRounds(runsRepo)),
 		searchHandler:        search.NewHandler(search.NewService(query.NewRepo(in.DB))),
 		scopeResolver:        scope.NewResolver(in.DB),
 		cancel:               cancel,

@@ -1,6 +1,8 @@
 package runs
 
 import (
+	"strconv"
+
 	"github.com/gin-gonic/gin"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
@@ -17,6 +19,8 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(code stri
 	read = read.Group("", requirePermission(permissions.PermAssetsResourceRead))
 	read.GET("/sync-runs", h.List)
 	read.GET("/sync-health", h.Health)
+	read.GET("/sync-rounds", h.Rounds)
+	read.GET("/sync-rounds/:id", h.Round)
 }
 
 // List returns a page of asset synchronization runs.
@@ -79,6 +83,67 @@ func (h *Handler) Health(c *gin.Context) {
 		return
 	}
 	result, err := h.svc.Health(c.Request.Context(), query)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+	response.Success(c, result)
+}
+
+// Rounds returns a page of sync rounds (planning heads) with derived state.
+// @Summary  List sync rounds
+// @Description Rounds of live accounts the caller reads whole, newest admitted first (id DESC). State and unit counts are derived at one database as_of returned with the page: legacy|skipped|planning|planning_interrupted|planning_failed|running|complete|partial. latest keeps the latest head per account by admission order (round heads before legacy heads). Coverage is succeeded/planned for running, complete and partial rounds, otherwise null.
+// @Tags     assets
+// @Security BearerAuth
+// @Produce  json
+// @Param    account_id query int    false "filter by cloud account"
+// @Param    provider   query string false "aws|aliyun|gcp"
+// @Param    state      query string false "legacy|skipped|planning|planning_interrupted|planning_failed|running|complete|partial"
+// @Param    latest     query bool   false "only the latest head per account, applied before state" default(false)
+// @Param    skipped    query bool   false "include skipped rounds, applied before latest" default(true)
+// @Param    page       query int    false "page" default(1)
+// @Param    size       query int    false "page size" default(20) maximum(200)
+// @Success  200 {object} response.Envelope{data=RoundsPage}
+// @Failure  400 {object} response.Envelope
+// @Failure  401 {object} response.Envelope
+// @Failure  403 {object} response.Envelope
+// @Failure  500 {object} response.Envelope
+// @Router   /assets/sync-rounds [get]
+func (h *Handler) Rounds(c *gin.Context) {
+	var query RoundsQuery
+	if err := c.ShouldBindQuery(&query); err != nil {
+		response.Error(c, apperr.New(apperr.CodeValidation, "common.validation", "invalid query parameters"))
+		return
+	}
+	result, err := h.svc.Rounds(c.Request.Context(), query)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+	response.Success(c, result)
+}
+
+// Round returns one sync round with its units in plan order.
+// @Summary  Get sync round
+// @Description One round (a planning head of a live account the caller reads whole) with units in plan order (identity, region, zone, state ok|empty|failed|running|interrupted|pending|omitted, run_id, times, items, error_code) and unplanned_runs (expected empty), derived at the returned as_of. Any other id is not found alike.
+// @Tags     assets
+// @Security BearerAuth
+// @Produce  json
+// @Param    id path int true "round id (planning head run id)"
+// @Success  200 {object} response.Envelope{data=RoundDetail}
+// @Failure  400 {object} response.Envelope
+// @Failure  401 {object} response.Envelope
+// @Failure  403 {object} response.Envelope
+// @Failure  404 {object} response.Envelope
+// @Failure  500 {object} response.Envelope
+// @Router   /assets/sync-rounds/{id} [get]
+func (h *Handler) Round(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 63)
+	if err != nil || id == 0 {
+		response.Error(c, apperr.New(apperr.CodeValidation, "common.validation", "invalid round id"))
+		return
+	}
+	result, err := h.svc.Round(c.Request.Context(), id)
 	if err != nil {
 		response.Error(c, err)
 		return

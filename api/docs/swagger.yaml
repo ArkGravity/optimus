@@ -1297,6 +1297,147 @@ definitions:
       status:
         type: string
     type: object
+  internal_modules_assets_sync_runs.RoundDetail:
+    properties:
+      as_of:
+        type: string
+      close_reason:
+        type: string
+      cloud_account_id:
+        type: integer
+      cloud_account_name:
+        type: string
+      coverage:
+        type: number
+      current_revision:
+        type: integer
+      empty:
+        type: integer
+      failed:
+        type: integer
+      finished_at:
+        type: string
+      interrupted:
+        type: integer
+      omitted:
+        type: integer
+      pending:
+        type: integer
+      planned:
+        type: integer
+      planning:
+        $ref: '#/definitions/internal_modules_assets_sync_runs.RoundPlanning'
+      provider:
+        type: string
+      round_id:
+        type: integer
+      running:
+        type: integer
+      scope_revision:
+        type: integer
+      started_at:
+        type: string
+      state:
+        type: string
+      succeeded:
+        type: integer
+      trigger:
+        type: string
+      units:
+        items:
+          $ref: '#/definitions/internal_modules_assets_sync_runs.RoundUnit'
+        type: array
+      unplanned_runs:
+        items:
+          $ref: '#/definitions/internal_modules_assets_sync_runs.Summary'
+        type: array
+    type: object
+  internal_modules_assets_sync_runs.RoundItem:
+    properties:
+      close_reason:
+        type: string
+      cloud_account_id:
+        type: integer
+      cloud_account_name:
+        type: string
+      coverage:
+        type: number
+      current_revision:
+        type: integer
+      empty:
+        type: integer
+      failed:
+        type: integer
+      finished_at:
+        type: string
+      interrupted:
+        type: integer
+      omitted:
+        type: integer
+      pending:
+        type: integer
+      planned:
+        type: integer
+      planning:
+        $ref: '#/definitions/internal_modules_assets_sync_runs.RoundPlanning'
+      provider:
+        type: string
+      round_id:
+        type: integer
+      running:
+        type: integer
+      scope_revision:
+        type: integer
+      started_at:
+        type: string
+      state:
+        type: string
+      succeeded:
+        type: integer
+      trigger:
+        type: string
+    type: object
+  internal_modules_assets_sync_runs.RoundPlanning:
+    properties:
+      error_code:
+        type: integer
+      finished_at:
+        type: string
+      status:
+        type: string
+    type: object
+  internal_modules_assets_sync_runs.RoundUnit:
+    properties:
+      error_code:
+        type: integer
+      finished_at:
+        type: string
+      identity:
+        type: string
+      items_seen:
+        type: integer
+      region:
+        type: string
+      run_id:
+        type: integer
+      started_at:
+        type: string
+      state:
+        type: string
+      zone:
+        type: string
+    type: object
+  internal_modules_assets_sync_runs.RoundsPage:
+    properties:
+      as_of:
+        type: string
+      items:
+        items:
+          $ref: '#/definitions/internal_modules_assets_sync_runs.RoundItem'
+        type: array
+      total:
+        type: integer
+    type: object
   internal_modules_assets_sync_runs.Summary:
     properties:
       cloud_account_id:
@@ -4384,6 +4525,130 @@ paths:
       security:
       - BearerAuth: []
       summary: Sync health
+      tags:
+      - assets
+  /assets/sync-rounds:
+    get:
+      description: 'Rounds of live accounts the caller reads whole, newest admitted
+        first (id DESC). State and unit counts are derived at one database as_of returned
+        with the page: legacy|skipped|planning|planning_interrupted|planning_failed|running|complete|partial.
+        latest keeps the latest head per account by admission order (round heads before
+        legacy heads). Coverage is succeeded/planned for running, complete and partial
+        rounds, otherwise null.'
+      parameters:
+      - description: filter by cloud account
+        in: query
+        name: account_id
+        type: integer
+      - description: aws|aliyun|gcp
+        in: query
+        name: provider
+        type: string
+      - description: legacy|skipped|planning|planning_interrupted|planning_failed|running|complete|partial
+        in: query
+        name: state
+        type: string
+      - default: false
+        description: only the latest head per account, applied before state
+        in: query
+        name: latest
+        type: boolean
+      - default: true
+        description: include skipped rounds, applied before latest
+        in: query
+        name: skipped
+        type: boolean
+      - default: 1
+        description: page
+        in: query
+        name: page
+        type: integer
+      - default: 20
+        description: page size
+        in: query
+        maximum: 200
+        name: size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_sync_runs.RoundsPage'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: List sync rounds
+      tags:
+      - assets
+  /assets/sync-rounds/{id}:
+    get:
+      description: One round (a planning head of a live account the caller reads whole)
+        with units in plan order (identity, region, zone, state ok|empty|failed|running|interrupted|pending|omitted,
+        run_id, times, items, error_code) and unplanned_runs (expected empty), derived
+        at the returned as_of. Any other id is not found alike.
+      parameters:
+      - description: round id (planning head run id)
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_sync_runs.RoundDetail'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Get sync round
       tags:
       - assets
   /assets/sync-runs:

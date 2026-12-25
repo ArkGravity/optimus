@@ -92,17 +92,20 @@ func list(db *gorm.DB, readable string, readableArgs []any, filter ListFilter) (
 
 	items := make([]Summary, len(rows))
 	for i := range rows {
-		row := rows[i]
-		items[i] = Summary{
-			ID: row.ID, CloudAccountID: row.CloudAccountID, CloudAccountName: row.CloudAccountName,
-			Provider: row.Provider, LocationType: row.LocationType, Location: row.Location, ScopeRevision: row.ScopeRevision,
-			Region: row.Region, ResourceType: row.ResourceType, StartedAt: row.StartedAt,
-			FinishedAt: row.FinishedAt, Status: row.Status, ItemsSeen: row.ItemsSeen,
-			ItemsSoftDeleted: row.ItemsSoftDeleted, Error: row.Error, ErrorCode: row.ErrorCode,
-			Trigger: row.Trigger, TriggeredByUserID: row.TriggeredByUserID,
-		}
+		items[i] = toSummary(rows[i].AssetsSyncRun, rows[i].CloudAccountName)
 	}
 	return items, total, nil
+}
+
+func toSummary(row models.AssetsSyncRun, accountName string) Summary {
+	return Summary{
+		ID: row.ID, CloudAccountID: row.CloudAccountID, CloudAccountName: accountName,
+		Provider: row.Provider, LocationType: row.LocationType, Location: row.Location, ScopeRevision: row.ScopeRevision,
+		Region: row.Region, ResourceType: row.ResourceType, StartedAt: row.StartedAt,
+		FinishedAt: row.FinishedAt, Status: row.Status, ItemsSeen: row.ItemsSeen,
+		ItemsSoftDeleted: row.ItemsSoftDeleted, Error: row.Error, ErrorCode: row.ErrorCode,
+		Trigger: row.Trigger, TriggeredByUserID: row.TriggeredByUserID,
+	}
 }
 
 // UnitRequest admits one unit attempt under a planning head.
