@@ -204,8 +204,8 @@ def smoke(image, version, arch, artifacts, workspace, protect_cleanup):
             if not password:
                 raise RuntimeError("seed did not print one structured initial password")
             http_smoke(f"http://127.0.0.1:{http_port}", version, password)
-            if sql("SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'") != "39" or sql("SELECT max(version_id) FROM goose_db_version WHERE is_applied") != "26":
-                raise RuntimeError("fresh baseline must contain 38 business tables and Goose head 26")
+            if sql("SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'") != "40" or sql("SELECT max(version_id) FROM goose_db_version WHERE is_applied") != "27":
+                raise RuntimeError("fresh baseline must contain 39 business tables and Goose head 27")
             snapshot_query = "SELECT (SELECT count(*) FROM users WHERE username='admin'),(SELECT count(*) FROM menus),(SELECT count(DISTINCT code) FROM menus)"
             snapshot = sql(snapshot_query)
             if not snapshot.startswith("1|") or snapshot.split("|")[1] != snapshot.split("|")[2]:

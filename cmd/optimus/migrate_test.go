@@ -26,7 +26,7 @@ func TestRunGoose_UpAppliesAllMigrations(t *testing.T) {
 	var maxVersion int64
 	require.NoError(t,
 		db.QueryRow("SELECT MAX(version_id) FROM goose_db_version").Scan(&maxVersion))
-	require.Equal(t, int64(26), maxVersion, "current schema must end at 00026")
+	require.Equal(t, int64(27), maxVersion, "current schema must end at 00027")
 
 	rows, err := db.Query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name")
 	require.NoError(t, err)
@@ -45,7 +45,7 @@ func TestRunGoose_UpAppliesAllMigrations(t *testing.T) {
 		"cloud_accounts", "aws_instances", "aws_vpcs", "aws_subnets", "aws_databases", "assets_sync_runs", "aws_security_groups",
 		"aliyun_instances", "aliyun_vpcs", "aliyun_vswitches", "aliyun_databases", "aliyun_security_groups",
 		"gcp_instances", "gcp_networks", "gcp_subnets", "gcp_databases", "gcp_firewalls",
-		"user_groups", "user_group_members", "asset_access_policies",
+		"user_groups", "user_group_members", "asset_access_policies", "assets_sync_units",
 	}, tables)
 
 }

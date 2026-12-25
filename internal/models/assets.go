@@ -4,6 +4,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -140,6 +141,39 @@ type AssetsSyncRun struct {
 	Trigger           string `gorm:"size:16;not null"`
 	TriggeredByUserID *uint64
 	CreatedAt         time.Time
+	// Round columns (00027). Pointers so gorm writes NULL, never '{}' or 0;
+	// RoundVersion NULL marks legacy provenance.
+	ParentRunID  *uint64      `gorm:"column:parent_run_id"`
+	PlannedUnits *StringArray `gorm:"column:planned_units;type:text[]"`
+	Attempt      *int64       `gorm:"column:attempt"`
+	ExpiresAt    *time.Time   `gorm:"column:expires_at"`
+	ClosedAt     *time.Time   `gorm:"column:closed_at"`
+	CloseReason  *string      `gorm:"column:close_reason;size:24"`
+	RoundVersion *int16       `gorm:"column:round_version"`
 }
 
 func (AssetsSyncRun) TableName() string { return "assets_sync_runs" }
+
+// AssetsSyncUnit is the per-(account, canonical unit) fence and recording
+// state; it is never pruned with runs.
+type AssetsSyncUnit struct {
+	CloudAccountID  uint64 `gorm:"column:cloud_account_id;primaryKey;autoIncrement:false"`
+	ResourceType    string `gorm:"size:16;primaryKey"`
+	LocationType    string `gorm:"size:16;primaryKey"`
+	Location        string `gorm:"type:text;primaryKey"`
+	Region          string `gorm:"size:64;not null;default:''"`
+	Zone            string `gorm:"size:64;not null;default:''"`
+	AcceptedAttempt *int64
+	// pgx returns nonfinite timestamps as strings, so -infinity sentinels need
+	// pgtype rather than time.Time.
+	AcceptedSweepAt       pgtype.Timestamptz `gorm:"column:accepted_sweep_at;not null"`
+	AcceptedRunID         *uint64            `gorm:"column:accepted_run_id"`
+	AcceptedScopeRevision *int64
+	// 1B-2 recording state, NULL until used.
+	ChangeBaselineAt    *time.Time
+	ChangeBaselineRunID *uint64 `gorm:"column:change_baseline_run_id"`
+	ChangeGapStartedAt  *time.Time
+	ChangeGapEndedAt    *time.Time
+}
+
+func (AssetsSyncUnit) TableName() string { return "assets_sync_units" }

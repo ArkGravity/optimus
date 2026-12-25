@@ -257,8 +257,8 @@ elif args[0] == "compose":
         else: print(json.dumps({"password":"synthetic-test-password"}))
     elif "exec" in args:
         query = args[-1]
-        if "information_schema" in query: print("39")
-        elif "max(version_id)" in query: print("26")
+        if "information_schema" in query: print("40")
+        elif "max(version_id)" in query: print("27")
         else: print("1|35|35")
     elif "run" in args:
         if args[-1] == "version": print("v1.2.3")
