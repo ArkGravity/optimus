@@ -14,6 +14,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/modules/assets/account"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
+	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/unitspec"
 )
 
@@ -43,18 +44,45 @@ type UnitSettler interface {
 	FinishUnitSuccessTx(ctx context.Context, tx *gorm.DB, runID uint64, attempt int64, seen, softDeleted int32) error
 }
 
-// PublishDeps carries the run finisher and the optional observer. Observer is
-// nil until change recording exists; Runs is not yet used inside the
-// transaction (success is still finished by the engine afterwards).
+// PublishDeps carries the run finisher and the optional observer. Runs is
+// required: the guarded unit success is the last statement of the publish
+// transaction. Observer is nil until change recording exists.
 type PublishDeps struct {
 	Runs     UnitSettler
 	Observer PublishObserver
 }
 
+// ErrCommitUnknown reports that the publish transaction reached its commit
+// but the outcome is not known to the caller: the commit failed or its
+// acknowledgement was lost. The caller resolves it from the run row and never
+// republishes.
+var ErrCommitUnknown = errors.New("publish commit outcome unknown")
+
+// publishFailpoint is a test seam, nil in production. "after_prune" and
+// "at_guarded_update" run inside the transaction (after the publisher and
+// right before the guarded success); an error there is an ordinary rollback.
+// "before_commit" runs after the guarded success: an error rolls the
+// transaction back explicitly and returns ErrCommitUnknown. "after_commit"
+// runs after a successful commit: an error returns ErrCommitUnknown.
+var publishFailpoint func(stage string, runID uint64) error
+
+func publishStage(stage string, runID uint64) error {
+	if publishFailpoint == nil {
+		return nil
+	}
+	return publishFailpoint(stage, runID)
+}
+
 // PublishSnapshot commits one unit's snapshot in a single transaction:
-// scope lock, attempt fence check, publisher, sweep verification and fence
-// advance. Any failure rolls everything back, including a new fence row.
+// scope lock, attempt fence check, publisher, sweep verification, fence
+// advance and the guarded unit success. Any failure before commit rolls
+// everything back, including a new fence row, and leaves the run running for
+// the caller's failure path. A failed or unacknowledged commit returns
+// ErrCommitUnknown.
 func PublishSnapshot(ctx context.Context, db *gorm.DB, deps PublishDeps, unit Unit, snapshot Snapshot, s Settlement) (Stats, error) {
+	if deps.Runs == nil {
+		return Stats{}, errors.New("publish requires a unit settler")
+	}
 	if !snapshot.Complete || snapshot.Publish == nil {
 		return Stats{}, ErrIncompleteSnapshot
 	}
@@ -62,37 +90,84 @@ func PublishSnapshot(ctx context.Context, db *gorm.DB, deps PublishDeps, unit Un
 		unit.SweepAt.IsZero() || !unit.SweepAt.Equal(snapshot.SweepAt) || !unit.SweepAt.Equal(s.SweepAt) {
 		return Stats{}, ErrStaleAttempt
 	}
-	var stats Stats
-	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := account.LockScopeTx(ctx, tx, unit.Scope, unitLocation(unit)); err != nil {
-			return err
+	tx := db.WithContext(ctx).Begin()
+	if tx.Error != nil {
+		return Stats{}, fenceDBError(tx.Error)
+	}
+	done := false
+	defer func() {
+		// Covers panics and every early return; a no-op after commit.
+		if !done {
+			tx.Rollback()
 		}
-		if err := checkFenceTx(ctx, tx, unit, snapshot, s); err != nil {
-			return err
+	}()
+	stats, err := publishTx(ctx, tx, deps, unit, snapshot, s)
+	if err != nil {
+		done = true
+		tx.Rollback()
+		return Stats{}, err
+	}
+	if err := publishStage("before_commit", s.RunID); err != nil {
+		done = true
+		tx.Rollback()
+		return Stats{}, ErrCommitUnknown
+	}
+	done = true
+	if err := tx.Commit().Error; err != nil {
+		return Stats{}, ErrCommitUnknown
+	}
+	if err := publishStage("after_commit", s.RunID); err != nil {
+		return Stats{}, ErrCommitUnknown
+	}
+	return stats, nil
+}
+
+func publishTx(ctx context.Context, tx *gorm.DB, deps PublishDeps, unit Unit, snapshot Snapshot, s Settlement) (Stats, error) {
+	if _, err := account.LockScopeTx(ctx, tx, unit.Scope, unitLocation(unit)); err != nil {
+		return Stats{}, err
+	}
+	if err := checkFenceTx(ctx, tx, unit, snapshot, s); err != nil {
+		return Stats{}, err
+	}
+	if deps.Observer != nil {
+		if err := deps.Observer.BeforePublish(ctx, tx, unit); err != nil {
+			return Stats{}, err
 		}
-		if deps.Observer != nil {
-			if err := deps.Observer.BeforePublish(ctx, tx, unit); err != nil {
-				return err
-			}
-		}
-		var err error
-		if stats, err = snapshot.Publish(ctx, tx); err != nil {
-			return err
-		}
-		if err := verifySweepTx(ctx, tx, unit, snapshot); err != nil {
-			return err
-		}
-		if deps.Observer != nil {
-			if err := deps.Observer.AfterPublish(ctx, tx, unit, stats); err != nil {
-				return err
-			}
-		}
-		return advanceFenceTx(ctx, tx, unit, snapshot, s)
-	})
+	}
+	stats, err := snapshot.Publish(ctx, tx)
 	if err != nil {
 		return Stats{}, err
 	}
+	if err := publishStage("after_prune", s.RunID); err != nil {
+		return Stats{}, fenceDBError(err)
+	}
+	if err := verifySweepTx(ctx, tx, unit, snapshot); err != nil {
+		return Stats{}, err
+	}
+	if deps.Observer != nil {
+		if err := deps.Observer.AfterPublish(ctx, tx, unit, stats); err != nil {
+			return Stats{}, err
+		}
+	}
+	if err := advanceFenceTx(ctx, tx, unit, snapshot, s); err != nil {
+		return Stats{}, err
+	}
+	if err := publishStage("at_guarded_update", s.RunID); err != nil {
+		return Stats{}, fenceDBError(err)
+	}
+	if err := deps.Runs.FinishUnitSuccessTx(ctx, tx, s.RunID, s.Attempt, saturatingInt32(stats.Seen), saturatingInt32(stats.SoftDeleted)); err != nil {
+		return Stats{}, settlementError(err)
+	}
 	return stats, nil
+}
+
+// settlementError keeps the guarded-success sentinels for classification and
+// turns any other failure into the safe database error.
+func settlementError(err error) error {
+	if errors.Is(err, runs.ErrRunNotRunning) || errors.Is(err, runs.ErrRunInterrupted) || errors.Is(err, runs.ErrAttemptMismatch) {
+		return err
+	}
+	return fenceDBError(err)
 }
 
 func unitLocation(unit Unit) resource.Location {

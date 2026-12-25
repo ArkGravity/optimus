@@ -12,7 +12,7 @@ import (
 // finishChild marks a unit run terminal, as its own finaliser would.
 func (f *expiryFixture) finishChild(id uint64) {
 	f.t.Helper()
-	require.NoError(f.t, f.repo.Finish(context.Background(), id, FinishRequest{Status: "success"}))
+	require.NoError(f.t, finishForTest(f.t, f.gdb, id, FinishRequest{Status: "success"}))
 }
 
 func TestAdmissionVsClosureSerialised(t *testing.T) {
@@ -57,7 +57,7 @@ func TestAdmissionVsClosureSerialised(t *testing.T) {
 			done <- result{outcome, err}
 		}()
 		waitForLockWait(t, f.gdb)
-		require.NoError(t, NewRepo(tx).Finish(context.Background(), run.ID, FinishRequest{Status: "success"}))
+		require.NoError(t, NewRepo(tx).FinishUnitSuccessTx(context.Background(), tx, run.ID, run.Attempt, 0, 0))
 		require.NoError(t, tx.Commit().Error)
 		got := <-done
 		require.NoError(t, got.err)
@@ -76,7 +76,7 @@ func TestCloseRoundCompletedKeepsPlanningSuccess(t *testing.T) {
 	database, err := f.repo.InsertUnit(ctx, dbReq)
 	require.NoError(t, err)
 	f.finishChild(instance.ID)
-	require.NoError(t, f.repo.Finish(ctx, database.ID, FinishRequest{Status: "failed", Error: "asset collection failed", ErrorCode: 43208}))
+	require.NoError(t, finishForTest(t, f.gdb, database.ID, FinishRequest{Status: "failed", Error: "asset collection failed", ErrorCode: 43208}))
 	before := f.row(head.ID)
 
 	outcome, err := f.repo.CloseRound(ctx, head.ID, StopNone)

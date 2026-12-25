@@ -51,6 +51,9 @@ type Engine struct {
 	registry       *Registry
 	accountTimeout time.Duration
 	logger         *slog.Logger
+	// resolveOutcome resolves an unknown publish commit from the attempt's
+	// run row; it defaults to runs.Repo.ResolveUnitOutcome.
+	resolveOutcome func(ctx context.Context, runID uint64, attempt int64) (runs.Resolution, string, error)
 }
 
 // SetLogger enables operator diagnostics for failed sync units. A nil logger
@@ -125,28 +128,17 @@ func finishContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(base, syncRunFinishTimeout)
 }
 
-// finishRunFailpoint is a test seam, nil in production: a non-nil error
-// simulates a lost finaliser, leaving the run as stored.
-var finishRunFailpoint func(runID uint64) error
-
-func (e *Engine) finishRun(ctx context.Context, runID uint64, request runs.FinishRequest) error {
-	if finishRunFailpoint != nil {
-		if err := finishRunFailpoint(runID); err != nil {
-			return safeDatabaseError()
-		}
-	}
-	finishCtx, cancel := finishContext(ctx)
-	defer cancel()
-	if err := e.runs.Finish(finishCtx, runID, request); err != nil {
-		return safeDatabaseError()
-	}
-	return nil
-}
+// beforeFinalise is a test seam, nil in production, called before every
+// failure finalisation of a run (counting finaliser calls).
+var beforeFinalise func(runID uint64)
 
 // finalise runs a guarded finalisation and interprets its outcome. A run
 // that is already final, or belongs to another attempt, is left as stored and
 // only logged; other errors become the safe database error.
 func (e *Engine) finalise(ctx context.Context, runID uint64, finish func(context.Context) (runs.Outcome, error)) (runs.Outcome, error) {
+	if beforeFinalise != nil {
+		beforeFinalise(runID)
+	}
 	finishCtx, cancel := finishContext(ctx)
 	defer cancel()
 	outcome, err := finish(finishCtx)

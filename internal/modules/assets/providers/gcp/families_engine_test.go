@@ -157,7 +157,7 @@ func TestEngineAllGCPFamiliesSDKToNativeTables(t *testing.T) {
 	snapshot, err := p.Fetch(context.Background(), admitted, key)
 	require.NoError(t, err)
 	require.NoError(t, gdb.Model(&row).Updates(map[string]any{"enabled_regions": models.StringArray{"europe-west1"}, "scope_revision": row.ScopeRevision + 1}).Error)
-	_, err = assetsync.PublishSnapshot(context.Background(), gdb, assetsync.PublishDeps{}, admitted, snapshot, settlement)
+	_, err = assetsync.PublishSnapshot(context.Background(), gdb, assetsync.PublishDeps{Runs: runs.NewRepo(gdb)}, admitted, snapshot, settlement)
 	require.ErrorIs(t, err, account.ErrScopeIneligible)
 	require.NoError(t, gdb.First(&revivedFirewall).Error)
 	require.NoError(t, gdb.Find(&recorded).Error)

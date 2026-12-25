@@ -274,23 +274,48 @@ type FinishRequest struct {
 	ErrorCode        int32
 }
 
-func (r *Repo) Finish(ctx context.Context, id uint64, req FinishRequest) error {
-	now := time.Now()
-	result := r.db.WithContext(ctx).Model(&models.AssetsSyncRun{}).
-		Where("id = ? AND status = ?", id, "running").
-		Updates(map[string]any{
-			"finished_at":       &now,
-			"status":            req.Status,
-			"items_seen":        req.ItemsSeen,
-			"items_softdeleted": req.ItemsSoftDeleted,
-			"error":             req.Error,
-			"error_code":        req.ErrorCode,
-		})
+// FinishUnitSuccessTx records unit success inside the caller's publish
+// transaction, after the snapshot and the fence advance. It locks the run row
+// and then decides: missing or terminal → ErrRunNotRunning; expired at
+// clock_timestamp() after the lock → ErrRunInterrupted (expiry outranks the
+// attempt check, spec N2); another attempt → ErrAttemptMismatch; otherwise
+// success with the counts, exactly one row. No error path writes anything, so
+// the caller's rollback discards the snapshot and its failure path records
+// the outcome. The success is durable only when the caller commits.
+func (r *Repo) FinishUnitSuccessTx(ctx context.Context, tx *gorm.DB, runID uint64, attempt int64, seen, softDeleted int32) error {
+	db := tx.WithContext(ctx)
+	locked, ok, err := lockRunTx(db, runID)
+	if err != nil {
+		return err
+	}
+	if !ok || locked.ResourceType == "planning" || locked.Status != "running" {
+		return ErrRunNotRunning
+	}
+	expired, args := r.expiredSQL("r", "clock_timestamp()")
+	var isExpired []bool
+	if err := db.Raw(`SELECT `+expired+` FROM assets_sync_runs r WHERE r.id = ?`, append(args, runID)...).Scan(&isExpired).Error; err != nil {
+		return err
+	}
+	if len(isExpired) != 1 || isExpired[0] {
+		return ErrRunInterrupted
+	}
+	if locked.Attempt == nil || *locked.Attempt != attempt {
+		return ErrAttemptMismatch
+	}
+	// The update keeps its own expiry guard, so expiry reached between the two
+	// statements still refuses the success.
+	result := db.Exec(`UPDATE assets_sync_runs r
+SET status = 'success', finished_at = clock_timestamp(), items_seen = ?, items_softdeleted = ?
+WHERE r.id = ? AND r.status = 'running' AND r.attempt = ? AND NOT (`+expired+`)`,
+		append([]any{seen, softDeleted, runID, attempt}, args...)...)
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected != 1 {
-		return ErrRunNotRunning
+		return ErrRunInterrupted
+	}
+	if afterGuardedUpdate != nil {
+		afterGuardedUpdate(runID)
 	}
 	return nil
 }

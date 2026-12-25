@@ -37,7 +37,7 @@ func TestRepoInsertFinishAndPrune(t *testing.T) {
 	id := head.ID
 	require.NotZero(t, id)
 
-	require.NoError(t, repo.Finish(context.Background(), id, FinishRequest{
+	require.NoError(t, finishForTest(t, gdb, id, FinishRequest{
 		Status:           "success",
 		ItemsSeen:        2,
 		ItemsSoftDeleted: 1,
@@ -52,8 +52,8 @@ func TestRepoInsertFinishAndPrune(t *testing.T) {
 	require.EqualValues(t, 1, row.ScopeRevision)
 	require.EqualValues(t, 2, row.ItemsSeen)
 	require.EqualValues(t, 1, row.ItemsSoftDeleted)
-	require.Error(t, repo.Finish(context.Background(), id, FinishRequest{Status: "failed"}))
-	require.Error(t, repo.Finish(context.Background(), id+999, FinishRequest{Status: "failed"}))
+	require.Error(t, finishForTest(t, gdb, id, FinishRequest{Status: "failed"}))
+	require.Error(t, finishForTest(t, gdb, id+999, FinishRequest{Status: "failed"}))
 
 	require.NoError(t, gdb.Model(&row).Update("started_at", time.Now().AddDate(0, 0, -31)).Error)
 	pruned, err := repo.Prune(context.Background(), 30)
@@ -70,7 +70,7 @@ func TestRepoScopeDefaultsUseAuthoritativeDeletedAccountAndFilters(t *testing.T)
 	repo := NewRepo(gdb)
 	head, err := repo.InsertPlanning(context.Background(), PlanningRequest{CloudAccountID: account.ID, Provider: "aliyun", ScopeRevision: 7, Trigger: "test", Timeout: 15 * time.Minute})
 	require.NoError(t, err)
-	require.NoError(t, repo.Finish(context.Background(), head.ID, FinishRequest{Status: "skipped"}))
+	require.NoError(t, finishForTest(t, gdb, head.ID, FinishRequest{Status: "skipped"}))
 	items, total, err := repo.List(context.Background(), scope.System(), ListFilter{Provider: "aliyun", LocationType: "global", Location: "global", Page: 1, Size: 20})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)

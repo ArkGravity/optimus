@@ -127,7 +127,7 @@ func TestFenceStaleAttemptRejected(t *testing.T) {
 			if winner == "non-empty" {
 				ids = []string{"b-row"}
 			}
-			_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{}, b, instanceSnapshot(b, ids...), sb)
+			_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, b, instanceSnapshot(b, ids...), sb)
 			require.NoError(t, err)
 			rowsBefore, fenceBefore := instanceStates(t, gdb), readFence(t, gdb, unit)
 			require.NotNil(t, fenceBefore)
@@ -135,7 +135,7 @@ func TestFenceStaleAttemptRejected(t *testing.T) {
 			require.Equal(t, sb.RunID, *fenceBefore.AcceptedRunID)
 
 			// The older fetch would revive "old" and add its own row.
-			_, err = PublishSnapshot(context.Background(), gdb, PublishDeps{}, a, instanceSnapshot(a, "old", "a-row"), sa)
+			_, err = PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, a, instanceSnapshot(a, "old", "a-row"), sa)
 			require.ErrorIs(t, err, ErrStaleAttempt)
 			require.Equal(t, rowsBefore, instanceStates(t, gdb))
 			require.Equal(t, fenceBefore, readFence(t, gdb, unit))
@@ -148,9 +148,9 @@ func TestFenceOrderedAttemptsBothSucceed(t *testing.T) {
 	a, sa := admitTestUnit(t, gdb, unit)
 	b, sb := admitTestUnit(t, gdb, unit)
 	require.True(t, b.SweepAt.After(a.SweepAt))
-	_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{}, a, instanceSnapshot(a, "x"), sa)
+	_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, a, instanceSnapshot(a, "x"), sa)
 	require.NoError(t, err)
-	_, err = PublishSnapshot(context.Background(), gdb, PublishDeps{}, b, instanceSnapshot(b, "x"), sb)
+	_, err = PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, b, instanceSnapshot(b, "x"), sb)
 	require.NoError(t, err)
 	fence := readFence(t, gdb, unit)
 	require.Equal(t, b.Attempt, *fence.AcceptedAttempt)
@@ -168,7 +168,7 @@ func TestFenceEqualOrReversedSweepRejected(t *testing.T) {
 			require.NoError(t, gdb.Exec(`INSERT INTO assets_sync_units (cloud_account_id, resource_type, location_type, location, region, accepted_attempt, accepted_sweep_at)
 VALUES (?, ?, ?, ?, ?, ?, ?::timestamptz + ?::interval)`, unit.Scope.AccountID, unit.ResourceType, unit.LocationType, unit.Location, unit.Region, b.Attempt-1, b.SweepAt, offset).Error)
 			before := readFence(t, gdb, unit)
-			_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{}, b, instanceSnapshot(b, "x"), sb)
+			_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, b, instanceSnapshot(b, "x"), sb)
 			require.ErrorIs(t, err, ErrStaleAttempt)
 			require.Equal(t, before, readFence(t, gdb, unit))
 			require.Empty(t, instanceStates(t, gdb))
@@ -179,10 +179,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?::timestamptz + ?::interval)`, unit.Scope.AccountID, 
 func TestFencePruneBoundaryMovesForward(t *testing.T) {
 	gdb, _, unit := awsFenceAccount(t)
 	a, sa := admitTestUnit(t, gdb, unit)
-	_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{}, a, instanceSnapshot(a, "kept", "gone"), sa)
+	_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, a, instanceSnapshot(a, "kept", "gone"), sa)
 	require.NoError(t, err)
 	b, sb := admitTestUnit(t, gdb, unit)
-	stats, err := PublishSnapshot(context.Background(), gdb, PublishDeps{}, b, instanceSnapshot(b, "kept"), sb)
+	stats, err := PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, b, instanceSnapshot(b, "kept"), sb)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, stats.SoftDeleted)
 	states := instanceStates(t, gdb)
@@ -246,7 +246,7 @@ func TestFenceRolloutInitFromLastSeen(t *testing.T) {
 			observed = true
 			require.True(t, fenceSweepEquals(t, tx, unit, latest), "tombstones count and neighbours do not")
 		})
-		_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{}, unit, zonePruneSnapshot(unit), settlement)
+		_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, unit, zonePruneSnapshot(unit), settlement)
 		require.ErrorIs(t, err, ErrStaleAttempt)
 		require.True(t, observed)
 		require.Nil(t, readFence(t, gdb, unit), "the rollout insert rolls back with the rejected attempt")
@@ -265,7 +265,7 @@ func TestFenceRolloutInitFromLastSeen(t *testing.T) {
 		setFenceInitObserved(t, func(tx *gorm.DB) {
 			require.True(t, fenceSweepEquals(t, tx, unit, latest))
 		})
-		stats, err := PublishSnapshot(context.Background(), gdb, PublishDeps{}, unit, zonePruneSnapshot(unit), settlement)
+		stats, err := PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, unit, zonePruneSnapshot(unit), settlement)
 		require.NoError(t, err)
 		require.EqualValues(t, 1, stats.SoftDeleted)
 		require.True(t, fenceSweepEquals(t, gdb, unit, unit.SweepAt))
@@ -285,7 +285,7 @@ func TestFenceRolloutInitFromLastSeen(t *testing.T) {
 			require.NoError(t, tx.Where("cloud_account_id = ? AND resource_type = ?", row.ID, "network").First(&model).Error)
 			require.Equal(t, pgtype.NegativeInfinity, model.AcceptedSweepAt.InfinityModifier)
 		})
-		_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{}, unit, Snapshot{Complete: true, Attempt: unit.Attempt, SweepAt: unit.SweepAt, Publish: func(context.Context, *gorm.DB) (Stats, error) { return Stats{}, nil }}, settlement)
+		_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, unit, Snapshot{Complete: true, Attempt: unit.Attempt, SweepAt: unit.SweepAt, Publish: func(context.Context, *gorm.DB) (Stats, error) { return Stats{}, nil }}, settlement)
 		require.NoError(t, err)
 		require.True(t, fenceSweepEquals(t, gdb, unit, unit.SweepAt))
 	})
@@ -300,7 +300,7 @@ func TestSyncUnitGormWritesNegativeInfinity(t *testing.T) {
 		AcceptedSweepAt: pgtype.Timestamptz{Valid: true, InfinityModifier: pgtype.NegativeInfinity}}).Error)
 	require.Equal(t, "-infinity", readFence(t, gdb, unit).AcceptedSweep)
 	admitted, settlement := admitTestUnit(t, gdb, unit)
-	_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{}, admitted, instanceSnapshot(admitted), settlement)
+	_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, admitted, instanceSnapshot(admitted), settlement)
 	require.NoError(t, err)
 	require.True(t, fenceSweepEquals(t, gdb, unit, admitted.SweepAt))
 }
@@ -326,7 +326,7 @@ func TestFenceSettlementMismatch(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			gdb, _, unit := awsFenceAccount(t)
 			first, sFirst := admitTestUnit(t, gdb, unit)
-			_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{}, first, instanceSnapshot(first, "x"), sFirst)
+			_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, first, instanceSnapshot(first, "x"), sFirst)
 			require.NoError(t, err)
 			database := regionUnit("database", "us-east-1")
 			database.Scope = unit.Scope
@@ -339,7 +339,7 @@ func TestFenceSettlementMismatch(t *testing.T) {
 			}}
 			change(&admitted, &snap, &settlement, sOther)
 			rowsBefore, fenceBefore := instanceStates(t, gdb), readFence(t, gdb, unit)
-			_, err = PublishSnapshot(context.Background(), gdb, PublishDeps{}, admitted, snap, settlement)
+			_, err = PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, admitted, snap, settlement)
 			require.ErrorIs(t, err, ErrStaleAttempt)
 			require.False(t, published)
 			require.Equal(t, rowsBefore, instanceStates(t, gdb))
@@ -351,7 +351,7 @@ func TestFenceSettlementMismatch(t *testing.T) {
 func TestVerifySweepRejectsForeignTimestamp(t *testing.T) {
 	gdb, row, unit := awsFenceAccount(t)
 	unit, settlement := admitTestUnit(t, gdb, unit)
-	_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{}, unit, Snapshot{Complete: true, Attempt: unit.Attempt, SweepAt: unit.SweepAt, Publish: func(ctx context.Context, tx *gorm.DB) (Stats, error) {
+	_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, unit, Snapshot{Complete: true, Attempt: unit.Attempt, SweepAt: unit.SweepAt, Publish: func(ctx context.Context, tx *gorm.DB) (Stats, error) {
 		// A publisher consulting the host clock instead of the fenced sweep time.
 		err := tx.WithContext(ctx).Create(&models.AWSInstance{CloudAccountID: row.ID, Region: unit.Region, InstanceID: "host-clock", LastSeenAt: time.Now()}).Error
 		return Stats{Seen: 1}, err
@@ -368,10 +368,10 @@ func TestVerifySweepRejectsForeignTimestamp(t *testing.T) {
 func TestFenceEmptySuccessAdvances(t *testing.T) {
 	gdb, row, unit := awsFenceAccount(t)
 	first, sFirst := admitTestUnit(t, gdb, unit)
-	_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{}, first, instanceSnapshot(first, "x"), sFirst)
+	_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, first, instanceSnapshot(first, "x"), sFirst)
 	require.NoError(t, err)
 	next, sNext := admitTestUnit(t, gdb, unit)
-	stats, err := PublishSnapshot(context.Background(), gdb, PublishDeps{}, next, instanceSnapshot(next), sNext)
+	stats, err := PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, next, instanceSnapshot(next), sNext)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, stats.SoftDeleted)
 	fence := readFence(t, gdb, unit)
@@ -389,7 +389,7 @@ func TestFenceRowIsNotLiveScope(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			gdb, row, unit := awsFenceAccount(t)
 			first, sFirst := admitTestUnit(t, gdb, unit)
-			_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{}, first, instanceSnapshot(first, "x"), sFirst)
+			_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, first, instanceSnapshot(first, "x"), sFirst)
 			require.NoError(t, err)
 			next, sNext := admitTestUnit(t, gdb, unit)
 			switch change {
@@ -400,7 +400,7 @@ func TestFenceRowIsNotLiveScope(t *testing.T) {
 			}
 			before := readFence(t, gdb, unit)
 			require.NotNil(t, before)
-			_, err = PublishSnapshot(context.Background(), gdb, PublishDeps{}, next, instanceSnapshot(next), sNext)
+			_, err = PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, next, instanceSnapshot(next), sNext)
 			require.ErrorIs(t, err, account.ErrScopeIneligible)
 			require.Equal(t, before, readFence(t, gdb, unit))
 		})

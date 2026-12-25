@@ -351,7 +351,7 @@ func TestPublishSnapshotReturnsZeroStatsAfterRollback(t *testing.T) {
 	unit := regionUnit("instance", "us-east-1")
 	unit.Scope = account.CaptureScope(*row)
 	unit, settlement := admitTestUnit(t, gdb, unit)
-	stats, err := PublishSnapshot(context.Background(), gdb, PublishDeps{}, unit, Snapshot{Complete: true, Attempt: unit.Attempt, SweepAt: unit.SweepAt, Publish: func(ctx context.Context, tx *gorm.DB) (Stats, error) {
+	stats, err := PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, unit, Snapshot{Complete: true, Attempt: unit.Attempt, SweepAt: unit.SweepAt, Publish: func(ctx context.Context, tx *gorm.DB) (Stats, error) {
 		err := tx.WithContext(ctx).Create(&models.AWSInstance{CloudAccountID: row.ID, Region: unit.Region, InstanceID: "rollback", LastSeenAt: unit.SweepAt}).Error
 		require.NoError(t, err)
 		return Stats{Seen: 99, SoftDeleted: 8}, errors.New("rollback")

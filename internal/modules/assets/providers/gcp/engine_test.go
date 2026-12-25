@@ -129,7 +129,7 @@ func TestSDKDeferredSnapshotRejectsChangedProjectAndRevivesStableID(t *testing.T
 		admitted, settlement := admitUnit(t, gdb, unit)
 		snapshot, err := p.Fetch(context.Background(), admitted, key)
 		require.NoError(t, err)
-		_, err = assetsync.PublishSnapshot(context.Background(), gdb, assetsync.PublishDeps{}, admitted, snapshot, settlement)
+		_, err = assetsync.PublishSnapshot(context.Background(), gdb, assetsync.PublishDeps{Runs: runs.NewRepo(gdb)}, admitted, snapshot, settlement)
 		require.NoError(t, err)
 	}
 	publish()
@@ -148,7 +148,7 @@ func TestSDKDeferredSnapshotRejectsChangedProjectAndRevivesStableID(t *testing.T
 	// Simulate a changed binding between collection and the deferred transaction.
 	// The service forbids project edits; the publisher independently rechecks it.
 	require.NoError(t, gdb.Model(&row).Update("project_id", "different-project").Error)
-	_, err = assetsync.PublishSnapshot(context.Background(), gdb, assetsync.PublishDeps{}, admitted, snapshot, settlement)
+	_, err = assetsync.PublishSnapshot(context.Background(), gdb, assetsync.PublishDeps{Runs: runs.NewRepo(gdb)}, admitted, snapshot, settlement)
 	require.ErrorIs(t, err, account.ErrScopeIneligible)
 }
 func TestEngineZoneCatalogFailureNeverPrunesExistingRows(t *testing.T) {

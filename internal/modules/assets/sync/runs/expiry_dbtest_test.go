@@ -361,3 +361,18 @@ func (f *expiryFixture) expireOther(id uint64) {
 	})
 	require.Error(f.t, err, "the guarded row is locked until commit")
 }
+
+// finishForTest writes a terminal transition directly, standing in for a
+// finaliser in fixtures (production has no unguarded finish).
+func finishForTest(t *testing.T, db *gorm.DB, id uint64, req FinishRequest) error {
+	t.Helper()
+	result := db.Exec(`UPDATE assets_sync_runs SET status = ?, finished_at = clock_timestamp(), items_seen = ?, items_softdeleted = ?, error = ?, error_code = ?
+WHERE id = ? AND status = 'running'`, req.Status, req.ItemsSeen, req.ItemsSoftDeleted, req.Error, req.ErrorCode, id)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrRunNotRunning
+	}
+	return nil
+}

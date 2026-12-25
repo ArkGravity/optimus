@@ -26,7 +26,7 @@ func NewProviderEngine(db *gorm.DB, runRepo *runs.Repo, registry *Registry, cons
 	if requestTimeout <= 0 {
 		requestTimeout = defaultRequestTimeout
 	}
-	return &Engine{db: db, runs: runRepo, registry: registry, consumer: consumer, timeout: requestTimeout, accountTimeout: normalizeAccountTimeout(accountTimeout)}
+	return &Engine{db: db, runs: runRepo, registry: registry, consumer: consumer, timeout: requestTimeout, accountTimeout: normalizeAccountTimeout(accountTimeout), resolveOutcome: runRepo.ResolveUnitOutcome}
 }
 
 func normalizeAccountTimeout(timeout time.Duration) time.Duration {
@@ -43,6 +43,11 @@ var errSimulatedCrash = errors.New("simulated process stop")
 // roundFailpoint is a test seam, nil in production. "after_pin" runs inside
 // the pin + planning-success transaction right after PinIdentityTx.
 var roundFailpoint func(stage string) error
+
+// crashFailpoint is a test seam, nil in production. "before_publish_tx" runs
+// after the fetch, right before the publish transaction; returning
+// errSimulatedCrash stops the engine there.
+var crashFailpoint func(stage string) error
 
 // headObserved is a test seam, nil in production, called with the inserted
 // head before the round deadline is computed.
@@ -158,6 +163,9 @@ func (e *Engine) runScopedAccount(ctx context.Context, row models.CloudAccount, 
 		if err == nil {
 			continue
 		}
+		if errors.Is(err, errSimulatedCrash) {
+			return err
+		}
 		failures = append(failures, err)
 		if event := unitStop(err); event != runs.StopNone {
 			stop = event
@@ -263,13 +271,60 @@ func (e *Engine) runUnit(ctx context.Context, provider Provider, parentRunID uin
 		}
 		return finished
 	}
-	stats, err := PublishSnapshot(unitCtx, e.db, PublishDeps{}, unit, snapshot, settlement)
+	if crashFailpoint != nil {
+		if err := crashFailpoint("before_publish_tx"); err != nil {
+			return err
+		}
+	}
+	// The guarded success is settled inside the publish transaction; there is
+	// no separate success finish.
+	_, err = PublishSnapshot(unitCtx, e.db, PublishDeps{Runs: e.runs}, unit, snapshot, settlement)
+	if errors.Is(err, ErrCommitUnknown) {
+		return e.resolveCommit(unitCtx, target, snapshot.Warnings)
+	}
 	if err != nil {
 		return e.finishScopedFailure(unitCtx, target, err)
 	}
 	// The degraded data is committed; a rolled-back publish never reaches here.
 	e.logUnitWarnings(runID, snapshot.Warnings)
-	return e.finishRun(unitCtx, runID, runs.FinishRequest{Status: "success", ItemsSeen: saturatingInt32(stats.Seen), ItemsSoftDeleted: saturatingInt32(stats.SoftDeleted)})
+	return nil
+}
+
+// resolveCommit settles a publish whose commit failed or whose
+// acknowledgement was lost, from the attempt's own locked run row, with a
+// cancellation-independent budget. The publish is never repeated. Committed
+// reports success (warnings logged once); confirmed running is finalised
+// under the expiry precedence; another terminal status stays as stored;
+// anything else is indeterminate: nothing is written and the reaper settles
+// the row later if it is still running and expired.
+func (e *Engine) resolveCommit(ctx context.Context, target failTarget, warnings []SafeWarning) error {
+	resolve := e.resolveOutcome
+	if resolve == nil {
+		resolve = e.runs.ResolveUnitOutcome
+	}
+	resolveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), syncRunFinishTimeout)
+	resolution, status, err := resolve(resolveCtx, target.runID, target.attempt)
+	cancel()
+	if err != nil {
+		resolution = runs.ResolvedIndeterminate
+	}
+	switch resolution {
+	case runs.ResolvedCommitted:
+		e.logUnitWarnings(target.runID, warnings)
+		return nil
+	case runs.ResolvedNotCommitted:
+		return e.finishScopedFailure(ctx, target, fenceDBError(ErrCommitUnknown))
+	case runs.ResolvedTerminal:
+		if e.logger != nil {
+			e.logger.Info("assets.sync.run.finalisation_skipped", "run_id", target.runID, "reason", "already_final", "status", status)
+		}
+		return safeDatabaseError()
+	default:
+		if e.logger != nil {
+			e.logger.Warn("assets.sync.unit.outcome_unknown", "run_id", target.runID)
+		}
+		return safeDatabaseError()
+	}
 }
 
 func (e *Engine) providerFetch(ctx context.Context, provider Provider, unit Unit, trigger string, system bool) (Snapshot, error) {

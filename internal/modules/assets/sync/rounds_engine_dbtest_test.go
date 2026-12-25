@@ -48,12 +48,6 @@ func countRows(t *testing.T, gdb *gorm.DB, table string) int64 {
 	return n
 }
 
-func setFinishRunFailpoint(t *testing.T, fp func(runID uint64) error) {
-	t.Helper()
-	finishRunFailpoint = fp
-	t.Cleanup(func() { finishRunFailpoint = nil })
-}
-
 func TestRoundsEngineFlow(t *testing.T) {
 	p := &fixtureProvider{name: "aws", plan: planOf(threeUnits()), fetch: emptySnapshot}
 	gdb, row, engine, _ := setupScopedEngine(t, p)
@@ -168,7 +162,17 @@ func TestRoundsEngineStopEvents(t *testing.T) {
 func TestRoundsEngineIndeterminateChild(t *testing.T) {
 	p := &fixtureProvider{name: "aws", plan: planOf([]Unit{regionUnit("instance", "us-east-1")}), fetch: emptySnapshot}
 	gdb, row, engine, _ := setupScopedEngine(t, p)
-	setFinishRunFailpoint(t, func(uint64) error { return errors.New("finaliser lost") })
+	// The commit is rolled back unseen and the outcome cannot be resolved:
+	// the engine writes nothing and the child stays running.
+	setPublishFailpoint(t, func(stage string, _ uint64) error {
+		if stage == "before_commit" {
+			return errors.New("connection lost before commit")
+		}
+		return nil
+	})
+	engine.resolveOutcome = func(context.Context, uint64, int64) (runs.Resolution, string, error) {
+		return runs.ResolvedIndeterminate, "", errors.New("reconnect failed")
+	}
 	require.Error(t, engine.RunAccount(context.Background(), row.ID, "cron", nil))
 	head := unitRun(t, gdb, "planning")
 	require.Equal(t, "success", head.Status)

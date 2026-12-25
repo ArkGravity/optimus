@@ -13,6 +13,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/modules/assets/account"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
+	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
 	"github.com/stretchr/testify/require"
 )
 
@@ -54,7 +55,7 @@ func TestAliyunRDSTagsAcrossSyncs(t *testing.T) {
 		if err != nil {
 			return snapshot, err
 		}
-		_, err = assetsync.PublishSnapshot(context.Background(), gdb, assetsync.PublishDeps{}, admitted, snapshot, settlement)
+		_, err = assetsync.PublishSnapshot(context.Background(), gdb, assetsync.PublishDeps{Runs: runs.NewRepo(gdb)}, admitted, snapshot, settlement)
 		return snapshot, err
 	}
 	load := func() []models.AliyunDatabase {

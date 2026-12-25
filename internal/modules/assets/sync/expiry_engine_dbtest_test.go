@@ -247,7 +247,7 @@ func TestFenceRejectsFinalisedOrExpiredRun(t *testing.T) {
 				called = true
 				return inner(ctx, tx)
 			}
-			_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{}, a, snap, sa)
+			_, err := PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, a, snap, sa)
 			require.ErrorIs(t, err, ErrStaleAttempt)
 			require.False(t, called)
 			require.Nil(t, readFence(t, gdb, unit))
