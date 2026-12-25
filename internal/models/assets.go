@@ -150,6 +150,14 @@ type AssetsSyncRun struct {
 	ClosedAt     *time.Time   `gorm:"column:closed_at"`
 	CloseReason  *string      `gorm:"column:close_reason;size:24"`
 	RoundVersion *int16       `gorm:"column:round_version"`
+	// Final round counts, set (all six) by the statement that closes a
+	// planning head; NULL means reads derive the counts live.
+	FinalPlanned     *int32 `gorm:"column:final_planned"`
+	FinalSucceeded   *int32 `gorm:"column:final_succeeded"`
+	FinalEmpty       *int32 `gorm:"column:final_empty"`
+	FinalFailed      *int32 `gorm:"column:final_failed"`
+	FinalInterrupted *int32 `gorm:"column:final_interrupted"`
+	FinalOmitted     *int32 `gorm:"column:final_omitted"`
 }
 
 func (AssetsSyncRun) TableName() string { return "assets_sync_runs" }

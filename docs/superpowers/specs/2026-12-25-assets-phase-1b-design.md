@@ -199,17 +199,29 @@ ALTER TABLE assets_sync_runs
   ADD COLUMN closed_at TIMESTAMPTZ NULL,       -- planning heads only
   ADD COLUMN close_reason VARCHAR(24) NULL,
   ADD COLUMN round_version SMALLINT NULL,      -- 1 on every row written by 1B; NULL = legacy provenance
+  ADD COLUMN final_planned INTEGER NULL,       -- final round counts, stored at closure (all six or none)
+  ADD COLUMN final_succeeded INTEGER NULL,
+  ADD COLUMN final_empty INTEGER NULL,
+  ADD COLUMN final_failed INTEGER NULL,
+  ADD COLUMN final_interrupted INTEGER NULL,
+  ADD COLUMN final_omitted INTEGER NULL,
   ADD CONSTRAINT ck_assets_sync_run_parent CHECK (parent_run_id IS NULL OR resource_type <> 'planning'),
   ADD CONSTRAINT ck_assets_sync_run_planned CHECK (planned_units IS NULL OR (resource_type = 'planning' AND cardinality(planned_units) > 0)),
   ADD CONSTRAINT ck_assets_sync_run_closed CHECK (
        (closed_at IS NULL AND close_reason IS NULL)
     OR (resource_type = 'planning' AND closed_at IS NOT NULL AND close_reason IS NOT NULL AND close_reason IN
        ('completed','stopped_identity','stopped_deadline','stopped_canceled','stopped_error','planning_failed','skipped','expired'))),
-  ADD CONSTRAINT ck_assets_sync_run_version CHECK (round_version IS NULL OR round_version = 1);
+  ADD CONSTRAINT ck_assets_sync_run_version CHECK (round_version IS NULL OR round_version = 1),
+  ADD CONSTRAINT ck_assets_sync_run_final CHECK (
+       (final_planned, final_succeeded, final_empty, final_failed, final_interrupted, final_omitted all NULL)
+    OR (resource_type = 'planning' AND closed_at IS NOT NULL AND all six NOT NULL));
 CREATE UNIQUE INDEX uq_assets_sync_runs_child_unit ON assets_sync_runs(parent_run_id, resource_type, location_type, location)
   WHERE parent_run_id IS NOT NULL;
-CREATE INDEX idx_assets_sync_runs_rounds ON assets_sync_runs(cloud_account_id, id DESC) INCLUDE (status)
-  WHERE resource_type = 'planning' AND parent_run_id IS NULL;   -- PR 1 measurement: index-only rounds count
+CREATE INDEX idx_assets_sync_runs_rounds ON assets_sync_runs(cloud_account_id, id DESC)
+  INCLUDE (status, error_code, round_version, started_at, expires_at, closed_at, final_planned, final_succeeded)
+  WHERE resource_type = 'planning' AND parent_run_id IS NULL;   -- PR 1 measurement: index-only rounds count and state filter
+CREATE INDEX idx_assets_sync_runs_live_heads ON assets_sync_runs(cloud_account_id, id DESC)
+  WHERE resource_type = 'planning' AND parent_run_id IS NULL AND final_planned IS NULL;  -- PR 1 measurement: live derivation branch
 CREATE INDEX idx_assets_sync_runs_running ON assets_sync_runs(expires_at, id) WHERE status = 'running';
 CREATE INDEX idx_assets_sync_runs_open_heads ON assets_sync_runs(id)
   WHERE resource_type = 'planning' AND planned_units IS NOT NULL AND closed_at IS NULL;  -- PR 1 measurement: reaper pass 2
@@ -224,6 +236,18 @@ CREATE INDEX idx_assets_sync_runs_open_heads ON assets_sync_runs(id)
   (region explicit, `''` for global), sorted; identity = the first three
   segments (the validator's scope key, `sync/scope.go:90`). Zone is the
   location of zone units.
+- **Final round counts** (`final_*`, PR 1 measurement: the `state` filter
+  over 90 days derived 3.4 M children per request, 15–20 s): the statement
+  that closes a planning head also stores its final counts (planned,
+  succeeded, empty, failed, interrupted, omitted). A closed head admits no
+  child and terminal children never change, so the counts are immutable;
+  running and pending are 0 on a closed head. The execution closure and the
+  reaper's closing pass compute them with the read path's unit-state rule
+  (a missing child reads `omitted`) and store NULL when a planned child is
+  still `running` (its state would still change with time); closing a head
+  without a plan (planning failed or interrupted, skipped) stores zeros.
+  NULL = derive live (open heads, legacy heads, closed with a running
+  child).
 - Down drops the table, sequence, indexes, constraints and columns. Counts:
   **40 tables incl. Goose (39 business)**; head 27.
 - The candidate health index is **not** in 00027 unless PR 1's measurement
@@ -392,6 +416,9 @@ Engine flow:
    `stopped_error`. The closure uses a cancellation-independent context
    (`context.WithoutCancel` + 5 s, like `finishRun`, `sync/engine.go:125-139`)
    so early stops caused by cancellation or deadline still close.
+   The closing `UPDATE` stores the head's final counts in the same statement
+   (see [Final round counts](#migration-00027_add_sync_units_and_roundssql)),
+   as does the reaper's `expired` closure.
 
 **Disabled at worker (43006).** `sync/scoped_engine.go:50-51` is split:
 `!row.Enabled` finishes planning `failed` with `CodeAssetsCloudAccountDisabled`
@@ -555,9 +582,16 @@ compared for "latest" or ordering).
   live accounts → account/provider filters → heads (excluding skipped when
   `skipped=false`) → if `latest`, the latest head per account by
   [admission order](#latest-head-admission-order-r3-2) → derive state and counts → filter `state` → count and page, all in
-  one snapshot. `latest` includes skips by default (history view). The
+  one snapshot. There is one derivation: a head's counts are its stored
+  final counts when present and are otherwise aggregated live from its
+  children (open and legacy heads, heads closed with a running child); both
+  feed the same state CASE, and everything time- or revision-dependent
+  (expiry at `as_of`, `current_revision`) is still evaluated per request. `latest` includes skips by default (history view). The
   page-first optimisation (select a page of heads, then aggregate children)
-  is used only without a `state` filter. Item: `round_id`, account id/name,
+  is used only without a `state` filter; with one, a single statement returns
+  the page's ids and the filtered total (window count) from the columns the
+  state needs (index-only for heads with stored counts), then the page's
+  heads are derived by id, all at the same `as_of`. Item: `round_id`, account id/name,
   `provider`, `scope_revision`, `current_revision`, `trigger`, `started_at`,
   `finished_at`, `planning {status, finished_at, error_code}`, `state`,
   `close_reason`, `planned`, `succeeded`, `empty`, `failed`, `running`,

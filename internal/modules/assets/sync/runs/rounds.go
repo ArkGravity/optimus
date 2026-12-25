@@ -80,15 +80,22 @@ type roundsSource struct {
 	accountIDs   []uint64 // when non-nil, only these accounts
 	provider     string
 	headID       uint64
-	skipped      bool // include skipped heads
+	headIDs      []uint64 // when non-nil, only these heads
+	skipped      bool     // include skipped heads
 	latest       bool
+	// stateScan selects the heads for the state filter's whole-history
+	// scans without joining the accounts: the join would be planned from
+	// the state predicate's tiny row estimate (measured in tests/perf).
+	stateScan bool
 }
 
 // roundsCTE renders the shared head selection, in the spec's query order:
 // readable live accounts → account/provider → heads (skips excluded when
 // asked) → the latest head per account by admission order. Every head row
 // carries expired and expiry evaluated at asOf. The result ends after the
-// "src" CTE (heads, or latest heads).
+// "src" CTE (heads, or latest heads). heads and src are inlined (NOT
+// MATERIALIZED) so each branch of the derivation reads only the columns it
+// needs: for heads with stored counts, the rounds index covers them.
 func (r *Repo) roundsCTE(at sqlAt, src roundsSource) *sqlBuf {
 	q := &sqlBuf{}
 	q.add(`WITH `)
@@ -108,11 +115,18 @@ func (r *Repo) roundsCTE(at sqlAt, src roundsSource) *sqlBuf {
 		q.add(` AND a.provider = ?`, src.provider)
 	}
 	expired, expiredArgs := r.expiredSQL("h", at.expr)
+	// The account columns come from acc, or from cloud_accounts ca in the
+	// state scan (see below).
+	accAlias := "acc"
+	if src.stateScan {
+		accAlias = "ca"
+	}
 	q.add(`
-), heads AS (
-  SELECT h.id, h.cloud_account_id, acc.name AS cloud_account_name, acc.provider, h.scope_revision,
-    acc.scope_revision AS current_revision, h.trigger, h.started_at, h.finished_at, h.status, h.error_code,
-    h.closed_at, h.close_reason, h.round_version, h.planned_units,
+), heads AS NOT MATERIALIZED (
+  SELECT h.id, h.cloud_account_id, `+accAlias+`.name AS cloud_account_name, `+accAlias+`.provider, h.scope_revision,
+    `+accAlias+`.scope_revision AS current_revision, h.trigger, h.started_at, h.finished_at, h.status, h.error_code,
+    h.closed_at, h.close_reason, h.round_version,
+    h.final_planned, h.final_succeeded, h.final_empty, h.final_failed, h.final_interrupted, h.final_omitted,
     COALESCE(h.expires_at, h.started_at + make_interval(secs => ?)) AS expiry,
     (`+expired+`) AS expired`, r.legacy().Seconds())
 	q.args = append(q.args, expiredArgs...)
@@ -132,14 +146,26 @@ func (r *Repo) roundsCTE(at sqlAt, src roundsSource) *sqlBuf {
 		r.headWhere(q, src)
 		q.add(` AND h.round_version IS NULL ORDER BY h.id DESC LIMIT 1)
     LIMIT 1) h
-), src AS (SELECT * FROM heads)`)
+), src AS NOT MATERIALIZED (SELECT * FROM heads)`)
+		return q
+	}
+	if src.stateScan {
+		// The readable accounts restrict the heads as an index condition
+		// (one range of the rounds index per account) instead of a join,
+		// and the account columns come from a left join on the primary key,
+		// which the planner removes when a statement does not read them.
+		q.add(`
+  FROM assets_sync_runs h LEFT JOIN cloud_accounts ca ON ca.id = h.cloud_account_id
+  WHERE h.cloud_account_id = ANY (ARRAY(SELECT id FROM acc)) AND `)
+		r.headWhere(q, src)
+		q.add("\n), src AS NOT MATERIALIZED (SELECT * FROM heads)")
 		return q
 	}
 	q.add(`
   FROM assets_sync_runs h JOIN acc ON acc.id = h.cloud_account_id
   WHERE `)
 	r.headWhere(q, src)
-	q.add("\n), src AS (SELECT * FROM heads)")
+	q.add("\n), src AS NOT MATERIALIZED (SELECT * FROM heads)")
 	return q
 }
 
@@ -153,58 +179,132 @@ func (r *Repo) headWhere(q *sqlBuf, src roundsSource) {
 	if src.headID != 0 {
 		q.add(` AND h.id = ?`, src.headID)
 	}
+	if src.headIDs != nil {
+		q.add(` AND h.id IN ?`, src.headIDs)
+	}
 }
 
-// roundsDerive appends the one shared derivation over the relation named
-// rel (which must have the heads columns): per planned identity a unit state,
-// then per head the counts and the round state, as CTEs "units" and
-// "derived". It is used by the list (both paths) and the detail.
-func (r *Repo) roundsDerive(q *sqlBuf, rel string, at sqlAt) {
-	childInterrupted, childArgs := r.interruptedSQL("c", at)
-	// Placeholders in order: the child interruption (legacy bound, as_of,
-	// interrupted code), then the head's interrupted code.
-	q.args = append(q.args, childArgs...)
-	q.args = append(q.args, int32(apperr.CodeAssetsInterrupted))
-	q.add(`, units AS (
-  SELECT h.id AS head_id, p.ord, p.e, c.id AS run_id, c.started_at AS run_started_at, c.finished_at AS run_finished_at,
+// unitsSQL renders the per-planned-identity unit states: one row per
+// planned identity of head h with its child, if any. With rel set the heads
+// come from rel (alias h); with rel empty, h is an outer (LATERAL) reference.
+// h must have id and the columns omittedWhen reads; the plan is read by id,
+// so a head relation need not carry planned_units. A missing child reads
+// 'omitted' when omittedWhen holds (the head is closed or treated as closed),
+// else 'pending'. where, when not empty, filters the rows (an outer-only
+// condition gates the whole subquery). Placeholders: the child interruption
+// (legacy bound, as_of, interrupted code), then whereArgs.
+func (r *Repo) unitsSQL(rel, omittedWhen string, at sqlAt, where string, whereArgs ...any) (string, []any) {
+	childInterrupted, args := r.interruptedSQL("c", at)
+	from := "FROM "
+	if rel != "" {
+		from = "FROM " + rel + " h CROSS JOIN LATERAL "
+	}
+	text := `SELECT h.id AS head_id, p.ord, p.e, c.id AS run_id, c.started_at AS run_started_at, c.finished_at AS run_finished_at,
     c.items_seen AS run_items_seen, c.status AS run_status, c.error_code AS run_error_code,
-    CASE WHEN c.id IS NULL THEN CASE WHEN h.closed_at IS NOT NULL OR h.expired THEN 'omitted' ELSE 'pending' END
+    CASE WHEN c.id IS NULL THEN CASE WHEN ` + omittedWhen + ` THEN 'omitted' ELSE 'pending' END
          WHEN c.status = 'success' AND c.items_seen > 0 THEN 'ok'
          WHEN c.status = 'success' THEN 'empty'
          WHEN ` + childInterrupted + ` THEN 'interrupted'
          WHEN c.status = 'running' THEN 'running'
          ELSE 'failed' END AS state
-  FROM ` + rel + ` h
-  CROSS JOIN LATERAL unnest(COALESCE(h.planned_units, '{}'::text[])) WITH ORDINALITY AS p(e, ord)
+  ` + from + `(SELECT hp.planned_units FROM assets_sync_runs hp WHERE hp.id = h.id) hp
+  CROSS JOIN LATERAL unnest(COALESCE(hp.planned_units, '{}'::text[])) WITH ORDINALITY AS p(e, ord)
   LEFT JOIN assets_sync_runs c ON c.parent_run_id = h.id
     AND c.resource_type = split_part(p.e, '/', 1) AND c.location_type = split_part(p.e, '/', 2)
-    AND c.location = split_part(p.e, '/', 3)
-), counts AS (
-  SELECT head_id, count(*) AS planned,
-    count(*) FILTER (WHERE state IN ('ok', 'empty')) AS succeeded,
-    count(*) FILTER (WHERE state = 'empty') AS empty,
-    count(*) FILTER (WHERE state = 'failed') AS failed,
-    count(*) FILTER (WHERE state = 'running') AS running,
-    count(*) FILTER (WHERE state = 'interrupted') AS interrupted,
-    count(*) FILTER (WHERE state = 'pending') AS pending,
-    count(*) FILTER (WHERE state = 'omitted') AS omitted
-  FROM units GROUP BY head_id
+    AND c.location = split_part(p.e, '/', 3)`
+	if where != "" {
+		text += "\n  WHERE " + where
+		args = append(args, whereArgs...)
+	}
+	return text, args
+}
+
+// roundCountsSQL aggregates unit rows u into the round counts.
+const roundCountsSQL = `count(*) AS planned,
+    count(*) FILTER (WHERE u.state IN ('ok', 'empty')) AS succeeded,
+    count(*) FILTER (WHERE u.state = 'empty') AS empty,
+    count(*) FILTER (WHERE u.state = 'failed') AS failed,
+    count(*) FILTER (WHERE u.state = 'running') AS running,
+    count(*) FILTER (WHERE u.state = 'interrupted') AS interrupted,
+    count(*) FILTER (WHERE u.state = 'pending') AS pending,
+    count(*) FILTER (WHERE u.state = 'omitted') AS omitted`
+
+// finalCountsFrom renders "FROM (...) f": per head of ids, its final counts
+// as the closing statement stores them (a head being closed reads missing
+// children as 'omitted'), plus unsettled, the planned children still
+// running. at only matters for running children, and a head with unsettled
+// children stores no counts (finalSetSQL), so stored counts never depend on
+// time.
+func (r *Repo) finalCountsFrom(ids any) (string, []any) {
+	units, args := r.unitsSQL("", "TRUE", sqlAt{expr: "clock_timestamp()"}, "")
+	return `FROM (
+  SELECT h.id AS head_id, n.*
+  FROM assets_sync_runs h CROSS JOIN LATERAL (
+    SELECT ` + roundCountsSQL + `, count(*) FILTER (WHERE u.run_status = 'running') AS unsettled
+    FROM (` + units + `) u) n
+  WHERE h.id IN ?) f`, append(args, ids)
+}
+
+// finalSetSQL is the SET list storing f's counts on the head being closed,
+// or NULL (derive live) while a planned child is still running.
+const finalSetSQL = `final_planned = CASE WHEN f.unsettled = 0 THEN f.planned END,
+    final_succeeded = CASE WHEN f.unsettled = 0 THEN f.succeeded END,
+    final_empty = CASE WHEN f.unsettled = 0 THEN f.empty END,
+    final_failed = CASE WHEN f.unsettled = 0 THEN f.failed END,
+    final_interrupted = CASE WHEN f.unsettled = 0 THEN f.interrupted END,
+    final_omitted = CASE WHEN f.unsettled = 0 THEN f.omitted END`
+
+// finalZeroSQL is the SET list for closing a planning head that has no plan
+// (planning failed, interrupted or skipped): all counts are zero. It is a
+// no-op on unit runs and on a head that somehow carries a plan (left to the
+// live derivation).
+const finalZeroSQL = `final_planned = CASE WHEN resource_type = 'planning' AND planned_units IS NULL THEN 0 END,
+    final_succeeded = CASE WHEN resource_type = 'planning' AND planned_units IS NULL THEN 0 END,
+    final_empty = CASE WHEN resource_type = 'planning' AND planned_units IS NULL THEN 0 END,
+    final_failed = CASE WHEN resource_type = 'planning' AND planned_units IS NULL THEN 0 END,
+    final_interrupted = CASE WHEN resource_type = 'planning' AND planned_units IS NULL THEN 0 END,
+    final_omitted = CASE WHEN resource_type = 'planning' AND planned_units IS NULL THEN 0 END`
+
+// roundsDerive appends the one shared derivation over the relation named
+// rel (which must have the heads columns) as CTEs "resolved" and "derived":
+// per head the counts, then the round state. A head's counts are its stored
+// final counts when present (closed heads, immutable); otherwise they are
+// aggregated live from its children. The two sources are two branches of
+// one relation (stored heads never run the child aggregation), and both
+// feed the same state CASE; expiry at as_of stays evaluated per request.
+// rel is read once per branch, so it must not be a materialised CTE of many
+// heads (roundsCTE inlines src). Used by the list (both paths), the detail,
+// the summary and the account last_round.
+func (r *Repo) roundsDerive(q *sqlBuf, rel string, at sqlAt) {
+	units, unitArgs := r.unitsSQL("", "h.closed_at IS NOT NULL OR h.expired", at, "")
+	q.args = append(q.args, unitArgs...)
+	// Then the head's interrupted code in the state CASE.
+	q.args = append(q.args, int32(apperr.CodeAssetsInterrupted))
+	q.add(`, resolved AS (
+  SELECT h.*, h.final_planned::bigint AS planned, h.final_succeeded::bigint AS succeeded,
+    h.final_empty::bigint AS empty, h.final_failed::bigint AS failed, 0::bigint AS running,
+    h.final_interrupted::bigint AS interrupted, 0::bigint AS pending, h.final_omitted::bigint AS omitted
+  FROM ` + rel + ` h WHERE h.final_planned IS NOT NULL
+  UNION ALL
+  SELECT h.*, n.planned, n.succeeded, n.empty, n.failed, n.running, n.interrupted, n.pending, n.omitted
+  FROM ` + rel + ` h CROSS JOIN LATERAL (
+    SELECT ` + roundCountsSQL + `
+    FROM (` + units + `) u) n
+  WHERE h.final_planned IS NULL
 ), derived AS (
   SELECT h.id, h.cloud_account_id, h.cloud_account_name, h.provider, h.scope_revision, h.current_revision,
     h.trigger, h.started_at, h.finished_at, h.status, h.error_code, h.closed_at, h.close_reason,
     h.round_version, h.expiry, h.expired,
-    COALESCE(n.planned, 0) AS planned, COALESCE(n.succeeded, 0) AS succeeded, COALESCE(n.empty, 0) AS empty,
-    COALESCE(n.failed, 0) AS failed, COALESCE(n.running, 0) AS running, COALESCE(n.interrupted, 0) AS interrupted,
-    COALESCE(n.pending, 0) AS pending, COALESCE(n.omitted, 0) AS omitted,
+    h.planned, h.succeeded, h.empty, h.failed, h.running, h.interrupted, h.pending, h.omitted,
     CASE WHEN h.round_version IS NULL THEN 'legacy'
          WHEN h.status = 'skipped' THEN 'skipped'
          WHEN h.status = 'running' AND NOT h.expired THEN 'planning'
          WHEN h.status = 'running' OR (h.status = 'failed' AND h.error_code = ?) THEN 'planning_interrupted'
          WHEN h.status = 'failed' THEN 'planning_failed'
          WHEN h.closed_at IS NULL AND NOT h.expired THEN 'running'
-         WHEN COALESCE(n.planned, 0) > 0 AND n.succeeded = n.planned THEN 'complete'
+         WHEN h.planned > 0 AND h.succeeded = h.planned THEN 'complete'
          ELSE 'partial' END AS state
-  FROM ` + rel + ` h LEFT JOIN counts n ON n.head_id = h.id
+  FROM resolved h
 )`)
 }
 
@@ -369,20 +469,51 @@ func (r *Repo) Rounds(ctx context.Context, g scope.Grants, f RoundsFilter) (*Rou
 }
 
 // stateRounds derives every selected head, then filters by state, counts and
-// pages it.
-func (r *Repo) stateRounds(tx *gorm.DB, asOf time.Time, src roundsSource, f RoundsFilter, total *int64, rows *[]roundHeadRow) error {
-	count := r.roundsCTE(atValue(asOf), src)
-	r.roundsDerive(count, "src", atValue(asOf))
-	count.add(` SELECT count(*) FROM derived WHERE state = ?`, f.State)
-	if err := tx.Raw(count.b.String(), count.args...).Scan(total).Error; err != nil {
+// pages it. One statement returns the page's ids with the filtered total
+// (a window count over every match), reading only the columns the state
+// needs: an index-only scan of the rounds index for heads with stored
+// counts, the live-heads index for the rest. The page's heads are then
+// derived again, by id, with every column. All statements run in the
+// caller's snapshot at one as_of.
+func (r *Repo) stateRounds(tx *gorm.DB, asOf time.Time, page roundsSource, f RoundsFilter, total *int64, rows *[]roundHeadRow) error {
+	src := page
+	src.stateScan = !src.latest
+	ids := r.roundsCTE(atValue(asOf), src)
+	r.roundsDerive(ids, "src", atValue(asOf))
+	ids.add(` SELECT id, count(*) OVER () AS total FROM derived WHERE state = ? ORDER BY id DESC LIMIT ? OFFSET ?`,
+		f.State, f.Size, (f.Page-1)*f.Size)
+	var picked []struct {
+		ID    uint64
+		Total int64
+	}
+	if err := tx.Raw(ids.b.String(), ids.args...).Scan(&picked).Error; err != nil {
 		return err
 	}
+	if len(picked) == 0 {
+		if f.Page == 1 {
+			*total = 0
+			return nil
+		}
+		// Past the last page: the window count saw no row, so count apart.
+		count := r.roundsCTE(atValue(asOf), src)
+		r.roundsDerive(count, "src", atValue(asOf))
+		count.add(` SELECT count(*) FROM derived WHERE state = ?`, f.State)
+		return tx.Raw(count.b.String(), count.args...).Scan(total).Error
+	}
+	*total = picked[0].Total
 	if roundsBetweenReads != nil {
 		roundsBetweenReads()
 	}
-	q := r.roundsCTE(atValue(asOf), src)
+	pageIDs := make([]uint64, 0, len(picked))
+	for _, p := range picked {
+		pageIDs = append(pageIDs, p.ID)
+	}
+	// The ids already satisfy every filter (including latest); derive them by
+	// id at the same as_of.
+	page.latest, page.headIDs = false, pageIDs
+	q := r.roundsCTE(atValue(asOf), page)
 	r.roundsDerive(q, "src", atValue(asOf))
-	q.add(" "+derivedColumns+` WHERE state = ? ORDER BY id DESC LIMIT ? OFFSET ?`, f.State, f.Size, (f.Page-1)*f.Size)
+	q.add(" " + derivedColumns + ` ORDER BY id DESC`)
 	return tx.Raw(q.b.String(), q.args...).Scan(rows).Error
 }
 
@@ -421,7 +552,9 @@ func (r *Repo) Round(ctx context.Context, g scope.Grants, id uint64) (*RoundDeta
 		}
 		detail = &RoundDetail{RoundItem: rows[0].item(), Units: []RoundUnit{}, UnplannedRuns: []Summary{}}
 
-		q.add(` SELECT e, state, run_id, run_started_at, run_finished_at, run_items_seen, run_status, run_error_code FROM units ORDER BY ord`)
+		unitsText, unitArgs := r.unitsSQL("src", "h.closed_at IS NOT NULL OR h.expired", atValue(asOf), "")
+		q.add(`, units AS (`+unitsText+`)
+SELECT e, state, run_id, run_started_at, run_finished_at, run_items_seen, run_status, run_error_code FROM units ORDER BY ord`, unitArgs...)
 		var units []roundUnitRow
 		if err := tx.Raw(q.b.String(), q.args...).Scan(&units).Error; err != nil {
 			return err

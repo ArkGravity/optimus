@@ -113,7 +113,8 @@ func lockRunTx(tx *gorm.DB, id uint64) (lockedRun, bool, error) {
 // interruptTx and the reaper; interruptArgs binds its placeholders.
 const interruptSetSQL = `status = 'failed', finished_at = clock_timestamp(), error_code = ?, error = ?,
     closed_at = CASE WHEN resource_type = 'planning' THEN clock_timestamp() END,
-    close_reason = CASE WHEN resource_type = 'planning' THEN 'expired' END`
+    close_reason = CASE WHEN resource_type = 'planning' THEN 'expired' END,
+    ` + finalZeroSQL
 
 func interruptArgs() []any {
 	return []any{int32(apperr.CodeAssetsInterrupted), interruptedText}
@@ -121,7 +122,8 @@ func interruptArgs() []any {
 
 // interruptTx writes the interruption transition of a running run, identical
 // for the reaper and every finaliser: failed, 43211, "sync run interrupted";
-// a planning head is also closed 'expired'. The caller holds the row lock
+// a planning head is also closed 'expired' with zero final counts (a running
+// head has no plan yet). The caller holds the row lock
 // and has established expiry.
 func (r *Repo) interruptTx(tx *gorm.DB, id uint64) error {
 	result := tx.Exec(`UPDATE assets_sync_runs SET `+interruptSetSQL+`
@@ -173,7 +175,7 @@ func (r *Repo) finishFailedTx(tx *gorm.DB, id uint64, attempt *int64, planning b
 	}
 	closeSQL := ""
 	if planning {
-		closeSQL = ", closed_at = clock_timestamp(), close_reason = 'planning_failed'"
+		closeSQL = ", closed_at = clock_timestamp(), close_reason = 'planning_failed', " + finalZeroSQL
 	}
 	result := tx.Exec(`UPDATE assets_sync_runs r
 SET status = 'failed', finished_at = clock_timestamp(), items_seen = ?, items_softdeleted = ?, error = ?, error_code = ?`+closeSQL+`

@@ -3,6 +3,7 @@ package runs
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"gorm.io/gorm"
 )
@@ -31,7 +32,8 @@ var reapBatchLocked func(pass int, ids []uint64)
 //  1. running rows with expired(r, clock_timestamp()) get the interruption
 //     transition (a planning head is also closed 'expired');
 //  2. open successful planning heads that have expired and have no running
-//     child are closed 'expired', planning status preserved. Heads whose
+//     child are closed 'expired', planning status preserved, with their
+//     final counts stored. Heads whose
 //     children are not settled wait for a later call.
 //
 // Each batch is its own transaction with lock_timeout 2s and locks its rows
@@ -86,8 +88,11 @@ WHERE r.id IN ? AND r.status = 'running' AND (` + expired + `)`
 WHERE ` + openHead + ` AND (` + expired + `) AND ` + settled + `
 ORDER BY r.id LIMIT ? FOR UPDATE OF r SKIP LOCKED`
 		// The update re-checks every condition in its own, later snapshot.
-		updateSQL = `UPDATE assets_sync_runs r SET closed_at = clock_timestamp(), close_reason = ?
-WHERE r.id IN ? AND ` + openHead + ` AND (` + expired + `) AND ` + settled
+		// The final counts are stored with the closure; settled guarantees no
+		// running child, so they are always written here.
+		updateSQL = `UPDATE assets_sync_runs r SET closed_at = clock_timestamp(), close_reason = ?, ` + finalSetSQL + `
+%s
+WHERE r.id = f.head_id AND r.id IN ? AND ` + openHead + ` AND (` + expired + `) AND ` + settled
 		updateArgs = []any{CloseExpired}
 	default:
 		return 0, errors.New("unknown reaper pass")
@@ -107,8 +112,15 @@ WHERE r.id IN ? AND ` + openHead + ` AND (` + expired + `) AND ` + settled
 		if reapBatchLocked != nil {
 			reapBatchLocked(pass, ids)
 		}
-		args := append(append(updateArgs, ids), expiredArgs...)
-		result := tx.Exec(updateSQL, args...)
+		args := append([]any{}, updateArgs...)
+		stmt := updateSQL
+		if pass == reapHeads {
+			from, fromArgs := r.finalCountsFrom(ids)
+			stmt = fmt.Sprintf(updateSQL, from)
+			args = append(args, fromArgs...)
+		}
+		args = append(append(args, ids), expiredArgs...)
+		result := tx.Exec(stmt, args...)
 		if result.Error != nil {
 			return result.Error
 		}

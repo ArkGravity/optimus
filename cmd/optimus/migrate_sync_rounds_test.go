@@ -21,12 +21,13 @@ import (
 	"github.com/ArkGravity/optimus/migrations"
 )
 
-// syncRoundColumns are the seven assets_sync_runs columns added by 00027.
-var syncRoundColumns = []string{"parent_run_id", "planned_units", "attempt", "expires_at", "closed_at", "close_reason", "round_version"}
+// syncRoundColumns are the thirteen assets_sync_runs columns added by 00027.
+var syncRoundColumns = []string{"parent_run_id", "planned_units", "attempt", "expires_at", "closed_at", "close_reason", "round_version",
+	"final_planned", "final_succeeded", "final_empty", "final_failed", "final_interrupted", "final_omitted"}
 
-var syncRoundConstraints = []string{"ck_assets_sync_run_parent", "ck_assets_sync_run_planned", "ck_assets_sync_run_closed", "ck_assets_sync_run_version"}
+var syncRoundConstraints = []string{"ck_assets_sync_run_parent", "ck_assets_sync_run_planned", "ck_assets_sync_run_closed", "ck_assets_sync_run_version", "ck_assets_sync_run_final"}
 
-var syncRoundIndexes = []string{"uq_assets_sync_runs_child_unit", "idx_assets_sync_runs_rounds", "idx_assets_sync_runs_running", "idx_assets_sync_runs_open_heads"}
+var syncRoundIndexes = []string{"uq_assets_sync_runs_child_unit", "idx_assets_sync_runs_rounds", "idx_assets_sync_runs_running", "idx_assets_sync_runs_open_heads", "idx_assets_sync_runs_live_heads"}
 
 // insertSyncRun inserts one assets_sync_runs row; extra maps column to a SQL
 // literal appended to the legacy required columns.
@@ -111,7 +112,7 @@ func TestMigrateSyncRoundsUpgradeFrom26(t *testing.T) {
 
 	var total, legacy int
 	require.NoError(t, database.QueryRow(`SELECT count(*) FROM assets_sync_runs`).Scan(&total))
-	require.NoError(t, database.QueryRow(`SELECT count(*) FROM assets_sync_runs WHERE round_version IS NULL AND expires_at IS NULL AND closed_at IS NULL AND close_reason IS NULL AND parent_run_id IS NULL AND planned_units IS NULL AND attempt IS NULL`).Scan(&legacy))
+	require.NoError(t, database.QueryRow(`SELECT count(*) FROM assets_sync_runs WHERE round_version IS NULL AND expires_at IS NULL AND closed_at IS NULL AND close_reason IS NULL AND parent_run_id IS NULL AND planned_units IS NULL AND attempt IS NULL AND final_planned IS NULL`).Scan(&legacy))
 	require.Equal(t, 5, total)
 	require.Equal(t, total, legacy)
 
@@ -138,9 +139,11 @@ func TestMigrateSyncRoundsUpgradeFrom26(t *testing.T) {
 			[]string{"parent_run_id", "resource_type", "location_type", "location"}, []bool{false, false, false, false}},
 		// indkey lists the INCLUDE column after the keys; indoption covers keys only.
 		{"idx_assets_sync_runs_rounds", "ref_rounds", "resource_type = 'planning' AND parent_run_id IS NULL", false,
-			[]string{"cloud_account_id", "id", "status"}, []bool{false, true}},
+			[]string{"cloud_account_id", "id", "status", "error_code", "round_version", "started_at", "expires_at", "closed_at", "final_planned", "final_succeeded"}, []bool{false, true}},
 		{"idx_assets_sync_runs_running", "ref_running", "status = 'running'", false,
 			[]string{"expires_at", "id"}, []bool{false, false}},
+		{"idx_assets_sync_runs_live_heads", "ref_live_heads", "resource_type = 'planning' AND parent_run_id IS NULL AND final_planned IS NULL", false,
+			[]string{"cloud_account_id", "id"}, []bool{false, true}},
 		{"idx_assets_sync_runs_open_heads", "ref_open_heads", "resource_type = 'planning' AND planned_units IS NOT NULL AND closed_at IS NULL", false,
 			[]string{"id"}, []bool{false}},
 	} {
@@ -189,6 +192,9 @@ func TestMigrateSyncRoundsConstraints(t *testing.T) {
 		{"closed unit run", "network", "region", "region-b", map[string]string{"closed_at": "now()", "close_reason": "'completed'"}, "ck_assets_sync_run_closed"},
 		{"round version two", "planning", "global", "global", map[string]string{"round_version": "2"}, "ck_assets_sync_run_version"},
 		{"round version zero", "planning", "global", "global", map[string]string{"round_version": "0"}, "ck_assets_sync_run_version"},
+		{"final counts on open head", "planning", "global", "global", map[string]string{"final_planned": "0", "final_succeeded": "0", "final_empty": "0", "final_failed": "0", "final_interrupted": "0", "final_omitted": "0"}, "ck_assets_sync_run_final"},
+		{"partial final counts", "planning", "global", "global", map[string]string{"closed_at": "now()", "close_reason": "'completed'", "final_planned": "1"}, "ck_assets_sync_run_final"},
+		{"final counts on unit run", "network", "region", "region-b", map[string]string{"final_planned": "0", "final_succeeded": "0", "final_empty": "0", "final_failed": "0", "final_interrupted": "0", "final_omitted": "0"}, "ck_assets_sync_run_final"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -208,6 +214,11 @@ func TestMigrateSyncRoundsConstraints(t *testing.T) {
 			map[string]string{"closed_at": "now()", "close_reason": "'" + reason + "'", "round_version": "1"})
 		require.NoError(t, err, reason)
 	}
+	// A closed head carries all six final counts.
+	_, err = insertSyncRun(database, accountID, "planning", "global", "global", "success",
+		map[string]string{"planned_units": "ARRAY['network/region/region-a/region-a']", "round_version": "1", "closed_at": "now()", "close_reason": "'completed'",
+			"final_planned": "1", "final_succeeded": "1", "final_empty": "0", "final_failed": "0", "final_interrupted": "0", "final_omitted": "0"})
+	require.NoError(t, err)
 	// The same unit under a different head is not a duplicate.
 	other, err := insertSyncRun(database, accountID, "planning", "global", "global", "running",
 		map[string]string{"planned_units": "ARRAY['network/region/region-a/region-a']", "round_version": "1"})
@@ -235,7 +246,7 @@ func TestSyncRunModelWritesNulls(t *testing.T) {
 	}
 	require.NoError(t, gdb.Create(&run).Error)
 	var nulls int
-	require.NoError(t, database.QueryRow(`SELECT count(*) FROM assets_sync_runs WHERE id=$1 AND planned_units IS NULL AND attempt IS NULL AND round_version IS NULL AND parent_run_id IS NULL AND expires_at IS NULL AND closed_at IS NULL AND close_reason IS NULL`, run.ID).Scan(&nulls))
+	require.NoError(t, database.QueryRow(`SELECT count(*) FROM assets_sync_runs WHERE id=$1 AND planned_units IS NULL AND attempt IS NULL AND round_version IS NULL AND parent_run_id IS NULL AND expires_at IS NULL AND closed_at IS NULL AND close_reason IS NULL AND final_planned IS NULL AND final_omitted IS NULL`, run.ID).Scan(&nulls))
 	require.Equal(t, 1, nulls)
 
 	planned := models.StringArray{"network/region/region-a/region-a"}

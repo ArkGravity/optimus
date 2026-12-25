@@ -371,9 +371,16 @@ nothing. Role grants apply even when that role carries no asset function code.
   states `ok|empty|failed|running|interrupted|pending|omitted` (an open
   expired head shows `pending` as `omitted` and `close_reason` `expired`).
   `latest` picks per account the highest-id round head, falling back to
-  legacy heads; pages are `id DESC`. Without `state` a page of heads is
-  derived; with it all selected heads are derived, filtered, counted and
-  paged. The detail is not found alike for anything but a visible head:
+  legacy heads; pages are `id DESC`. Counts have one derivation with two
+  sources: the statement that closes a planning head (execution closure,
+  the reaper's `expired` closure, planning failure or interruption, skip
+  insert) stores its final counts in `final_*` (immutable: a closed head
+  admits no child and terminal children never change; NULL when a planned
+  child was still running), and open, legacy and such heads aggregate their
+  children live; both feed the same state CASE, with expiry still evaluated
+  at `as_of`. Without `state` a page of heads is derived; with it one
+  statement returns the page's ids and the filtered total from the columns
+  the state needs, then those heads are derived by id. The detail is not found alike for anything but a visible head:
   a malformed id is `400` (`40002`), a hidden, missing or child-run id is
   `40401`. A round's `finished_at` is the head's `finished_at` for skipped
   and failed (including interrupted) heads, `closed_at` for closed heads
@@ -499,31 +506,49 @@ units per round), a round every 15 minutes for 90 days: 172,800 heads and
 3,390,735 children (planning failures have no children; ids interleave a head
 with its children as admission does). About 1 round in 5 is partial.
 
-- `assets_sync_runs`: heap 847 MiB, TOAST 0, indexes 675 MiB.
+- `assets_sync_runs`: heap 852 MiB, TOAST 0, indexes 688 MiB (with the
+  final counts and the covering rounds index; 847 / 675 MiB before).
   `planned_units` (`sum(pg_column_size)`) is 150 MiB (157 MB, 910 B per
   planned head), under the 200 MB threshold: **`planned_units` stays**; no
   deduplicated plan table.
 
 | Read (total, page) | p50 / p95 | Budget |
 | --- | --- | --- |
-| `GET /sync-rounds` (172,800, 20) | 24 / 26 ms | ≤ 100 ms |
-| `GET /sync-rounds?latest=true` (20, 20) | 4 / 6 ms | ≤ 100 ms |
-| `GET /sync-rounds?state=partial` (34,955, 20) | 15.1 / 19.9 s | **over** |
-| `GET /sync-rounds?latest=true&state=complete` (10, 10) | 6 / 10 ms | ≤ 100 ms |
-| `GET /sync-rounds/summary` (20 accounts) | 4 / 7 ms | ≤ 100 ms |
+| `GET /sync-rounds` (172,800, 20) | 32 / 35 ms | ≤ 100 ms |
+| `GET /sync-rounds?latest=true` (20, 20) | 3 / 6 ms | ≤ 100 ms |
+| `GET /sync-rounds?state=partial` (34,955, 20) | 70 / 78 ms | ≤ 100 ms |
+| `GET /sync-rounds?latest=true&state=complete` (10, 10) | 4 / 8 ms | ≤ 100 ms |
+| `GET /sync-rounds/summary` (20 accounts) | 3 / 6 ms | ≤ 100 ms |
 
 The first recording (heads selected by `DISTINCT ON` over every head, a
 count needing heap visits, JIT on) gave 1.5 s / 0.73 s / 18 s / 1.0 s / 0.55 s.
 Changes kept: `latest` probes the rounds index per account (newest round
 head, else newest legacy head; same admission order); the rounds index is
-`(cloud_account_id, id DESC) INCLUDE (status) WHERE resource_type =
-'planning' AND parent_run_id IS NULL`, so the count is an index-only scan; rounds reads run with `SET LOCAL jit =
+`(cloud_account_id, id DESC) INCLUDE (…) WHERE resource_type =
+'planning' AND parent_run_id IS NULL` (first with `status` only), so the
+count is an index-only scan; rounds reads run with `SET LOCAL jit =
 off` (the latest probe's estimated cost passed the JIT thresholds and
-compilation took about 40 ms per statement). The **state filter over the
-whole retained history stays over budget**: it derives every head
-(3.4 M child lookups) to count the matches, which no index removes; it
-needs a product decision (stored per-head counts at closure, or a bounded
-window for `state`).
+compilation took about 40 ms per statement). The state filter over the
+whole retained history derived every head (3.4 M child lookups) and took
+15.1 / 19.9 s; it now meets the budget through **final counts stored at
+closure** (`final_*` on the head, see the rounds read above): 3.1 s with the
+stored counts alone (a misestimated merge join still scanned every child),
+0.42 s once the child aggregation became a per-head LATERAL gated off for
+stored heads with the plan re-read by id, 0.13 s with the rounds index
+covering the state's columns (`INCLUDE (status, error_code, round_version,
+started_at, expires_at, closed_at, final_planned, final_succeeded)`, index
+only, 25 MiB instead of 12 MiB) and stored and live heads split into two
+branches of one relation, and 70 / 78 ms after three further changes: the
+state scan restricts heads by `cloud_account_id = ANY (ARRAY(SELECT id FROM
+acc))` instead of a join (the state predicate's tiny estimate planned a
+nested loop rescanning 700 k rows), the live branch reads the new partial
+`idx_assets_sync_runs_live_heads ON (cloud_account_id, id DESC) WHERE
+resource_type = 'planning' AND parent_run_id IS NULL AND final_planned IS
+NULL` (heads without stored counts; 12 ms of filtering otherwise), and the
+page's ids and total come from one statement (window count). The fixture
+stores the counts a closure would and checks them against the children; a
+dbtest asserts stored-path = live-path reads for every head shape and state
+filter.
 
 **Write path** on the rounds dataset (final 00027; client time, one
 statement round trip through the port forward is 0.5 ms p50):
@@ -533,7 +558,7 @@ statement round trip through the port forward is 0.5 ms p50):
 | planning insert | 0.67 / 1.57 ms | < 1 ms |
 | child insert (admission guard) | 0.77 / 1.46 ms | < 1 ms |
 | settlement (guarded unit success, in the transaction) | 0.98 / 1.97 ms | < 1 ms |
-| closure (plan target, not a spec budget) | 2.29 / 5.14 ms | < 1 ms target |
+| closure (plan target, not a spec budget; now also stores the final counts: 2.41 / 2.85 ms) | 2.29 / 5.14 ms | < 1 ms target |
 | fenced empty publish (lock, fence, verify, advance, settle, commit) | 4.8 / 11.9 ms | reference |
 
 Every p50 is within the budget and is two to four transport round trips;
@@ -617,9 +642,15 @@ the transaction, always within transaction p95 + 100 ms and under 2 s at
   ([Query measurements](#phase-1b-pr-1-measurements)).
 - **Round plans stay inline** in `planned_units` (150 MiB at 90 days of 20
   accounts × 20 units every 15 minutes, under the 200 MB threshold); no
-  deduplicated plan table. Migration 00027 carries two measured indexes: the
-  rounds index covers `status` for an index-only count, and an open-heads
-  partial index serves the reaper's closing pass.
+  deduplicated plan table. Migration 00027 carries three measured indexes:
+  the rounds index covers every column a stored head's round state reads
+  (index-only count and state filter), a live-heads partial index serves
+  heads without stored counts, and an open-heads partial index serves the
+  reaper's closing pass.
+- **Final round counts are stored at closure** (`final_*`, six nullable
+  columns, all or none, only on closed planning heads): the state filter
+  over 90 days otherwise derives 3.4 M children per request. Reads keep one
+  derivation and aggregate children live only for heads without them.
 - **Search** auto-detects only full asset keys, IPs, canonical CIDRs and
   `k=v`; bare numbers are text; one primary criterion; CIDR means "within".
   It compiles its own predicate and scan struct but shares `scopedWhere`,

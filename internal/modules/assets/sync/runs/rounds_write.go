@@ -106,9 +106,14 @@ FROM assets_sync_runs h WHERE h.id = ?`, append(args, headID)...).Scan(&heads).E
 			outcome = OutcomeDeferred
 			return nil
 		}
-		result := tx.Exec(`UPDATE assets_sync_runs
-SET closed_at = clock_timestamp(), close_reason = ?
-WHERE id = ? AND resource_type = 'planning' AND status = 'success' AND planned_units IS NOT NULL AND closed_at IS NULL`, reason, headID)
+		// The final counts are stored by the closing statement itself: after
+		// closure no child is admitted and terminal children never change.
+		from, fromArgs := r.finalCountsFrom([]uint64{headID})
+		result := tx.Exec(`UPDATE assets_sync_runs h
+SET closed_at = clock_timestamp(), close_reason = ?, `+finalSetSQL+`
+`+from+`
+WHERE h.id = f.head_id AND h.id = ? AND h.resource_type = 'planning' AND h.status = 'success' AND h.planned_units IS NOT NULL AND h.closed_at IS NULL`,
+			append(append([]any{reason}, fromArgs...), headID)...)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -134,14 +139,16 @@ type SkipRequest struct {
 
 // InsertSkippedHead writes a terminal skipped round in one INSERT: one
 // clock_timestamp() is started_at, finished_at and closed_at, there is no
-// plan and no expiry, so no running window ever exists.
+// plan and no expiry, so no running window ever exists. Its final counts are
+// all zero.
 func (r *Repo) InsertSkippedHead(ctx context.Context, req SkipRequest) (uint64, error) {
 	var ids []uint64
 	err := r.db.WithContext(ctx).Raw(`WITH now AS (SELECT clock_timestamp() AS t)
 INSERT INTO assets_sync_runs
   (cloud_account_id, provider, location_type, location, scope_revision, region, resource_type,
-   status, trigger, started_at, finished_at, closed_at, close_reason, round_version)
-SELECT ?, ?, 'global', 'global', ?, '', 'planning', 'skipped', ?, now.t, now.t, now.t, ?, 1
+   status, trigger, started_at, finished_at, closed_at, close_reason, round_version,
+   final_planned, final_succeeded, final_empty, final_failed, final_interrupted, final_omitted)
+SELECT ?, ?, 'global', 'global', ?, '', 'planning', 'skipped', ?, now.t, now.t, now.t, ?, 1, 0, 0, 0, 0, 0, 0
 FROM now
 RETURNING id`, req.CloudAccountID, req.Provider, req.ScopeRevision, req.Trigger, CloseSkipped).Scan(&ids).Error
 	if err != nil {

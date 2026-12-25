@@ -93,7 +93,9 @@ func plannedElements() []string {
 // is still running (10 children succeeded, one running, 9 pending, expiry 6 h
 // ahead so the fixture stays stable for the whole run); every other head is
 // closed 'completed'. Children fail where (head id + unit) % 97 = 1, which
-// leaves about one round in five partial; 1 in 5 successes is empty.
+// leaves about one round in five partial; 1 in 5 successes is empty. Closed
+// heads carry the final counts their closure would store (zero for failed
+// planning), computed from the same child rule.
 func seedRounds(t *testing.T, gdb *gorm.DB) []models.CloudAccount {
 	key := dbtest.SeedCloudKey(t, gdb, "perf-key")
 	accounts := make([]models.CloudAccount, 0, roundAccounts)
@@ -102,25 +104,41 @@ func seedRounds(t *testing.T, gdb *gorm.DB) []models.CloudAccount {
 	}
 	require.NoError(t, gdb.Exec(`
 INSERT INTO assets_sync_runs (id, cloud_account_id, provider, location_type, location, region, scope_revision, resource_type,
-  started_at, finished_at, status, error_code, error, trigger, expires_at, closed_at, close_reason, round_version, planned_units)
-SELECT (row_number() OVER (ORDER BY g DESC, a.id) - 1) * 21 + 1, a.id, 'aws', 'global', 'global', '', a.scope_revision, 'planning',
+  started_at, finished_at, status, error_code, error, trigger, expires_at, closed_at, close_reason, round_version, planned_units,
+  final_planned, final_succeeded, final_empty, final_failed, final_interrupted, final_omitted)
+SELECT x.*,
+  CASE WHEN x.closed_at IS NULL THEN NULL WHEN x.planned_units IS NULL THEN 0 ELSE 20 END,
+  CASE WHEN x.closed_at IS NULL THEN NULL WHEN x.planned_units IS NULL THEN 0 ELSE 20 - fc.failed END,
+  CASE WHEN x.closed_at IS NULL THEN NULL WHEN x.planned_units IS NULL THEN 0 ELSE fc.empty END,
+  CASE WHEN x.closed_at IS NULL THEN NULL WHEN x.planned_units IS NULL THEN 0 ELSE fc.failed END,
+  CASE WHEN x.closed_at IS NULL THEN NULL ELSE 0 END,
+  CASE WHEN x.closed_at IS NULL THEN NULL ELSE 0 END
+FROM (
+SELECT (row_number() OVER (ORDER BY g DESC, a.id) - 1) * 21 + 1 AS id, a.id AS cloud_account_id, 'aws', 'global', 'global', '', a.scope_revision, 'planning',
   s.t, s.t + interval '5 seconds',
   CASE WHEN k.kind = 'fail' THEN 'failed' ELSE 'success' END,
   CASE WHEN k.kind = 'fail' THEN 43204 ELSE 0 END,
   CASE WHEN k.kind = 'fail' THEN 'planning failed' ELSE '' END,
   'cron',
   CASE WHEN k.kind = 'run' THEN now() + interval '6 hours' ELSE s.t + interval '16 minutes' END,
-  CASE k.kind WHEN 'run' THEN NULL WHEN 'fail' THEN s.t + interval '5 seconds' ELSE s.t + interval '3 minutes' END,
+  CASE k.kind WHEN 'run' THEN NULL WHEN 'fail' THEN s.t + interval '5 seconds' ELSE s.t + interval '3 minutes' END AS closed_at,
   CASE k.kind WHEN 'run' THEN NULL WHEN 'fail' THEN 'planning_failed' ELSE 'completed' END,
   1,
-  CASE WHEN k.kind = 'fail' THEN NULL ELSE ?::text[] END
+  CASE WHEN k.kind = 'fail' THEN NULL ELSE ?::text[] END AS planned_units
 FROM generate_series(?, 0, -1) g
 CROSS JOIN cloud_accounts a
 CROSS JOIN LATERAL (SELECT CASE WHEN g = 0 THEN now() - interval '1 minute'
                                 ELSE date_trunc('minute', now()) - g * interval '15 minutes' END AS t) s
 CROSS JOIN LATERAL (SELECT CASE WHEN g = 0 AND a.id % 4 = 0 THEN 'run'
                                 WHEN (g + a.id) % 53 = 7 THEN 'fail' ELSE 'done' END AS kind) k
-ORDER BY g DESC, a.id`, pgArray(plannedElements()), roundsPerAcct-1).Error)
+) x
+-- Final counts as the closure stores them, from the children rule below.
+CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE (x.id + u) % 97 = 1) AS failed,
+                           count(*) FILTER (WHERE (x.id + u) % 97 <> 1 AND u % 5 = 1) AS empty
+                    FROM generate_series(0, 19) u) fc
+ORDER BY x.id`, pgArray(plannedElements()), roundsPerAcct-1).Error)
+	// Statistics on the heads keep the child insert's plan stable.
+	require.NoError(t, gdb.Exec("ANALYZE assets_sync_runs").Error)
 	require.NoError(t, gdb.Exec(`
 INSERT INTO assets_sync_runs (id, cloud_account_id, provider, location_type, location, region, scope_revision, resource_type,
   started_at, finished_at, status, items_seen, error_code, error, trigger, parent_run_id, attempt, expires_at, round_version)
@@ -140,6 +158,18 @@ CROSS JOIN LATERAL (SELECT CASE WHEN h.closed_at IS NULL THEN CASE WHEN u.u < 10
                                WHEN (h.id + u.u) % 97 = 1 THEN 'failed' ELSE 'success' END AS s) st
 WHERE h.resource_type = 'planning' AND h.planned_units IS NOT NULL AND st.s IS NOT NULL
 ORDER BY h.id, u.u`, pgArray(regions), pgArray(resourceTypes)).Error)
+	// The stored counts must agree with the children (fixture self-check).
+	var mismatched int64
+	require.NoError(t, gdb.Raw(`SELECT count(*) FROM assets_sync_runs h
+LEFT JOIN LATERAL (SELECT count(*) FILTER (WHERE c.status = 'success') AS succeeded,
+    count(*) FILTER (WHERE c.status = 'success' AND c.items_seen = 0) AS empty,
+    count(*) FILTER (WHERE c.status = 'failed') AS failed, count(*) AS children
+  FROM assets_sync_runs c WHERE c.parent_run_id = h.id) n ON true
+WHERE h.resource_type = 'planning' AND h.closed_at IS NOT NULL
+  AND (h.final_planned, h.final_succeeded, h.final_empty, h.final_failed, h.final_omitted)
+      IS DISTINCT FROM (COALESCE(cardinality(h.planned_units), 0)::int, n.succeeded::int, n.empty::int, n.failed::int,
+                        (COALESCE(cardinality(h.planned_units), 0) - n.children)::int)`).Scan(&mismatched).Error)
+	require.Zero(t, mismatched, "fixture final counts disagree with children")
 	require.NoError(t, gdb.Exec(`SELECT setval('assets_sync_runs_id_seq', (SELECT max(id) FROM assets_sync_runs))`).Error)
 	require.NoError(t, gdb.Exec("VACUUM ANALYZE assets_sync_runs").Error)
 	require.NoError(t, gdb.Exec("ANALYZE cloud_accounts").Error)
