@@ -89,7 +89,7 @@ func (e *Engine) RunAll(ctx context.Context, trigger string) error {
 
 func (e *Engine) RunAccount(ctx context.Context, accountID uint64, trigger string, triggeredBy *uint64) error {
 	if !e.TryLock(accountID) {
-		return e.recordLockedSkip(ctx, accountID, trigger, triggeredBy)
+		return e.recordLockedSkip(ctx, accountID, trigger)
 	}
 	defer e.Unlock(accountID)
 	return e.RunAccountLocked(ctx, accountID, trigger, triggeredBy)
@@ -114,14 +114,6 @@ func (e *Engine) RunAccountLocked(ctx context.Context, accountID uint64, trigger
 	return e.runScopedAccount(ctx, account, trigger, triggeredBy)
 }
 
-func (e *Engine) insertRun(ctx context.Context, accountID uint64, region, resourceType, trigger string, triggeredBy *uint64) (uint64, error) {
-	id, err := e.runs.Insert(ctx, runs.InsertRequest{CloudAccountID: accountID, Region: region, ResourceType: resourceType, Trigger: trigger, TriggeredByUserID: triggeredBy})
-	if err != nil {
-		return 0, safeDatabaseError()
-	}
-	return id, nil
-}
-
 // finishContext gives finalisation a small budget independent of the
 // request/fetch context, which commonly carries the cancellation that caused
 // the sweep to fail, so a run does not remain "running" after cancellation.
@@ -133,7 +125,16 @@ func finishContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(base, syncRunFinishTimeout)
 }
 
+// finishRunFailpoint is a test seam, nil in production: a non-nil error
+// simulates a lost finaliser, leaving the run as stored.
+var finishRunFailpoint func(runID uint64) error
+
 func (e *Engine) finishRun(ctx context.Context, runID uint64, request runs.FinishRequest) error {
+	if finishRunFailpoint != nil {
+		if err := finishRunFailpoint(runID); err != nil {
+			return safeDatabaseError()
+		}
+	}
 	finishCtx, cancel := finishContext(ctx)
 	defer cancel()
 	if err := e.runs.Finish(finishCtx, runID, request); err != nil {
@@ -194,7 +195,9 @@ func safeSyncRunError(cause error) (apperr.Code, string) {
 	return code, message
 }
 
-func (e *Engine) recordLockedSkip(ctx context.Context, accountID uint64, trigger string, triggeredBy *uint64) error {
+// recordLockedSkip records scheduled contention as one terminal skipped
+// round. A missing (or deleted) account records nothing.
+func (e *Engine) recordLockedSkip(ctx context.Context, accountID uint64, trigger string) error {
 	var account models.CloudAccount
 	if err := e.db.WithContext(ctx).First(&account, accountID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -202,15 +205,10 @@ func (e *Engine) recordLockedSkip(ctx context.Context, accountID uint64, trigger
 		}
 		return safeDatabaseError()
 	}
-	region := ""
-	if len(account.EnabledRegions) > 0 {
-		region = account.EnabledRegions[0]
+	if _, err := e.runs.InsertSkippedHead(ctx, runs.SkipRequest{CloudAccountID: account.ID, Provider: account.Provider, ScopeRevision: account.ScopeRevision, Trigger: trigger}); err != nil {
+		return safeDatabaseError()
 	}
-	runID, err := e.insertRun(ctx, accountID, region, "instance", trigger, triggeredBy)
-	if err != nil {
-		return err
-	}
-	return e.finishRun(ctx, runID, runs.FinishRequest{Status: "skipped"})
+	return nil
 }
 
 func (e *Engine) PruneSyncRuns(ctx context.Context, days int) (int64, error) {

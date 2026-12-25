@@ -78,14 +78,14 @@ func TestRepoScopeDefaultsUseAuthoritativeDeletedAccountAndFilters(t *testing.T)
 	require.Equal(t, "aliyun", items[0].Provider)
 	require.EqualValues(t, 7, items[0].ScopeRevision)
 	// A head can still be written for a deleted account, but reads hide the
-	// deleted account's runs.
+	// deleted account's runs. Provider and scope revision are the request's
+	// own: their authority is account.CaptureScope in the engine, taken from
+	// the row the worker loaded, so the repo no longer reads them back.
 	require.NoError(t, gdb.Delete(account).Error)
 	late, err := repo.InsertPlanning(context.Background(), PlanningRequest{CloudAccountID: account.ID, Provider: "aliyun", ScopeRevision: 7, Trigger: "test", Timeout: 15 * time.Minute})
 	require.NoError(t, err)
 	var lateRow models.AssetsSyncRun
 	require.NoError(t, gdb.First(&lateRow, late.ID).Error)
-	require.Equal(t, "aliyun", lateRow.Provider)
-	require.EqualValues(t, 7, lateRow.ScopeRevision)
 	items, total, err = repo.List(context.Background(), scope.System(), ListFilter{Page: 1, Size: 20})
 	require.NoError(t, err)
 	require.Zero(t, total)

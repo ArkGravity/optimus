@@ -105,55 +105,6 @@ func list(db *gorm.DB, readable string, readableArgs []any, filter ListFilter) (
 	return items, total, nil
 }
 
-type InsertRequest struct {
-	CloudAccountID    uint64
-	Provider          string
-	LocationType      string
-	Location          string
-	ScopeRevision     int64
-	Region            string
-	ResourceType      string
-	Trigger           string
-	TriggeredByUserID *uint64
-}
-
-func (r *Repo) Insert(ctx context.Context, req InsertRequest) (uint64, error) {
-	// Older callers specify only account and region. Read authoritative account
-	// metadata, including deleted history, rather than assuming the AWS provider.
-	if req.Provider == "" || req.ScopeRevision == 0 {
-		var account models.CloudAccount
-		if err := r.db.WithContext(ctx).Unscoped().Select("id", "provider", "scope_revision").First(&account, req.CloudAccountID).Error; err != nil {
-			return 0, err
-		}
-		if req.Provider == "" {
-			req.Provider = account.Provider
-		}
-		if req.ScopeRevision == 0 {
-			req.ScopeRevision = account.ScopeRevision
-		}
-	}
-	if req.LocationType == "" {
-		req.LocationType = "region"
-	}
-	if req.Location == "" && req.LocationType == "region" {
-		req.Location = req.Region
-	}
-	row := &models.AssetsSyncRun{
-		CloudAccountID: req.CloudAccountID,
-		Provider:       req.Provider, LocationType: req.LocationType, Location: req.Location, ScopeRevision: req.ScopeRevision,
-		Region:            req.Region,
-		ResourceType:      req.ResourceType,
-		StartedAt:         time.Now(),
-		Status:            "running",
-		Trigger:           req.Trigger,
-		TriggeredByUserID: req.TriggeredByUserID,
-	}
-	if err := r.db.WithContext(ctx).Create(row).Error; err != nil {
-		return 0, err
-	}
-	return row.ID, nil
-}
-
 // UnitRequest admits one unit attempt under a planning head.
 type UnitRequest struct {
 	ParentRunID, CloudAccountID                                 uint64

@@ -72,7 +72,12 @@ func (e *Engine) runScopedAccount(ctx context.Context, row models.CloudAccount, 
 	if err != nil {
 		return e.finishScopedFailure(ctx, planning, err)
 	}
-	if !row.Enabled || row.CloudKeyID == 0 || (row.Provider == "gcp" && row.ProjectID == "") {
+	// The worker checks the row it loaded: a disable after queueing stores
+	// 43006; a later disable reaches the pin's scope recheck (43205).
+	if !row.Enabled {
+		return e.finishScopedFailure(ctx, planning, accountDisabledError())
+	}
+	if row.CloudKeyID == 0 || (row.Provider == "gcp" && row.ProjectID == "") {
 		return e.finishScopedFailure(ctx, planning, planConfigError())
 	}
 	planCtx, cancel := context.WithTimeout(ctx, e.planningTimeout(provider))
@@ -96,6 +101,12 @@ func (e *Engine) runScopedAccount(ctx context.Context, row models.CloudAccount, 
 		err = e.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			updated, pinErr := account.NewRepo(e.db).PinIdentityTx(ctx, tx, account.CaptureScope(row), plan.ExternalAccountID)
 			if pinErr != nil {
+				// The pin's only sync-busy answer is its scope recheck (disabled,
+				// key, project or revision changed since the row was loaded).
+				// 43101 is reserved for stale attempts, so it is stored as 43205.
+				if biz, ok := apperr.AsBiz(pinErr); ok && biz.Code == errs.CodeAssetsSyncBusy {
+					return account.ErrScopeIneligible
+				}
 				return pinErr
 			}
 			if roundFailpoint != nil {
@@ -133,23 +144,83 @@ func (e *Engine) runScopedAccount(ctx context.Context, row models.CloudAccount, 
 	}
 	ctx, cancelUnits := context.WithDeadline(ctx, deadline)
 	defer cancelUnits()
+	// failures accumulates every unit failure; stop records only the event
+	// that broke the loop. Stale (43101) and ordinary unit failures continue.
 	var failures []error
+	stop := runs.StopNone
 	for _, unit := range plan.Units {
 		if err := ctx.Err(); err != nil {
 			failures = append(failures, err)
+			stop = contextStop(err)
 			break
 		}
-		if err := e.runUnit(ctx, provider, head.ID, unit, trigger, actor); err != nil {
-			failures = append(failures, err)
-			if errors.Is(err, ErrIdentityVerification) || errors.Is(err, runs.ErrAdmissionRefused) {
-				break
-			}
-			if biz, ok := apperr.AsBiz(err); ok && biz.Code == errs.CodeAssetsIdentityMismatch {
-				break
-			}
+		err := e.runUnit(ctx, provider, head.ID, unit, trigger, actor)
+		if err == nil {
+			continue
+		}
+		failures = append(failures, err)
+		if event := unitStop(err); event != runs.StopNone {
+			stop = event
+			break
 		}
 	}
+	if err := e.closeRound(ctx, head.ID, stop); err != nil {
+		failures = append(failures, err)
+	}
 	return errors.Join(failures...)
+}
+
+// errNotAdmitted marks a unit whose run row could not be written for a
+// reason other than a refusal; like a refusal it stops the round.
+var errNotAdmitted = errors.New("unit run not admitted")
+
+func contextStop(err error) runs.StopEvent {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return runs.StopDeadline
+	}
+	return runs.StopCanceled
+}
+
+// unitStop classifies a unit failure: identity failures and failures without
+// a unit run (refused admission, admission error) stop the round; every other
+// unit failure lets it continue.
+func unitStop(err error) runs.StopEvent {
+	if errors.Is(err, ErrIdentityVerification) {
+		return runs.StopIdentity
+	}
+	if biz, ok := apperr.AsBiz(err); ok && biz.Code == errs.CodeAssetsIdentityMismatch {
+		return runs.StopIdentity
+	}
+	if errors.Is(err, runs.ErrAdmissionRefused) || errors.Is(err, errNotAdmitted) {
+		return runs.StopError
+	}
+	return runs.StopNone
+}
+
+// closeRound runs the execution closure with a cancellation-independent
+// budget, so rounds stopped by cancellation or deadline still close. A
+// deferred or expired head is left open for the reaper.
+func (e *Engine) closeRound(ctx context.Context, headID uint64, stop runs.StopEvent) error {
+	closeCtx, cancel := finishContext(ctx)
+	defer cancel()
+	outcome, err := e.runs.CloseRound(closeCtx, headID, stop)
+	if err != nil {
+		if e.logger != nil {
+			e.logger.Warn("assets.sync.round.close_failed", "run_id", headID)
+		}
+		return safeDatabaseError()
+	}
+	if e.logger != nil {
+		switch outcome {
+		case runs.OutcomeDeferred:
+			e.logger.Info("assets.sync.round.close_deferred", "run_id", headID, "reason", "children_unsettled")
+		case runs.OutcomeInterrupted:
+			e.logger.Info("assets.sync.round.close_deferred", "run_id", headID, "reason", "expired")
+		case runs.OutcomeAlreadyFinal:
+			e.logFinalisation(headID, "already_closed")
+		}
+	}
+	return nil
 }
 
 func (e *Engine) providerPlan(ctx context.Context, provider Provider, row models.CloudAccount, trigger string, system bool) (Plan, error) {
@@ -171,7 +242,7 @@ func (e *Engine) runUnit(ctx context.Context, provider Provider, parentRunID uin
 			// No run row exists; the refusal stops the round.
 			return errors.Join(safeDatabaseError(), runs.ErrAdmissionRefused)
 		}
-		return safeDatabaseError()
+		return errors.Join(safeDatabaseError(), errNotAdmitted)
 	}
 	runID := run.ID
 	target := failTarget{runID: run.ID, attempt: run.Attempt}
@@ -263,6 +334,11 @@ func (e *Engine) finishScopedFailure(ctx context.Context, target failTarget, cau
 	var result error = safe
 	if finishErr == nil && outcome == runs.OutcomeInterrupted {
 		result = interruptedError()
+		if e.logger != nil {
+			// The failure line above carries the classified cause; this one
+			// names the code actually stored.
+			e.logger.Info("assets.sync.run.interrupted", "run_id", target.runID, "cause_code", int(safe.Code), "stored_code", int(errs.CodeAssetsInterrupted))
+		}
 	}
 	var canceled error
 	if errors.Is(cause, context.Canceled) {
@@ -272,6 +348,10 @@ func (e *Engine) finishScopedFailure(ctx context.Context, target failTarget, cau
 		canceled = context.DeadlineExceeded
 	}
 	return errors.Join(result, finishErr, canceled)
+}
+
+func accountDisabledError() *apperr.BizError {
+	return apperr.New(errs.CodeAssetsCloudAccountDisabled, errs.KeyCloudAccountDisabled, "cloud account is disabled")
 }
 
 func interruptedError() *apperr.BizError {
@@ -333,6 +413,8 @@ func safeProviderError(cause error) *apperr.BizError {
 			return errs.ProviderError(biz.Code)
 		case errs.CodeAssetsConfig:
 			return planConfigError()
+		case errs.CodeAssetsCloudAccountDisabled:
+			return accountDisabledError()
 		case errs.CodeAssetsPartial:
 			return apperr.New(errs.CodeAssetsPartial, errs.KeyPartial, "asset snapshot is incomplete")
 		case errs.CodeAssetsIdentityMismatch:

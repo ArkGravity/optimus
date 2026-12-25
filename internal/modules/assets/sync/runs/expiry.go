@@ -112,8 +112,10 @@ WHERE id = ? AND status = 'running'`, int32(apperr.CodeAssetsInterrupted), inter
 }
 
 // finishFailedTx applies the expiry precedence to a failure: terminal → no
-// change; attempt mismatch (units) → no change; expired at clock_timestamp()
-// after the lock → interruption; otherwise the failure, exactly one row.
+// change; expired at clock_timestamp() after the lock → interruption (even
+// for another attempt's token); attempt mismatch (units) → no change;
+// otherwise the failure, exactly one row. The failure update keeps its own
+// expiry guard, so expiry reached between the two statements still wins.
 // closeReason is set on planning heads only.
 func (r *Repo) finishFailedTx(tx *gorm.DB, id uint64, attempt *int64, planning bool, req FinishRequest) (Outcome, error) {
 	locked, ok, err := lockRunTx(tx, id)
@@ -126,10 +128,25 @@ func (r *Repo) finishFailedTx(tx *gorm.DB, id uint64, attempt *int64, planning b
 	if locked.Status != "running" {
 		return OutcomeAlreadyFinal, nil
 	}
+	expired, args := r.expiredSQL("r", "clock_timestamp()")
+	// Spec N2: expiry outranks the attempt check, so an expired running row
+	// is interrupted whoever reaches it.
+	var isExpired []bool
+	if err := tx.Raw(`SELECT `+expired+` FROM assets_sync_runs r WHERE r.id = ?`, append(args, id)...).Scan(&isExpired).Error; err != nil {
+		return 0, err
+	}
+	if len(isExpired) == 1 && isExpired[0] {
+		if err := r.interruptTx(tx, id); err != nil {
+			return 0, err
+		}
+		if afterGuardedUpdate != nil {
+			afterGuardedUpdate(id)
+		}
+		return OutcomeInterrupted, nil
+	}
 	if attempt != nil && (locked.Attempt == nil || *locked.Attempt != *attempt) {
 		return 0, ErrAttemptMismatch
 	}
-	expired, args := r.expiredSQL("r", "clock_timestamp()")
 	closeSQL := ""
 	if planning {
 		closeSQL = ", closed_at = clock_timestamp(), close_reason = 'planning_failed'"
