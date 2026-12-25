@@ -85,8 +85,10 @@ Read-only discovery of AWS, Aliyun and GCP resources under Assets > Inventory
     the row, reads at the response's `as_of`. Finalising a running run
     locks it first: terminal rows stay as stored, an expired one takes the
     interruption transition (`43211`, a head also closes `expired`), else
-    the requested transition. Children copy the head's `expires_at`; a
-    skip is inserted terminal.
+    the requested transition. A new head gets `expires_at` = its database start time + the writer's
+    account timeout + 60 s margin (legacy rows use the formula's fallback);
+    children copy the head's `expires_at`; a skip is inserted terminal with
+    none.
   - *Settlement* happens inside the publish transaction (guarded update of
     the unit run), so a committed snapshot always has a success run and a
     success run always has its snapshot; a lost commit acknowledgement is
@@ -95,7 +97,9 @@ Read-only discovery of AWS, Aliyun and GCP resources under Assets > Inventory
     (`FOR SHARE`) and requires an open, unexpired, successful plan that
     contains the identity at the current scope revision; the execution
     closure takes it `FOR UPDATE` and closes with `completed` or
-    `stopped_{identity,deadline,canceled,error}`; a disabled account
+    `stopped_{identity,deadline,canceled,error}` and stores the final
+    counts on the head in the same statement (NULL when a planned child is
+    still running); a disabled account
     fails planning with `43006`, a busy or hidden one is a skip.
   - *Reaper and retention.* `ReapExpired` runs at start (async), every five
     minutes and before each prune: expired running rows are interrupted

@@ -27,13 +27,14 @@ Every published release upgrades the previous one in place:
    it database units keep syncing, their tags stay "not yet observed" and the
    server logs `assets.sync.unit.tags_unavailable` once per unit.
 7. Upgrading to the first release with sync rounds (migration 00027):
-   - Stop every old binary or container before starting the new one. Compose
-     `up` recreates the container, but a pre-1B writer still running anywhere
-     cannot be fenced and could overwrite newer snapshots.
+   - Stop every old binary or container before migrating or starting the new
+     one: with Compose run `docker compose stop optimus` (never `down -v`)
+     before `up`. A pre-1B writer still running anywhere cannot be fenced and
+     could overwrite newer snapshots.
    - Sync fences initialise from each unit's existing `last_seen_at`. A host
      clock ahead of the database clock can delay a unit's first round until
-     database time catches up; the stalled attempt is logged and recorded as
-     `43101`.
+     database time catches up; the stalled attempt is recorded as a failed run
+     with `43101`.
    - Rounds that predate the upgrade read "Unknown (recorded before rounds)"
      on the dashboard until each account completes its first round.
    - Cloud Accounts and Sync Runs moved under Sync Center

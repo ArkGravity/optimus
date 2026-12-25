@@ -194,8 +194,13 @@ one account with pre-1B history if available). Every query is read-only. Storage
 
    Expect one row per live account, and the `head` values equal the `id`s of
    `GET /sync-rounds?latest=true&skipped=false`. The row's state is `legacy`
-   (null `round_version`), `planning_failed` (failed), `running` (success, not
-   closed, not expired) or `complete`/`partial` (closed, or open and expired).
+   (null `round_version`), `planning` (status `running`, not expired) or
+   `planning_interrupted` (running and expired, or failed `43211`),
+   `planning_failed` (failed otherwise), `running` (success, not closed, not
+   expired) or `complete`/`partial` (closed, or open and expired). Also
+   compare the heads with the API result of
+   `GET /sync-rounds?latest=true&skipped=false` (the dbtest in
+   `rounds_dbtest_test.go` asserts this rule; do it live on Dev).
 2. **Open heads past expiry with no running child** (expect 0 rows after one
    reaper pass, five minutes after start or after a prune):
 
@@ -224,7 +229,7 @@ one account with pre-1B history if available). Every query is read-only. Storage
    ```
 
    Expect `children <= planned` always; a `complete` round has
-   `succeeded = planned`; a closed round with fewer children shows the missing
+   `succeeded = planned` (an empty success is still status `success`); a closed round with fewer children shows the missing
    units as `omitted` in the drawer.
 4. **Fences advance per round**: run the fence query below before and after a
    sync. `accepted_attempt` and `accepted_sweep_at` of every unit that
@@ -259,7 +264,8 @@ after expiry; timestamps trimmed). Query 1 returned heads 11 / 20 / 4
 reaper had run). Query 3 returned `10: 2/2/2`, `11: 2/1/1`, `20: 2/2/0`
 (planned/children/succeeded). Query 4 returned the two fences of account 1
 (attempts 3 and 2, runs 111 and 102). Query 5 returned run 202, the planted
-row. These are fixture outputs only; Dev or Production acceptance is recorded
+row. These are fixture outputs only (the live API comparison was not run on the
+fixture); Dev or Production acceptance is recorded
 separately.
 
 ## Data permissions
