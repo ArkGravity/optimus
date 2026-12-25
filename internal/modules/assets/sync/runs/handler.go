@@ -16,6 +16,7 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(code stri
 	read := group.Group("", requirePermission(permissions.PermAssetsSyncRead))
 	read = read.Group("", requirePermission(permissions.PermAssetsResourceRead))
 	read.GET("/sync-runs", h.List)
+	read.GET("/sync-health", h.Health)
 }
 
 // List returns a page of asset synchronization runs.
@@ -46,6 +47,38 @@ func (h *Handler) List(c *gin.Context) {
 		return
 	}
 	result, err := h.svc.List(c.Request.Context(), query)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+	response.Success(c, result)
+}
+
+// Health returns per-unit sync health derived from sync runs.
+// @Summary  Sync health
+// @Description Per collection unit (account, current scope revision, resource type, location) the last attempt and last success, with state ok|empty|failed|running|interrupted; planning runs are reported separately and never counted. Only accounts the caller reads whole are included; soft-deleted accounts never appear. No error text or trigger user is returned. last_success is null when no success exists within run retention.
+// @Tags     assets
+// @Security BearerAuth
+// @Produce  json
+// @Param    account_id    query int    false "filter by cloud account (also filters planning)"
+// @Param    provider      query string false "aws|aliyun|gcp (also filters planning)"
+// @Param    resource_type query string false "instance|network|database|security_group|subnet|firewall"
+// @Param    state         query string false "ok|empty|failed|running|interrupted"
+// @Param    page          query int    false "page" default(1)
+// @Param    size          query int    false "page size" default(20) maximum(200)
+// @Success  200 {object} response.Envelope{data=HealthResponse}
+// @Failure  400 {object} response.Envelope
+// @Failure  401 {object} response.Envelope
+// @Failure  403 {object} response.Envelope
+// @Failure  500 {object} response.Envelope
+// @Router   /assets/sync-health [get]
+func (h *Handler) Health(c *gin.Context) {
+	var query HealthQuery
+	if err := c.ShouldBindQuery(&query); err != nil {
+		response.Error(c, apperr.New(apperr.CodeValidation, "common.validation", "invalid query parameters"))
+		return
+	}
+	result, err := h.svc.Health(c.Request.Context(), query)
 	if err != nil {
 		response.Error(c, err)
 		return

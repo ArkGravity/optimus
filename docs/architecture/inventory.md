@@ -277,6 +277,23 @@ nothing. Role grants apply even when that role carries no asset function code.
   of accounts the caller reads whole; the account last-sync status is part of
   the full detail only. Manual sync checks the grant when queuing; the worker
   then scans the account's full configured scope.
+- **Sync health** (`GET /assets/sync-health`, same codes and whole-account
+  predicate as sync runs) is computed on read from `assets_sync_runs`; there
+  is no health table. A unit is (account, resource type, location type,
+  location) at the account's current `scope_revision`; `skipped` and
+  `planning` runs never form a unit. The last attempt and last success are
+  picked independently (`DISTINCT ON … ORDER BY started_at DESC, id DESC`).
+  States: `ok` (success, items seen), `empty` (success, nothing seen),
+  `failed`, `running` (started within `assets.sync_timeout` + 5 min of
+  `transaction_timestamp()`) and `interrupted` (older `running`). Units,
+  `total` and the separate `planning` array (newest current-revision planning
+  run per account: `planned|failed|running|interrupted`; filtered only by
+  account and provider) come from one read-only REPEATABLE READ transaction.
+  Units appear only after their first run at the current revision, so a
+  region edit restarts the list; `last_success: null` means none within
+  `assets.sync_run_retention_days`; accounts never planned at the current
+  revision are absent from `planning`. Responses carry error codes, never
+  error text or the triggering user.
 - **Locking.** Creating or retargeting a policy locks its subject `FOR SHARE`
   and its target account(s) `FOR UPDATE` in ascending ID order, so it
   serialises with account deletion; a recreated account with the same name

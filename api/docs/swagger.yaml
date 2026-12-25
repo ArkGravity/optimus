@@ -1177,6 +1177,68 @@ definitions:
       vpc_id:
         type: string
     type: object
+  internal_modules_assets_sync_runs.HealthAttempt:
+    properties:
+      error_code:
+        type: integer
+      finished_at:
+        type: string
+      run_id:
+        type: integer
+      started_at:
+        type: string
+      status:
+        type: string
+    type: object
+  internal_modules_assets_sync_runs.HealthItem:
+    properties:
+      cloud_account_id:
+        type: integer
+      cloud_account_name:
+        type: string
+      last_attempt:
+        $ref: '#/definitions/internal_modules_assets_sync_runs.HealthAttempt'
+      last_success:
+        $ref: '#/definitions/internal_modules_assets_sync_runs.HealthSuccess'
+      location:
+        type: string
+      location_type:
+        type: string
+      provider:
+        type: string
+      region:
+        type: string
+      resource_type:
+        type: string
+      scope_revision:
+        type: integer
+      state:
+        type: string
+    type: object
+  internal_modules_assets_sync_runs.HealthResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/internal_modules_assets_sync_runs.HealthItem'
+        type: array
+      planning:
+        items:
+          $ref: '#/definitions/internal_modules_assets_sync_runs.PlanningItem'
+        type: array
+      total:
+        type: integer
+    type: object
+  internal_modules_assets_sync_runs.HealthSuccess:
+    properties:
+      finished_at:
+        type: string
+      items_seen:
+        type: integer
+      items_softdeleted:
+        type: integer
+      run_id:
+        type: integer
+    type: object
   internal_modules_assets_sync_runs.ListResponse:
     properties:
       items:
@@ -1185,6 +1247,29 @@ definitions:
         type: array
       total:
         type: integer
+    type: object
+  internal_modules_assets_sync_runs.PlanningItem:
+    properties:
+      cloud_account_id:
+        type: integer
+      cloud_account_name:
+        type: string
+      error_code:
+        type: integer
+      finished_at:
+        type: string
+      provider:
+        type: string
+      run_id:
+        type: integer
+      scope_revision:
+        type: integer
+      started_at:
+        type: string
+      state:
+        type: string
+      status:
+        type: string
     type: object
   internal_modules_assets_sync_runs.Summary:
     properties:
@@ -4200,6 +4285,75 @@ paths:
       security:
       - BearerAuth: []
       summary: Get security group rules
+      tags:
+      - assets
+  /assets/sync-health:
+    get:
+      description: Per collection unit (account, current scope revision, resource
+        type, location) the last attempt and last success, with state ok|empty|failed|running|interrupted;
+        planning runs are reported separately and never counted. Only accounts the
+        caller reads whole are included; soft-deleted accounts never appear. No error
+        text or trigger user is returned. last_success is null when no success exists
+        within run retention.
+      parameters:
+      - description: filter by cloud account (also filters planning)
+        in: query
+        name: account_id
+        type: integer
+      - description: aws|aliyun|gcp (also filters planning)
+        in: query
+        name: provider
+        type: string
+      - description: instance|network|database|security_group|subnet|firewall
+        in: query
+        name: resource_type
+        type: string
+      - description: ok|empty|failed|running|interrupted
+        in: query
+        name: state
+        type: string
+      - default: 1
+        description: page
+        in: query
+        name: page
+        type: integer
+      - default: 20
+        description: page size
+        in: query
+        maximum: 200
+        name: size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_sync_runs.HealthResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Sync health
       tags:
       - assets
   /assets/sync-runs:

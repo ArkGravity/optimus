@@ -69,6 +69,10 @@ type Module struct {
 	workers              workerGroup
 }
 
+// healthRunningGrace extends the sync timeout before a still-running run is
+// reported as interrupted by the sync health read.
+const healthRunningGrace = 5 * time.Minute
+
 func Wire(rootCtx context.Context, in Input) *Module {
 	moduleCtx, cancel := context.WithCancel(rootCtx)
 	accountService := account.NewService(account.NewRepo(in.DB), in.Audit, in.CredentialsConsumer)
@@ -92,7 +96,7 @@ func Wire(rootCtx context.Context, in Input) *Module {
 		vpcHandler:           vpc.NewHandler(vpc.NewService(vpc.NewRepo(in.DB))),
 		securityGroupHandler: securitygroup.NewHandler(securitygroup.NewService(securitygroup.NewRepo(in.DB))),
 		databaseHandler:      assetdatabase.NewHandler(assetdatabase.NewService(assetdatabase.NewRepo(in.DB))),
-		runsHandler:          runs.NewHandler(runs.NewService(runsRepo)),
+		runsHandler:          runs.NewHandler(runs.NewService(runsRepo).WithHealth(runsRepo, accountTimeout+healthRunningGrace)),
 		searchHandler:        search.NewHandler(search.NewService(query.NewRepo(in.DB))),
 		scopeResolver:        scope.NewResolver(in.DB),
 		cancel:               cancel,

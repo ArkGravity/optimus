@@ -19,7 +19,11 @@ type listRepository interface {
 	List(context.Context, scope.Grants, ListFilter) ([]Summary, int64, error)
 }
 
-type Service struct{ repo listRepository }
+type Service struct {
+	repo         listRepository
+	health       healthRepository
+	runningBound time.Duration
+}
 
 func NewService(repo listRepository) *Service { return &Service{repo: repo} }
 
