@@ -63,6 +63,11 @@ func TestRepoInsertFinishAndPrune(t *testing.T) {
 	require.NoError(t, gdb.Exec(`UPDATE assets_sync_runs SET closed_at = clock_timestamp(), close_reason = 'completed' WHERE id = ?`, id).Error)
 	pruned, err = repo.Prune(context.Background(), 30)
 	require.NoError(t, err)
+	require.Zero(t, pruned, "the account's latest head is never pruned")
+	_, err = repo.InsertPlanning(context.Background(), PlanningRequest{CloudAccountID: account.ID, Provider: "aws", ScopeRevision: 1, Trigger: "test", Timeout: 15 * time.Minute})
+	require.NoError(t, err)
+	pruned, err = repo.Prune(context.Background(), 30)
+	require.NoError(t, err)
 	require.EqualValues(t, 1, pruned)
 }
 

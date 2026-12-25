@@ -77,8 +77,8 @@ func (r *Repo) list(db *gorm.DB, readable string, readableArgs []any, filter Lis
 	if filter.StartedAfter != nil {
 		query = query.Where("r.started_at >= ?", *filter.StartedAfter)
 	}
-	if filter.RoundID != 0 {
-		// The id must name a planning head; it shares the account of r, so it
+	if filter.HasRoundID {
+		// The id must name a planning head (zero never does); it shares the account of r, so it
 		// is visible exactly when r is.
 		query = query.Where(`(r.id = ? OR r.parent_run_id = ?) AND EXISTS (
   SELECT 1 FROM assets_sync_runs h WHERE h.id = ? AND h.resource_type = 'planning'

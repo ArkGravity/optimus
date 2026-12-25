@@ -271,7 +271,16 @@ func TestSyncHealthPrunedRunsVanish(t *testing.T) {
 	items, total, planning := f.health(scope.System(), HealthFilter{})
 	require.Zero(t, total)
 	require.Empty(t, items)
-	require.Empty(t, planning)
+	// The account's latest planning head is retained whatever its age.
+	require.Len(t, planning, 1)
+
+	// Once a newer planning head exists, the old one is pruned too.
+	f.run(a, runSpec{rt: "planning", started: time.Now(), status: "failed", errorCode: 43208})
+	_, err = f.repo.Prune(context.Background(), 90)
+	require.NoError(t, err)
+	_, _, planning = f.health(scope.System(), HealthFilter{})
+	require.Len(t, planning, 1)
+	require.Equal(t, "failed", planning[0].Status)
 }
 
 func TestSyncHealthPlanningFiltersAndSnapshot(t *testing.T) {
@@ -443,10 +452,10 @@ func TestSyncHealthExpiryBoundary(t *testing.T) {
 		f.run(skipped, runSpec{rt: rt, started: now.Add(-time.Minute), status: "success", seen: 1})
 		f.run(skipped, runSpec{rt: rt, started: now, status: "skipped"})
 	}
-	// Set last so the read follows within the second.
+	// Set last, with headroom for a loaded -race runner before the read.
 	var beforeExpiry time.Time
 	for _, id := range beforeIDs {
-		if at := f.expiresIn(id, time.Second); beforeExpiry.IsZero() {
+		if at := f.expiresIn(id, 5*time.Second); beforeExpiry.IsZero() {
 			beforeExpiry = at
 		}
 	}
@@ -485,9 +494,15 @@ func TestSyncHealthExpiryBetweenReads(t *testing.T) {
 	require.NoError(t, f.gdb.Raw("SELECT clock_timestamp()").Scan(&now).Error)
 	unit := f.run(a, runSpec{rt: "instance", started: now, status: "running"})
 	head := f.run(a, runSpec{rt: "planning", started: now, status: "running"})
-	f.expiresIn(unit.ID, time.Second)
-	expiry := f.expiresIn(head.ID, time.Second)
-	healthBetweenReads = func() { time.Sleep(1500 * time.Millisecond) }
+	// The window leaves headroom before the first read; the seam sleeps past
+	// it so the second read of the same request runs after the expiry.
+	f.expiresIn(unit.ID, 3*time.Second)
+	expiry := f.expiresIn(head.ID, 3*time.Second)
+	healthBetweenReads = func() {
+		var now time.Time
+		require.NoError(t, f.gdb.Raw("SELECT clock_timestamp()").Scan(&now).Error)
+		time.Sleep(expiry.Sub(now) + 500*time.Millisecond)
+	}
 	t.Cleanup(func() { healthBetweenReads = nil })
 	page := f.healthPage(scope.System(), HealthFilter{})
 	healthBetweenReads = nil
@@ -501,4 +516,37 @@ func TestSyncHealthExpiryBetweenReads(t *testing.T) {
 	page = f.healthPage(scope.System(), HealthFilter{})
 	require.Equal(t, "interrupted", page.Items[0].State)
 	require.Equal(t, "interrupted", page.Planning[0].State)
+}
+
+// expires_at equal to as_of reads expired: interrupted in both health reads
+// and in the run state (T10 minor 3).
+func TestSyncHealthExpiryEqualsAsOf(t *testing.T) {
+	f := newHealthFixture(t)
+	a := f.account("expiry-equal")
+	var now time.Time
+	require.NoError(t, f.gdb.Raw("SELECT date_trunc('microseconds', clock_timestamp())").Scan(&now).Error)
+	unit := f.run(a, runSpec{rt: "instance", started: now, status: "running"})
+	head := f.run(a, runSpec{rt: "planning", started: now, status: "running"})
+	// One instant for both rows (clock_timestamp() is evaluated per row).
+	var at time.Time
+	require.NoError(t, f.gdb.Raw(`SELECT date_trunc('microseconds', clock_timestamp()) + interval '1 hour'`).Scan(&at).Error)
+	require.NoError(t, f.gdb.Exec(`UPDATE assets_sync_runs SET expires_at = ? WHERE id IN (?, ?)`, at, unit.ID, head.ID).Error)
+	accountSQL, accountArgs := "a.deleted_at IS NULL AND a.id = ?", []any{a.ID}
+	for _, tc := range []struct {
+		asOf time.Time
+		want string
+	}{{at.Add(-time.Microsecond), "running"}, {at, "interrupted"}} {
+		items, _, err := f.repo.healthUnits(f.gdb, accountSQL, accountArgs, HealthFilter{Page: 1, Size: 20}, atValue(tc.asOf))
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		require.Equal(t, tc.want, items[0].State, "unit at %v", tc.asOf)
+		planning, err := f.repo.healthPlanning(f.gdb, accountSQL, accountArgs, atValue(tc.asOf))
+		require.NoError(t, err)
+		require.Len(t, planning, 1)
+		require.Equal(t, tc.want, planning[0].State, "planning at %v", tc.asOf)
+		state, args := f.repo.runStateSQL("r", atValue(tc.asOf))
+		var got string
+		require.NoError(t, f.gdb.Raw("SELECT "+state+" FROM assets_sync_runs r WHERE r.id = ?", append(args, unit.ID)...).Scan(&got).Error)
+		require.Equal(t, tc.want, got, "run state at %v", tc.asOf)
+	}
 }

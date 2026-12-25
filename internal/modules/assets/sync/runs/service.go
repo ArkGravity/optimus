@@ -184,7 +184,7 @@ func validateListQuery(query ListQuery) (ListFilter, error) {
 	if query.AccountID > math.MaxInt64 {
 		return ListFilter{}, validationError("account_id exceeds database range")
 	}
-	if query.RoundID > math.MaxInt64 {
+	if query.RoundID != nil && *query.RoundID > math.MaxInt64 {
 		return ListFilter{}, validationError("round_id exceeds database range")
 	}
 	if !oneOf(query.Provider, "", "aws", "aliyun", "gcp") {
@@ -212,7 +212,10 @@ func validateListQuery(query ListQuery) (ListFilter, error) {
 	filter := ListFilter{
 		Provider: query.Provider, LocationType: query.LocationType, Location: query.Location,
 		AccountID: query.AccountID, ResourceType: query.ResourceType, Status: query.Status,
-		RoundID: query.RoundID, Page: query.Page, Size: query.Size,
+		Page: query.Page, Size: query.Size,
+	}
+	if query.RoundID != nil {
+		filter.RoundID, filter.HasRoundID = *query.RoundID, true
 	}
 	if query.StartedAfter != "" {
 		startedAfter, err := time.Parse(time.RFC3339, query.StartedAfter)

@@ -52,13 +52,25 @@ func TestServiceListDefaultsAndParsesStartedAfterOnce(t *testing.T) {
 
 func TestServiceListValidatesAndPassesRoundID(t *testing.T) {
 	repo := &stubListRepo{}
-	if _, err := NewService(repo).List(context.Background(), ListQuery{RoundID: 42, Status: "failed"}); err != nil {
+	if _, err := NewService(repo).List(context.Background(), ListQuery{RoundID: ptr(uint64(42)), Status: "failed"}); err != nil {
 		t.Fatal(err)
 	}
-	if repo.filter.RoundID != 42 || repo.filter.Status != "failed" {
+	if repo.filter.RoundID != 42 || !repo.filter.HasRoundID || repo.filter.Status != "failed" {
 		t.Fatalf("filter = %+v", repo.filter)
 	}
-	_, err := NewService(repo).List(context.Background(), ListQuery{RoundID: uint64(math.MaxInt64) + 1})
+	if _, err := NewService(repo).List(context.Background(), ListQuery{RoundID: ptr(uint64(0))}); err != nil {
+		t.Fatal(err)
+	}
+	if repo.filter.RoundID != 0 || !repo.filter.HasRoundID {
+		t.Fatalf("explicit zero must stay a round filter: %+v", repo.filter)
+	}
+	if _, err := NewService(repo).List(context.Background(), ListQuery{}); err != nil {
+		t.Fatal(err)
+	}
+	if repo.filter.HasRoundID {
+		t.Fatalf("omitted round_id must not filter: %+v", repo.filter)
+	}
+	_, err := NewService(repo).List(context.Background(), ListQuery{RoundID: ptr(uint64(math.MaxInt64) + 1)})
 	var biz *apperr.BizError
 	if !errors.As(err, &biz) || biz.Code != apperr.CodeValidation {
 		t.Fatalf("round_id beyond bigint: %#v", err)
@@ -126,3 +138,5 @@ func TestServiceListMapsRepositoryError(t *testing.T) {
 		t.Fatalf("unsafe database error mapping: %#v", biz)
 	}
 }
+
+func ptr[T any](v T) *T { return &v }

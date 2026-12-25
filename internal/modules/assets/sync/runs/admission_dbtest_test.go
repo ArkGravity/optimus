@@ -119,3 +119,46 @@ func TestAdmissionSeesClosureCommittedDuringLockWait(t *testing.T) {
 	require.ErrorIs(t, <-done, ErrAdmissionRefused)
 	require.Zero(t, f.children(head.ID))
 }
+
+// Round reads join children to their head by parent_run_id only; the
+// account equality they rely on is established by guarded admission, not by
+// the parent FK. Every child, planned or unplanned, carries its head's
+// account (Codex cross-task check).
+func TestChildrenShareTheHeadAccount(t *testing.T) {
+	ctx := context.Background()
+	f := newExpiryFixture(t)
+	owner := f.account
+	head := f.openHead(elemUSEast, elemEUWest)
+	other := f.newAccount("admission-other")
+	f.account = owner
+
+	// Another account's request for this head is refused: no row.
+	foreign := f.unitRequest(head, "us-east-1")
+	foreign.CloudAccountID, foreign.Provider, foreign.ScopeRevision = other.ID, other.Provider, other.ScopeRevision
+	_, err := f.repo.InsertUnit(ctx, foreign)
+	require.ErrorIs(t, err, ErrAdmissionRefused)
+	require.Zero(t, f.children(head.ID))
+
+	planned, err := f.repo.InsertUnit(ctx, f.unitRequest(head, "us-east-1"))
+	require.NoError(t, err)
+	stray, err := f.repo.InsertUnit(ctx, f.unitRequest(head, "eu-west-1"))
+	require.NoError(t, err)
+	// The plan drops eu-west-1 after admission: its child is unplanned.
+	require.NoError(t, f.gdb.Exec(`UPDATE assets_sync_runs SET planned_units = ARRAY[?] WHERE id = ?`, elemUSEast, head.ID).Error)
+
+	d := f.round(head.ID)
+	require.Equal(t, owner.ID, d.CloudAccountID)
+	require.Len(t, d.Units, 1)
+	require.NotNil(t, d.Units[0].RunID)
+	require.Equal(t, planned.ID, *d.Units[0].RunID)
+	require.Len(t, d.UnplannedRuns, 1)
+	require.Equal(t, stray.ID, d.UnplannedRuns[0].ID)
+	require.Equal(t, owner.ID, d.UnplannedRuns[0].CloudAccountID)
+	var accounts []uint64
+	require.NoError(t, f.gdb.Raw(`SELECT DISTINCT cloud_account_id FROM assets_sync_runs WHERE id IN (?, ?)`, planned.ID, stray.ID).Scan(&accounts).Error)
+	require.Equal(t, []uint64{owner.ID}, accounts)
+	var mismatched int64
+	require.NoError(t, f.gdb.Raw(`SELECT count(*) FROM assets_sync_runs c JOIN assets_sync_runs h ON h.id = c.parent_run_id
+WHERE c.cloud_account_id <> h.cloud_account_id`).Scan(&mismatched).Error)
+	require.Zero(t, mismatched)
+}

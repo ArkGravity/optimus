@@ -100,7 +100,7 @@ func (r *Repo) RoundSummary(ctx context.Context, g scope.Grants, provider string
 	}
 	asOf, err := r.roundsReadTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
 		q := r.roundsCTE(atValue(asOf), src)
-		r.roundsDerive(q, "src", atValue(asOf))
+		r.roundsDerive(q, "src")
 		q.add(summaryBuckets)
 		return tx.Raw(q.b.String(), q.args...).Scan(&row).Error
 	})
@@ -133,7 +133,7 @@ func (r *Repo) LatestRoundsTx(ctx context.Context, tx *gorm.DB, g scope.Grants, 
 	}
 	src := roundsSource{readable: readable, readableArgs: readableArgs, accountIDs: accountIDs, latest: true}
 	q := r.roundsCTE(atClock, src)
-	r.roundsDerive(q, "src", atClock)
+	r.roundsDerive(q, "src")
 	q.add(" " + derivedColumns)
 	var rows []roundHeadRow
 	// A savepoint on a caller's transaction, else a transaction of its own:

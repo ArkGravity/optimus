@@ -36,7 +36,9 @@ type ListQuery struct {
 	ResourceType string `form:"resource_type"`
 	Status       string `form:"status"`
 	StartedAfter string `form:"started_after"`
-	RoundID      uint64 `form:"round_id"`
+	// RoundID is a pointer so an explicit round_id=0 (no head) is told from
+	// an omitted one.
+	RoundID      *uint64 `form:"round_id"`
 	Page         int    `form:"page,default=1" binding:"min=1"`
 	Size         int    `form:"size,default=20" binding:"min=1,max=200"`
 }
@@ -51,9 +53,10 @@ type ListFilter struct {
 	ResourceType string
 	Status       string
 	StartedAfter *time.Time
-	// RoundID keeps a visible planning head and its children; any other id
-	// yields an empty page.
-	RoundID uint64
+	// RoundID, when HasRoundID, keeps a visible planning head and its
+	// children; any other id, zero included, yields an empty page.
+	RoundID    uint64
+	HasRoundID bool
 	Page    int
 	Size    int
 }

@@ -154,3 +154,15 @@ func TestRoundFinishedAt(t *testing.T) {
 }
 
 func ptr16(v int16) *int16 { return &v }
+
+// roundsDerive reads the as_of roundsCTE rendered with, so the two cannot
+// disagree (T9 minor 2).
+func TestRoundsDeriveUsesTheCTEAsOf(t *testing.T) {
+	r := &Repo{}
+	require.Panics(t, func() { r.roundsDerive(&sqlBuf{}, "src") })
+	q := r.roundsCTE(atClock, roundsSource{readable: "TRUE"})
+	require.NotPanics(t, func() { r.roundsDerive(q, "src") })
+	require.Contains(t, q.b.String(), "as_of AS MATERIALIZED")
+	require.Contains(t, q.b.String(), "(SELECT t FROM as_of)")
+	require.Same(t, q.at, q.clone().at)
+}

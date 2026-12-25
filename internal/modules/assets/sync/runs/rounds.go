@@ -43,6 +43,10 @@ func (r *Repo) Now(ctx context.Context) (time.Time, error) {
 type sqlBuf struct {
 	b    strings.Builder
 	args []any
+	// at is the as_of roundsCTE rendered the statement with; roundsDerive
+	// reads it from here, so the two always agree (an atClock derivation
+	// needs the as_of CTE that only an atClock roundsCTE emits).
+	at *sqlAt
 }
 
 func (s *sqlBuf) add(text string, args ...any) *sqlBuf {
@@ -52,7 +56,7 @@ func (s *sqlBuf) add(text string, args ...any) *sqlBuf {
 }
 
 func (s *sqlBuf) clone() *sqlBuf {
-	c := &sqlBuf{args: append([]any{}, s.args...)}
+	c := &sqlBuf{args: append([]any{}, s.args...), at: s.at}
 	c.b.WriteString(s.b.String())
 	return c
 }
@@ -97,7 +101,7 @@ type roundsSource struct {
 // MATERIALIZED) so each branch of the derivation reads only the columns it
 // needs: for heads with stored counts, the rounds index covers them.
 func (r *Repo) roundsCTE(at sqlAt, src roundsSource) *sqlBuf {
-	q := &sqlBuf{}
+	q := &sqlBuf{at: &at}
 	q.add(`WITH `)
 	if at.cte {
 		q.add(`as_of AS MATERIALIZED (SELECT clock_timestamp() AS t), `)
@@ -133,19 +137,21 @@ func (r *Repo) roundsCTE(at sqlAt, src roundsSource) *sqlBuf {
 	q.args = append(q.args, at.args...)
 	if src.latest {
 		// Admission order: any round head outranks legacy evidence, then the
-		// highest id. Timestamps are never compared. Each account probes the
-		// rounds index twice at most (newest round head, else newest legacy
-		// head), so the cost does not grow with retained history.
+		// highest id. Timestamps are never compared. The precedence is an
+		// explicit COALESCE (newest round head, else newest legacy head),
+		// never the order of a set operation's output. Each account probes
+		// the rounds index twice at most, then reads one head by primary
+		// key, so the cost does not grow with retained history.
 		q.add(`
   FROM acc CROSS JOIN LATERAL (
-    (SELECT * FROM assets_sync_runs h WHERE h.cloud_account_id = acc.id AND `)
+    SELECT * FROM assets_sync_runs h WHERE h.id = COALESCE(
+      (SELECT h.id FROM assets_sync_runs h WHERE h.cloud_account_id = acc.id AND `)
 		r.headWhere(q, src)
-		q.add(` AND h.round_version IS NOT NULL ORDER BY h.id DESC LIMIT 1)
-    UNION ALL
-    (SELECT * FROM assets_sync_runs h WHERE h.cloud_account_id = acc.id AND `)
+		q.add(` AND h.round_version IS NOT NULL ORDER BY h.id DESC LIMIT 1),
+      (SELECT h.id FROM assets_sync_runs h WHERE h.cloud_account_id = acc.id AND `)
 		r.headWhere(q, src)
-		q.add(` AND h.round_version IS NULL ORDER BY h.id DESC LIMIT 1)
-    LIMIT 1) h
+		q.add(` AND h.round_version IS NULL ORDER BY h.id DESC LIMIT 1))
+  ) h
 ), src AS NOT MATERIALIZED (SELECT * FROM heads)`)
 		return q
 	}
@@ -274,8 +280,13 @@ const finalZeroSQL = `final_planned = CASE WHEN resource_type = 'planning' AND p
 // feed the same state CASE; expiry at as_of stays evaluated per request.
 // rel is read once per branch, so it must not be a materialised CTE of many
 // heads (roundsCTE inlines src). Used by the list (both paths), the detail,
-// the summary and the account last_round.
-func (r *Repo) roundsDerive(q *sqlBuf, rel string, at sqlAt) {
+// the summary and the account last_round. q must come from roundsCTE: the
+// derivation uses the same as_of (q.at).
+func (r *Repo) roundsDerive(q *sqlBuf, rel string) {
+	if q.at == nil {
+		panic("roundsDerive needs a statement started by roundsCTE")
+	}
+	at := *q.at
 	units, unitArgs := r.unitsSQL("", "h.closed_at IS NOT NULL OR h.expired", at, "")
 	q.args = append(q.args, unitArgs...)
 	// Then the head's interrupted code in the state CASE.
@@ -446,7 +457,7 @@ func (r *Repo) Rounds(ctx context.Context, g scope.Grants, f RoundsFilter) (*Rou
 				roundsBetweenReads()
 			}
 			q := r.roundsCTE(atValue(asOf), src).add(`, pg AS (SELECT * FROM src ORDER BY id DESC LIMIT ? OFFSET ?)`, f.Size, offset)
-			r.roundsDerive(q, "pg", atValue(asOf))
+			r.roundsDerive(q, "pg")
 			q.add(" " + derivedColumns + ` ORDER BY id DESC`)
 			if err := tx.Raw(q.b.String(), q.args...).Scan(&rows).Error; err != nil {
 				return err
@@ -479,7 +490,7 @@ func (r *Repo) stateRounds(tx *gorm.DB, asOf time.Time, page roundsSource, f Rou
 	src := page
 	src.stateScan = !src.latest
 	ids := r.roundsCTE(atValue(asOf), src)
-	r.roundsDerive(ids, "src", atValue(asOf))
+	r.roundsDerive(ids, "src")
 	ids.add(` SELECT id, count(*) OVER () AS total FROM derived WHERE state = ? ORDER BY id DESC LIMIT ? OFFSET ?`,
 		f.State, f.Size, (f.Page-1)*f.Size)
 	var picked []struct {
@@ -496,7 +507,7 @@ func (r *Repo) stateRounds(tx *gorm.DB, asOf time.Time, page roundsSource, f Rou
 		}
 		// Past the last page: the window count saw no row, so count apart.
 		count := r.roundsCTE(atValue(asOf), src)
-		r.roundsDerive(count, "src", atValue(asOf))
+		r.roundsDerive(count, "src")
 		count.add(` SELECT count(*) FROM derived WHERE state = ?`, f.State)
 		return tx.Raw(count.b.String(), count.args...).Scan(total).Error
 	}
@@ -512,7 +523,7 @@ func (r *Repo) stateRounds(tx *gorm.DB, asOf time.Time, page roundsSource, f Rou
 	// id at the same as_of.
 	page.latest, page.headIDs = false, pageIDs
 	q := r.roundsCTE(atValue(asOf), page)
-	r.roundsDerive(q, "src", atValue(asOf))
+	r.roundsDerive(q, "src")
 	q.add(" " + derivedColumns + ` ORDER BY id DESC`)
 	return tx.Raw(q.b.String(), q.args...).Scan(rows).Error
 }
@@ -541,7 +552,7 @@ func (r *Repo) Round(ctx context.Context, g scope.Grants, id uint64) (*RoundDeta
 	var detail *RoundDetail
 	asOf, err := r.roundsReadTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
 		q := r.roundsCTE(atValue(asOf), src)
-		r.roundsDerive(q, "src", atValue(asOf))
+		r.roundsDerive(q, "src")
 		head := q.clone().add(" " + derivedColumns)
 		var rows []roundHeadRow
 		if err := tx.Raw(head.b.String(), head.args...).Scan(&rows).Error; err != nil {

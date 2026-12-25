@@ -27,7 +27,7 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(code stri
 
 // List returns a page of asset synchronization runs.
 // @Summary  List sync runs
-// @Description Lists only runs of accounts the caller reads whole (every family, region, name and tag); runs of soft-deleted accounts are never listed. Each item carries the stored status and a state derived at the returned as_of: running|interrupted|success|failed|skipped (interrupted = running past its expiry, or failed with 43211). round_id keeps a visible planning head and its children; any other id yields an empty page.
+// @Description Lists only runs of accounts the caller reads whole (every family, region, name and tag); runs of soft-deleted accounts are never listed. Each item carries the stored status and a state derived at the returned as_of: running|interrupted|success|failed|skipped (interrupted = running past its expiry, or failed with 43211). round_id keeps a visible planning head and its children; any other id, 0 included, yields an empty page.
 // @Tags     assets
 // @Security BearerAuth
 // @Produce  json
