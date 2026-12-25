@@ -175,8 +175,12 @@ sync fails with Config before SDK discovery.
 ## Sync Center rounds, fences and reaper
 
 Run these against a disposable database after at least two syncs per account
-(include one skipped sync, for example **Sync now** during a running round, and
-one account with pre-1B history if available). Every query is read-only. Storage variant: plans are inline (`cardinality(planned_units)`).
+(include one skipped round and one account with pre-1B history if available).
+A skipped round comes only from scheduler contention: set a short
+`assets.sync_cron` on Dev (for example `*/2 * * * *`), press **Sync now** on an
+account whose round lasts past the next tick, and let the tick find it busy.
+A manual duplicate (**Sync now** twice) is refused with `43101`/`43010` and
+creates no round. Every query is read-only. Storage variant: plans are inline (`cardinality(planned_units)`).
 
 1. **Latest head per account** (the API rule: skips excluded first, highest
    `id` among `round_version = 1`, else the highest legacy `id`):
@@ -187,20 +191,27 @@ one account with pre-1B history if available). Every query is read-only. Storage
           h.close_reason, h.closed_at IS NOT NULL AS closed,
           COALESCE(h.expires_at <= clock_timestamp(), false) AS expired
    FROM assets_sync_runs h
+   JOIN cloud_accounts a ON a.id = h.cloud_account_id AND a.deleted_at IS NULL
    WHERE h.resource_type = 'planning' AND h.parent_run_id IS NULL
      AND h.status <> 'skipped'
    ORDER BY h.cloud_account_id, (h.round_version = 1) DESC NULLS LAST, h.id DESC;
    ```
 
-   Expect one row per live account, and the `head` values equal the `id`s of
-   `GET /sync-rounds?latest=true&skipped=false`. The row's state is `legacy`
+   Compare it with the API as a whole reader (a user whose data policy reads
+   every family of every account): fetch
+   `GET /sync-rounds?latest=true&skipped=false&size=200` and every further
+   page until `total` items are collected, then match each item's
+   `round_id` to `head` by `cloud_account_id`. Expect one row per live
+   account that has a retained non-skipped head (prune never deletes an
+   account's latest one), the same set of accounts on both sides and equal
+   heads. A caller with a narrower scope sees fewer accounts, never other
+   heads. The row's state is `legacy`
    (null `round_version`), `planning` (status `running`, not expired) or
    `planning_interrupted` (running and expired, or failed `43211`),
    `planning_failed` (failed otherwise), `running` (success, not closed, not
-   expired) or `complete`/`partial` (closed, or open and expired). Also
-   compare the heads with the API result of
-   `GET /sync-rounds?latest=true&skipped=false` (the dbtest in
-   `rounds_dbtest_test.go` asserts this rule; do it live on Dev).
+   expired) or `complete`/`partial` (closed, or open and expired). The
+   dbtests in `summary_dbtest_test.go` and `prune_dbtest_test.go` assert this
+   rule; do the comparison live on Dev.
 2. **Open heads past expiry with no running child** (expect 0 rows after one
    reaper pass, five minutes after start or after a prune):
 
@@ -249,9 +260,16 @@ one account with pre-1B history if available). Every query is read-only. Storage
    FROM assets_sync_runs
    WHERE error_code = 43208 AND expires_at < finished_at;
    ```
-6. **Interruption and fence smoke**: stop the server in the middle of a sync
-   and start it again; after the first reaper pass the interrupted children read
-   `interrupted` (`43211`) and the head `complete`/`partial`, never `running`.
+6. **Interruption and fence smoke**: stop the server abruptly in the middle of
+   a sync (`docker kill`, or `kill -9` for the binary, so nothing finalises),
+   start it again and note the head's stored `expires_at`. The reaper pass at
+   startup can run before that instant and change nothing; after a pass that
+   runs once `expires_at` has passed (every five minutes, or at a later
+   restart or prune) the interrupted children read `interrupted` (`43211`)
+   and the head `complete`/`partial`, never `running`. A graceful stop
+   (`docker compose stop`, SIGTERM) is different: it cancels the round, the
+   running unit is finalised at once as a failed run and the head closes
+   `stopped_canceled`, without waiting for expiry.
    A publish by an older attempt after a newer one was accepted is refused
    with `43101` and writes nothing (the unit's rows stay as the newer attempt
    left them).

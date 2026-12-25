@@ -621,15 +621,18 @@ statement round trip through the port forward is 0.5 ms p50):
 
 | Step | p50 / p95 | Budget |
 | --- | --- | --- |
-| planning insert | 0.67 / 1.57 ms | < 1 ms |
-| child insert (admission guard) | 0.77 / 1.46 ms | < 1 ms |
-| settlement (guarded unit success, in the transaction) | 0.98 / 1.97 ms | < 1 ms |
+| planning insert | 0.67 / 1.57 ms | p50 < 1 ms (p95 recorded) |
+| child insert (admission guard) | 0.77 / 1.46 ms | p50 < 1 ms (p95 recorded) |
+| settlement (guarded unit success, in the transaction) | 0.98 / 1.97 ms | p50 < 1 ms (p95 recorded) |
 | closure (plan target, not a spec budget; now also stores the final counts: 2.41 / 2.85 ms) | 2.29 / 5.14 ms | < 1 ms target |
 | fenced empty publish (lock, fence, verify, advance, settle, commit) | 4.8 / 11.9 ms | reference |
 
-Every p50 is within the budget and is two to four transport round trips;
-the p95 tails track the transport floor (`SELECT 1` p95 up to 1.2 ms on the
-same host), so p95 is reported, not enforced, on this host. Settlement now issues
+The acceptance metric (spec budget, amended 2026-12-25) is write overhead
+p50 < 1 ms, enforced in instrumentation-free runs; p95 is recorded, not
+enforced, because local Colima p95 tracks the database round-trip time
+(`SELECT 1` p95 up to 1.2 ms on the same host). **Re-measure p95 on a
+representative host before release.** Every p50 is within the budget and is
+two to four transport round trips. Settlement now issues
 the guarded update right after the row lock and reads expiry again only to
 classify a refusal (expiry first), two statements instead of three (1.07 ms
 → 0.8 ms p50 in the first comparison).

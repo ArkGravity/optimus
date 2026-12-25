@@ -16,7 +16,7 @@ Failed rows in **Sync Runs** show a sanitized error code; hover it for the messa
 | `43208` | Other | Unclassified provider error; check the server log. |
 | `43209` | Identity mismatch | The credential now resolves to a different cloud identity than the one the Cloud Account was created with. |
 
-Legacy AWS codes `43102`–`43107` (unauthorized, forbidden, unreachable, throttled, other, config) have the same meaning as the provider-neutral codes. `43101` means a sync for that account is already running. `43010` is the neutral answer given to callers without account detail access when the account is disabled or a sync is running.
+Legacy AWS codes `43102`–`43107` (unauthorized, forbidden, unreachable, throttled, other, config) have the same meaning as the provider-neutral codes. `43101` as an answer to **Sync now** means a sync for that account is already running; stored on a sync run it means the attempt was superseded: a newer attempt of that unit had already committed (or, right after the sync-rounds upgrade, a host clock ahead of the database delayed the unit's first round), and nothing was written. `43010` is the neutral answer given to callers without account detail access when the account is disabled or a sync is running.
 
 A provider `43201` is unrelated to an Optimus session expiry (HTTP 401).
 

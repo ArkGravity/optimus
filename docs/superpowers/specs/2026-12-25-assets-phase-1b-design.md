@@ -988,7 +988,7 @@ baseline), cascades with recording, churn sizing for change retention.
   | Lock wait p95 | ≤ transaction p95 + 100 ms; ≤ 2 s at 5k |
   | Heap high-water 50k | ≤ 64 MiB above off |
   | Cascade 50k p95 | ≤ 10 s |
-  | 1B-1 fence + settlement overhead | < 1 ms per planning insert, child insert and settlement |
+  | 1B-1 fence + settlement overhead (planning insert, child insert, settlement, each) | write overhead p50 < 1 ms (enforced in instrumentation-free runs); p95 recorded, not enforced, because local Colima p95 tracks DB round-trip time; re-measure p95 on a representative host before release |
 
 - **Rounds and storage model:** 20 accounts × 5 regions × 4 AWS types (20
   units per round), 96 rounds/day, 90-day run retention → 172,800 heads and
