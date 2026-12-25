@@ -3,6 +3,7 @@
 package account
 
 import (
+	gosync "sync"
 	"testing"
 	"time"
 
@@ -177,5 +178,65 @@ func TestService_RegionShrinkNativeFailureRollsBack(t *testing.T) {
 		require.Zero(t, deleted, "no earlier regional family may retain a partial cleanup")
 		require.NoError(t, db.Model(model).Where("cloud_account_id = ?", other.ID).Count(&live).Error)
 		require.EqualValues(t, 1, live, "the other account must stay untouched")
+	}
+}
+
+// Concurrent cascades for different accounts hold different account locks, so
+// they must not share GORM destination models (the soft-delete callback writes
+// DeletedAt into the destination even when no row matches).
+func TestRepo_CascadeConcurrentAccounts(t *testing.T) {
+	repo, db := setupRepo(t)
+	ctx := sysCtx()
+	key := dbtest.SeedCloudKey(t, db, "cascade-concurrent")
+	first := dbtest.SeedCloudAccount(t, db, key.ID, "concurrent-a", "us-east-1", "us-west-2")
+	second := dbtest.SeedCloudAccount(t, db, key.ID, "concurrent-b", "us-east-1", "us-west-2")
+	rows := seedAllProviderFamilies(t, db, first.ID, "us-east-1", "a-removed")
+	seedAllProviderFamilies(t, db, first.ID, "us-west-2", "a-kept")
+	seedAllProviderFamilies(t, db, second.ID, "us-east-1", "b-kept")
+	seedAllProviderFamilies(t, db, second.ID, "us-west-2", "b-removed")
+	var wg gosync.WaitGroup
+	counts := make([]int64, 2)
+	errs := make([]error, 2)
+	for i, target := range []struct {
+		id     uint64
+		region string
+	}{{first.ID, "us-east-1"}, {second.ID, "us-west-2"}} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 5 {
+				errs[i] = repo.Transaction(ctx, func(tx *gorm.DB) error {
+					n, err := repo.CascadeSoftDeleteResources(ctx, tx, target.id, []string{target.region})
+					counts[i] += n
+					return err
+				})
+				if errs[i] != nil {
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	require.NoError(t, errs[0])
+	require.NoError(t, errs[1])
+	require.EqualValues(t, 13, counts[0])
+	require.EqualValues(t, 13, counts[1])
+	for _, model := range rows {
+		want := int64(1)
+		switch model.(type) {
+		case *models.GCPNetwork, *models.GCPFirewall:
+			want = 2
+		}
+		for _, check := range []struct {
+			id     uint64
+			region string
+		}{{first.ID, "us-west-2"}, {second.ID, "us-east-1"}} {
+			var count int64
+			require.NoError(t, db.Model(model).Where("cloud_account_id = ?", check.id).Count(&count).Error)
+			require.Equal(t, want, count)
+			var survivors int64
+			require.NoError(t, db.Model(model).Where("cloud_account_id = ? AND region IN ?", check.id, []string{check.region, ""}).Count(&survivors).Error)
+			require.Equal(t, want, survivors)
+		}
 	}
 }

@@ -15,7 +15,7 @@ func TestCascadeAllowlistMatchesUnitspec(t *testing.T) {
 	cache := &gosync.Map{}
 	var tables, global []string
 	for _, target := range cascadeTargets {
-		s, err := schema.Parse(target.model, cache, schema.NamingStrategy{})
+		s, err := schema.Parse(target.newModel(), cache, schema.NamingStrategy{})
 		require.NoError(t, err)
 		tables = append(tables, s.Table)
 		if target.global {
@@ -28,4 +28,12 @@ func TestCascadeAllowlistMatchesUnitspec(t *testing.T) {
 	require.Equal(t, want, tables)
 	slices.Sort(global)
 	require.Equal(t, []string{"gcp_firewalls", "gcp_networks"}, global)
+}
+
+func TestCascadeTargetsReturnFreshModels(t *testing.T) {
+	for _, target := range cascadeTargets {
+		a, b := target.newModel(), target.newModel()
+		require.NotSame(t, a, b)
+		require.Equal(t, a, b)
+	}
 }
