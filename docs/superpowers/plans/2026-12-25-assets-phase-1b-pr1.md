@@ -28,7 +28,8 @@ Ant Design Vue, Bun, Vitest.
 **Spec:** `docs/superpowers/specs/2026-12-25-assets-phase-1b-design.md`
 (binding; "spec §X" refers to its sections; PR 1 = spec tasks ①–⑤ only).
 Revision 2 resolves the Codex plan review `tmp/specs/codex-1b-plan-review.md`
-(I1–I9, coverage gaps, minors).
+(I1–I9, coverage gaps, minors); revision 3 resolves round 2
+`tmp/specs/codex-1b-plan-r2.md` (N1–N5 and the partially resolved rows).
 
 **Sequencing decision (I5).** Fencing (Task 3) precedes expiry as a staging
 step: its `InsertUnit` links a child to a planning head without the round
@@ -102,7 +103,12 @@ Paths are relative to `internal/modules/assets/` unless rooted.
   read-only `REPEATABLE READ`, `size ≤ 200`. Latest head = after the skip
   filter, highest `id` among `round_version = 1` heads, else highest legacy
   `id`; timestamps are display-only. Every read takes `scope.Grants`; zero
-  value denies with no SQL. No new permission codes.
+  value denies with **no repository data SQL** (the repository short-circuits).
+  Every successful collection response still carries a real DB `as_of`: for
+  such empty responses the service obtains it with one
+  `SELECT clock_timestamp()` (`runs.Repo.Now`). Applies to `/sync-rounds`,
+  `/sync-rounds/summary`, `/sync-runs` and `/sync-health`; detail of an
+  invisible head is `40401`. No new permission codes.
 - Logs: `assets.sync.unit.outcome_unknown` (`run_id`), `assets.sync.runs.reaped`
   (counts). Never raw SQL/SDK text. Cron writes no audit rows.
 - Web: zh-CN/en-US parity; lowercase kebab-case paths; permissions via route
@@ -312,7 +318,7 @@ func (r *Repo) InsertUnit(ctx context.Context, req UnitRequest) (UnitRun, error)
 
 **Files:**
 - Create: `sync/runs/expiry.go`, `sync/runs/expiry_dbtest_test.go`, `sync/runs/admission_dbtest_test.go`, `sync/round_deadline_test.go`, `sync/expiry_engine_dbtest_test.go`
-- Modify: `sync/runs/repo.go` (`InsertPlanning`, `FinishUnitFailed`, `FinishPlanningFailed`, `FinishPlanningSuccessTx`, `InsertUnit` guard), `sync/runs/repo_test.go:29-54,69-81,168-191` (migrated to the new methods **before** old `Insert`/`Finish` are deleted; `Finish` stays until Task 6 removes the last success caller), `sync/scoped_engine.go:38-104` (planning insert, plan list, pin + planning success in one tx, deadline, failure finaliser), `sync/engine.go:125-139` (`finishRun` → outcome-aware), `internal/infra/errors/codes.go` (`CodeAssetsInterrupted Code = 43211`), `errs/codes.go` (alias + `KeyInterrupted = "assets.provider.interrupted"`), `module/wire.go:85` (`runs.NewRepo(in.DB).WithLegacyBound(accountTimeout + healthRunningGrace)`), locales (`error.43211`)
+- Modify: `sync/runs/repo.go` (`InsertPlanning`, `FinishUnitFailed`, `FinishPlanningFailed`, `FinishPlanningSuccessTx`, `InsertUnit` guard), `sync/runs/repo_test.go:29-54,69-81,168-191` (migrated to the new methods with their item, total and snapshot assertions preserved; old `Insert` and `insertRun` stay until Task 5 converts the skip path, `Finish` and the success `finishRun` caller stay until Task 6), `sync/scoped_engine.go:38-104` (planning insert, plan list, pin + planning success in one tx, deadline, failure finaliser), `sync/engine.go:125-139` (`finishRun` → outcome-aware), `internal/infra/errors/codes.go` (`CodeAssetsInterrupted Code = 43211`), `errs/codes.go` (alias + `KeyInterrupted = "assets.provider.interrupted"`), `module/wire.go:85` (`runs.NewRepo(in.DB).WithLegacyBound(accountTimeout + healthRunningGrace)`), locales (`error.43211`)
 
 **Interfaces:**
 - Consumes: `unitspec.SortedElements`, `unitspec.Element`.
@@ -338,20 +344,25 @@ func (r *Repo) FinishPlanningSuccessTx(ctx context.Context, tx *gorm.DB, headID 
 func (r *Repo) interruptTx(tx *gorm.DB, id uint64) error // shared with the reaper (Task 7)
 // sync/scoped_engine.go
 func roundDeadline(hostNow time.Time, head runs.Head) time.Time // hostNow + (head.ExpiresAt-head.StartedAt) - runs.ExpiryMargin
+var errSimulatedCrash = errors.New("simulated process stop") // test-only: engine returns at once, no finalisation, no closure
+var roundFailpoint func(stage string) error // "after_pin": INSIDE the pin+planning-success tx right after PinIdentityTx
+var headObserved func(*runs.Head)           // test-only: may shift the returned DB pair before the deadline is computed
 ```
+`InsertPlanning` uses one DB instant for both columns (`WITH now AS (SELECT clock_timestamp() AS t) … started_at = t, expires_at = t + interval`).
 `InsertUnit` guard (same statement, CTE): `SELECT … FROM assets_sync_runs WHERE id = $head FOR SHARE`, then require `resource_type='planning'`, `status='success'`, `closed_at IS NULL`, not expired at `clock_timestamp()` evaluated after the lock, matching `cloud_account_id`, `provider`, `scope_revision`, and `unitspec.Element(<the inserted fields>) = ANY(planned_units)`. Unique violation → `ErrAdmissionRefused`. Unit context deadline = earlier of `roundDeadline(time.Now(), head)` and the existing `boundedPlanBudget` deadline. `finishScopedFailure` calls `FinishUnitFailed`/`FinishPlanningFailed`; `OutcomeAlreadyFinal` and `ErrAttemptMismatch` log only.
 
 - [ ] **Step 1: Write failing tests**
   - `TestRoundDeadlineIgnoresHostSkew` (unit): head times one hour before and after host now, timeout 15m → deadline = hostNow + 15m exactly.
-  - `TestInsertPlanningDBTimes` (dbtest): capture `db_now := clock_timestamp()` before and after; `db_before ≤ started_at ≤ db_after`; `expires_at - started_at = timeout + 60s` exactly; repos with 5m and 30m write their own expiries; `round_version = 1`.
-  - `TestFinishFailedPrecedence` (dbtest, table): running not expired → `failed` with given code; `expires_at = clock_timestamp()` exactly (boundary, `<=`) and `-1s` → `43211`, `sync run interrupted`, `OutcomeInterrupted`; planning head expired → also `closed 'expired'`; planning head not expired → `closed 'planning_failed'`; already `success`/`failed` → row byte-identical, `OutcomeAlreadyFinal`; unit with wrong attempt → `ErrAttemptMismatch`, row unchanged; legacy row (`expires_at NULL`) older than the legacy bound → `43211`; worker repo legacy bound 20m vs reaper-config repo 40m on the same legacy row → each applies its own bound.
+  - `TestExpiredPredicateBoundary` (dbtest): evaluate `expiredSQL` with the same bound instant on both sides (`at = expires_at`) → true; `at = expires_at - 1µs` → false (an implementation using `<` fails); legacy fallback likewise at `started_at + bound`.
+  - `TestInsertPlanningDBTimes` (dbtest): capture `db_now := clock_timestamp()` before and after; `db_before ≤ started_at ≤ db_after`; `expires_at - started_at = timeout + 60s` exactly (single instant); repos with 5m and 30m write their own expiries; `round_version = 1`.
+  - `TestFinishFailedPrecedence` (dbtest, table): running not expired → `failed` with given code; `expires_at` in the past (`-1s`) → `43211`, `sync run interrupted`, `OutcomeInterrupted`; planning head expired → also `closed 'expired'`; planning head not expired → `closed 'planning_failed'`; already `success`/`failed` → row byte-identical, `OutcomeAlreadyFinal`; unit with wrong attempt → `ErrAttemptMismatch`, row unchanged; legacy row (`expires_at NULL`) older than the legacy bound → `43211`; worker repo legacy bound 20m vs reaper-config repo 40m on the same legacy row → each applies its own bound.
   - `TestLateFailureAfterLockWait` (two connections): conn 2 holds `FOR UPDATE`; expiry passes while conn 1's `FinishUnitFailed(43208)` waits; release → `43211`, never `43208`/`10002`.
   - `TestFinishPlanningSuccessExpired`: expired head → `ErrRunInterrupted`, head still `running`, `planned_units NULL`; `FinishPlanningFailed` then stores `43211` + closed `expired`.
   - `TestPausedWorkerBeforeAndAfterGuardedUpdate`: `beforeGuardedLock` pause past expiry → interruption; `afterGuardedUpdate` pause (update passed, tx open) → a second connection's `FOR UPDATE SKIP LOCKED` select returns no row; commit → terminal success unchanged.
   - `TestAdmissionGuard` (table): head running / failed / closed / expired / other account / other provider / other scope revision / fields whose derived element is not planned (same region, other location) → `ErrAdmissionRefused`, no child; duplicate identity in one head → refused; valid → child copies head `expires_at`, `parent_run_id = head`, `round_version = 1`.
   - `TestAdmissionExpiryDuringLockWait`: conn 2 holds `FOR UPDATE` on the head; head expires; release → admission refused (expiry evaluated after lock).
-  - Engine (`sync/expiry_engine_dbtest_test.go`): `TestPlanningSuccessWritesPlan` — head `planned_units` = sorted elements and identity pinned in the same tx (seam error between pin and finish rolls back both: account `external_account_id` unchanged, head running without plan); `TestPlanningFailureStoresInterruptedWhenExpired`; `TestEngineHostSkew` — engine with an injected host clock ±1h completes a 2-unit round and the units' context deadline equals `roundDeadline`.
-- [ ] **Step 2: Run** `go test -race -count=1 ./internal/modules/assets/sync/ -run RoundDeadline` and `go test -tags dbtest -race -count=1 ./internal/modules/assets/sync/... -run 'InsertPlanning|FinishFailed|LateFailure|FinishPlanningSuccess|PausedWorker|Admission|PlanningSuccessWritesPlan|PlanningFailureStores|EngineHostSkew'` → FAIL.
+  - Engine (`sync/expiry_engine_dbtest_test.go`): `TestPlanningSuccessWritesPlan` — head `planned_units` = sorted elements and identity pinned in the same tx; `TestCrashAfterPinRollsBack` — `roundFailpoint("after_pin")` returns `errSimulatedCrash` → engine returns without finalisation; account `external_account_id` unchanged (pin rolled back), head `running` with `planned_units NULL`, no children (reaping asserted in Task 7); `TestPlanningFailureStoresInterruptedWhenExpired`; `TestEngineHostSkew` — runtime timers stay on real time; `headObserved` shifts the DB pair `(started_at, expires_at)` by ±1h together; the unit context deadline equals the minimum of the inherited account deadline, `roundDeadline`, the plan-budget deadline and the unit budget (cases where each one wins).
+- [ ] **Step 2: Run** `go test -race -count=1 ./internal/modules/assets/sync/ -run RoundDeadline` and `go test -tags dbtest -race -count=1 ./internal/modules/assets/sync/... -run 'ExpiredPredicateBoundary|CrashAfterPinRollsBack|InsertPlanning|FinishFailed|LateFailure|FinishPlanningSuccess|PausedWorker|Admission|PlanningSuccessWritesPlan|PlanningFailureStores|EngineHostSkew'` → FAIL.
 - [ ] **Step 3: Implement** per Interfaces; Task 3 fence fixtures switch to heads written by `InsertPlanning` + `FinishPlanningSuccessTx`.
 - [ ] **Step 4: Run** Step 2 commands, `make test`, the dbtest regression gate (incl. Task 3 fence tests), `cd web && bun run i18n:check` → PASS.
 - [ ] **Step 5: Commit** `feat(assets): DB-time run expiry, plan serialisation and admission guard`
@@ -360,7 +371,7 @@ func roundDeadline(hostNow time.Time, head runs.Head) time.Time // hostNow + (he
 
 **Files:**
 - Create: `sync/runs/rounds_write.go`, `sync/runs/rounds_write_dbtest_test.go`, `sync/rounds_engine_dbtest_test.go`
-- Modify: `sync/scoped_engine.go:38-104` (stop event, closure, `!row.Enabled` split), `sync/engine.go:168-185` (`recordLockedSkip`), `sync/scoped_engine.go:237-265` (`43006` case), `module/wire_test.go` (manual duplicate/disabled)
+- Modify: `sync/scoped_engine.go:38-104` (stop event, closure, `!row.Enabled` split, pin scope-change translation), `sync/engine.go:117-123,168-185` (`recordLockedSkip`; delete `insertRun` and `runs.Repo.Insert`), `sync/scoped_engine.go:237-265` (`43006` case), `module/wire_test.go` (manual duplicate/disabled)
 
 **Interfaces:**
 - Consumes: `runs.Head`, `Outcome`, `ErrAdmissionRefused`.
@@ -380,7 +391,7 @@ func (r *Repo) CloseRound(ctx context.Context, headID uint64, stop StopEvent) (O
 type SkipRequest struct{ CloudAccountID uint64; Provider string; ScopeRevision int64; Trigger string }
 func (r *Repo) InsertSkippedHead(ctx context.Context, req SkipRequest) (uint64, error) // one INSERT; started_at=finished_at=closed_at=one clock_timestamp()
 ```
-The engine records the **event that broke the loop** separately from accumulated failures: identity failure → `StopIdentity`; `ctx.Err()` DeadlineExceeded → `StopDeadline`, Canceled → `StopCanceled`; `ErrAdmissionRefused` or a non-unit error → `StopError`; loop exhausted → `StopNone`. Stale (`43101`) and ordinary unit failures continue the loop. Closure runs with `context.WithoutCancel(ctx)` + `syncRunFinishTimeout`. The disabled branch checks the row loaded by `RunAccountLocked`; a later disable reaches `PinIdentityTx`/`LockScopeTx` and stores `43205`.
+The engine records the **event that broke the loop** separately from accumulated failures: identity failure → `StopIdentity`; `ctx.Err()` DeadlineExceeded → `StopDeadline`, Canceled → `StopCanceled`; `ErrAdmissionRefused` or a non-unit error → `StopError`; loop exhausted → `StopNone`. Stale (`43101`) and ordinary unit failures continue the loop. Closure runs with `context.WithoutCancel(ctx)` + `syncRunFinishTimeout`. The disabled branch checks the row loaded by `RunAccountLocked`; a later disable reaches `PinIdentityTx`, whose scope-recheck failure (`account/scope.go:76-83`, today a busy-style error) is translated to `account.ErrScopeIneligible` at that call site so it stores `43205`; `43101` remains reserved for stale attempts.
 
 - [ ] **Step 1: Write failing dbtests**
   - `TestAdmissionVsClosureSerialised` (two connections): closure `FOR UPDATE` held → `InsertUnit` blocks, then refused; admission `FOR SHARE` held → closure waits, then sees the child.
@@ -390,13 +401,13 @@ The engine records the **event that broke the loop** separately from accumulated
   - `TestRoundsEngineFlow` (real engine, fake provider, 3 units): 3 children, head `closed 'completed'`.
   - `TestRoundsEngineStopEvents` (table): identity failure on unit 1 → `stopped_identity`, units 2–3 no child; identity failure on the **final** unit → `stopped_identity`; ordinary failure on the final unit → `completed`; cancel after an earlier recoverable unit failure → `stopped_canceled` despite cancellation; deadline → `stopped_deadline`; refused admission (seam revokes the plan element) → `stopped_error`.
   - `TestRoundsEngineIndeterminateChild`: one-unit round whose child stays `running` (finaliser seam fails) → head stays open (`OutcomeDeferred`); completion is decided in Task 7's reaper test.
-  - `TestWorkerDisabledAccount`: account disabled after queueing and **before** the worker loads it → head `failed`, `error_code = 43006`, `closed 'planning_failed'`, `planned_units NULL`, no children, no `assets_sync_units` rows. `TestWorkerLaterDisable`: disabled after the load, before pin → `43205`. Missing cloud key → `43205`; GCP account with empty `project_id` → `43205`.
+  - `TestWorkerDisabledAccount` (queued-worker path): account disabled after queueing and **before** the worker loads it → head `failed`, `error_code = 43006`, `closed 'planning_failed'`, `planned_units NULL`, no children, no `assets_sync_units` rows. `TestWorkerLaterDisable`: disabled after the load, before pin → `43205` (not `43101`). `TestInvalidConfigCopy`: a valid persisted account is loaded, then a modified copy (`CloudKeyID = 0`; GCP `ProjectID = ""`) is passed directly to `runScopedAccount` → `43205` (the schema forbids persisting either).
   - `TestPlanningFailedClosesHead`: provider plan error → `failed`, `closed 'planning_failed'`, no units, no prune, fence untouched.
   - `TestScheduledContentionRecordsSkippedRound`: `RunAccount` with lock held → exactly one row: `resource_type='planning'`, `location_type='global'`, `location='global'`, `region=''`, `status='skipped'`, `started_at = finished_at = closed_at` (one timestamp), `close_reason='skipped'`, `planned_units NULL`, current `scope_revision`, `trigger='cron'`, `round_version=1`, `expires_at NULL`, no audit row; health output unchanged.
   - `TestManualDuplicateCreatesNoRound` (module): busy → `43101`, disabled → `43006`, unavailable → `43010`; zero new `assets_sync_runs` rows.
   - `TestRoundScopeChangeMidRound`: region removed after unit 1 commits → remaining units of that region `43205`, rows not pruned, fence not advanced, head closed; account deleted mid-round → same.
   - `TestSafeProviderErrorDisabled` (unit): `43006` maps to itself, key `assets.cloud_account.disabled`.
-- [ ] **Step 2: Run** `go test -tags dbtest -race -count=1 ./internal/modules/assets/sync/... ./internal/modules/assets/module/ -run 'AdmissionVsClosure|CloseRound|RoundsEngine|WorkerDisabled|WorkerLaterDisable|PlanningFailedCloses|ScheduledContention|ManualDuplicate|RoundScopeChange'` → FAIL.
+- [ ] **Step 2: Run** `go test -tags dbtest -race -count=1 ./internal/modules/assets/sync/... ./internal/modules/assets/module/ -run 'AdmissionVsClosure|CloseRound|RoundsEngine|WorkerDisabled|WorkerLaterDisable|InvalidConfigCopy|PlanningFailedCloses|ScheduledContention|ManualDuplicate|RoundScopeChange'` → FAIL.
 - [ ] **Step 3: Implement**; `recordLockedSkip` calls `InsertSkippedHead`.
 - [ ] **Step 4: Run** Step 2 command, `make test` and the dbtest regression gate → PASS.
 - [ ] **Step 5: Commit** `feat(assets): round execution closure, skipped rounds and disabled worker code`
@@ -404,7 +415,7 @@ The engine records the **event that broke the loop** separately from accumulated
 ### Task 6: Settlement in the publish transaction and lost-ack resolution (spec §Settlement, §Commit semantics)
 
 **Files:**
-- Create: `sync/runs/resolve.go`, `sync/settlement_dbtest_test.go`
+- Create: `sync/runs/resolve.go`, `sync/runs/resolve_dbtest_test.go`, `sync/settlement_dbtest_test.go`
 - Modify: `sync/scope.go` (`PublishSnapshot` commit handling, failpoints), `sync/runs/repo.go` (`FinishUnitSuccessTx`; delete `Finish`), `sync/scoped_engine.go:118-143,190-202` (classification, resolution, crash seam), `module/wire.go` (`PublishDeps{Runs: runsRepo}`); every successful direct `PublishSnapshot` caller from Task 3 (now passes a real `UnitSettler`)
 
 **Interfaces:**
@@ -420,7 +431,6 @@ const ( ResolvedCommitted Resolution = iota; ResolvedNotCommitted; ResolvedTermi
 func (r *Repo) ResolveUnitOutcome(ctx context.Context, runID uint64, attempt int64) (Resolution, string, error)
     // SELECT … FOR UPDATE on the run row only; success+same attempt → Committed; running+same attempt → NotCommitted;
     // other terminal → Terminal(status); missing / read error / attempt ≠ → Indeterminate
-var resolveFailpoint func(runID uint64) error // test-only read error injection
 // sync/scope.go
 var ErrCommitUnknown = errors.New("publish commit outcome unknown")
 var publishFailpoint func(stage string, runID uint64) error
@@ -428,8 +438,9 @@ var publishFailpoint func(stage string, runID uint64) error
     // "before_commit": tx.Rollback() after the guarded success, then return ErrCommitUnknown;
     // "after_commit": tx.Commit(), then return ErrCommitUnknown
 // sync/scoped_engine.go
-var errSimulatedCrash = errors.New("simulated process stop") // test-only: engine returns immediately, no finalisation, no closure
-var crashFailpoint func(stage string) error // "before_publish_tx"
+// Engine gains: resolveOutcome func(ctx context.Context, runID uint64, attempt int64) (runs.Resolution, string, error)
+// defaulting to e.runs.ResolveUnitOutcome; sync-package tests replace it to inject read errors.
+var crashFailpoint func(stage string) error // "before_publish_tx"; returns errSimulatedCrash (Task 4)
 ```
 A real commit error also returns `ErrCommitUnknown`. Engine on `ErrCommitUnknown`: `ResolveUnitOutcome` with `context.WithoutCancel` + 5 s → Committed: log warnings once, report success; NotCommitted: `FinishUnitFailed` (precedence); Terminal: report the stored status; Indeterminate: write nothing, no retry, log `assets.sync.unit.outcome_unknown` (`run_id`), return `10002`. Never republish. Classification before finalisation: `ErrStaleAttempt` → `43101`; `ErrIncompleteSnapshot` → `43206`; `ErrRunInterrupted` → `FinishUnitFailed` stores `43211`; `ErrRunNotRunning`/DB → `10002`. Warnings are logged exactly once, only after a committed (or resolved-committed) publish.
 
@@ -440,13 +451,13 @@ A real commit error also returns `ErrCommitUnknown`. Engine on `ErrCommitUnknown
   - `TestFailpointAfterPrune`: rollback → prior rows intact, fence unchanged, stored classified code.
   - `TestCommitFailedNotCommitted`: `before_commit` (explicit rollback after guarded success) → resolver ran (counter = 1) → `ResolvedNotCommitted` → run `failed` (or `43211` when expired), fence unchanged, publisher count 1.
   - `TestLostAckTwoConnections`: A `after_commit`; before A resolves, B (next attempt, same unit, other head) commits; A resolves `ResolvedCommitted`; engine **reports** A as success (nil error, warnings once); both runs `success`; `accepted_run_id = B`; A publisher count 1.
-  - `TestLostAckIndeterminate`: `after_commit` + `resolveFailpoint` read error while a second connection confirms A's row is intact and writable → finaliser calls 0, no retry, log `assets.sync.unit.outcome_unknown` with `run_id`, returned `10002`; row unchanged. Variant: run row left `running` (`before_commit` + read error) → still untouched (reaped later in Task 7).
-  - `TestResolveLockedInFlightRow`: another tx holds the run row lock with an uncommitted success → resolver blocks, then sees the committed outcome. `TestResolveOtherAttempt` → Indeterminate, nothing written. `TestResolveTerminalFailure` → `ResolvedTerminal("failed")`, reported as failure, unchanged.
+  - `TestLostAckIndeterminate` (engine `resolveOutcome` replaced by a function returning a read error): committed case (`after_commit`) and rolled-back case (`before_commit`, row left `running`) → finaliser calls 0 in both, no retry, publisher count 1, log `assets.sync.unit.outcome_unknown` with `run_id`, returned `10002`; a second connection confirms the row intact and writable (the running one is reaped later in Task 7).
+  - `sync/runs/resolve_dbtest_test.go` (real locked rows): `TestResolveLockedInFlightRow` — another tx holds the row lock with an uncommitted success → resolver blocks, then sees `ResolvedCommitted`; `TestResolveOtherAttempt` → Indeterminate, nothing written; `TestResolveTerminalFailure` → `ResolvedTerminal("failed")`, unchanged; `TestResolveMissingRow` → Indeterminate.
   - `TestStoredCodesAndTexts` (table): stale → `43101` text above; partial snapshot → `43206`, no publish, no prune, no fence advance; DB error → `10002` `asset persistence failed`; ordinary cancellation mid-fetch → run finalised (detached context) with the `safeProviderError` code and `context.Canceled` returned; already-reaped row → unchanged, log only.
   - `TestZeroChangeSuccess`: unchanged snapshot → run `success`, fence advanced.
   - `TestCrashBeforePublishTx`: `crashFailpoint("before_publish_tx")` → previous snapshot intact, run `running`, head open (display/reap in Tasks 7–8).
-- [ ] **Step 2: Run** `go test -tags dbtest -race -count=1 ./internal/modules/assets/sync/ -run 'Settlement|Failpoint|CommitFailed|LostAck|Resolve|StoredCodes|ZeroChange|CrashBeforePublish'` → FAIL.
-- [ ] **Step 3: Implement** per Interfaces; `runUnit` no longer calls a separate success finish; `runs.Repo.Finish` deleted.
+- [ ] **Step 2: Run** `go test -tags dbtest -race -count=1 ./internal/modules/assets/sync/ -run 'Settlement|Failpoint|CommitFailed|LostAck|StoredCodes|ZeroChange|CrashBeforePublish'` and `go test -tags dbtest -race -count=1 ./internal/modules/assets/sync/runs/ -run Resolve` → FAIL.
+- [ ] **Step 3: Implement** per Interfaces; `runUnit` no longer calls a separate success finish; the success caller in `finishRun` (`sync/engine.go:125-139`) and `runs.Repo.Finish` are deleted.
 - [ ] **Step 4: Run** Step 2 command, `make test`, the dbtest regression gate (incl. `./internal/modules/assets/providers/...`) → PASS.
 - [ ] **Step 5: Commit** `feat(assets): settle unit runs inside the publish transaction`
 
@@ -454,10 +465,10 @@ A real commit error also returns `ErrCommitUnknown`. Engine on `ErrCommitUnknown
 
 **Files:**
 - Create: `sync/runs/reap.go`, `sync/runs/reap_dbtest_test.go`, `sync/runs/prune_dbtest_test.go`, `sync/reaper.go`, `sync/reaper_test.go`, `sync/reaper_engine_dbtest_test.go`
-- Modify: `sync/runs/repo.go:181-188` (`Prune`), `sync/engine.go` (`PruneSyncRuns` reaps first), `sync/scoped_engine.go` (`roundFailpoint`), `module/wire.go` (reaper under `module.workers`), `internal/infra/config/config.go:155-162`, `internal/infra/config/config_test.go`
+- Modify: `sync/runs/repo.go:181-188` (`Prune`), `sync/engine.go` (`PruneSyncRuns` reaps first), `module/wire.go` (reaper goroutine registered in `module.workers`), `module/wire_test.go`, `internal/infra/config/config.go:155-162`, `internal/infra/config/config_test.go`
 
 **Interfaces:**
-- Consumes: `interruptTx`, `expiredSQL`, `CloseExpired`, `errSimulatedCrash`.
+- Consumes: `interruptTx`, `expiredSQL`, `CloseExpired`, `errSimulatedCrash`, `roundFailpoint` (Task 4), `crashFailpoint` (Task 6).
 - Produces:
 ```go
 // sync/runs/reap.go
@@ -469,12 +480,11 @@ const PruneBatch = 500
 func (r *Repo) Prune(ctx context.Context, retentionDays int) (int64, error)
 // sync/reaper.go
 const ReapInterval = 5 * time.Minute
-func StartReaper(ctx context.Context, engine *Engine, logger *slog.Logger, interval time.Duration, workers interface{ add() bool; done() })
-    // registers with the module worker group, runs one async pass, then a ticker; the goroutine owns
-    // the ticker and stops it on ctx cancellation before calling done(); one log assets.sync.runs.reaped (runs, heads) per pass with > 0
+func RunReaper(ctx context.Context, engine *Engine, logger *slog.Logger, interval time.Duration)
+    // blocking loop: one pass immediately, then one per tick; owns and stops its ticker; returns on ctx cancellation;
+    // one log assets.sync.runs.reaped (runs, heads) per pass with > 0
 func (e *Engine) ReapExpiredRuns(ctx context.Context) (runs.ReapResult, error)
-// sync/scoped_engine.go
-var roundFailpoint func(stage string) error // "after_pin": called INSIDE the pin+planning-success tx right after PinIdentityTx; returning errSimulatedCrash aborts without finalisation
+// module/wire.go owns registration: if module.workers.add() { go func() { defer module.workers.done(); assetsync.RunReaper(moduleCtx, engine, in.Logger, assetsync.ReapInterval) }() }
 ```
 Each batch is its own transaction with `SET LOCAL lock_timeout = '2s'`. Config error: `assets.sync_run_retention_days must exceed twice assets.sync_timeout`.
 
@@ -487,14 +497,15 @@ Each batch is its own transaction with `SET LOCAL lock_timeout = '2s'`. Config e
   - `TestReapCompletesIndeterminateRound` (real engine + reaper): Task 5's one-unit indeterminate round → after expiry the child gets `43211` and the head closes `expired` (never `completed`).
   - `TestPausedWorkerAfterLastChildWithReaper`: closure delayed past expiry → reaper closes `expired`, then the worker's `CloseRound` → `OutcomeAlreadyFinal`; resumed before expiry → `completed`, then a reaper pass leaves it unchanged.
   - `TestReapStaleHeadAfterRestart`: open head H1 (worker gone), new round H2 after H1 expires → `InsertUnit` on H1 refused; H2 completes; reaper closes H1 `expired`; latest head id = H2.
-  - `TestCrashAfterPin`: `roundFailpoint("after_pin")` returns `errSimulatedCrash` inside the tx → account identity pin rolled back, head `running` with `planned_units NULL`, no children; after expiry one reaper pass → `43211`, `closed 'expired'`, fence untouched.
+  - `TestCrashAfterPin`: Task 4's crash fixture; after expiry one reaper pass → `43211`, `closed 'expired'`, fence untouched.
+  - `TestReapUsesStoredExpiry`: a v1 row written by a worker with timeout 5m; a reaper repo configured with timeout 30m and legacy bound 40m leaves it before its stored `expires_at` and reaps it right after (no recomputation from the reaper's config).
   - `TestProcessStopsMidRound`: 2 of 4 units committed, unit 3 running (`crashFailpoint`), unit 4 never inserted → after expiry and reaping: unit 3 `43211`, head `closed 'expired'`, committed units `success`, fences advanced for 1–2 only. (Fixture reused by Tasks 8, 9 and 13.)
   - `TestPruneRounds` (retention 90 days, DB cutoff): closed round wholly older deleted with children; open round older kept; straddling round kept whole; reversed child time uses `GREATEST`; closed round with a running child kept; `round_version = 1` heads never deleted by the legacy branch; legacy rows older deleted unless `running`; `assets_sync_units` untouched; batches of 500 roots; host clock faked +1 year has no effect.
   - `TestPruneReapsFirst` (unit): `PruneSyncRuns` calls `ReapExpiredRuns` before `Prune`.
-  - `TestStartReaperLifecycle` (unit): returns immediately with a blocking repo; one pass at start, one per tick; after ctx cancel the ticker is stopped and `done()` called (no goroutine leak, `goleak` or counter).
+  - `TestRunReaperLoop` (unit, fake ticker interval): one pass at start, one per tick, returns after ctx cancel. `TestModuleShutdownStopsReaper` (module): `Wire` then cancel/close → the real `workerGroup` wait returns, no reaper goroutine remains (goroutine count or `goleak`), Wire itself did not block on a blocking first pass.
   - `TestConfigRetentionVsTimeout`: retention 1 day + `sync_timeout` 12h → error (equality is not "greater"); + 11h59m → OK; + 13h → error.
-- [ ] **Step 2: Run** `go test -tags dbtest -race -count=1 ./internal/modules/assets/sync/... -run 'Reap|Prune|ProcessStopsMidRound|CrashAfterPin|PausedWorkerAfterLastChild'` and `go test -race -count=1 ./internal/infra/config/ ./internal/modules/assets/sync/ -run 'RetentionVsTimeout|StartReaper|PruneReapsFirst'` → FAIL.
-- [ ] **Step 3: Implement** per Interfaces; wire `StartReaper(moduleCtx, engine, in.Logger, assetsync.ReapInterval, &module.workers)`.
+- [ ] **Step 2: Run** `go test -tags dbtest -race -count=1 ./internal/modules/assets/sync/... -run 'Reap|Prune|ProcessStopsMidRound|CrashAfterPin|PausedWorkerAfterLastChild'` and `go test -race -count=1 ./internal/infra/config/ ./internal/modules/assets/sync/ -run 'RetentionVsTimeout|RunReaperLoop|PruneReapsFirst'` and `go test -race -count=1 ./internal/modules/assets/module/ -run ModuleShutdownStopsReaper` → FAIL.
+- [ ] **Step 3: Implement** per Interfaces; registration as shown in Interfaces.
 - [ ] **Step 4: Run** Step 2 commands, `make test` and the dbtest regression gate → PASS.
 - [ ] **Step 5: Commit** `feat(assets): reap expired sync runs and prune whole rounds`
 
@@ -508,8 +519,9 @@ Each batch is its own transaction with `SET LOCAL lock_timeout = '2s'`. Config e
 - Consumes: `expiredSQL`, close reasons, `unitspec.ParseElement`.
 - Produces:
 ```go
-const ( RoundLegacy = "legacy"; RoundSkipped = "skipped"; RoundPlanning = "planning"; RoundPlanningInterrupted = "planning_interrupted"
-        RoundPlanningFailed = "planning_failed"; RoundRunning = "running"; RoundComplete = "complete"; RoundPartial = "partial" )
+const ( RoundStateLegacy = "legacy"; RoundStateSkipped = "skipped"; RoundStatePlanning = "planning"; RoundStatePlanningInterrupted = "planning_interrupted"
+        RoundStatePlanningFailed = "planning_failed"; RoundStateRunning = "running"; RoundStateComplete = "complete"; RoundStatePartial = "partial" )
+// RoundState* avoid colliding with the RoundPlanning DTO below
 // unit states: ok | empty | failed | running | interrupted | pending | omitted
 type RoundsQuery struct{ AccountID uint64 `form:"account_id"`; Provider string `form:"provider"`; State string `form:"state"`; Latest bool `form:"latest"`; Skipped *bool `form:"skipped"`; Page int `form:"page,default=1"`; Size int `form:"size,default=20"` }
 type RoundsFilter struct{ AccountID uint64; Provider, State string; Latest, Skipped bool; Page, Size int }
@@ -528,11 +540,12 @@ type roundsRepository interface {
     Round(context.Context, scope.Grants, uint64) (*RoundDetail, error)
 }
 func (s *Service) WithRounds(repo roundsRepository) *Service
+func (r *Repo) Now(ctx context.Context) (time.Time, error) // SELECT clock_timestamp(); the service's clock for empty responses (injected as func in Service for nil-DB unit tests)
 func (s *Service) Rounds(ctx context.Context, q RoundsQuery) (*RoundsPage, error)
 func (s *Service) Round(ctx context.Context, id uint64) (*RoundDetail, error) // not visible head → apperr.CodeNotFound (40401)
 var roundsBetweenReads func() // test seam between count and page
 ```
-Query order (one RR read-only tx, `as_of` captured first and bound everywhere; the repo returns the bound `as_of`): readable live accounts → account/provider → heads (`skipped=false` excludes skipped) → if `latest`, latest head per account by admission order → derive state and counts (the one shared derivation also used by Task 9) → filter `state` → count and page, `ORDER BY id DESC`. Page-first aggregation only without `state`. Zero grants → empty page with no SQL. Round `finished_at`: head `finished_at` for skipped/failed/interrupted, `closed_at` for closed, `expires_at` (or legacy bound) for open expired, else null. Open expired heads display `close_reason = 'expired'` and `pending` → `omitted`. Coverage = succeeded / planned for running (progress), complete, partial; `null` otherwise. Mount `read.GET("/sync-rounds", h.Rounds)`, `read.GET("/sync-rounds/:id", h.Round)`.
+Query order (one RR read-only tx, `as_of` captured first and bound everywhere; the repo returns the bound `as_of`): readable live accounts → account/provider → heads (`skipped=false` excludes skipped) → if `latest`, latest head per account by admission order → derive state and counts (the one shared derivation also used by Task 9) → filter `state` → count and page, `ORDER BY id DESC`. Page-first aggregation only without `state`. Zero grants → empty page without repository data SQL; the service fills `as_of` from `runs.Repo.Now(ctx)` (one `SELECT clock_timestamp()`). Round `finished_at`: head `finished_at` for skipped/failed/interrupted, `closed_at` for closed, `expires_at` (or legacy bound) for open expired, else null. Open expired heads display `close_reason = 'expired'` and `pending` → `omitted`. Coverage = succeeded / planned for running (progress), complete, partial; `null` otherwise. Mount `read.GET("/sync-rounds", h.Rounds)`, `read.GET("/sync-rounds/:id", h.Round)`.
 
 - [ ] **Step 1: Write failing tests**
   - `TestValidateRoundsQuery` (unit): bad `state`/`provider` → `CodeValidation`; `size=201` → error; `skipped` default true.
@@ -541,7 +554,7 @@ Query order (one RR read-only tx, `as_of` captured first and bound everywhere; t
   - `TestRoundOneThirdExample`: one empty success, one failure, one omitted (`stopped_identity`) → `partial`, `1/3`, `empty = 1`, `succeeded = 1`, `failed = 1`, `omitted = 1`; list item and detail counts equal.
   - `TestRoundsPendingVsOmitted`: open → `pending`; closed → `omitted`; open expired before reaping → `omitted`.
   - `TestRoundsDroppedUnitNotInCoverage`: unit in round N's plan, absent from N+1's → N+1 `planned` excludes it, fence unchanged, rows not pruned.
-  - `TestRoundsWholeAccountTruthTable` (list, detail, totals individually): zero grants (no SQL, counting callback), partial grant, action-only, manage-only, deleted account, unreadable `account_id` → empty / `40401`; whole-account read → visible.
+  - `TestRoundsWholeAccountTruthTable` (list, detail, totals individually): zero grants (no data SQL by counting callback; exactly one `clock_timestamp()` query; `as_of` non-zero), partial grant, action-only, manage-only, deleted account, unreadable `account_id` → empty / `40401`; whole-account read → visible.
   - `TestRoundsStateFilterAcrossPages`: sparse `state=partial` over 3 pages; ties on `started_at`; `latest+state`; `skipped=false`; asserted page IDs and `total`.
   - `TestRoundsExpiryCrossingSameAsOf`: `roundsBetweenReads` sleeps past a running head's expiry → count and page both `running` with one `as_of`; next request → `partial`.
   - `TestRoundDetailUnits`: plan order, identity, region, zone (GCP zone unit), state, `run_id`, times, items, `error_code`; `unplanned_runs` empty; child id, skipped-but-invisible, hidden head → `40401`.
@@ -588,9 +601,10 @@ Buckets with precedence `missing` > `legacy` > `prior_revision` > `failed` > `pa
 - [ ] **Step 1: Write failing tests**
   - `TestLatestHeadAdmissionOrder` (dbtest; list `latest=true`, summary and `LatestRoundsTx` each asserted): later-admitted failed head with lower `started_at` than an earlier complete head → failed wins; future-dated legacy head then a current round → current wins; legacy head with explicitly **higher id** than a v1 head → v1 wins; a newer skip → ignored by summary/`last_round`, shown by `latest=true` (skips included), hidden by `latest=true&skipped=false`; `latest=true&state=failed|complete` page IDs and totals.
   - `TestRoundSummaryCases`: zero readable accounts → `accounts = 0`; no runs → `missing`; only skips → `missing`; scope edit after a complete round → `prior_revision`; mixed legacy/current → `legacy 1, complete 1`; 201 accounts with the oldest-id account's latest round failed → `failed = 1`; running → `running` and progress; complete timestamps over complete accounts only; Task 7 process-stopped fixture → `partial` before and after reaping; Task 7 restart fixture → latest is the new head.
-  - `TestRoundSummaryScope`: zero grants (no SQL), partial grant, action-only, manage-only, deleted account excluded from `accounts`; provider filter.
+  - `TestRoundSummaryScope`: zero grants (no data SQL, `as_of` from `Now`), partial grant, action-only, manage-only, deleted account excluded from `accounts`; provider filter.
   - `TestAccountLastRoundGating` (dbtest): seed round history, then list, detail and update responses for a whole-account reader with both codes → `last_round` present with state/coverage; **create** of a new account → no `last_round` (no rounds yet); missing `assets:sync:read` or `assets:resource:read` (incl. account-only users) → key absent and reader spy not called; partial grant → absent; zero grants → absent; limited rows serialise exactly the six fields; `IDOnlyResponse` → `{id}` and reader not called; failing reader on a qualifying update → update rolled back (`updated_at` unchanged), error returned.
-  - Route (dbtest, production router): `GET /sync-rounds/summary` → 403 with either code missing; 200 snake_case body with both.
+  - `TestAccountLastRoundProcessStopped`: Task 7 mid-round fixture → `last_round.state = 'partial'`, coverage < 1, before and after reaping.
+  - Route (dbtest, production router): `GET /sync-rounds/summary` → 403 with either code missing; with both codes and one seeded readable complete account → `accounts = 1`, `complete = 1`, other buckets 0, `newest_complete_at = oldest_complete_at` = that round's `closed_at`, `as_of` set; with both codes and zero grants → all counts 0, `progress {0,0}`, null timestamps, non-zero `as_of`.
 - [ ] **Step 2: Run** `go test -tags dbtest -race -count=1 ./internal/modules/assets/sync/runs/ ./internal/modules/assets/account/ ./cmd/optimus -run 'LatestHead|RoundSummary|AccountLastRound|TestSyncRoundsRoute'` → FAIL.
 - [ ] **Step 3: Implement**; wire adapts `runsRepo.LatestRoundsTx` into `account.LastRoundReader`.
 - [ ] **Step 4: Run** Step 2 command, `make swag && make swagger-diff`, `make test`, regression gate → PASS.
@@ -599,7 +613,7 @@ Buckets with precedence `missing` > `legacy` > `prior_revision` > `failed` > `pa
 ### Task 10: Runs `round_id`, derived run state and health expiry (spec §API `/sync-runs`, `/sync-health`)
 
 **Files:**
-- Modify: `sync/runs/{dto,repo,service,handler}.go`, `sync/runs/service.go:18-42`, `sync/runs/health.go:20-50,112-127,132,186-189,247-249`, `sync/runs/health_test.go:61-96`, `sync/runs/health_dbtest_test.go:87`, `sync/runs/handler_test.go:73`, `sync/runs/service_test.go:21`, `sync/runs/scope_dbtest_test.go`, `tests/explain/explain_dbtest_test.go:90,118`, `cmd/optimus/sync_health_routes_test.go`, `module/wire.go`, Swagger outputs
+- Modify: `sync/runs/{dto,repo,service,handler}.go`, `sync/runs/repo_test.go:72,87,94,123,144,152,171,197` (all eight `List` calls move to the page result, keeping their item, total and snapshot assertions), `sync/runs/service.go:18-42`, `sync/runs/health.go:20-50,112-127,132,186-189,247-249`, `sync/runs/health_test.go:61-96`, `sync/runs/health_dbtest_test.go:87`, `sync/runs/handler_test.go:73`, `sync/runs/service_test.go:21`, `sync/runs/scope_dbtest_test.go`, `tests/explain/explain_dbtest_test.go:90,118`, `cmd/optimus/sync_health_routes_test.go`, `module/wire.go`, Swagger outputs
 
 **Interfaces:**
 - Produces:
@@ -614,15 +628,16 @@ func (s *Service) WithHealth(repo healthRepository) *Service
 // ListResponse and HealthResponse gain AsOf time.Time `json:"as_of"`
 var healthBetweenReads func() // existing seam, now crossing expiry
 ```
-Derived run `state`: `running` if running and not expired at `as_of`; `interrupted` if running expired or `failed` with `error_code = 43211`; else raw status. `round_id` must name a visible planning head (else empty page, `total = 0`) and matches the head plus its children. Health: both CASEs use `expiredSQL(…, as_of)` and map `failed` + `43211` to `interrupted`; `runningStateSQL` removed. Zero-scope behaviour (empty, no SQL) preserved.
+Derived run `state`: `running` if running and not expired at `as_of`; `interrupted` if running expired or `failed` with `error_code = 43211`; else raw status. `round_id` must name a visible planning head (else empty page, `total = 0`) and matches the head plus its children. Health: both CASEs use `expiredSQL(…, as_of)` and map `failed` + `43211` to `interrupted`; `runningStateSQL` removed. Zero-scope behaviour preserved for data reads (empty, no repository data SQL); the service supplies `as_of` from its clock (`runs.Repo.Now`, injectable — `health_test.go:52-66` uses a nil DB and a stub clock).
 
 - [ ] **Step 1: Write failing dbtests**
   - `TestRunsRoundIDFilter`: head id → head + children only; child id → empty; invisible head (partial grant, deleted account) → empty; combined with `status`.
   - `TestRunsDerivedState`: expired running → `interrupted` (raw `running`); `43211` → `interrupted`; skipped → `skipped`; `as_of` returned; `parent_run_id` null for heads.
   - `TestSyncHealthExpiryBoundary`: running unit and planning at `expires_at - 1s` → `running`, `+1s` → `interrupted`; reaped `43211` unit → `interrupted` (units CASE) and reaped `43211` planning → `interrupted` (planning CASE); legacy rows use `started_at + sync_timeout + 5 min`; skipped still excluded.
   - `TestSyncHealthExpiryBetweenReads`: `healthBetweenReads` sleeps past a planning head's expiry → page and planning report `running` with one `as_of`.
+  - `TestEmptyResponsesCarryAsOf` (route, dbtest, zero grants): `/sync-runs` and `/sync-health` (and, re-asserted here, `/sync-rounds` and `/sync-rounds/summary`) return 200 with a non-zero `as_of` within the DB clock window.
   - Existing `TestSyncHealth*`, `TestExplainSearchAndHealth` compile and pass with the new interfaces.
-- [ ] **Step 2: Run** `go vet -tags dbtest ./...` and `go test -tags dbtest -race -count=1 ./internal/modules/assets/sync/runs/ ./cmd/optimus ./tests/explain -run 'RunsRoundID|RunsDerivedState|SyncHealth|Explain'` → FAIL.
+- [ ] **Step 2: Run** `go vet -tags dbtest ./...` and `go test -tags dbtest -race -count=1 ./internal/modules/assets/sync/runs/ ./cmd/optimus ./tests/explain -run 'RunsRoundID|RunsDerivedState|SyncHealth|Explain|EmptyResponsesCarryAsOf'` and `go test -race -count=1 ./internal/modules/assets/sync/runs/` → FAIL.
 - [ ] **Step 3: Implement**.
 - [ ] **Step 4: Run** Step 2 commands, `make swag && make swagger-diff`, `make test`, regression gate → PASS.
 - [ ] **Step 5: Commit** `feat(assets): round filter and derived state for sync runs`
@@ -704,7 +719,7 @@ export function summaryTone(s: SyncRoundSummary): { tone: 'failed' | 'partial' |
 Keys (both locales): `dashboard.summary.synced` ("Synced {time}" from `newest_complete_at`, only when `accounts > 0 && complete === accounts`), `.partial` ("Partially synced: {n} accounts incomplete"), `.failed`, `.legacy` ("Unknown (recorded before rounds)"), `.prior_revision` ("Scope changed, not yet synced"), `.missing` ("Never synced in retention"), `.running` ("Running ({x} / {y} units)"). Freshness comes only from the summary (fetched only when `showRuns`); the raw feed shows derived `state`. Accounts: column relabelled `assets.cloud_accounts.latest_run` ("Latest run"); round cell only when `last_round` is present, linking to `/assets/sync/rounds?round=<id>`; Health deep link and its dual check unchanged.
 
 - [ ] **Step 1: Write failing Vitest**
-  - `summaryTone` table, each bucket in **en-US and zh-CN**: only skips (`missing`) → unknown/missing; `prior_revision` → unknown/prior_revision; `legacy` + `prior_revision` + `missing` mixed → legacy text; `partial` + `running` → partial (progress shown beside); `failed` + `partial` → failed; crash before first unit (summary `partial` after expiry) → partial; last success of a partial round → partial; legacy success/failure/interrupted → legacy; first current complete round → synced; zero accounts → "No visible sync runs"; 201 accounts one failed → failed; process-stopped round before and after reaping → partial.
+  - `summaryTone` table rendered through a real `createI18n` instance loaded with `web/src/locales/en-US.json` and `zh-CN.json` (not the key-echo mock of `Index.test.ts:8,22`), asserting the exact translated text for each bucket in **both locales**: only skips (`missing`) → unknown/missing; `prior_revision` → unknown/prior_revision; `legacy` + `prior_revision` + `missing` mixed → legacy text; `partial` + `running` → partial (progress shown beside); `failed` + `partial` → failed; crash before first unit (summary `partial` after expiry) → partial; last success of a partial round → partial; legacy success/failure/interrupted → legacy; first current complete round → synced; zero accounts → "No visible sync runs"; 201 accounts one failed → failed; process-stopped round before and after reaping → partial; restart case (H1 expired and reaped, H2 complete for the only account; summary `complete = accounts = 1`) → synced.
   - Mounted dashboard: summary `failed` while the raw feed's newest run is `success` → failed tone (freshness follows the summary); no summary request without both codes; feed row `state: 'interrupted'` → "Interrupted"; `scope.test.ts` stubs both `listRuns` and `getRoundSummary`.
   - Accounts: round cell and drawer link hidden when `last_round` absent (account-only, missing either code, limited row); shown with state and coverage when present together with the authorised Health link (both rendered in one row); header "Latest run".
 - [ ] **Step 2: Run** `cd web && bun x vitest run src/views/dashboard src/views/assets/cloud-accounts` → FAIL.
@@ -744,7 +759,7 @@ Environment: PostgreSQL 17-alpine defaults, Colima 4 CPU / 6 GiB, warm buffers, 
 - Modify: `docs/architecture/inventory.md` (fencing, expiry precedence, rounds, closure, retention, summary, Task 14 measurements and decisions, gap: units dropped from a plan without a scope change are never swept and never in coverage), `docs/architecture/platform.md` (Assets menus, `anySectionOpen`), `docs/workspace-tabs.md` (Sync Center; verify Task 12 entries), `docs/testing/inventory.md` (round, fence and reaper checks with operator SQL and expected outcomes), `docs/operations/configuration.md` (retention × 24h > 2 × timeout), `docs/operations/recovery.md:34-44` (row "unreleased (after v0.1.6) | 00027" + upgrade notes), `docs/development/releases.md` (checklist item), `docs/superpowers/specs/2026-12-23-asset-management-roadmap.md` ("S + R" wording), `AGENTS.md` (Status: head `00027_add_sync_units_and_rounds.sql`, next 00028; 00024–00027 unreleased; `make migrate-new` next 00028)
 
 - [ ] **Step 1: Operator upgrade instructions** in `docs/operations/recovery.md`: stop every old binary before starting the new one (Compose `up` recreates the container; a pre-1B writer cannot be fenced); fences initialise from existing `last_seen_at`, so a host clock ahead of the DB clock can delay a unit's first round (logged `43101`); legacy rows read "Unknown (recorded before rounds)" on the dashboard until each account's first round; Accounts and Runs moved to Sync Center with old URLs redirected; `sync_run_retention_days × 24h` must exceed `2 × sync_timeout` or startup fails. Add to `docs/development/releases.md`'s release-preparation checklist: "versioned notes `docs/releases/vX.Y.Z.md` carry the upgrade instructions from `docs/operations/recovery.md` for every unreleased migration"; no release is published in this PR.
-- [ ] **Step 2: Operator SQL checks** in `docs/testing/inventory.md`, written for the storage variant chosen in Task 14 (`cardinality(planned_units)` or the `assets_sync_plans` join), each with expected outcomes: latest head per account (by `id`) and its state; open heads past `expires_at` with no running child (expect 0 after one reaper pass; a head may survive a pass while it or a child is locked or a child is still settling — recheck after release); children per head vs planned count; `assets_sync_units` fences advancing per round; no `43208` on rows with `expires_at < finished_at`. Run each query against a Task 7 fixture database and paste the observed output.
+- [ ] **Step 2: Operator SQL checks** in `docs/testing/inventory.md`, written only for the storage variant chosen in Task 14 (`cardinality(planned_units)` or the `assets_sync_plans` join); the unselected form is explicitly retired and not documented. Each with expected outcomes: latest head per account using the API rule (skip filter first, highest `id` among `round_version = 1`, else highest legacy `id`) and its state; open heads past `expires_at` with no running child (expect 0 after one reaper pass; a head may survive a pass while it or a child is locked or a child is still settling — recheck after release); children per head vs planned count; `assets_sync_units` fences advancing per round; no `43208` on rows with `expires_at < finished_at`. Run each query against a Task 7 fixture database that also holds a newer skip and a higher-id legacy head, and paste the observed output (latest must match `GET /sync-rounds?latest=true&skipped=false`).
 - [ ] **Step 3: Fold the rest** of the docs listed above; mark the spec's PR 1 sections as implemented (spec stays until PR 2 folds).
 - [ ] **Step 4: Run final gates**
   `make swag && make swagger-diff`, `make perm-check` (unchanged), `GOTOOLCHAIN=go1.25.0 make lint`, `make test`, `make test-int`, `make test-release` (40 tables / head 27, or 41 / 27 if Task 14 added the plan table), `cd web && bun run typecheck && bun run lint && bun run i18n:check && bun run test && bun run build` → all PASS.
