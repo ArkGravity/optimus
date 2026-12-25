@@ -90,7 +90,7 @@ func (e *Engine) runScopedAccount(ctx context.Context, row models.CloudAccount, 
 			failures = append(failures, err)
 			break
 		}
-		if err := e.runUnit(ctx, provider, unit, trigger, actor); err != nil {
+		if err := e.runUnit(ctx, provider, runID, unit, trigger, actor); err != nil {
 			failures = append(failures, err)
 			if errors.Is(err, ErrIdentityVerification) {
 				break
@@ -115,11 +115,16 @@ func (e *Engine) providerPlan(ctx context.Context, provider Provider, row models
 	return provider.Plan(ctx, row, key)
 }
 
-func (e *Engine) runUnit(ctx context.Context, provider Provider, unit Unit, trigger string, actor *uint64) error {
-	runID, err := e.insertScopedRun(ctx, unit, trigger, actor)
+func (e *Engine) runUnit(ctx context.Context, provider Provider, parentRunID uint64, unit Unit, trigger string, actor *uint64) error {
+	run, err := e.runs.InsertUnit(ctx, runs.UnitRequest{ParentRunID: parentRunID, CloudAccountID: unit.Scope.AccountID, Provider: unit.Scope.Provider, ScopeRevision: unit.Scope.Revision, ResourceType: unit.ResourceType, LocationType: unit.LocationType, Location: unit.Location, Region: unit.Region, Zone: unit.Zone, Trigger: trigger, TriggeredByUserID: actor})
 	if err != nil {
-		return err
+		return safeDatabaseError()
 	}
+	runID := run.ID
+	// The DB token and DB sweep time travel with the unit into the provider's
+	// publisher; the host clock never decides the prune boundary.
+	unit.Attempt, unit.SweepAt = run.Attempt, run.StartedAt
+	settlement := Settlement{RunID: run.ID, Attempt: run.Attempt, SweepAt: run.StartedAt}
 	unitCtx, cancel := context.WithTimeout(ctx, unit.Budget)
 	defer cancel()
 	snapshot, err := e.providerFetch(unitCtx, provider, unit, trigger, actor == nil)
@@ -133,7 +138,7 @@ func (e *Engine) runUnit(ctx context.Context, provider Provider, unit Unit, trig
 		}
 		return finished
 	}
-	stats, err := PublishSnapshot(unitCtx, e.db, unit, snapshot)
+	stats, err := PublishSnapshot(unitCtx, e.db, PublishDeps{}, unit, snapshot, settlement)
 	if err != nil {
 		return e.finishScopedFailure(unitCtx, runID, err)
 	}
@@ -235,6 +240,9 @@ func (e *Engine) logUnitWarnings(runID uint64, warnings []SafeWarning) {
 }
 
 func safeProviderError(cause error) *apperr.BizError {
+	if errors.Is(cause, ErrStaleAttempt) {
+		return apperr.New(errs.CodeAssetsSyncBusy, errs.KeySyncBusy, "a newer sync of this unit already committed")
+	}
 	if errors.Is(cause, ErrIncompleteSnapshot) {
 		return apperr.New(errs.CodeAssetsPartial, errs.KeyPartial, "asset snapshot is incomplete")
 	}

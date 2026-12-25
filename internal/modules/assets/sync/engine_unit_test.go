@@ -150,3 +150,11 @@ func TestUnitFailureLogCarriesOnlyFixedDiagnosis(t *testing.T) {
 	// A nil logger must stay silent and safe.
 	(&Engine{}).logUnitFailure(44, safeProviderError(native), native)
 }
+
+func TestSafeProviderErrorStale(t *testing.T) {
+	safe := safeProviderError(errors.Join(ErrStaleAttempt, errors.New("raw detail")))
+	require.Equal(t, apperr.Code(43101), safe.Code)
+	require.Equal(t, errs.CodeAssetsSyncBusy, safe.Code)
+	require.Equal(t, "assets.sync.busy", safe.MessageKey)
+	require.Equal(t, "a newer sync of this unit already committed", safe.Message)
+}

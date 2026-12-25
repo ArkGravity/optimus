@@ -22,8 +22,15 @@ func (p *fixtureProvider) Name() string { return p.name }
 func (p *fixtureProvider) Plan(ctx context.Context, row models.CloudAccount, key *credentials.CloudKey) (Plan, error) {
 	return p.plan(ctx, row, key)
 }
+
+// Fetch copies the admitted DB token and sweep time into the snapshot, as real
+// providers do, unless the fixture set them on purpose.
 func (p *fixtureProvider) Fetch(ctx context.Context, unit Unit, key *credentials.CloudKey) (Snapshot, error) {
-	return p.fetch(ctx, unit, key)
+	snapshot, err := p.fetch(ctx, unit, key)
+	if snapshot.Attempt == 0 && snapshot.SweepAt.IsZero() {
+		snapshot.Attempt, snapshot.SweepAt = unit.Attempt, unit.SweepAt
+	}
+	return snapshot, err
 }
 
 func TestRegistryRejectsDuplicatesUnsupportedAndNilProviders(t *testing.T) {

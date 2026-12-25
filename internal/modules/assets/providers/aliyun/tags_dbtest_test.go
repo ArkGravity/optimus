@@ -49,11 +49,12 @@ func TestAliyunRDSTagsAcrossSyncs(t *testing.T) {
 	})
 	provider := New(Options{Transport: transport})
 	sweep := func() (assetsync.Snapshot, error) {
-		snapshot, err := provider.Fetch(context.Background(), unit, fixtureKey())
+		admitted, settlement := admitUnit(t, gdb, unit)
+		snapshot, err := provider.Fetch(context.Background(), admitted, fixtureKey())
 		if err != nil {
 			return snapshot, err
 		}
-		_, err = assetsync.PublishSnapshot(context.Background(), gdb, unit, snapshot)
+		_, err = assetsync.PublishSnapshot(context.Background(), gdb, assetsync.PublishDeps{}, admitted, snapshot, settlement)
 		return snapshot, err
 	}
 	load := func() []models.AliyunDatabase {

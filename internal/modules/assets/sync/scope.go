@@ -24,18 +24,70 @@ var unitKeyPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,255}$`)
 
 var ErrIncompleteSnapshot = errors.New("incomplete asset snapshot")
 
-func PublishSnapshot(ctx context.Context, db *gorm.DB, unit Unit, snapshot Snapshot) (Stats, error) {
+// Settlement names the run row an attempt settles: its ID and the DB token
+// and sweep time returned when the attempt was admitted.
+type Settlement struct {
+	RunID   uint64
+	Attempt int64
+	SweepAt time.Time
+}
+
+// PublishObserver hooks change recording into the publish transaction.
+type PublishObserver interface {
+	BeforePublish(ctx context.Context, tx *gorm.DB, unit Unit) error
+	AfterPublish(ctx context.Context, tx *gorm.DB, unit Unit, stats Stats) error
+}
+
+// UnitSettler finishes a unit run inside the publish transaction.
+type UnitSettler interface {
+	FinishUnitSuccessTx(ctx context.Context, tx *gorm.DB, runID uint64, attempt int64, seen, softDeleted int32) error
+}
+
+// PublishDeps carries the run finisher and the optional observer. Observer is
+// nil until change recording exists; Runs is not yet used inside the
+// transaction (success is still finished by the engine afterwards).
+type PublishDeps struct {
+	Runs     UnitSettler
+	Observer PublishObserver
+}
+
+// PublishSnapshot commits one unit's snapshot in a single transaction:
+// scope lock, attempt fence check, publisher, sweep verification and fence
+// advance. Any failure rolls everything back, including a new fence row.
+func PublishSnapshot(ctx context.Context, db *gorm.DB, deps PublishDeps, unit Unit, snapshot Snapshot, s Settlement) (Stats, error) {
 	if !snapshot.Complete || snapshot.Publish == nil {
 		return Stats{}, ErrIncompleteSnapshot
+	}
+	if unit.Attempt <= 0 || unit.Attempt != snapshot.Attempt || unit.Attempt != s.Attempt ||
+		unit.SweepAt.IsZero() || !unit.SweepAt.Equal(snapshot.SweepAt) || !unit.SweepAt.Equal(s.SweepAt) {
+		return Stats{}, ErrStaleAttempt
 	}
 	var stats Stats
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := account.LockScopeTx(ctx, tx, unit.Scope, unitLocation(unit)); err != nil {
 			return err
 		}
+		if err := checkFenceTx(ctx, tx, unit, snapshot, s); err != nil {
+			return err
+		}
+		if deps.Observer != nil {
+			if err := deps.Observer.BeforePublish(ctx, tx, unit); err != nil {
+				return err
+			}
+		}
 		var err error
-		stats, err = snapshot.Publish(ctx, tx)
-		return err
+		if stats, err = snapshot.Publish(ctx, tx); err != nil {
+			return err
+		}
+		if err := verifySweepTx(ctx, tx, unit, snapshot); err != nil {
+			return err
+		}
+		if deps.Observer != nil {
+			if err := deps.Observer.AfterPublish(ctx, tx, unit, stats); err != nil {
+				return err
+			}
+		}
+		return advanceFenceTx(ctx, tx, unit, snapshot, s)
 	})
 	if err != nil {
 		return Stats{}, err

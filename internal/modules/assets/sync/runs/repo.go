@@ -149,6 +149,51 @@ func (r *Repo) Insert(ctx context.Context, req InsertRequest) (uint64, error) {
 	return row.ID, nil
 }
 
+// UnitRequest admits one unit attempt under a planning head.
+type UnitRequest struct {
+	ParentRunID, CloudAccountID                                 uint64
+	Provider                                                    string
+	ScopeRevision                                               int64
+	ResourceType, LocationType, Location, Region, Zone, Trigger string
+	TriggeredByUserID                                           *uint64
+}
+
+// UnitRun is the admitted attempt. StartedAt is DB time at microsecond
+// precision and is the unit's sweep time.
+type UnitRun struct {
+	ID        uint64
+	Attempt   int64
+	StartedAt time.Time
+	ExpiresAt *time.Time
+}
+
+var ErrAdmissionRefused = errors.New("round head refused the unit")
+
+// InsertUnit admits a unit run in one statement: the attempt token comes from
+// the sequence and the sweep time from the DB clock, and the expiry is copied
+// from the head. No row is written unless the head is a planning run of the
+// same account.
+func (r *Repo) InsertUnit(ctx context.Context, req UnitRequest) (UnitRun, error) {
+	var rows []UnitRun
+	err := r.db.WithContext(ctx).Raw(`INSERT INTO assets_sync_runs
+  (cloud_account_id, provider, location_type, location, scope_revision, region, resource_type,
+   status, trigger, triggered_by_user_id, parent_run_id, attempt, started_at, expires_at, round_version)
+SELECT ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, h.id,
+       nextval('assets_sync_attempt_seq'), date_trunc('microseconds', clock_timestamp()), h.expires_at, 1
+FROM assets_sync_runs h
+WHERE h.id = ? AND h.resource_type = 'planning' AND h.cloud_account_id = ?
+RETURNING id, attempt, started_at, expires_at`,
+		req.CloudAccountID, req.Provider, req.LocationType, req.Location, req.ScopeRevision, req.Region, req.ResourceType,
+		req.Trigger, req.TriggeredByUserID, req.ParentRunID, req.CloudAccountID).Scan(&rows).Error
+	if err != nil {
+		return UnitRun{}, err
+	}
+	if len(rows) != 1 {
+		return UnitRun{}, ErrAdmissionRefused
+	}
+	return rows[0], nil
+}
+
 type FinishRequest struct {
 	Status           string
 	ItemsSeen        int32

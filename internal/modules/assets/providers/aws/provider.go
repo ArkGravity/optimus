@@ -89,7 +89,8 @@ func (p *Provider) Fetch(ctx context.Context, unit assetsync.Unit, key *credenti
 	if err != nil {
 		return assetsync.Snapshot{}, safeError(err)
 	}
-	started := time.Now()
+	// The DB sweep time admitted with the unit is the prune boundary.
+	started := unit.SweepAt
 	accountID, region := unit.Scope.AccountID, unit.Region
 	var publish func(context.Context, *gorm.DB) (assetsync.Stats, error)
 	switch unit.ResourceType {
@@ -132,7 +133,7 @@ func (p *Provider) Fetch(ctx context.Context, unit assetsync.Unit, key *credenti
 	default:
 		return assetsync.Snapshot{}, configError()
 	}
-	return assetsync.Snapshot{Complete: true, Publish: publish}, nil
+	return assetsync.Snapshot{Complete: true, Publish: publish, Attempt: unit.Attempt, SweepAt: unit.SweepAt}, nil
 }
 
 func configError() *apperr.BizError {

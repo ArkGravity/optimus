@@ -53,7 +53,8 @@ func (p *Provider) Fetch(ctx context.Context, unit assetsync.Unit, key *credenti
 	if unit.Scope.Provider != "aliyun" || unit.LocationType != "region" || unit.Location != unit.Region || unit.Zone != "" {
 		return assetsync.Snapshot{}, configError()
 	}
-	started := time.Now().UTC()
+	// The DB sweep time admitted with the unit is the prune boundary.
+	started := unit.SweepAt
 	loc := resource.Location{Type: "region", Name: unit.Region, Region: unit.Region}
 	switch unit.ResourceType {
 	case "instance":
@@ -61,7 +62,7 @@ func (p *Provider) Fetch(ctx context.Context, unit assetsync.Unit, key *credenti
 		if err != nil {
 			return assetsync.Snapshot{}, safeError(err)
 		}
-		return assetsync.Snapshot{Complete: true, Publish: func(ctx context.Context, tx *gorm.DB) (assetsync.Stats, error) {
+		return assetsync.Snapshot{Complete: true, Attempt: unit.Attempt, SweepAt: unit.SweepAt, Publish: func(ctx context.Context, tx *gorm.DB) (assetsync.Stats, error) {
 			seen, deleted, err := PublishInstances(ctx, tx, unit.Scope, loc, started, rows)
 			return assetsync.Stats{Seen: seen, SoftDeleted: deleted}, err
 		}}, nil
@@ -70,7 +71,7 @@ func (p *Provider) Fetch(ctx context.Context, unit assetsync.Unit, key *credenti
 		if err != nil {
 			return assetsync.Snapshot{}, safeError(err)
 		}
-		return assetsync.Snapshot{Complete: true, Publish: func(ctx context.Context, tx *gorm.DB) (assetsync.Stats, error) {
+		return assetsync.Snapshot{Complete: true, Attempt: unit.Attempt, SweepAt: unit.SweepAt, Publish: func(ctx context.Context, tx *gorm.DB) (assetsync.Stats, error) {
 			seen, deleted, err := PublishNetwork(ctx, tx, unit.Scope, loc, started, rows, switches)
 			return assetsync.Stats{Seen: seen, SoftDeleted: deleted}, err
 		}}, nil
@@ -83,7 +84,7 @@ func (p *Provider) Fetch(ctx context.Context, unit assetsync.Unit, key *credenti
 		if warning != nil {
 			warnings = append(warnings, *warning)
 		}
-		return assetsync.Snapshot{Complete: true, Warnings: warnings, Publish: func(ctx context.Context, tx *gorm.DB) (assetsync.Stats, error) {
+		return assetsync.Snapshot{Complete: true, Attempt: unit.Attempt, SweepAt: unit.SweepAt, Warnings: warnings, Publish: func(ctx context.Context, tx *gorm.DB) (assetsync.Stats, error) {
 			seen, deleted, err := PublishDatabases(ctx, tx, unit.Scope, loc, started, rows)
 			return assetsync.Stats{Seen: seen, SoftDeleted: deleted}, err
 		}}, nil
@@ -92,7 +93,7 @@ func (p *Provider) Fetch(ctx context.Context, unit assetsync.Unit, key *credenti
 		if err != nil {
 			return assetsync.Snapshot{}, safeError(err)
 		}
-		return assetsync.Snapshot{Complete: true, Publish: func(ctx context.Context, tx *gorm.DB) (assetsync.Stats, error) {
+		return assetsync.Snapshot{Complete: true, Attempt: unit.Attempt, SweepAt: unit.SweepAt, Publish: func(ctx context.Context, tx *gorm.DB) (assetsync.Stats, error) {
 			seen, deleted, err := PublishSecurityGroups(ctx, tx, unit.Scope, loc, started, rows)
 			return assetsync.Stats{Seen: seen, SoftDeleted: deleted}, err
 		}}, nil
