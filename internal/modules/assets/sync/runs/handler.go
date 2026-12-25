@@ -27,7 +27,7 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(code stri
 
 // List returns a page of asset synchronization runs.
 // @Summary  List sync runs
-// @Description Lists only runs of accounts the caller reads whole (every family, region, name and tag); runs of soft-deleted accounts are never listed.
+// @Description Lists only runs of accounts the caller reads whole (every family, region, name and tag); runs of soft-deleted accounts are never listed. Each item carries the stored status and a state derived at the returned as_of: running|interrupted|success|failed|skipped (interrupted = running past its expiry, or failed with 43211). round_id keeps a visible planning head and its children; any other id yields an empty page.
 // @Tags     assets
 // @Security BearerAuth
 // @Produce  json
@@ -38,6 +38,7 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(code stri
 // @Param    resource_type query string false "instance|network|database|security_group|subnet|firewall|planning"
 // @Param    status        query string false "running|success|failed|skipped"
 // @Param    started_after query string false "inclusive RFC3339 lower bound"
+// @Param    round_id      query int    false "planning head id: the head and its children"
 // @Param    page          query int    false "page" default(1)
 // @Param    size          query int    false "page size" default(20) maximum(200)
 // @Success  200 {object} response.Envelope{data=ListResponse}
@@ -62,7 +63,7 @@ func (h *Handler) List(c *gin.Context) {
 
 // Health returns per-unit sync health derived from sync runs.
 // @Summary  Sync health
-// @Description Per collection unit (account, current scope revision, resource type, location) the last attempt and last success, with state ok|empty|failed|running|interrupted; planning runs are reported separately and never counted. Only accounts the caller reads whole are included; soft-deleted accounts never appear. No error text or trigger user is returned. last_success is null when no success exists within run retention.
+// @Description Per collection unit (account, current scope revision, resource type, location) the last attempt and last success, with state ok|empty|failed|running|interrupted derived at the returned as_of (interrupted = running past its expiry, or failed with 43211); planning runs are reported separately and never counted. Only accounts the caller reads whole are included; soft-deleted accounts never appear. No error text or trigger user is returned. last_success is null when no success exists within run retention.
 // @Tags     assets
 // @Security BearerAuth
 // @Produce  json

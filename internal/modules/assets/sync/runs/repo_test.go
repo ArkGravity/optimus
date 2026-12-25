@@ -76,8 +76,9 @@ func TestRepoScopeDefaultsUseAuthoritativeDeletedAccountAndFilters(t *testing.T)
 	head, err := repo.InsertPlanning(context.Background(), PlanningRequest{CloudAccountID: account.ID, Provider: "aliyun", ScopeRevision: 7, Trigger: "test", Timeout: 15 * time.Minute})
 	require.NoError(t, err)
 	require.NoError(t, finishForTest(t, gdb, head.ID, FinishRequest{Status: "skipped"}))
-	items, total, err := repo.List(context.Background(), scope.System(), ListFilter{Provider: "aliyun", LocationType: "global", Location: "global", Page: 1, Size: 20})
+	page, err := repo.List(context.Background(), scope.System(), ListFilter{Provider: "aliyun", LocationType: "global", Location: "global", Page: 1, Size: 20})
 	require.NoError(t, err)
+	items, total := page.Items, page.Total
 	require.EqualValues(t, 1, total)
 	require.Len(t, items, 1)
 	require.Equal(t, "aliyun", items[0].Provider)
@@ -91,15 +92,17 @@ func TestRepoScopeDefaultsUseAuthoritativeDeletedAccountAndFilters(t *testing.T)
 	require.NoError(t, err)
 	var lateRow models.AssetsSyncRun
 	require.NoError(t, gdb.First(&lateRow, late.ID).Error)
-	items, total, err = repo.List(context.Background(), scope.System(), ListFilter{Page: 1, Size: 20})
+	page, err = repo.List(context.Background(), scope.System(), ListFilter{Page: 1, Size: 20})
 	require.NoError(t, err)
+	items, total = page.Items, page.Total
 	require.Zero(t, total)
 	require.Empty(t, items)
 	require.NoError(t, gdb.Unscoped().Model(account).Update("deleted_at", nil).Error)
 	for _, filter := range []ListFilter{{Provider: "aws"}, {LocationType: "region"}, {Location: "other"}} {
 		filter.Page, filter.Size = 1, 20
-		items, total, err := repo.List(context.Background(), scope.System(), filter)
+		page, err := repo.List(context.Background(), scope.System(), filter)
 		require.NoError(t, err)
+		items, total := page.Items, page.Total
 		require.Zero(t, total)
 		require.Empty(t, items)
 	}
@@ -127,10 +130,11 @@ func TestRepoListFiltersOrdersPaginatesAndJoinsAccountName(t *testing.T) {
 
 	repo := NewRepo(gdb)
 	startedAfter := base.Add(time.Minute)
-	items, total, err := repo.List(context.Background(), scope.System(), ListFilter{
+	page, err := repo.List(context.Background(), scope.System(), ListFilter{
 		AccountID: first.ID, ResourceType: "instance", Status: "success", StartedAfter: &startedAfter, Page: 1, Size: 1,
 	})
 	require.NoError(t, err)
+	items, total := page.Items, page.Total
 	require.EqualValues(t, 2, total)
 	require.Len(t, items, 1)
 	require.Equal(t, tied.ID, items[0].ID)
@@ -148,16 +152,18 @@ func TestRepoListFiltersOrdersPaginatesAndJoinsAccountName(t *testing.T) {
 	}
 	for _, test := range filterCases {
 		t.Run(test.name, func(t *testing.T) {
-			filtered, filteredTotal, listErr := repo.List(context.Background(), scope.System(), test.filter)
+			page, listErr := repo.List(context.Background(), scope.System(), test.filter)
 			require.NoError(t, listErr)
+			filtered, filteredTotal := page.Items, page.Total
 			require.EqualValues(t, 1, filteredTotal)
 			require.Len(t, filtered, 1)
 			require.Equal(t, test.wantID, filtered[0].ID)
 		})
 	}
 
-	items, total, err = repo.List(context.Background(), scope.System(), ListFilter{AccountID: first.ID, Page: 1, Size: 20})
+	page, err = repo.List(context.Background(), scope.System(), ListFilter{AccountID: first.ID, Page: 1, Size: 20})
 	require.NoError(t, err)
+	items, total = page.Items, page.Total
 	require.EqualValues(t, 4, total)
 	require.Len(t, items, 4)
 	require.Equal(t, []uint64{rows[2].ID, tied.ID, rows[1].ID, rows[0].ID}, []uint64{
@@ -176,8 +182,9 @@ func TestRepoListHidesSoftDeletedAccountRuns(t *testing.T) {
 	require.NoError(t, err)
 	id := head.ID
 	require.NoError(t, gdb.Delete(account).Error)
-	items, total, err := repo.List(context.Background(), scope.System(), ListFilter{Page: 1, Size: 20})
+	page, err := repo.List(context.Background(), scope.System(), ListFilter{Page: 1, Size: 20})
 	require.NoError(t, err)
+	items, total := page.Items, page.Total
 	require.Zero(t, total)
 	require.Empty(t, items)
 	var count int64
@@ -202,8 +209,9 @@ func TestRepoListCountAndPageShareSnapshot(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}))
-	items, total, err := repo.List(context.Background(), scope.System(), ListFilter{Page: 1, Size: 20})
+	page, err := repo.List(context.Background(), scope.System(), ListFilter{Page: 1, Size: 20})
 	require.NoError(t, err)
+	items, total := page.Items, page.Total
 	require.True(t, fired.Load())
 	require.Equal(t, int64(len(items)), total, "total and page disagree")
 	require.Zero(t, total)

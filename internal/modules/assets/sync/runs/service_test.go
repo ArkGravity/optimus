@@ -18,10 +18,15 @@ type stubListRepo struct {
 	filter ListFilter
 }
 
-func (r *stubListRepo) List(_ context.Context, _ scope.Grants, filter ListFilter) ([]Summary, int64, error) {
+func (r *stubListRepo) List(_ context.Context, _ scope.Grants, filter ListFilter) (*ListPage, error) {
 	r.filter = filter
-	return r.items, r.total, r.err
+	if r.err != nil {
+		return nil, r.err
+	}
+	return &ListPage{Items: r.items, Total: r.total, AsOf: stubAsOf}, nil
 }
+
+var stubAsOf = time.Date(2026, 12, 25, 8, 0, 0, 0, time.UTC)
 
 func TestServiceListDefaultsAndParsesStartedAfterOnce(t *testing.T) {
 	repo := &stubListRepo{items: nil, total: 0}
@@ -39,6 +44,24 @@ func TestServiceListDefaultsAndParsesStartedAfterOnce(t *testing.T) {
 	}
 	if result.Items == nil {
 		t.Fatal("Items must encode as an empty array, not null")
+	}
+	if !result.AsOf.Equal(stubAsOf) {
+		t.Fatalf("as_of = %v, want the repository's", result.AsOf)
+	}
+}
+
+func TestServiceListValidatesAndPassesRoundID(t *testing.T) {
+	repo := &stubListRepo{}
+	if _, err := NewService(repo).List(context.Background(), ListQuery{RoundID: 42, Status: "failed"}); err != nil {
+		t.Fatal(err)
+	}
+	if repo.filter.RoundID != 42 || repo.filter.Status != "failed" {
+		t.Fatalf("filter = %+v", repo.filter)
+	}
+	_, err := NewService(repo).List(context.Background(), ListQuery{RoundID: uint64(math.MaxInt64) + 1})
+	var biz *apperr.BizError
+	if !errors.As(err, &biz) || biz.Code != apperr.CodeValidation {
+		t.Fatalf("round_id beyond bigint: %#v", err)
 	}
 }
 

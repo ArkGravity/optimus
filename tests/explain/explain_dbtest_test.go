@@ -78,7 +78,7 @@ func measure(t *testing.T, rows int) {
 	capture := &captureLogger{Interface: logger.Discard}
 	traced := gdb.Session(&gorm.Session{Logger: capture})
 	ctx := context.Background()
-	healthRepo := runs.NewRepo(traced)
+	healthRepo := runs.NewRepo(traced).WithLegacyBound(bound)
 	searchRepo := query.NewRepo(traced)
 	var firstAccount uint64
 	require.NoError(t, gdb.Raw("SELECT min(id) FROM cloud_accounts").Scan(&firstAccount).Error)
@@ -87,8 +87,11 @@ func measure(t *testing.T, rows int) {
 	// that the measured page is populated before timing it.
 	health := func(f runs.HealthFilter) func() (int64, int, error) {
 		return func() (int64, int, error) {
-			items, total, _, err := healthRepo.Health(ctx, scope.System(), f, bound)
-			return total, len(items), err
+			page, err := healthRepo.Health(ctx, scope.System(), f)
+			if err != nil {
+				return 0, 0, err
+			}
+			return page.Total, len(page.Items), nil
 		}
 	}
 	search := func(c query.SearchCriteria) func() (int64, int, error) {
@@ -115,9 +118,9 @@ func measure(t *testing.T, rows int) {
 	fmt.Fprintf(&report, "# rows=%d (aws_instances=%d, assets_sync_runs=%d)\n\n", rows, rows, countRuns(t, gdb))
 	states := map[string]int64{}
 	for _, state := range []string{"ok", "empty", "failed", "running", "interrupted"} {
-		_, total, _, err := healthRepo.Health(ctx, scope.System(), runs.HealthFilter{State: state, Page: 1, Size: 1}, bound)
+		page, err := healthRepo.Health(ctx, scope.System(), runs.HealthFilter{State: state, Page: 1, Size: 1})
 		require.NoError(t, err)
-		states[state] = total
+		states[state] = page.Total
 	}
 	capture.take()
 	fmt.Fprintf(&report, "unit states: ok=%d empty=%d failed=%d running=%d interrupted=%d\n\n", states["ok"], states["empty"], states["failed"], states["running"], states["interrupted"])

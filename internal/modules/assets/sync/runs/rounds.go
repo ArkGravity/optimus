@@ -10,7 +10,6 @@ import (
 	"gorm.io/gorm"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
-	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/internal/modules/assets/unitspec"
 )
@@ -28,9 +27,12 @@ type roundsRepository interface {
 	RoundSummary(context.Context, scope.Grants, string) (*RoundSummary, error)
 }
 
-// Now returns the database clock (clock_timestamp()). It is the as_of of
-// responses that read no data.
+// Now returns the database clock (clock_timestamp()), or the injected clock
+// when one is set. It is the as_of of responses that read no data.
 func (r *Repo) Now(ctx context.Context) (time.Time, error) {
+	if r.clock != nil {
+		return r.clock(ctx)
+	}
 	var now time.Time
 	err := r.db.WithContext(ctx).Raw(`SELECT clock_timestamp()`).Scan(&now).Error
 	return now, err
@@ -142,12 +144,10 @@ func (r *Repo) roundsCTE(at sqlAt, src roundsSource) *sqlBuf {
 // then per head the counts and the round state, as CTEs "units" and
 // "derived". It is used by the list (both paths) and the detail.
 func (r *Repo) roundsDerive(q *sqlBuf, rel string, at sqlAt) {
-	childExpired, childArgs := r.expiredSQL("c", at.expr)
-	// Placeholders in order: the interrupted code, the child expiry (legacy
-	// bound, as_of), the interrupted code again.
-	q.args = append(q.args, int32(apperr.CodeAssetsInterrupted))
+	childInterrupted, childArgs := r.interruptedSQL("c", at)
+	// Placeholders in order: the child interruption (legacy bound, as_of,
+	// interrupted code), then the head's interrupted code.
 	q.args = append(q.args, childArgs...)
-	q.args = append(q.args, at.args...)
 	q.args = append(q.args, int32(apperr.CodeAssetsInterrupted))
 	q.add(`, units AS (
   SELECT h.id AS head_id, p.ord, p.e, c.id AS run_id, c.started_at AS run_started_at, c.finished_at AS run_finished_at,
@@ -155,8 +155,7 @@ func (r *Repo) roundsDerive(q *sqlBuf, rel string, at sqlAt) {
     CASE WHEN c.id IS NULL THEN CASE WHEN h.closed_at IS NOT NULL OR h.expired THEN 'omitted' ELSE 'pending' END
          WHEN c.status = 'success' AND c.items_seen > 0 THEN 'ok'
          WHEN c.status = 'success' THEN 'empty'
-         WHEN c.status = 'failed' AND c.error_code = ? THEN 'interrupted'
-         WHEN c.status = 'running' AND (` + childExpired + `) THEN 'interrupted'
+         WHEN ` + childInterrupted + ` THEN 'interrupted'
          WHEN c.status = 'running' THEN 'running'
          ELSE 'failed' END AS state
   FROM ` + rel + ` h
@@ -405,11 +404,9 @@ func (r *Repo) Round(ctx context.Context, g scope.Grants, id uint64) (*RoundDeta
 			detail.Units = append(detail.Units, unit)
 		}
 
-		var stray []struct {
-			models.AssetsSyncRun
-			CloudAccountName string `gorm:"column:cloud_account_name"`
-		}
-		err := tx.Raw(`SELECT c.*, a.name AS cloud_account_name
+		var stray []runRow
+		state, stateArgs := r.runStateSQL("c", atValue(asOf))
+		err := tx.Raw(`SELECT c.*, a.name AS cloud_account_name, `+state+` AS state
 FROM assets_sync_runs c
 JOIN assets_sync_runs h ON h.id = c.parent_run_id
 JOIN cloud_accounts a ON a.id = c.cloud_account_id
@@ -417,12 +414,12 @@ WHERE c.parent_run_id = ? AND NOT EXISTS (
   SELECT 1 FROM unnest(COALESCE(h.planned_units, '{}'::text[])) AS p(e)
   WHERE c.resource_type = split_part(p.e, '/', 1) AND c.location_type = split_part(p.e, '/', 2)
     AND c.location = split_part(p.e, '/', 3))
-ORDER BY c.id`, id).Scan(&stray).Error
+ORDER BY c.id`, append(stateArgs, id)...).Scan(&stray).Error
 		if err != nil {
 			return err
 		}
 		for i := range stray {
-			detail.UnplannedRuns = append(detail.UnplannedRuns, toSummary(stray[i].AssetsSyncRun, stray[i].CloudAccountName))
+			detail.UnplannedRuns = append(detail.UnplannedRuns, stray[i].summary())
 		}
 		return nil
 	})

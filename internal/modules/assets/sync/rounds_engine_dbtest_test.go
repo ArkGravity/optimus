@@ -303,9 +303,9 @@ func TestScheduledContentionRecordsSkippedRound(t *testing.T) {
 	require.NoError(t, engine.RunAccount(context.Background(), row.ID, "cron", nil))
 	repo := runs.NewRepo(gdb)
 	health := func() ([]runs.HealthItem, int64, []runs.PlanningItem) {
-		items, total, planning, err := repo.Health(context.Background(), scope.System(), runs.HealthFilter{Page: 1, Size: 20}, 20*time.Minute)
+		page, err := repo.Health(context.Background(), scope.System(), runs.HealthFilter{Page: 1, Size: 20})
 		require.NoError(t, err)
-		return items, total, planning
+		return page.Items, page.Total, page.Planning
 	}
 	beforeItems, beforeTotal, beforePlanning := health()
 	require.True(t, engine.TryLock(row.ID))

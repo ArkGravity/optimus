@@ -17,15 +17,14 @@ const (
 )
 
 type listRepository interface {
-	List(context.Context, scope.Grants, ListFilter) ([]Summary, int64, error)
+	List(context.Context, scope.Grants, ListFilter) (*ListPage, error)
 }
 
 type Service struct {
-	repo         listRepository
-	health       healthRepository
-	rounds       roundsRepository
-	now          func(context.Context) (time.Time, error)
-	runningBound time.Duration
+	repo   listRepository
+	health healthRepository
+	rounds roundsRepository
+	now    func(context.Context) (time.Time, error)
 }
 
 func NewService(repo listRepository) *Service { return &Service{repo: repo} }
@@ -35,14 +34,15 @@ func (s *Service) List(ctx context.Context, query ListQuery) (*ListResponse, err
 	if err != nil {
 		return nil, err
 	}
-	items, total, err := s.repo.List(ctx, scope.FromContext(ctx), filter)
+	page, err := s.repo.List(ctx, scope.FromContext(ctx), filter)
 	if err != nil {
 		return nil, apperr.Wrap(err, apperr.CodeDBError, "common.database_error", "database operation failed")
 	}
-	if items == nil {
-		items = []Summary{}
+	resp := &ListResponse{Items: page.Items, Total: page.Total, AsOf: page.AsOf}
+	if resp.Items == nil {
+		resp.Items = []Summary{}
 	}
-	return &ListResponse{Items: items, Total: total}, nil
+	return resp, nil
 }
 
 // WithRounds enables the sync rounds read. When repo also reads the database
@@ -184,6 +184,9 @@ func validateListQuery(query ListQuery) (ListFilter, error) {
 	if query.AccountID > math.MaxInt64 {
 		return ListFilter{}, validationError("account_id exceeds database range")
 	}
+	if query.RoundID > math.MaxInt64 {
+		return ListFilter{}, validationError("round_id exceeds database range")
+	}
 	if !oneOf(query.Provider, "", "aws", "aliyun", "gcp") {
 		return ListFilter{}, validationError("invalid provider")
 	}
@@ -209,7 +212,7 @@ func validateListQuery(query ListQuery) (ListFilter, error) {
 	filter := ListFilter{
 		Provider: query.Provider, LocationType: query.LocationType, Location: query.Location,
 		AccountID: query.AccountID, ResourceType: query.ResourceType, Status: query.Status,
-		Page: query.Page, Size: query.Size,
+		RoundID: query.RoundID, Page: query.Page, Size: query.Size,
 	}
 	if query.StartedAfter != "" {
 		startedAfter, err := time.Parse(time.RFC3339, query.StartedAfter)

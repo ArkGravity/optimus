@@ -49,51 +49,62 @@ func TestValidateHealthQuery(t *testing.T) {
 	}
 }
 
-// A grant set that reads no account whole must short-circuit before any SQL;
-// a nil database would panic otherwise.
+// A grant set that reads no account whole must short-circuit before any data
+// SQL; a nil database would panic otherwise. as_of comes from the clock.
 func TestRepoHealthFalseScopeRunsNoSQL(t *testing.T) {
+	asOf := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
 	repo := NewRepo(nil)
+	repo.clock = func(context.Context) (time.Time, error) { return asOf, nil }
 	for _, g := range []scope.Grants{
 		{},
 		{Read: []scope.ReadGrant{{AccountID: 1, Families: []scope.Family{scope.FamilyInstance}}}},
 		{Actions: []scope.ActionGrant{{AccountID: 1, Action: scope.ActionManage}}},
 	} {
-		items, total, planning, err := repo.Health(context.Background(), g, HealthFilter{Page: 1, Size: 20}, time.Minute)
-		if err != nil || total != 0 || items == nil || len(items) != 0 || planning == nil || len(planning) != 0 {
-			t.Fatalf("items=%v total=%d planning=%v err=%v", items, total, planning, err)
+		page, err := repo.Health(context.Background(), g, HealthFilter{Page: 1, Size: 20})
+		if err != nil || page.Total != 0 || page.Items == nil || len(page.Items) != 0 || page.Planning == nil || len(page.Planning) != 0 || !page.AsOf.Equal(asOf) {
+			t.Fatalf("page=%+v err=%v", page, err)
+		}
+		list, err := repo.List(context.Background(), g, ListFilter{Page: 1, Size: 20})
+		if err != nil || list.Total != 0 || list.Items == nil || len(list.Items) != 0 || !list.AsOf.Equal(asOf) {
+			t.Fatalf("list=%+v err=%v", list, err)
 		}
 	}
 }
 
 type stubHealthRepo struct {
-	bound  time.Duration
 	filter HealthFilter
 	err    error
 }
 
-func (r *stubHealthRepo) Health(_ context.Context, _ scope.Grants, f HealthFilter, bound time.Duration) ([]HealthItem, int64, []PlanningItem, error) {
-	r.filter, r.bound = f, bound
-	return nil, 0, nil, r.err
+func (r *stubHealthRepo) Health(_ context.Context, _ scope.Grants, f HealthFilter) (*HealthPage, error) {
+	r.filter = f
+	if r.err != nil {
+		return nil, r.err
+	}
+	return &HealthPage{AsOf: stubAsOf}, nil
 }
 
-func TestServiceHealthPassesBoundAndNormalizesNil(t *testing.T) {
+func TestServiceHealthPassesFilterAndNormalizesNil(t *testing.T) {
 	repo := &stubHealthRepo{}
-	svc := NewService(&stubListRepo{}).WithHealth(repo, 20*time.Minute)
+	svc := NewService(&stubListRepo{}).WithHealth(repo)
 	resp, err := svc.Health(context.Background(), HealthQuery{AccountID: 3, State: "failed"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if repo.bound != 20*time.Minute || repo.filter.AccountID != 3 || repo.filter.State != "failed" {
-		t.Fatalf("bound=%v filter=%+v", repo.bound, repo.filter)
+	if repo.filter.AccountID != 3 || repo.filter.State != "failed" {
+		t.Fatalf("filter=%+v", repo.filter)
 	}
 	if resp.Items == nil || resp.Planning == nil {
 		t.Fatalf("nil slices in response: %+v", resp)
+	}
+	if !resp.AsOf.Equal(stubAsOf) {
+		t.Fatalf("as_of = %v", resp.AsOf)
 	}
 }
 
 func TestHandlerHealthDatabaseErrorDoesNotLeak(t *testing.T) {
 	router := gin.New()
-	router.GET("/sync-health", NewHandler(NewService(&stubListRepo{}).WithHealth(&stubHealthRepo{err: errSecretDB}, time.Minute)).Health)
+	router.GET("/sync-health", NewHandler(NewService(&stubListRepo{}).WithHealth(&stubHealthRepo{err: errSecretDB})).Health)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/sync-health", nil))
 	if recorder.Code != http.StatusInternalServerError || contains(recorder.Body.String(), errSecretDB.Error()) {

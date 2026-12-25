@@ -2,8 +2,12 @@ package runs
 
 import "time"
 
+// Summary is one run. Status is the stored value; State is derived at the
+// response's as_of: running | interrupted | success | failed | skipped, where
+// interrupted is a running run past its expiry or a failure with 43211.
 type Summary struct {
 	ID                uint64     `json:"id"`
+	ParentRunID       *uint64    `json:"parent_run_id"`
 	CloudAccountID    uint64     `json:"cloud_account_id"`
 	CloudAccountName  string     `json:"cloud_account_name,omitempty"`
 	Provider          string     `json:"provider"`
@@ -15,6 +19,7 @@ type Summary struct {
 	StartedAt         time.Time  `json:"started_at"`
 	FinishedAt        *time.Time `json:"finished_at,omitempty"`
 	Status            string     `json:"status"`
+	State             string     `json:"state"`
 	ItemsSeen         int32      `json:"items_seen"`
 	ItemsSoftDeleted  int32      `json:"items_softdeleted"`
 	Error             string     `json:"error,omitempty"`
@@ -31,6 +36,7 @@ type ListQuery struct {
 	ResourceType string `form:"resource_type"`
 	Status       string `form:"status"`
 	StartedAfter string `form:"started_after"`
+	RoundID      uint64 `form:"round_id"`
 	Page         int    `form:"page,default=1" binding:"min=1"`
 	Size         int    `form:"size,default=20" binding:"min=1,max=200"`
 }
@@ -45,13 +51,24 @@ type ListFilter struct {
 	ResourceType string
 	Status       string
 	StartedAfter *time.Time
-	Page         int
-	Size         int
+	// RoundID keeps a visible planning head and its children; any other id
+	// yields an empty page.
+	RoundID uint64
+	Page    int
+	Size    int
+}
+
+// ListPage is a page of runs derived at AsOf.
+type ListPage struct {
+	Items []Summary
+	Total int64
+	AsOf  time.Time
 }
 
 type ListResponse struct {
 	Items []Summary `json:"items"`
 	Total int64     `json:"total"`
+	AsOf  time.Time `json:"as_of"`
 }
 
 // HealthQuery is the sync health request. resource_type excludes planning,
@@ -125,10 +142,19 @@ type PlanningItem struct {
 	ErrorCode        *int32     `json:"error_code"`
 }
 
+// HealthPage is a sync health page derived at AsOf.
+type HealthPage struct {
+	Items    []HealthItem
+	Total    int64
+	Planning []PlanningItem
+	AsOf     time.Time
+}
+
 type HealthResponse struct {
 	Items    []HealthItem   `json:"items"`
 	Total    int64          `json:"total"`
 	Planning []PlanningItem `json:"planning"`
+	AsOf     time.Time      `json:"as_of"`
 }
 
 // Round states, derived at the response's as_of (spec §Round state). The

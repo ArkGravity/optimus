@@ -324,7 +324,14 @@ nothing. Role grants apply even when that role carries no asset function code.
 - **Sync runs** (`assets:sync:read` + `assets:resource:read`) list only runs
   of accounts the caller reads whole; the account last-sync status is part of
   the full detail only. Manual sync checks the grant when queuing; the worker
-  then scans the account's full configured scope.
+  then scans the account's full configured scope. Count and page share one
+  read-only REPEATABLE READ transaction and one bound `as_of`, returned with
+  the page (callers reading no account whole get an empty page from one clock
+  read). Items carry `parent_run_id` and, next to the stored `status`, a
+  derived `state` (`running|interrupted|success|failed|skipped`;
+  `interrupted` = running past the expiry boundary at `as_of`, or failed with
+  `43211`). `round_id` must name a visible planning head (otherwise an empty
+  page) and keeps the head and its children.
 - **Sync health** (`GET /assets/sync-health`, same codes and whole-account
   predicate as sync runs) is computed on read from `assets_sync_runs`; there
   is no health table. A unit is (account, resource type, location type,
@@ -332,11 +339,13 @@ nothing. Role grants apply even when that role carries no asset function code.
   `planning` runs never form a unit. The last attempt and last success are
   picked independently (`DISTINCT ON … ORDER BY started_at DESC, id DESC`).
   States: `ok` (success, items seen), `empty` (success, nothing seen),
-  `failed`, `running` (started within `assets.sync_timeout` + 5 min of
-  `transaction_timestamp()`) and `interrupted` (older `running`). Units,
-  `total` and the separate `planning` array (newest current-revision planning
-  run per account: `planned|failed|running|interrupted`; filtered only by
-  account and provider) come from one read-only REPEATABLE READ transaction.
+  `failed`, `running` (not expired at `as_of`) and `interrupted` (running
+  past the shared expiry boundary — `expires_at`, or `started_at` +
+  `assets.sync_timeout` + 5 min for legacy rows — or failed with `43211`).
+  Units, `total` and the separate `planning` array (newest current-revision
+  planning run per account: `planned|failed|running|interrupted`; filtered
+  only by account and provider) come from one read-only REPEATABLE READ
+  transaction derived at one bound `as_of`, which the response returns.
   Units appear only after their first run at the current revision, so a
   region edit restarts the list; `last_success: null` means none within
   `assets.sync_run_retention_days`; accounts never planned at the current
@@ -371,7 +380,8 @@ nothing. Role grants apply even when that role carries no asset function code.
   `coverage` is succeeded/planned (empty counts as succeeded) for
   `running` (progress), `complete` and `partial` rounds and null otherwise,
   so it is 1 only when every planned identity has a success child.
-  `/sync-runs` and `/sync-health` do not return `as_of` yet.
+  `/sync-runs` and `/sync-health` derive their states the same way and
+  return `as_of` too.
 - **Round summary** (`GET /assets/sync-rounds/summary`, same codes) is one
   snapshot (one REPEATABLE READ transaction, one bound `as_of`) over every
   live account the caller reads whole, optionally one `provider`, with no

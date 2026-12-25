@@ -2516,7 +2516,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Per collection unit (account, current scope revision, resource type, location) the last attempt and last success, with state ok|empty|failed|running|interrupted; planning runs are reported separately and never counted. Only accounts the caller reads whole are included; soft-deleted accounts never appear. No error text or trigger user is returned. last_success is null when no success exists within run retention.",
+                "description": "Per collection unit (account, current scope revision, resource type, location) the last attempt and last success, with state ok|empty|failed|running|interrupted derived at the returned as_of (interrupted = running past its expiry, or failed with 43211); planning runs are reported separately and never counted. Only accounts the caller reads whole are included; soft-deleted accounts never appear. No error text or trigger user is returned. last_success is null when no success exists within run retention.",
                 "produces": [
                     "application/json"
                 ],
@@ -2873,7 +2873,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Lists only runs of accounts the caller reads whole (every family, region, name and tag); runs of soft-deleted accounts are never listed.",
+                "description": "Lists only runs of accounts the caller reads whole (every family, region, name and tag); runs of soft-deleted accounts are never listed. Each item carries the stored status and a state derived at the returned as_of: running|interrupted|success|failed|skipped (interrupted = running past its expiry, or failed with 43211). round_id keeps a visible planning head and its children; any other id yields an empty page.",
                 "produces": [
                     "application/json"
                 ],
@@ -2922,6 +2922,12 @@ const docTemplate = `{
                         "type": "string",
                         "description": "inclusive RFC3339 lower bound",
                         "name": "started_after",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "planning head id: the head and its children",
+                        "name": "round_id",
                         "in": "query"
                     },
                     {
@@ -10344,6 +10350,9 @@ const docTemplate = `{
         "internal_modules_assets_sync_runs.HealthResponse": {
             "type": "object",
             "properties": {
+                "as_of": {
+                    "type": "string"
+                },
                 "items": {
                     "type": "array",
                     "items": {
@@ -10381,6 +10390,9 @@ const docTemplate = `{
         "internal_modules_assets_sync_runs.ListResponse": {
             "type": "object",
             "properties": {
+                "as_of": {
+                    "type": "string"
+                },
                 "items": {
                     "type": "array",
                     "items": {
@@ -10726,6 +10738,9 @@ const docTemplate = `{
                 "location_type": {
                     "type": "string"
                 },
+                "parent_run_id": {
+                    "type": "integer"
+                },
                 "provider": {
                     "type": "string"
                 },
@@ -10739,6 +10754,9 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "started_at": {
+                    "type": "string"
+                },
+                "state": {
                     "type": "string"
                 },
                 "status": {

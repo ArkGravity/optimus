@@ -2,7 +2,6 @@ package runs
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"time"
 
@@ -17,6 +16,8 @@ import (
 type Repo struct {
 	db          *gorm.DB
 	legacyBound time.Duration
+	// clock, when set, replaces the database clock in Now (tests).
+	clock func(context.Context) (time.Time, error)
 }
 
 var ErrRunNotRunning = errors.New("sync run is missing or no longer running")
@@ -25,27 +26,33 @@ func NewRepo(db *gorm.DB) *Repo { return &Repo{db: db} }
 
 // List returns runs of live accounts that g reads in whole. Runs reveal an
 // account's sync activity across all families, so partial-grant holders and
-// action-only holders see none. The count and the page are read in one
-// read-only REPEATABLE READ transaction, so the total matches the page.
-func (r *Repo) List(ctx context.Context, g scope.Grants, filter ListFilter) ([]Summary, int64, error) {
+// action-only holders see none; their empty page carries the database clock
+// as as_of without any data query. Otherwise the count and the page are read
+// in one read-only REPEATABLE READ transaction with one bound as_of, so the
+// total matches the page and every derived state uses the same instant.
+func (r *Repo) List(ctx context.Context, g scope.Grants, filter ListFilter) (*ListPage, error) {
 	readable, readableArgs := g.WholeAccountReadPredicate("r.cloud_account_id")
 	if readable == "FALSE" {
-		return []Summary{}, 0, nil
+		now, err := r.Now(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return &ListPage{Items: []Summary{}, AsOf: now}, nil
 	}
-	var items []Summary
-	var total int64
-	err := r.db.WithContext(ctx).Transaction(func(db *gorm.DB) error {
+	page := &ListPage{Items: []Summary{}}
+	asOf, err := r.readTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
 		var err error
-		items, total, err = list(db, readable, readableArgs, filter)
+		page.Items, page.Total, err = r.list(tx, readable, readableArgs, filter, atValue(asOf))
 		return err
-	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	})
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	return items, total, nil
+	page.AsOf = asOf
+	return page, nil
 }
 
-func list(db *gorm.DB, readable string, readableArgs []any, filter ListFilter) ([]Summary, int64, error) {
+func (r *Repo) list(db *gorm.DB, readable string, readableArgs []any, filter ListFilter, at sqlAt) ([]Summary, int64, error) {
 	query := db.Table("assets_sync_runs AS r").
 		Joins("JOIN cloud_accounts ON cloud_accounts.id = r.cloud_account_id AND cloud_accounts.deleted_at IS NULL").
 		Where(readable, readableArgs...)
@@ -70,18 +77,23 @@ func list(db *gorm.DB, readable string, readableArgs []any, filter ListFilter) (
 	if filter.StartedAfter != nil {
 		query = query.Where("r.started_at >= ?", *filter.StartedAfter)
 	}
+	if filter.RoundID != 0 {
+		// The id must name a planning head; it shares the account of r, so it
+		// is visible exactly when r is.
+		query = query.Where(`(r.id = ? OR r.parent_run_id = ?) AND EXISTS (
+  SELECT 1 FROM assets_sync_runs h WHERE h.id = ? AND h.resource_type = 'planning'
+    AND h.parent_run_id IS NULL AND h.cloud_account_id = r.cloud_account_id)`, filter.RoundID, filter.RoundID, filter.RoundID)
+	}
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 
-	var rows []struct {
-		models.AssetsSyncRun
-		CloudAccountName string `gorm:"column:cloud_account_name"`
-	}
+	state, stateArgs := r.runStateSQL("r", at)
+	var rows []runRow
 	err := query.
-		Select("r.*, cloud_accounts.name AS cloud_account_name").
+		Select("r.*, cloud_accounts.name AS cloud_account_name, "+state+" AS state", stateArgs...).
 		Order("r.started_at DESC, r.id DESC").
 		Offset((filter.Page - 1) * filter.Size).
 		Limit(filter.Size).
@@ -92,17 +104,24 @@ func list(db *gorm.DB, readable string, readableArgs []any, filter ListFilter) (
 
 	items := make([]Summary, len(rows))
 	for i := range rows {
-		items[i] = toSummary(rows[i].AssetsSyncRun, rows[i].CloudAccountName)
+		items[i] = rows[i].summary()
 	}
 	return items, total, nil
 }
 
-func toSummary(row models.AssetsSyncRun, accountName string) Summary {
+// runRow is a run as scanned with its account name and derived state.
+type runRow struct {
+	models.AssetsSyncRun
+	CloudAccountName string `gorm:"column:cloud_account_name"`
+	State            string `gorm:"column:state"`
+}
+
+func (row runRow) summary() Summary {
 	return Summary{
-		ID: row.ID, CloudAccountID: row.CloudAccountID, CloudAccountName: accountName,
+		ID: row.ID, ParentRunID: row.ParentRunID, CloudAccountID: row.CloudAccountID, CloudAccountName: row.CloudAccountName,
 		Provider: row.Provider, LocationType: row.LocationType, Location: row.Location, ScopeRevision: row.ScopeRevision,
 		Region: row.Region, ResourceType: row.ResourceType, StartedAt: row.StartedAt,
-		FinishedAt: row.FinishedAt, Status: row.Status, ItemsSeen: row.ItemsSeen,
+		FinishedAt: row.FinishedAt, Status: row.Status, State: row.State, ItemsSeen: row.ItemsSeen,
 		ItemsSoftDeleted: row.ItemsSoftDeleted, Error: row.Error, ErrorCode: row.ErrorCode,
 		Trigger: row.Trigger, TriggeredByUserID: row.TriggeredByUserID,
 	}

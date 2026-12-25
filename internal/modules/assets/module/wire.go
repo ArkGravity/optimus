@@ -69,8 +69,9 @@ type Module struct {
 	workers              workerGroup
 }
 
-// healthRunningGrace extends the sync timeout before a still-running run is
-// reported as interrupted by the sync health read.
+// healthRunningGrace extends the sync timeout into the legacy expiry bound:
+// a run without expires_at reads interrupted (runs, health, rounds) and is
+// reaped once started_at + timeout + grace has passed.
 const healthRunningGrace = 5 * time.Minute
 
 // runReaper is replaced by tests; production uses the blocking reaper loop.
@@ -101,7 +102,7 @@ func Wire(rootCtx context.Context, in Input) *Module {
 		vpcHandler:           vpc.NewHandler(vpc.NewService(vpc.NewRepo(in.DB))),
 		securityGroupHandler: securitygroup.NewHandler(securitygroup.NewService(securitygroup.NewRepo(in.DB))),
 		databaseHandler:      assetdatabase.NewHandler(assetdatabase.NewService(assetdatabase.NewRepo(in.DB))),
-		runsHandler:          runs.NewHandler(runs.NewService(runsRepo).WithHealth(runsRepo, accountTimeout+healthRunningGrace).WithRounds(runsRepo)),
+		runsHandler:          runs.NewHandler(runs.NewService(runsRepo).WithHealth(runsRepo).WithRounds(runsRepo)),
 		searchHandler:        search.NewHandler(search.NewService(query.NewRepo(in.DB))),
 		scopeResolver:        scope.NewResolver(in.DB),
 		cancel:               cancel,

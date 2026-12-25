@@ -71,6 +71,23 @@ func (r *Repo) expiredSQL(alias, at string) (string, []any) {
 		[]any{r.legacy().Seconds()}
 }
 
+// interruptedSQL renders "the run reads interrupted at at": a running run
+// past its expiry, or a failure stored as the interruption transition
+// (43211). It is the one interruption rule of every derived run state.
+func (r *Repo) interruptedSQL(alias string, at sqlAt) (string, []any) {
+	expired, args := r.expiredSQL(alias, at.expr)
+	args = append(args, at.args...)
+	args = append(args, int32(apperr.CodeAssetsInterrupted))
+	return fmt.Sprintf("((%[1]s.status = 'running' AND %[2]s) OR (%[1]s.status = 'failed' AND %[1]s.error_code = ?))", alias, expired), args
+}
+
+// runStateSQL renders a run's derived state at at:
+// running | interrupted | success | failed | skipped.
+func (r *Repo) runStateSQL(alias string, at sqlAt) (string, []any) {
+	interrupted, args := r.interruptedSQL(alias, at)
+	return "CASE WHEN " + interrupted + " THEN 'interrupted' ELSE " + alias + ".status END", args
+}
+
 type lockedRun struct {
 	Status       string
 	ResourceType string

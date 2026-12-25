@@ -19,7 +19,7 @@ func TestHandlerListSuccessEnvelopeAndJSONContract(t *testing.T) {
 	repo := &stubListRepo{items: []Summary{{
 		ID: 1, CloudAccountID: 2, CloudAccountName: "prod", Region: "us-east-1",
 		ResourceType: "instance", StartedAt: time.Date(2026, 7, 16, 10, 0, 0, 0, time.UTC),
-		Status: "success", ItemsSeen: 3, ItemsSoftDeleted: 2, Trigger: "cron",
+		Status: "success", State: "success", ItemsSeen: 3, ItemsSoftDeleted: 2, Trigger: "cron",
 	}}, total: 1}
 	router := gin.New()
 	router.GET("/sync-runs", NewHandler(NewService(repo)).List)
@@ -39,6 +39,12 @@ func TestHandlerListSuccessEnvelopeAndJSONContract(t *testing.T) {
 	}
 	if _, wrong := item["items_soft_deleted"]; wrong {
 		t.Fatalf("unexpected items_soft_deleted key: %v", item)
+	}
+	if v, ok := item["parent_run_id"]; !ok || v != nil {
+		t.Fatalf("parent_run_id must be present and null for a head: %v", item)
+	}
+	if item["state"] != "success" || data["as_of"] == nil {
+		t.Fatalf("state/as_of contract missing: item=%v data=%v", item, data)
 	}
 }
 
@@ -70,9 +76,9 @@ func TestHandlerListInvalidQueryUsesValidationEnvelope(t *testing.T) {
 
 type countingRepo struct{ calls int }
 
-func (r *countingRepo) List(context.Context, scope.Grants, ListFilter) ([]Summary, int64, error) {
+func (r *countingRepo) List(context.Context, scope.Grants, ListFilter) (*ListPage, error) {
 	r.calls++
-	return nil, 0, nil
+	return &ListPage{}, nil
 }
 
 func TestHandlerMountRequiresSyncAndResourceReadPermissions(t *testing.T) {
