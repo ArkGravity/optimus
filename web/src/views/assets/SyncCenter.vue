@@ -14,6 +14,7 @@
       <a-empty v-else-if="noScope && active" data-testid="no-asset-scope" :description="$t('assets.scope.none')">
         <router-link v-permission="['system:data_policy:read', 'system:data_policy:write']" data-testid="configure-data-policies" to="/system/data-policies">{{ $t('assets.scope.configure') }}</router-link>
       </a-empty>
+      <SyncRounds v-else-if="active === 'rounds'" />
       <SyncRuns v-else-if="active === 'runs'" />
       <a-empty v-else :description="$t('errors.403_title')" />
     </div>
@@ -26,6 +27,7 @@ import { useAuthStore } from '@/stores/auth'
 import { sectionGroups, useSections } from '@/hooks/useSectionNav'
 import { provideAssetsScope } from '@/views/assets/scope'
 import Accounts from '@/views/assets/cloud-accounts/List.vue'
+import SyncRounds from '@/views/assets/sync-rounds/List.vue'
 import SyncRuns from '@/views/assets/sync-runs/List.vue'
 
 const auth = useAuthStore()

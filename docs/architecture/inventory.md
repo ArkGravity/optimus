@@ -2,7 +2,7 @@
 
 Read-only discovery of AWS, Aliyun and GCP resources under Assets > Inventory
 (VPCs, Firewalls, Instances, Databases, Search) and Assets > Sync Center
-(Cloud Accounts, Sync Runs). Optimus never creates, changes or deletes cloud resources.
+(Cloud Accounts, Sync Rounds, Sync Runs). Optimus never creates, changes or deletes cloud resources.
 
 | Family | AWS | Aliyun | GCP |
 | --- | --- | --- | --- |
@@ -295,7 +295,8 @@ nothing. Role grants apply even when that role carries no asset function code.
   An empty dashboard Instances or Databases node outside the summary's
   families reads "Outside your data scope" instead of suggesting a sync; an
   unknown summary keeps the default hint.
-  The Sync Runs section (`/assets/sync/runs`), its legacy URLs and the
+  The Sync Rounds (`/assets/sync/rounds`) and Sync Runs
+  (`/assets/sync/runs`) sections, the Sync Runs legacy URLs and the
   dashboard sync feed require both `assets:sync:read` and
   `assets:resource:read`.
 - **Accounts.** The list shows accounts with any grant. Rows without detail
@@ -382,7 +383,11 @@ nothing. Role grants apply even when that role carries no asset function code.
   `running` (progress), `complete` and `partial` rounds and null otherwise,
   so it is 1 only when every planned identity has a success child.
   `/sync-runs` and `/sync-health` derive their states the same way and
-  return `as_of` too.
+  return `as_of` too. In the UI the Sync Rounds section lists rounds with
+  their state tag and coverage (`succeeded/planned`) and opens a per-round
+  drawer of units with a link to Sync Runs filtered by `round_id`
+  ([URL state](../workspace-tabs.md)); the Runs table shows the derived
+  `state`.
 - **Round summary** (`GET /assets/sync-rounds/summary`, same codes) is one
   snapshot (one REPEATABLE READ transaction, one bound `as_of`) over every
   live account the caller reads whole, optionally one `provider`, with no

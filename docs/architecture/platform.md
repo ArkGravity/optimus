@@ -175,6 +175,9 @@ Feature areas are described in the other [architecture](README.md) documents.
   Credentials (SSH Keys, Kubeconfigs, Cloud Keys) and System (Users, Roles, User
   Groups, Data Policies, Permissions, Menus, Audit Logs). Menu names are locale
   keys, so wording changes need no reseed.
+- A user whose server menu omits Inventory (no `assets:resource:read`) has no
+  dynamic `/assets/inventory` route and gets the 404 catch-all there, while
+  `/assets/sync` always has a route and is 403 when no section is readable.
 - `web/src/test/fixtures/menu-contract.json` is the reviewed snapshot of the
   seed menus used by frontend route tests.
 
@@ -228,8 +231,9 @@ Feature areas are described in the other [architecture](README.md) documents.
   Ant Design tokens. Absolute timestamps use a 24-hour clock
   (`web/src/utils/date-time.ts`).
 - Section areas (Inventory, Sync Center, Kubernetes, Docker) show their
-  sections as header tabs (`useSectionNav`), hidden when only one section is
-  readable; the header also shows the version, Docs and Submit
+  sections as header tabs (`useSectionNav`). The asset areas (Inventory, Sync
+  Center) hide the tabs and show the page name when only one section is
+  readable; Kubernetes and Docker keep a single tab. The header also shows the version, Docs and Submit
   issue. Users with `assets:resource:read` (via `v-permission`) get an asset
   search box before the version: Enter opens
   `/assets/inventory/search?q=<trimmed>`, an empty box does nothing, and below

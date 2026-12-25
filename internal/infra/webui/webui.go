@@ -131,7 +131,7 @@ func knownAssetsPage(p string) bool {
 	}
 	if len(parts) == 4 && parts[2] == "sync" {
 		switch parts[3] {
-		case "accounts", "runs":
+		case "accounts", "rounds", "runs":
 			return true
 		}
 		return false

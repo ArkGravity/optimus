@@ -7,6 +7,7 @@ import { useAuthStore } from '@/stores/auth'
 import type { AssetsScopeSummary } from '@/types/assets'
 import SyncCenter from '../SyncCenter.vue'
 import SyncRunsList from '../sync-runs/List.vue'
+import SyncRoundsList from '../sync-rounds/List.vue'
 import { syncSections } from '../sections'
 
 const noScope: AssetsScopeSummary = { has_read_grant: false, families: [], can_create_account: false }
@@ -29,7 +30,7 @@ async function setup(permissions: string[], summary: AssetsScopeSummary, path = 
     provide: { assetsScopeApi: scopeApi },
     directives: { permission: permissionDirective },
     stubs: {
-      Accounts: true, SyncRuns: true,
+      Accounts: true, SyncRuns: true, SyncRounds: true,
       'a-empty': { props: ['description'], template: '<div class="empty">{{ description }}<slot/></div>' },
       'a-alert': { template: '<div class="alert"><slot name="message"/></div>' },
     },
@@ -39,10 +40,11 @@ async function setup(permissions: string[], summary: AssetsScopeSummary, path = 
 }
 
 describe('sync center', () => {
-  it('declares accounts then runs, with runs needing both sync and resource read', () => {
-    expect(syncSections.map(section => section.key)).toEqual(['accounts', 'runs'])
+  it('declares accounts, rounds then runs, with rounds and runs needing both sync and resource read', () => {
+    expect(syncSections.map(section => section.key)).toEqual(['accounts', 'rounds', 'runs'])
     expect(syncSections[0]).toEqual({ key: 'accounts', label: 'menu.assets.cloud_accounts', permissions: ['assets:account:read'] })
-    expect(syncSections[1]).toEqual({ key: 'runs', label: 'menu.assets.sync_runs', permissions: ['assets:sync:read', 'assets:resource:read'], requireAll: true })
+    expect(syncSections[1]).toEqual({ key: 'rounds', label: 'menu.assets.sync_rounds', permissions: ['assets:sync:read', 'assets:resource:read'], requireAll: true })
+    expect(syncSections[2]).toEqual({ key: 'runs', label: 'menu.assets.sync_runs', permissions: ['assets:sync:read', 'assets:resource:read'], requireAll: true })
   })
 
   it('opens accounts for an account-only user and keeps the list beneath the no-scope notice', async () => {
@@ -77,9 +79,23 @@ describe('sync center', () => {
     wrapper.unmount()
   })
 
-  it('lands on runs when accounts are not readable and denies an unreadable section', async () => {
+  it('renders the rounds list in the rounds section', async () => {
+    const { wrapper } = await setup(['assets:sync:read', 'assets:resource:read'], fullScope, '/assets/sync/rounds')
+    expect(wrapper.findComponent(SyncRoundsList).exists()).toBe(true)
+    expect(wrapper.findComponent(SyncRunsList).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows the no-scope notice instead of rounds without a read grant', async () => {
+    const { wrapper } = await setup(['assets:sync:read', 'assets:resource:read'], noScope, '/assets/sync/rounds')
+    expect(wrapper.find('[data-testid="no-asset-scope"]').exists()).toBe(true)
+    expect(wrapper.findComponent(SyncRoundsList).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('lands on rounds when accounts are not readable and denies an unreadable section', async () => {
     const { wrapper, router } = await setup(['assets:sync:read', 'assets:resource:read'], fullScope)
-    expect(wrapper.findComponent(SyncRunsList).exists()).toBe(true)
+    expect(wrapper.findComponent(SyncRoundsList).exists()).toBe(true)
     await router.push('/assets/sync/accounts')
     await flushPromises()
     expect(wrapper.findComponent({ name: 'Accounts' }).exists()).toBe(false)

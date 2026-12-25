@@ -167,6 +167,7 @@
     "assets": {
       "inventory": "Inventory",
       "sync_center": "Sync Center",
+      "sync_rounds": "Sync Rounds",
       "cloud_accounts": "Cloud Accounts",
       "instances": "Instances",
       "vpcs": "VPCs",
@@ -469,6 +470,13 @@
         "failed": "Failed",
         "skipped": "Skipped"
       },
+      "run_state": {
+        "running": "Running",
+        "interrupted": "Interrupted",
+        "success": "Success",
+        "failed": "Failed",
+        "skipped": "Skipped"
+      },
       "resource_types": {
         "instance": "Instance",
         "network": "Network",
@@ -741,6 +749,60 @@
       "planning_banner": "{account}: {message}",
       "planning_banner_code": "{account}: {message} ({code})",
       "error_code": "code {code}"
+    },
+    "sync_rounds": {
+      "round": "Round",
+      "round_title": "Round #{id}",
+      "round_chip": "Round #{id}",
+      "round_chip_clear": "Show all runs",
+      "details": "Details",
+      "view_runs": "View runs",
+      "state_label": "State",
+      "coverage": "Coverage",
+      "close_reason": "Close reason",
+      "planning": "Scope planning",
+      "scope_revision": "Scope revision",
+      "revision_changed": "{round} (current {current})",
+      "note": "Note",
+      "run_id": "Run",
+      "filter": {
+        "state": "State",
+        "latest": "Latest per account"
+      },
+      "state": {
+        "legacy": "Recorded before rounds",
+        "skipped": "Skipped",
+        "planning": "Planning",
+        "planning_interrupted": "Planning interrupted",
+        "planning_failed": "Planning failed",
+        "running": "Running",
+        "complete": "Complete",
+        "partial": "Partial"
+      },
+      "close_reasons": {
+        "completed": "All planned units ran",
+        "stopped_identity": "Stopped: the cloud account identity changed",
+        "stopped_deadline": "Stopped: the sync time limit was reached",
+        "stopped_canceled": "Stopped: the sync was canceled",
+        "stopped_error": "Stopped after an error",
+        "planning_failed": "Scope planning failed",
+        "skipped": "Skipped",
+        "expired": "Expired without finishing",
+        "unknown": "Unknown reason"
+      },
+      "unit_state": {
+        "ok": "OK",
+        "empty": "Empty",
+        "failed": "Failed",
+        "running": "Running",
+        "interrupted": "Interrupted",
+        "pending": "Pending",
+        "omitted": "Not run"
+      },
+      "unit_note": {
+        "pending": "Waiting to run in this round",
+        "omitted": "Not run: {reason}"
+      }
     }
   },
   "form": {

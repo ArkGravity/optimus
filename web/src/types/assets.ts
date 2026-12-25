@@ -277,6 +277,9 @@ export interface DatabaseSummary extends AssetIdentity {
 export type SyncRunStatus = 'running' | 'success' | 'failed' | 'skipped'
 export type SyncRunResourceType = 'instance' | 'network' | 'database' | 'security_group' | 'planning' | 'subnet' | 'firewall'
 export type SyncRunTrigger = 'cron' | 'manual' | 'test'
+// Derived at the response's as_of: interrupted is a run past its expiry or
+// failed with 43211.
+export type SyncRunState = 'running' | 'interrupted' | 'success' | 'failed' | 'skipped'
 
 export interface SyncRunSummary {
   provider: Provider
@@ -291,12 +294,85 @@ export interface SyncRunSummary {
   started_at: string
   finished_at?: string
   status: SyncRunStatus
+  state: SyncRunState
+  parent_run_id: number | null
   items_seen: number
   items_softdeleted: number
   error?: string
   error_code?: number
   trigger: SyncRunTrigger
   triggered_by_user_id?: number
+}
+
+// Sync rounds mirror GET /assets/sync-rounds (sync/runs/dto.go). A round is a
+// planning head with its planned units; state and counts are derived at as_of.
+export type RoundState = 'legacy' | 'skipped' | 'planning' | 'planning_interrupted' | 'planning_failed' | 'running' | 'complete' | 'partial'
+export type RoundUnitState = 'ok' | 'empty' | 'failed' | 'running' | 'interrupted' | 'pending' | 'omitted'
+export type RoundCloseReason = 'completed' | 'stopped_identity' | 'stopped_deadline' | 'stopped_canceled' | 'stopped_error' | 'planning_failed' | 'skipped' | 'expired'
+
+export interface SyncRoundPlanning {
+  status: SyncRunStatus
+  finished_at: string | null
+  error_code: number | null
+}
+
+export interface SyncRound {
+  round_id: number
+  cloud_account_id: number
+  cloud_account_name: string
+  provider: Provider
+  scope_revision: number
+  current_revision: number
+  trigger: SyncRunTrigger
+  started_at: string
+  finished_at: string | null
+  planning: SyncRoundPlanning
+  state: RoundState
+  close_reason: RoundCloseReason | null
+  planned: number
+  // Succeeded includes empty units.
+  succeeded: number
+  empty: number
+  failed: number
+  running: number
+  interrupted: number
+  pending: number
+  omitted: number
+  // succeeded / planned for running, complete and partial rounds, else null.
+  coverage: number | null
+}
+
+export interface SyncRoundUnit {
+  identity: string
+  region: string
+  zone: string
+  state: RoundUnitState
+  run_id: number | null
+  started_at: string | null
+  finished_at: string | null
+  items_seen: number | null
+  error_code: number | null
+}
+
+export interface SyncRoundDetail extends SyncRound {
+  as_of: string
+  units: SyncRoundUnit[]
+  unplanned_runs: SyncRunSummary[]
+}
+
+export interface SyncRoundSummary {
+  as_of: string
+  accounts: number
+  missing: number
+  legacy: number
+  prior_revision: number
+  failed: number
+  partial: number
+  running: number
+  complete: number
+  progress: { succeeded: number; planned: number }
+  newest_complete_at: string | null
+  oldest_complete_at: string | null
 }
 
 // Sync health mirrors GET /assets/sync-health (sync/runs/dto.go). Error

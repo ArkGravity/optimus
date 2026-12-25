@@ -134,11 +134,11 @@ const cases: Case[] = [
   { name: 'account only', codes: [ACCOUNT], sidebar: ['menu.assets.sync_center'], inventory: null, sync: { section: '/assets/cloud-accounts', tabs: [] } },
   { name: 'resource only', codes: [RESOURCE], sidebar: ['menu.assets.inventory'], inventory: { section: '/assets/vpcs', tabs: inventoryTabs }, sync: null },
   { name: 'sync only', codes: [SYNC], sidebar: [], inventory: null, sync: null },
-  { name: 'sync + resource', codes: [SYNC, RESOURCE], sidebar: ['menu.assets.inventory', 'menu.assets.sync_center'], inventory: { section: '/assets/vpcs', tabs: inventoryTabs }, sync: { section: '/assets/sync-runs', tabs: [] } },
+  { name: 'sync + resource', codes: [SYNC, RESOURCE], sidebar: ['menu.assets.inventory', 'menu.assets.sync_center'], inventory: { section: '/assets/vpcs', tabs: inventoryTabs }, sync: { section: '/assets/sync-rounds', tabs: ['menu.assets.sync_rounds', 'menu.assets.sync_runs'] } },
   { name: 'account + sync without resource', codes: [ACCOUNT, SYNC], sidebar: ['menu.assets.sync_center'], inventory: null, sync: { section: '/assets/cloud-accounts', tabs: [] } },
   {
     name: 'all', codes: [ACCOUNT, RESOURCE, SYNC], sidebar: ['menu.assets.inventory', 'menu.assets.sync_center'],
-    inventory: { section: '/assets/vpcs', tabs: inventoryTabs }, sync: { section: '/assets/cloud-accounts', tabs: ['menu.assets.cloud_accounts', 'menu.assets.sync_runs'] },
+    inventory: { section: '/assets/vpcs', tabs: inventoryTabs }, sync: { section: '/assets/cloud-accounts', tabs: ['menu.assets.cloud_accounts', 'menu.assets.sync_rounds', 'menu.assets.sync_runs'] },
   },
 ]
 

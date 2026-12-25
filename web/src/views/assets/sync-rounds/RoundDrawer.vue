@@ -1,0 +1,143 @@
+<template>
+  <a-drawer
+    :open="roundId !== undefined" :title="roundId !== undefined ? t('assets.sync_rounds.round_title', { id: roundId }) : ''"
+    width="min(960px, 100vw)" destroy-on-close @close="emit('close')"
+  >
+    <template #extra>
+      <router-link v-if="roundId !== undefined" data-testid="round-view-runs" :to="{ path: '/assets/sync/runs', query: { round_id: String(roundId) } }">
+        {{ t('assets.sync_rounds.view_runs') }}
+      </router-link>
+    </template>
+
+    <a-alert v-if="failed" data-testid="round-error" type="error" :message="t('network.error')" show-icon class="u-mb-16">
+      <template #action>
+        <a-button size="small" data-testid="round-retry" @click="load">{{ t('common.retry') }}</a-button>
+      </template>
+    </a-alert>
+
+    <a-spin v-else :spinning="loading">
+      <template v-if="detail">
+        <a-descriptions size="small" :column="2" bordered class="u-mb-16">
+          <a-descriptions-item :label="t('assets.account.title')">{{ detail.cloud_account_name || detail.cloud_account_id }}</a-descriptions-item>
+          <a-descriptions-item :label="t('assets.filters.provider')">{{ providerLabel(detail.provider) }}</a-descriptions-item>
+          <a-descriptions-item :label="t('assets.sync_rounds.state_label')">
+            <a-tag :color="roundStateColor[detail.state]">{{ t(`assets.sync_rounds.state.${detail.state}`) }}</a-tag>
+          </a-descriptions-item>
+          <a-descriptions-item :label="t('assets.sync_rounds.close_reason')">
+            {{ detail.close_reason ? t(`assets.sync_rounds.close_reasons.${detail.close_reason}`) : '—' }}
+          </a-descriptions-item>
+          <a-descriptions-item :label="t('assets.sync_rounds.coverage')">{{ coverageText(detail) }}</a-descriptions-item>
+          <a-descriptions-item :label="t('assets.sync.trigger')">{{ t(`assets.sync.triggers.${detail.trigger}`) }}</a-descriptions-item>
+          <a-descriptions-item :label="t('assets.sync.started_at')">{{ formatTime(detail.started_at) }}</a-descriptions-item>
+          <a-descriptions-item :label="t('assets.sync.finished_at')">{{ formatTime(detail.finished_at) }}</a-descriptions-item>
+          <a-descriptions-item :label="t('assets.sync_rounds.planning')">
+            {{ t(`assets.sync.run_status.${detail.planning.status}`) }}
+            <a-tooltip v-if="detail.planning.error_code != null" :title="errorText(detail.planning.error_code)">
+              <span class="error-code">{{ detail.planning.error_code }}</span>
+            </a-tooltip>
+          </a-descriptions-item>
+          <a-descriptions-item :label="t('assets.sync_rounds.scope_revision')">
+            {{ detail.scope_revision === detail.current_revision ? detail.scope_revision : t('assets.sync_rounds.revision_changed', { round: detail.scope_revision, current: detail.current_revision }) }}
+          </a-descriptions-item>
+        </a-descriptions>
+
+        <a-table :columns="columns" :data-source="detail.units" :pagination="false" row-key="identity" size="small" :scroll="{ x: 'max-content' }">
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.key === 'resource_type'">{{ t(`assets.sync.resource_types.${unitResourceType(record.identity)}`) }}</template>
+            <template v-else-if="column.key === 'location'">{{ record.zone || record.region || t('assets.filters.location.global') }}</template>
+            <template v-else-if="column.key === 'state'">
+              <a-tag :color="roundUnitStateColor[record.state as RoundUnitState]">{{ t(`assets.sync_rounds.unit_state.${record.state}`) }}</a-tag>
+            </template>
+            <template v-else-if="column.key === 'note'">{{ unitNote(record.state) }}</template>
+            <template v-else-if="column.key === 'started_at'">{{ formatTime(record.started_at) }}</template>
+            <template v-else-if="column.key === 'finished_at'">{{ formatTime(record.finished_at) }}</template>
+            <template v-else-if="column.key === 'error_code'">
+              <a-tooltip v-if="record.error_code != null" :title="errorText(record.error_code)">
+                <span class="error-code">{{ record.error_code }}</span>
+              </a-tooltip>
+              <template v-else>—</template>
+            </template>
+            <template v-else>{{ record[column.dataIndex] ?? '—' }}</template>
+          </template>
+        </a-table>
+      </template>
+    </a-spin>
+  </a-drawer>
+</template>
+
+<script setup lang="ts">
+import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
+import type { AssetsSyncApi } from '@/api/assets/sync'
+import { useI18n } from '@/hooks/useI18n'
+import type { RoundUnitState, SyncRoundDetail } from '@/types/assets'
+import { providerLabel } from '@/utils/cloud-provider'
+import { formatDateTime } from '@/utils/date-time'
+import { coverageText, roundStateColor, roundUnitStateColor } from './rounds'
+
+const props = defineProps<{ roundId?: number }>()
+const emit = defineEmits<{ close: [] }>()
+
+const { t, te } = useI18n()
+const api = inject<AssetsSyncApi>('assetsSyncApi')!
+
+const detail = ref<SyncRoundDetail | null>(null)
+const loading = ref(false)
+const failed = ref(false)
+let generation = 0
+let alive = true
+
+// Each round opened takes a new generation; a late response for an earlier
+// round (or after closing) is dropped.
+async function load() {
+  const token = ++generation
+  const current = () => alive && token === generation
+  detail.value = null
+  failed.value = false
+  loading.value = false
+  const id = props.roundId
+  if (id === undefined) return
+  loading.value = true
+  try {
+    const result = await api.getRound(id)
+    if (current()) detail.value = result
+  } catch {
+    if (current()) failed.value = true
+  } finally {
+    if (current()) loading.value = false
+  }
+}
+watch(() => props.roundId, () => { void load() }, { immediate: true })
+onBeforeUnmount(() => { alive = false; generation += 1 })
+
+// Units that never ran: pending ones wait in an open round; omitted ones
+// were left out when the round closed, for its close reason.
+function unitNote(state: RoundUnitState): string {
+  if (state === 'pending') return t('assets.sync_rounds.unit_note.pending')
+  if (state !== 'omitted') return ''
+  const reason = detail.value?.close_reason
+  return t('assets.sync_rounds.unit_note.omitted', { reason: t(`assets.sync_rounds.close_reasons.${reason ?? 'unknown'}`) })
+}
+// A unit identity is "<resource_type>/<location_type>/<location>".
+function unitResourceType(identity: string) { return identity.split('/')[0] }
+function errorText(code: number) {
+  const key = `error.${code}`
+  return te(key) ? t(key) : t('assets.sync_health.error_code', { code })
+}
+function formatTime(value: string | null | undefined) { return formatDateTime(value ?? '', '—') }
+
+const columns = computed(() => [
+  { key: 'resource_type', title: t('assets.sync.resource_type') },
+  { key: 'location', title: t('assets.detail.fields.location') },
+  { key: 'state', title: t('assets.sync_rounds.state_label') },
+  { key: 'note', title: t('assets.sync_rounds.note') },
+  { key: 'run_id', title: t('assets.sync_rounds.run_id'), dataIndex: 'run_id' },
+  { key: 'started_at', title: t('assets.sync.started_at') },
+  { key: 'finished_at', title: t('assets.sync.finished_at') },
+  { key: 'items_seen', title: t('assets.sync.items_seen'), dataIndex: 'items_seen' },
+  { key: 'error_code', title: t('assets.sync.error') },
+])
+</script>
+
+<style scoped lang="scss">
+.error-code { margin-left: 8px; color: var(--ant-color-error, #ff4d4f); cursor: help; text-decoration: underline dotted; }
+</style>

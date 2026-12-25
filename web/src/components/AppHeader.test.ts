@@ -89,3 +89,39 @@ it('falls back to the page name when no section is readable', async () => {
   expect(wrapper.get('.page-title').text()).toBe('menu.assets.inventory')
   wrapper.unmount()
 })
+
+async function mountContainers(path: string, permissions: string[]) {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ json: async () => ({ db: 'ok', version: '' }) })))
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useAuthStore().setPermissions(permissions)
+  useMenuStore().setTree([{
+    id: 1, code: 'containers', name: 'menu.containers_group', path: '/containers', component: '', icon: '', sort_order: 0, hidden: false,
+    children: [
+      { id: 2, code: 'containers.kubernetes', name: 'menu.containers.kubernetes', path: '/containers/kubernetes', component: 'containers/Kubernetes', icon: '', sort_order: 0, hidden: false },
+      { id: 3, code: 'containers.docker', name: 'menu.containers.docker', path: '/containers/docker', component: 'containers/Docker', icon: '', sort_order: 1, hidden: false },
+    ],
+  }])
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }] })
+  await router.push(path)
+  const wrapper = mount(AppHeader, { global: { plugins: [pinia, router], directives: { permission: permissionDirective }, mocks: { $t: (key: string) => key } } })
+  await flushPromises()
+  return wrapper
+}
+
+// Only the asset workspaces hide a single readable section; Kubernetes and
+// Docker keep their one-tab switcher.
+it.each([
+  ['/containers/kubernetes', ['k8s:cluster:read'], ['menu.k8s.clusters']],
+  ['/containers/docker/compose', ['docker:compose:read'], ['docker.sections.compose']],
+])('keeps the single-section switcher on %s', async (path, permissions, tabs) => {
+  const wrapper = await mountContainers(path, permissions)
+  expect(wrapper.findAll('.section-tab').map(tab => tab.text())).toEqual(tabs)
+  wrapper.unmount()
+})
+
+it('hides the switcher of an asset workspace with a single readable section', async () => {
+  const { wrapper } = await mountAt('/assets/sync', ['assets:account:read'])
+  expect(wrapper.find('.section-tabs').exists()).toBe(false)
+  wrapper.unmount()
+})

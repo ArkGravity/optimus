@@ -35,6 +35,8 @@ const expectedGates: Record<string, string[]> = {
   'instances/List.vue': [],
   'search/List.vue': [],
   'security-groups/List.vue': [],
+  'sync-rounds/List.vue': [],
+  'sync-rounds/RoundDrawer.vue': [],
   'sync-runs/Health.vue': [],
   'sync-runs/List.vue': [],
   'sync-runs/Runs.vue': [],

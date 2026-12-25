@@ -59,8 +59,9 @@ Assets / 资产管理 has two built-in sidebar children:
   direct URL under `/assets/inventory/<section>`. Lists stay cross-account and
   keep the existing provider and account filters.
 - Sync Center / 同步中心: `/assets/sync`, with sections Cloud Accounts
-  (`accounts`, `assets:account:read`) and Sync Runs (`runs`, both
-  `assets:sync:read` and `assets:resource:read`, as its API requires). Each
+  (`accounts`, `assets:account:read`), Sync Rounds (`rounds`) and Sync Runs
+  (`runs`), the last two each needing both `assets:sync:read` and
+  `assets:resource:read`, as their APIs require. Each
   section has a direct URL under `/assets/sync/<section>`. The menu row and the
   Assets parent carry no permission code, so the raw `/me/menus` keeps them
   for every user; the sidebar entry, the base route guard (`meta.sectionGroup`)
@@ -69,8 +70,9 @@ Assets / 资产管理 has two built-in sidebar children:
   Sync Runs entry and sends no sync-run request; a user with only
   `assets:sync:read` sees no Assets entry at all. The account-only "no asset
   scope" notice and its data-policy link sit above the accounts list.
-- The header hides the section switcher when only one section is readable and
-  shows the page name instead.
+- In the asset workspaces (Inventory, Sync Center) the header hides the
+  section switcher when only one section is readable and shows the page name
+  instead; Kubernetes and Docker keep the switcher with a single tab.
 - Search (`/assets/inventory/search`, `assets:resource:read`) is appended
   after Databases, so `/assets/inventory` keeps its default landing. All of
   its state (`q`, `q_mode`, provider, account, region, tag key/operator/value
@@ -94,8 +96,22 @@ Assets / 资产管理 has two built-in sidebar children:
   (only an internal `/assets/inventory/search` location is honoured; a
   detail opened any other way returns to its family list). Subnets show
   their network reference without a link. The header search box opens this section.
+- Sync Rounds (`/assets/sync/rounds`) keeps all of its state in the URL:
+  `account_id`, `provider`, `state`, `latest=true`, non-default `page` and
+  `size`, and `round=<id>` for the open round drawer. Filter changes return to
+  page one and close the drawer; closing the drawer removes `round`; Back and
+  reload restore filters, page, size and the drawer. Late list and drawer
+  responses are dropped (one generation token each). The drawer lists the
+  round's units in plan order; `pending` units read as waiting to run and
+  `omitted` units name the round's `close_reason`. Its "View runs" link opens
+  `/assets/sync/runs?round_id=<id>`.
 - Sync Runs has a `Runs | Health` switch above the toolbar. Runs keeps its
-  in-memory filters; Health (`?view=health`) keeps its account, provider,
+  in-memory filters, except that a `round_id` in the URL resets the restored
+  filters and page to their defaults and shows a removable "Round #id" chip;
+  the round combines with later filters, and clearing the chip removes
+  `round_id` from the URL (Back and reload restore it). The status column
+  shows the derived `state`, so an expired or reaped run reads "Interrupted";
+  the status filter still matches the stored status. Health (`?view=health`) keeps its account, provider,
   resource type, state and paging filters in the URL, so the Cloud Accounts
   "last sync" link (`?view=health&account_id=<id>`) and Back restore it.
   Switching views drops the other view's URL filters.

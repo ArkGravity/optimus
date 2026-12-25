@@ -113,7 +113,7 @@ func assetPagePaths() []string {
 		"/assets/cloud-accounts", "/assets/vpcs", "/assets/firewalls",
 		"/assets/instances", "/assets/databases", "/assets/sync-runs",
 		"/assets/security-groups",
-		"/assets/sync", "/assets/sync/accounts", "/assets/sync/runs",
+		"/assets/sync", "/assets/sync/accounts", "/assets/sync/rounds", "/assets/sync/runs",
 		"/assets/vpcs/gcp%3Avpc%3A42", "/assets/instances/aws%3Ainstance%3A9223372036854775807",
 	}
 	for _, family := range []string{"instance", "vpc", "database", "firewall"} {
@@ -129,8 +129,8 @@ func assetPagePaths() []string {
 
 func TestKnownAssetsPage(t *testing.T) {
 	for p, want := range map[string]bool{
-		"/assets/sync": true, "/assets/sync/accounts": true, "/assets/sync/runs": true,
-		"/assets/sync/x": false, "/assets/sync/runs/1": false, "/assets/sync/accounts/extra": false,
+		"/assets/sync": true, "/assets/sync/accounts": true, "/assets/sync/rounds": true, "/assets/sync/runs": true,
+		"/assets/sync/x": false, "/assets/sync/runs/1": false, "/assets/sync/rounds/7": false, "/assets/sync/accounts/extra": false,
 		// Inventory sections and legacy deep links stay valid.
 		"/assets/inventory/search": true, "/assets/inventory/accounts": true,
 		"/assets/cloud-accounts": true, "/assets/sync-runs": true,

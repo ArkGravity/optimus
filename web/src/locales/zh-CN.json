@@ -167,6 +167,7 @@
     "assets": {
       "inventory": "资产清单",
       "sync_center": "同步中心",
+      "sync_rounds": "同步轮次",
       "cloud_accounts": "云账号",
       "instances": "实例",
       "vpcs": "VPC",
@@ -469,6 +470,13 @@
         "failed": "失败",
         "skipped": "跳过"
       },
+      "run_state": {
+        "running": "运行中",
+        "interrupted": "已中断",
+        "success": "成功",
+        "failed": "失败",
+        "skipped": "跳过"
+      },
       "resource_types": {
         "instance": "实例",
         "network": "网络",
@@ -741,6 +749,60 @@
       "planning_banner": "{account}：{message}",
       "planning_banner_code": "{account}：{message}（{code}）",
       "error_code": "错误码 {code}"
+    },
+    "sync_rounds": {
+      "round": "轮次",
+      "round_title": "轮次 #{id}",
+      "round_chip": "轮次 #{id}",
+      "round_chip_clear": "显示全部运行记录",
+      "details": "详情",
+      "view_runs": "查看运行记录",
+      "state_label": "状态",
+      "coverage": "覆盖率",
+      "close_reason": "结束原因",
+      "planning": "范围规划",
+      "scope_revision": "范围版本",
+      "revision_changed": "{round}（当前 {current}）",
+      "note": "说明",
+      "run_id": "运行",
+      "filter": {
+        "state": "状态",
+        "latest": "每个账号仅最新"
+      },
+      "state": {
+        "legacy": "轮次功能上线前记录",
+        "skipped": "跳过",
+        "planning": "规划中",
+        "planning_interrupted": "规划已中断",
+        "planning_failed": "规划失败",
+        "running": "运行中",
+        "complete": "完整",
+        "partial": "部分完成"
+      },
+      "close_reasons": {
+        "completed": "所有计划单元均已运行",
+        "stopped_identity": "已停止：云账号身份发生变化",
+        "stopped_deadline": "已停止：达到同步时间上限",
+        "stopped_canceled": "已停止：同步被取消",
+        "stopped_error": "因错误停止",
+        "planning_failed": "范围规划失败",
+        "skipped": "跳过",
+        "expired": "超时未完成",
+        "unknown": "原因未知"
+      },
+      "unit_state": {
+        "ok": "正常",
+        "empty": "为空",
+        "failed": "失败",
+        "running": "运行中",
+        "interrupted": "已中断",
+        "pending": "等待中",
+        "omitted": "未运行"
+      },
+      "unit_note": {
+        "pending": "等待在本轮次中运行",
+        "omitted": "未运行：{reason}"
+      }
     }
   },
   "form": {

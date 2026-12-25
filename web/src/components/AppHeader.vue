@@ -1,7 +1,8 @@
 <template>
   <div class="app-header">
-    <!-- A single readable section needs no switcher; the page name stands in. -->
-    <nav v-if="group && available.length > 1" ref="tabsNav" class="section-tabs" :aria-label="t(group.label)">
+    <!-- In the asset workspaces a single readable section needs no switcher
+         and the page name stands in; Kubernetes and Docker keep one tab. -->
+    <nav v-if="group && available.length > minTabs" ref="tabsNav" class="section-tabs" :aria-label="t(group.label)">
       <router-link
         v-for="section in available"
         :key="section.key"
@@ -77,6 +78,7 @@ const route = useRoute()
 const { trail } = useActiveMenu()
 const version = useAppVersion()
 const { group, available, active } = useSectionNav()
+const minTabs = computed(() => group.value?.key === 'inventory' || group.value?.key === 'sync' ? 1 : 0)
 const tabsNav = ref<HTMLElement>()
 const router = useRouter()
 

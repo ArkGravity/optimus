@@ -7,6 +7,12 @@ export const syncRunsSection = {
   key: 'runs', label: 'menu.assets.sync_runs', permissions: ['assets:sync:read', 'assets:resource:read'], requireAll: true,
 } as const satisfies SectionAccess & { key: string; label: string }
 
+// Sync rounds read the same history as sync runs and need the same two codes
+// (GET /assets/sync-rounds).
+export const syncRoundsSection = {
+  key: 'rounds', label: 'menu.assets.sync_rounds', permissions: ['assets:sync:read', 'assets:resource:read'], requireAll: true,
+} as const satisfies SectionAccess & { key: string; label: string }
+
 export const inventorySections = [
   { key: 'vpcs', label: 'menu.assets.vpcs', permissions: ['assets:resource:read'] },
   { key: 'firewalls', label: 'menu.assets.firewalls', permissions: ['assets:resource:read'] },
@@ -16,9 +22,10 @@ export const inventorySections = [
   { key: 'search', label: 'menu.assets.search', permissions: ['assets:resource:read'] },
 ] as const
 
-// Sync Center: cloud accounts and their sync history.
+// Sync Center: cloud accounts, their sync rounds and the individual runs.
 export const syncSections = [
   { key: 'accounts', label: 'menu.assets.cloud_accounts', permissions: ['assets:account:read'] },
+  syncRoundsSection,
   syncRunsSection,
 ] as const
 
