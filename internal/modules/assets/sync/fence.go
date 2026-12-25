@@ -8,6 +8,8 @@ import (
 	"gorm.io/gorm"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/modules/assets/account"
+	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/unitspec"
 )
 
@@ -42,6 +44,36 @@ func fenceDBError(cause error) error {
 	return apperr.Wrap(cause, apperr.CodeDBError, "common.database_error", "asset persistence failed")
 }
 
+// typedOutcomes are the failures a persistence boundary passes through
+// unchanged: run and fence sentinels, scope changes, cancellation and test
+// crashes. Business errors pass through as well.
+var typedOutcomes = []error{
+	context.Canceled, context.DeadlineExceeded,
+	runs.ErrRunNotRunning, runs.ErrRunInterrupted, runs.ErrAttemptMismatch, runs.ErrAdmissionRefused,
+	ErrStaleAttempt, ErrIncompleteSnapshot, ErrIdentityVerification, ErrCommitUnknown, ErrSweepIneligible,
+	account.ErrScopeIneligible, errSimulatedCrash,
+}
+
+// persistenceError classifies a failure crossing a persistence boundary (the
+// publish transaction, the planning transaction): typed outcomes keep their
+// classification, anything else is a database failure stored as 10002
+// "asset persistence failed", never with driver text and never as the
+// provider fallback 43208.
+func persistenceError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := apperr.AsBiz(err); ok {
+		return err
+	}
+	for _, typed := range typedOutcomes {
+		if errors.Is(err, typed) {
+			return err
+		}
+	}
+	return fenceDBError(err)
+}
+
 // checkFenceTx creates the unit's fence row on first use and accepts the
 // attempt only if its token and sweep time are strictly newer than the
 // accepted ones and the settlement matches the attempt's own run row, which
@@ -64,7 +96,10 @@ func checkFenceTx(ctx context.Context, tx *gorm.DB, unit Unit, snap Snapshot, s 
 	var args []any
 	spec := unitSpec(unit)
 	for _, d := range ds {
-		where, whereArgs := unitspec.LocationPredicate(d, unit.Scope.AccountID, spec)
+		where, whereArgs, err := unitspec.LocationPredicate(d, unit.Scope.AccountID, spec)
+		if err != nil {
+			return planConfigError()
+		}
 		maxParts = append(maxParts, "SELECT max(last_seen_at) AS m FROM "+d.Table+" WHERE "+where)
 		args = append(args, whereArgs...)
 	}
@@ -115,9 +150,12 @@ func verifySweepTx(ctx context.Context, tx *gorm.DB, unit Unit, snap Snapshot) e
 	}
 	spec := unitSpec(unit)
 	for _, d := range ds {
-		where, args := unitspec.LocationPredicate(d, unit.Scope.AccountID, spec)
+		where, args, err := unitspec.LocationPredicate(d, unit.Scope.AccountID, spec)
+		if err != nil {
+			return planConfigError()
+		}
 		var foreign int64
-		err := tx.WithContext(ctx).Raw("SELECT count(*) FROM "+d.Table+" WHERE "+where+" AND deleted_at IS NULL AND last_seen_at <> ?::timestamptz", append(args, snap.SweepAt)...).Scan(&foreign).Error
+		err = tx.WithContext(ctx).Raw("SELECT count(*) FROM "+d.Table+" WHERE "+where+" AND deleted_at IS NULL AND last_seen_at <> ?::timestamptz", append(args, snap.SweepAt)...).Scan(&foreign).Error
 		if err != nil {
 			return fenceDBError(err)
 		}

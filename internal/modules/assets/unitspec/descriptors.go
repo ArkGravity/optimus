@@ -1,6 +1,11 @@
 package unitspec
 
-import "github.com/ArkGravity/optimus/internal/models"
+import (
+	"maps"
+	"slices"
+
+	"github.com/ArkGravity/optimus/internal/models"
+)
 
 // Descriptor names one asset table a unit publishes into. Family is the
 // public asset-key family; NativeIDColumn is the provider-native identifier.
@@ -42,23 +47,31 @@ func Descriptors(provider, resourceType string) []Descriptor {
 }
 
 // LocationPredicate is the publisher's prune scope for a unit: regional units
-// filter by region, zone units by zone and global units by account only.
-func LocationPredicate(d Descriptor, accountID uint64, u Unit) (string, []any) {
+// filter by region, zone units by zone and global units by account only. A
+// descriptor and unit that disagree (a global table for a located unit, or a
+// located table for a global unit or one without its region or zone) return
+// ErrInvalid instead of a predicate on an empty value.
+func LocationPredicate(d Descriptor, accountID uint64, u Unit) (string, []any, error) {
 	switch {
+	case d.Global != (u.LocationType == "global"):
+		return "", nil, ErrInvalid
 	case d.Global:
-		return "cloud_account_id = ?", []any{accountID}
-	case u.LocationType == "zone":
-		return "cloud_account_id = ? AND zone = ?", []any{accountID, u.Zone}
+		return "cloud_account_id = ?", []any{accountID}, nil
+	case u.LocationType == "zone" && u.Zone != "":
+		return "cloud_account_id = ? AND zone = ?", []any{accountID, u.Zone}, nil
+	case u.LocationType == "region" && u.Region != "":
+		return "cloud_account_id = ? AND region = ?", []any{accountID, u.Region}, nil
 	default:
-		return "cloud_account_id = ? AND region = ?", []any{accountID, u.Region}
+		return "", nil, ErrInvalid
 	}
 }
 
-// Tables lists the 15 asset tables, in descriptor order.
+// Tables lists the 15 asset tables, derived from the descriptor map (sorted
+// by provider, then resource type), so a new descriptor is never omitted.
 func Tables() []string {
 	var out []string
-	for _, provider := range []string{"aws", "aliyun", "gcp"} {
-		for _, rt := range []string{"instance", "network", "subnet", "database", "security_group", "firewall"} {
+	for _, provider := range slices.Sorted(maps.Keys(descriptors)) {
+		for _, rt := range slices.Sorted(maps.Keys(descriptors[provider])) {
 			for _, d := range descriptors[provider][rt] {
 				out = append(out, d.Table)
 			}

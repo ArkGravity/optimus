@@ -65,11 +65,12 @@ func Element(u Unit) string {
 	return Identity(u) + "/" + u.Region
 }
 
-// ParseElement inverts Element. Provider is left empty, so only the
-// provider-independent rules are checked; Zone equals Location for zone units.
+// ParseElement inverts Element. Provider is left empty: the resource and
+// location types must form a pair of some provider's matrix, plus the
+// provider-independent rules; Zone equals Location for zone units.
 func ParseElement(s string) (Unit, error) {
 	parts := strings.Split(s, "/")
-	if len(parts) != 4 || !knownResourceType(parts[0]) {
+	if len(parts) != 4 || !knownLocation(parts[0], parts[1]) {
 		return Unit{}, ErrInvalid
 	}
 	u := Unit{ResourceType: parts[0], LocationType: parts[1], Location: parts[2], Region: parts[3]}
@@ -92,9 +93,11 @@ func SortedElements(us []Unit) []string {
 	return out
 }
 
-func knownResourceType(rt string) bool {
+// knownLocation reports whether some provider's matrix maps the resource
+// type to the location type.
+func knownLocation(rt, lt string) bool {
 	for _, types := range matrix {
-		if _, ok := types[rt]; ok {
+		if types[rt] == lt && lt != "" {
 			return true
 		}
 	}

@@ -48,6 +48,8 @@ func TestManualDuplicateCreatesNoRound(t *testing.T) {
 		"busy":        {wholeRead, enabledAccount("us-east-1"), true, http.StatusConflict, asseterrs.CodeAssetsSyncBusy},
 		"disabled":    {wholeRead, disabled, false, http.StatusUnprocessableEntity, asseterrs.CodeAssetsCloudAccountDisabled},
 		"unavailable": {operate, disabled, false, http.StatusConflict, asseterrs.CodeAssetsSyncUnavailable},
+		// Busy without detail access gets the same neutral answer.
+		"busy unavailable": {operate, enabledAccount("us-east-1"), true, http.StatusConflict, asseterrs.CodeAssetsSyncUnavailable},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

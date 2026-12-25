@@ -179,17 +179,47 @@ func TestDescriptorsExact(t *testing.T) {
 	require.Len(t, tables, 15)
 
 	region := sampleUnit("aws", "instance", "region")
-	sql, args := LocationPredicate(Descriptors("aws", "instance")[0], 7, region)
+	sql, args, err := LocationPredicate(Descriptors("aws", "instance")[0], 7, region)
+	require.NoError(t, err)
 	require.Equal(t, "cloud_account_id = ? AND region = ?", sql)
 	require.Equal(t, []any{uint64(7), "us-central1"}, args)
 
 	zone := sampleUnit("gcp", "instance", "zone")
-	sql, args = LocationPredicate(Descriptors("gcp", "instance")[0], 8, zone)
+	sql, args, err = LocationPredicate(Descriptors("gcp", "instance")[0], 8, zone)
+	require.NoError(t, err)
 	require.Equal(t, "cloud_account_id = ? AND zone = ?", sql)
 	require.Equal(t, []any{uint64(8), "us-central1-a"}, args)
 
 	global := sampleUnit("gcp", "network", "global")
-	sql, args = LocationPredicate(Descriptors("gcp", "network")[0], 9, global)
+	sql, args, err = LocationPredicate(Descriptors("gcp", "network")[0], 9, global)
+	require.NoError(t, err)
 	require.Equal(t, "cloud_account_id = ?", sql)
 	require.Equal(t, []any{uint64(9)}, args)
+
+	// Descriptor and unit must agree (T2 minor 2).
+	for name, c := range map[string]struct {
+		d Descriptor
+		u Unit
+	}{
+		"regional table, global unit": {Descriptors("aws", "instance")[0], global},
+		"global table, regional unit": {Descriptors("gcp", "network")[0], region},
+		"zone unit without zone":      {Descriptors("gcp", "instance")[0], Unit{Provider: "gcp", ResourceType: "instance", LocationType: "zone", Location: "x", Region: "us-central1"}},
+		"region unit without region":  {Descriptors("aws", "instance")[0], Unit{Provider: "aws", ResourceType: "instance", LocationType: "region", Location: "x"}},
+	} {
+		_, _, err := LocationPredicate(c.d, 1, c.u)
+		require.ErrorIs(t, err, ErrInvalid, name)
+	}
+}
+
+// ParseElement accepts only resource/location pairs of some provider matrix
+// (T2 minor 1).
+func TestParseElementRejectsPairsOutsideEveryMatrix(t *testing.T) {
+	for _, e := range []string{"network/zone/us-central1-a/us-central1", "instance/global/global/", "security_group/global/global/", "firewall/region/us-east-1/us-east-1"} {
+		_, err := ParseElement(e)
+		require.ErrorIs(t, err, ErrInvalid, e)
+	}
+	for _, e := range []string{"network/global/global/", "network/region/us-east-1/us-east-1", "instance/zone/us-central1-a/us-central1", "subnet/region/us-central1/us-central1"} {
+		_, err := ParseElement(e)
+		require.NoError(t, err, e)
+	}
 }

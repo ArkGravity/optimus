@@ -105,7 +105,8 @@ func PublishSnapshot(ctx context.Context, db *gorm.DB, deps PublishDeps, unit Un
 	if err != nil {
 		done = true
 		tx.Rollback()
-		return Stats{}, err
+		// A provider publisher returns raw driver errors from its writes.
+		return Stats{}, persistenceError(err)
 	}
 	if err := publishStage("before_commit", s.RunID); err != nil {
 		done = true

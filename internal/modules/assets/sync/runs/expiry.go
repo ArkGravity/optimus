@@ -92,6 +92,7 @@ type lockedRun struct {
 	Status       string
 	ResourceType string
 	Attempt      *int64
+	ErrorCode    int32
 }
 
 // lockRunTx locks the target row. ok is false when the row does not exist.
@@ -100,7 +101,7 @@ func lockRunTx(tx *gorm.DB, id uint64) (lockedRun, bool, error) {
 		beforeGuardedLock(id)
 	}
 	var rows []lockedRun
-	if err := tx.Raw(`SELECT status, resource_type, attempt FROM assets_sync_runs WHERE id = ? FOR UPDATE`, id).Scan(&rows).Error; err != nil {
+	if err := tx.Raw(`SELECT status, resource_type, attempt, error_code FROM assets_sync_runs WHERE id = ? FOR UPDATE`, id).Scan(&rows).Error; err != nil {
 		return lockedRun{}, false, err
 	}
 	if len(rows) != 1 {

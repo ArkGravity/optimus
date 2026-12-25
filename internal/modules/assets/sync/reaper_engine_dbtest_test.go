@@ -49,8 +49,8 @@ func TestReapCompletesIndeterminateRound(t *testing.T) {
 		}
 		return nil
 	})
-	engine.resolveOutcome = func(context.Context, uint64, int64) (runs.Resolution, string, error) {
-		return runs.ResolvedIndeterminate, "", errors.New("reconnect failed")
+	engine.resolveOutcome = func(context.Context, uint64, int64) (runs.Resolution, runs.Terminal, error) {
+		return runs.ResolvedIndeterminate, runs.Terminal{}, errors.New("reconnect failed")
 	}
 	require.Error(t, engine.RunAccount(context.Background(), row.ID, "cron", nil))
 	head := unitRun(t, gdb, "planning")
@@ -74,8 +74,8 @@ func TestReapIndeterminateLater(t *testing.T) {
 		}
 		return nil
 	})
-	env.engine.resolveOutcome = func(context.Context, uint64, int64) (runs.Resolution, string, error) {
-		return runs.ResolvedIndeterminate, "", errors.New("read failed")
+	env.engine.resolveOutcome = func(context.Context, uint64, int64) (runs.Resolution, runs.Terminal, error) {
+		return runs.ResolvedIndeterminate, runs.Terminal{}, errors.New("read failed")
 	}
 	require.Error(t, env.run())
 	run := unitRun(t, env.gdb, "instance")

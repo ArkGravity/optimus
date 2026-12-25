@@ -109,7 +109,9 @@ func (e *Engine) runScopedAccount(ctx context.Context, row models.CloudAccount, 
 				// The pin's only sync-busy answer is its scope recheck (disabled,
 				// key, project or revision changed since the row was loaded).
 				// 43101 is reserved for stale attempts, so it is stored as 43205.
-				if biz, ok := apperr.AsBiz(pinErr); ok && biz.Code == errs.CodeAssetsSyncBusy {
+				// An account deleted since the worker loaded it is a scope
+				// change too (43205), not a collection failure.
+				if biz, ok := apperr.AsBiz(pinErr); ok && (biz.Code == errs.CodeAssetsSyncBusy || biz.Code == errs.CodeAssetsCloudAccountNotFound) {
 					return account.ErrScopeIneligible
 				}
 				return pinErr
@@ -125,6 +127,9 @@ func (e *Engine) runScopedAccount(ctx context.Context, row models.CloudAccount, 
 			pinned = updated
 			return nil
 		})
+		// Raw driver errors from the pin or the plan write are database
+		// failures (10002), not collection failures.
+		err = persistenceError(err)
 		if err == nil {
 			// First pin changes ExternalAccountID. Every unit must capture the
 			// returned row so publication compares the newly verified identity.
@@ -168,6 +173,11 @@ func (e *Engine) runScopedAccount(ctx context.Context, row models.CloudAccount, 
 		}
 		failures = append(failures, err)
 		if event := unitStop(err); event != runs.StopNone {
+			// A refused or failed admission caused by the round deadline or
+			// a cancellation stops the round for that reason.
+			if ctxErr := ctx.Err(); ctxErr != nil && event == runs.StopError {
+				event = contextStop(ctxErr)
+			}
 			stop = event
 			break
 		}
@@ -294,7 +304,8 @@ func (e *Engine) runUnit(ctx context.Context, provider Provider, parentRunID uin
 // acknowledgement was lost, from the attempt's own locked run row, with a
 // cancellation-independent budget. The publish is never repeated. Committed
 // reports success (warnings logged once); confirmed running is finalised
-// under the expiry precedence; another terminal status stays as stored;
+// under the expiry precedence; another terminal status stays as stored and
+// is reported as that outcome (43211 as the interruption, else 10002);
 // anything else is indeterminate: nothing is written and the reaper settles
 // the row later if it is still running and expired.
 func (e *Engine) resolveCommit(ctx context.Context, target failTarget, warnings []SafeWarning) error {
@@ -303,7 +314,7 @@ func (e *Engine) resolveCommit(ctx context.Context, target failTarget, warnings 
 		resolve = e.runs.ResolveUnitOutcome
 	}
 	resolveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), syncRunFinishTimeout)
-	resolution, status, err := resolve(resolveCtx, target.runID, target.attempt)
+	resolution, terminal, err := resolve(resolveCtx, target.runID, target.attempt)
 	cancel()
 	if err != nil {
 		resolution = runs.ResolvedIndeterminate
@@ -315,8 +326,14 @@ func (e *Engine) resolveCommit(ctx context.Context, target failTarget, warnings 
 	case runs.ResolvedNotCommitted:
 		return e.finishScopedFailure(ctx, target, fenceDBError(ErrCommitUnknown))
 	case runs.ResolvedTerminal:
+		// Final as stored, reported as that outcome: in practice the
+		// reaper's interruption; any other stored failure reads as the
+		// safe database error.
 		if e.logger != nil {
-			e.logger.Info("assets.sync.run.finalisation_skipped", "run_id", target.runID, "reason", "already_final", "status", status)
+			e.logger.Info("assets.sync.run.finalisation_skipped", "run_id", target.runID, "reason", "already_final", "status", terminal.Status, "stored_code", int(terminal.ErrorCode))
+		}
+		if terminal.ErrorCode == int32(errs.CodeAssetsInterrupted) {
+			return interruptedError()
 		}
 		return safeDatabaseError()
 	default:

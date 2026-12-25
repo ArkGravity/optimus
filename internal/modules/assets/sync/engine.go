@@ -53,7 +53,7 @@ type Engine struct {
 	logger         *slog.Logger
 	// resolveOutcome resolves an unknown publish commit from the attempt's
 	// run row; it defaults to runs.Repo.ResolveUnitOutcome.
-	resolveOutcome func(ctx context.Context, runID uint64, attempt int64) (runs.Resolution, string, error)
+	resolveOutcome func(ctx context.Context, runID uint64, attempt int64) (runs.Resolution, runs.Terminal, error)
 	// reapFn and pruneFn default to the runs repository; unit tests replace
 	// them.
 	reapFn  func(context.Context) (runs.ReapResult, error)

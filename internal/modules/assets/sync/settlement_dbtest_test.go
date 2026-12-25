@@ -290,7 +290,9 @@ func TestSettlementGuardExpired(t *testing.T) {
 			}
 			return nil
 		})
-		require.Error(t, env.run())
+		err := env.run()
+		require.Error(t, err)
+		requireCode(t, err, apperr.CodeDBError)
 		run := unitRun(t, env.gdb, "instance")
 		require.Equal(t, reaped, runText(t, env.gdb, run.ID), "the reaped row stays byte-identical")
 		require.Equal(t, before, instanceStates(t, env.gdb))
@@ -367,15 +369,15 @@ func TestCommitFailedNotCommitted(t *testing.T) {
 			})
 			var resolved atomic.Int32
 			repo := runs.NewRepo(env.gdb)
-			env.engine.resolveOutcome = func(ctx context.Context, runID uint64, attempt int64) (runs.Resolution, string, error) {
+			env.engine.resolveOutcome = func(ctx context.Context, runID uint64, attempt int64) (runs.Resolution, runs.Terminal, error) {
 				resolved.Add(1)
-				resolution, status, err := repo.ResolveUnitOutcome(ctx, runID, attempt)
+				resolution, terminal, err := repo.ResolveUnitOutcome(ctx, runID, attempt)
 				require.NoError(t, err)
 				require.Equal(t, runs.ResolvedNotCommitted, resolution)
 				if tc.expire {
 					require.NoError(t, env.gdb.Exec(`UPDATE assets_sync_runs SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?`, runID).Error)
 				}
-				return resolution, status, err
+				return resolution, terminal, err
 			}
 			err := env.run()
 			require.Error(t, err)
@@ -384,6 +386,54 @@ func TestCommitFailedNotCommitted(t *testing.T) {
 			require.EqualValues(t, 1, env.publishes.Load())
 			require.EqualValues(t, 1, env.finalises.Load())
 			requireStored(t, unitRun(t, env.gdb, "instance"), tc.code, tc.text)
+			require.Equal(t, before, instanceStates(t, env.gdb))
+			require.Equal(t, first.ID, env.fenceRunID())
+			require.Empty(t, env.records("assets.sync.unit.tags_unavailable"))
+		})
+	}
+}
+
+// The commit is lost and the reaper settles the attempt before the resolver
+// reads it: the engine reports the stored outcome (43211), writes nothing
+// and logs no warnings (T6 M1/M2).
+func TestCommitFailedResolvedTerminal(t *testing.T) {
+	cases := []struct {
+		name string
+		code int32
+		want apperr.Code
+	}{
+		{"interrupted", 43211, errs.CodeAssetsInterrupted},
+		{"other stored failure", 43208, apperr.CodeDBError},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newSettleEnv(t)
+			first := env.seed("a", "b")
+			before := instanceStates(t, env.gdb)
+			env.ids, env.warnings = []string{"c"}, []SafeWarning{tagWarning}
+			setPublishFailpoint(t, func(stage string, _ uint64) error {
+				if stage == "before_commit" {
+					return errors.New("commit lost")
+				}
+				return nil
+			})
+			repo := runs.NewRepo(env.gdb)
+			var settled string
+			env.engine.resolveOutcome = func(ctx context.Context, runID uint64, attempt int64) (runs.Resolution, runs.Terminal, error) {
+				require.NoError(t, env.gdb.Exec(`UPDATE assets_sync_runs SET status = 'failed', finished_at = clock_timestamp(), error_code = ?, error = 'stored' WHERE id = ?`, tc.code, runID).Error)
+				settled = runText(t, env.gdb, runID)
+				resolution, terminal, err := repo.ResolveUnitOutcome(ctx, runID, attempt)
+				require.NoError(t, err)
+				require.Equal(t, runs.ResolvedTerminal, resolution)
+				require.Equal(t, runs.Terminal{Status: "failed", ErrorCode: tc.code}, terminal)
+				return resolution, terminal, err
+			}
+			err := env.run()
+			require.Error(t, err)
+			requireCode(t, err, tc.want)
+			require.Zero(t, env.finalises.Load(), "nothing is finalised")
+			run := unitRun(t, env.gdb, "instance")
+			require.Equal(t, settled, runText(t, env.gdb, run.ID), "the settled row stays byte-identical")
 			require.Equal(t, before, instanceStates(t, env.gdb))
 			require.Equal(t, first.ID, env.fenceRunID())
 			require.Empty(t, env.records("assets.sync.unit.tags_unavailable"))
@@ -440,9 +490,9 @@ func TestLostAckIndeterminate(t *testing.T) {
 				return nil
 			})
 			var resolved atomic.Int32
-			env.engine.resolveOutcome = func(context.Context, uint64, int64) (runs.Resolution, string, error) {
+			env.engine.resolveOutcome = func(context.Context, uint64, int64) (runs.Resolution, runs.Terminal, error) {
 				resolved.Add(1)
-				return runs.ResolvedIndeterminate, "", errors.New("read failed")
+				return runs.ResolvedIndeterminate, runs.Terminal{}, errors.New("read failed")
 			}
 			err := env.run()
 			require.Error(t, err)

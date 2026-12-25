@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	gosync "sync"
 	"testing"
 	"time"
 
@@ -68,33 +69,34 @@ func TestRoundsEngineStopEvents(t *testing.T) {
 	type env struct {
 		gdb    *gorm.DB
 		cancel context.CancelFunc
+		expire func()
 	}
 	cases := []struct {
 		name     string
-		timeout  time.Duration
+		deadline bool
 		fetch    func(e *env, ctx context.Context, unit Unit) error
 		reason   string
 		children []string
 	}{
-		{"identity failure on unit 1", 0, func(_ *env, _ context.Context, unit Unit) error {
+		{"identity failure on unit 1", false, func(_ *env, _ context.Context, unit Unit) error {
 			if unit.ResourceType == "instance" {
 				return ErrIdentityVerification
 			}
 			return nil
 		}, runs.CloseStoppedIdentity, []string{"instance"}},
-		{"identity failure on the final unit", 0, func(_ *env, _ context.Context, unit Unit) error {
+		{"identity failure on the final unit", false, func(_ *env, _ context.Context, unit Unit) error {
 			if unit.ResourceType == "security_group" {
 				return ErrIdentityVerification
 			}
 			return nil
 		}, runs.CloseStoppedIdentity, []string{"instance", "database", "security_group"}},
-		{"ordinary failure on the final unit", 0, func(_ *env, _ context.Context, unit Unit) error {
+		{"ordinary failure on the final unit", false, func(_ *env, _ context.Context, unit Unit) error {
 			if unit.ResourceType == "security_group" {
 				return ordinary
 			}
 			return nil
 		}, runs.CloseCompleted, []string{"instance", "database", "security_group"}},
-		{"cancel after an earlier recoverable failure", 0, func(e *env, ctx context.Context, unit Unit) error {
+		{"cancel after an earlier recoverable failure", false, func(e *env, ctx context.Context, unit Unit) error {
 			switch unit.ResourceType {
 			case "instance":
 				return ordinary
@@ -105,14 +107,17 @@ func TestRoundsEngineStopEvents(t *testing.T) {
 			}
 			return nil
 		}, runs.CloseStoppedCanceled, []string{"instance", "database"}},
-		{"deadline", 700 * time.Millisecond, func(_ *env, ctx context.Context, unit Unit) error {
+		// The deadline fires inside the first unit's fetch, after planning,
+		// whatever the host's speed.
+		{"deadline", true, func(e *env, ctx context.Context, unit Unit) error {
 			if unit.ResourceType == "instance" {
+				e.expire()
 				<-ctx.Done()
 				return ctx.Err()
 			}
 			return nil
 		}, runs.CloseStoppedDeadline, []string{"instance"}},
-		{"refused admission", 0, func(e *env, _ context.Context, unit Unit) error {
+		{"refused admission", false, func(e *env, _ context.Context, unit Unit) error {
 			if unit.ResourceType == "instance" {
 				// Revoke the next unit's plan element: its admission is refused.
 				require.NoError(t, e.gdb.Exec(`UPDATE assets_sync_runs SET planned_units = array_remove(planned_units, 'database/region/us-east-1/us-east-1') WHERE resource_type = 'planning'`).Error)
@@ -124,7 +129,7 @@ func TestRoundsEngineStopEvents(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := &env{}
 			units := threeUnits()
-			if tc.timeout > 0 {
+			if tc.deadline {
 				for i := range units {
 					units[i].Budget = time.Minute
 				}
@@ -138,8 +143,10 @@ func TestRoundsEngineStopEvents(t *testing.T) {
 			gdb, row, engine, _ := setupScopedEngine(t, p)
 			e.gdb = gdb
 			ctx, cancel := context.WithCancel(context.Background())
-			if tc.timeout > 0 {
-				ctx, cancel = context.WithTimeout(context.Background(), tc.timeout)
+			if tc.deadline {
+				deadline := newManualDeadline()
+				e.expire = deadline.expire
+				ctx = deadline
 			}
 			defer cancel()
 			e.cancel = cancel
@@ -159,6 +166,75 @@ func TestRoundsEngineStopEvents(t *testing.T) {
 	}
 }
 
+// manualDeadline is a context whose deadline the test fires: Err reports
+// DeadlineExceeded once expired, and children inherit it.
+type manualDeadline struct {
+	context.Context
+	done chan struct{}
+	once gosync.Once
+}
+
+func newManualDeadline() *manualDeadline {
+	return &manualDeadline{Context: context.Background(), done: make(chan struct{})}
+}
+
+func (m *manualDeadline) Done() <-chan struct{} { return m.done }
+
+func (m *manualDeadline) Err() error {
+	select {
+	case <-m.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func (m *manualDeadline) expire() { m.once.Do(func() { close(m.done) }) }
+
+// A deadline that fires while a unit's admission waits on the head lock
+// closes the round stopped_deadline, not stopped_error (T5 m1).
+func TestRoundsEngineDeadlineDuringAdmission(t *testing.T) {
+	deadline := newManualDeadline()
+	var gdb *gorm.DB
+	waiters := func() int64 {
+		var n int64
+		require.NoError(t, gdb.Raw(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n).Error)
+		return n
+	}
+	p := &fixtureProvider{name: "aws", plan: planOf(threeUnits()), fetch: func(ctx context.Context, unit Unit, key *credentials.CloudKey) (Snapshot, error) {
+		if unit.ResourceType == "instance" {
+			var head models.AssetsSyncRun
+			require.NoError(t, gdb.Where("resource_type = 'planning'").First(&head).Error)
+			// Another connection holds the head, so the next admission
+			// (FOR SHARE on the head) waits; the deadline fires meanwhile.
+			holder := gdb.Begin()
+			require.NoError(t, holder.Error)
+			require.NoError(t, holder.Exec(`SELECT id FROM assets_sync_runs WHERE id = ? FOR UPDATE`, head.ID).Error)
+			go func() {
+				defer holder.Rollback()
+				for waiters() == 0 {
+					time.Sleep(5 * time.Millisecond)
+				}
+				deadline.expire()
+				for waiters() != 0 {
+					time.Sleep(5 * time.Millisecond)
+				}
+			}()
+		}
+		return emptySnapshot(ctx, unit, key)
+	}}
+	var row *models.CloudAccount
+	var engine *Engine
+	gdb, row, engine, _ = setupScopedEngine(t, p)
+	require.Error(t, engine.RunAccount(deadline, row.ID, "cron", nil))
+	head := unitRun(t, gdb, "planning")
+	require.NotNil(t, head.ClosedAt)
+	require.Equal(t, runs.CloseStoppedDeadline, *head.CloseReason)
+	children := roundChildren(t, gdb, head.ID)
+	require.Len(t, children, 1)
+	require.Equal(t, "success", children["instance"].Status)
+}
+
 func TestRoundsEngineIndeterminateChild(t *testing.T) {
 	p := &fixtureProvider{name: "aws", plan: planOf([]Unit{regionUnit("instance", "us-east-1")}), fetch: emptySnapshot}
 	gdb, row, engine, _ := setupScopedEngine(t, p)
@@ -170,8 +246,8 @@ func TestRoundsEngineIndeterminateChild(t *testing.T) {
 		}
 		return nil
 	})
-	engine.resolveOutcome = func(context.Context, uint64, int64) (runs.Resolution, string, error) {
-		return runs.ResolvedIndeterminate, "", errors.New("reconnect failed")
+	engine.resolveOutcome = func(context.Context, uint64, int64) (runs.Resolution, runs.Terminal, error) {
+		return runs.ResolvedIndeterminate, runs.Terminal{}, errors.New("reconnect failed")
 	}
 	require.Error(t, engine.RunAccount(context.Background(), row.ID, "cron", nil))
 	head := unitRun(t, gdb, "planning")
@@ -234,6 +310,21 @@ func TestWorkerLaterDisable(t *testing.T) {
 	require.Error(t, engine.RunAccount(context.Background(), row.ID, "cron", nil))
 	head := requirePlanningFailed(t, gdb, 43205)
 	require.NotEqualValues(t, 43101, head.ErrorCode)
+	require.Equal(t, "asset collection scope changed", head.Error)
+}
+
+// An account deleted after the worker loaded it is a scope change at the
+// pin (43205), like a later disable (T5 m2).
+func TestWorkerLaterDelete(t *testing.T) {
+	var gdb *gorm.DB
+	var row *models.CloudAccount
+	p := &fixtureProvider{name: "aws", plan: func(context.Context, models.CloudAccount, *credentials.CloudKey) (Plan, error) {
+		require.NoError(t, gdb.Delete(&models.CloudAccount{}, row.ID).Error)
+		return Plan{ExternalAccountID: "verified", Units: []Unit{regionUnit("instance", "us-east-1")}}, nil
+	}, fetch: noFetch(t)}
+	gdb, row, engine, _ := setupScopedEngine(t, p)
+	require.Error(t, engine.RunAccount(context.Background(), row.ID, "cron", nil))
+	head := requirePlanningFailed(t, gdb, 43205)
 	require.Equal(t, "asset collection scope changed", head.Error)
 }
 

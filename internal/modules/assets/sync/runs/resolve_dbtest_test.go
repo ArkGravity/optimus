@@ -11,14 +11,14 @@ import (
 
 type resolved struct {
 	resolution Resolution
-	status     string
+	terminal   Terminal
 	err        error
 }
 
 func (f *expiryFixture) resolve(id uint64, attempt int64) resolved {
 	f.t.Helper()
-	resolution, status, err := f.repo.ResolveUnitOutcome(context.Background(), id, attempt)
-	return resolved{resolution, status, err}
+	resolution, terminal, err := f.repo.ResolveUnitOutcome(context.Background(), id, attempt)
+	return resolved{resolution, terminal, err}
 }
 
 // The publish transaction still holds the row lock with its uncommitted
@@ -32,8 +32,8 @@ func TestResolveLockedInFlightRow(t *testing.T) {
 	require.NoError(t, NewRepo(tx).FinishUnitSuccessTx(context.Background(), tx, run.ID, run.Attempt, 3, 1))
 	done := make(chan resolved, 1)
 	go func() {
-		resolution, status, err := f.repo.ResolveUnitOutcome(context.Background(), run.ID, run.Attempt)
-		done <- resolved{resolution, status, err}
+		resolution, terminal, err := f.repo.ResolveUnitOutcome(context.Background(), run.ID, run.Attempt)
+		done <- resolved{resolution, terminal, err}
 	}()
 	waitForLockWait(t, f.gdb)
 	select {
@@ -81,7 +81,7 @@ func TestResolveTerminalFailure(t *testing.T) {
 	got := f.resolve(run.ID, run.Attempt)
 	require.NoError(t, got.err)
 	require.Equal(t, ResolvedTerminal, got.resolution)
-	require.Equal(t, "failed", got.status)
+	require.Equal(t, Terminal{Status: "failed", ErrorCode: 43299}, got.terminal)
 	require.Equal(t, before, f.rowText(run.ID))
 }
 

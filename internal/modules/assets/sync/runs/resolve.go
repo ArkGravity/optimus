@@ -24,14 +24,20 @@ const (
 	ResolvedIndeterminate
 )
 
+// Terminal is the stored outcome of a ResolvedTerminal row.
+type Terminal struct {
+	Status    string
+	ErrorCode int32
+}
+
 // ResolveUnitOutcome reads the run row with SELECT … FOR UPDATE, so any
 // transaction still in flight on it has finished, and classifies it. Only the
 // run row is consulted: a unit fence advanced since by a later attempt is
-// compatible with this attempt's success. The status string is returned for
-// ResolvedTerminal. A read error is returned with ResolvedIndeterminate. The
+// compatible with this attempt's success. The stored status and error code
+// are returned for ResolvedTerminal. A read error is returned with ResolvedIndeterminate. The
 // lock is released at once; nothing is written.
-func (r *Repo) ResolveUnitOutcome(ctx context.Context, runID uint64, attempt int64) (Resolution, string, error) {
-	resolution, status := ResolvedIndeterminate, ""
+func (r *Repo) ResolveUnitOutcome(ctx context.Context, runID uint64, attempt int64) (Resolution, Terminal, error) {
+	resolution, terminal := ResolvedIndeterminate, Terminal{}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		locked, ok, err := lockRunTx(tx, runID)
 		if err != nil {
@@ -46,12 +52,12 @@ func (r *Repo) ResolveUnitOutcome(ctx context.Context, runID uint64, attempt int
 		case "running":
 			resolution = ResolvedNotCommitted
 		default:
-			resolution, status = ResolvedTerminal, locked.Status
+			resolution, terminal = ResolvedTerminal, Terminal{Status: locked.Status, ErrorCode: locked.ErrorCode}
 		}
 		return nil
 	})
 	if err != nil {
-		return ResolvedIndeterminate, "", err
+		return ResolvedIndeterminate, Terminal{}, err
 	}
-	return resolution, status, nil
+	return resolution, terminal, nil
 }
