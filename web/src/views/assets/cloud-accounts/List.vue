@@ -62,6 +62,16 @@
           </RouterLink>
           <template v-else>{{ record.last_sync_at ? formatTime(record.last_sync_at) : '—' }}</template>
         </template>
+        <template v-else-if="column.key === 'last_round'">
+          <!-- Present only under the server's rule: both sync codes and a whole-account read. -->
+          <RouterLink v-if="record.last_round" :data-testid="`last-round-${record.id}`" :to="roundLink(record.last_round)">
+            <a-tag :color="roundStateColor[record.last_round.state as RoundState] ?? 'default'">
+              {{ t(`assets.sync_rounds.state.${record.last_round.state}`) }}
+            </a-tag>
+            <span class="round-coverage">{{ coveragePercent(record.last_round.coverage) }}</span>
+          </RouterLink>
+          <template v-else>—</template>
+        </template>
         <template v-else-if="column.key === 'last_sync_status'">
           <a-tag v-if="record.last_sync_status" :color="statusColor(record.last_sync_status)">
             {{ t(`assets.sync.run_status.${record.last_sync_status}`) }}
@@ -121,12 +131,13 @@ import type { AssetsAccountApi, AssetsAccountListParams } from '@/api/assets/acc
 import { useI18n } from '@/hooks/useI18n'
 import { usePermission } from '@/hooks/usePermission'
 import { useAssetsStore } from '@/stores/assets'
-import { canViewSyncHistory, type CloudAccountDetail, type CloudAccountSummary, type Provider } from '@/types/assets'
+import { canViewSyncHistory, type CloudAccountDetail, type CloudAccountLastRound, type CloudAccountSummary, type Provider, type RoundState } from '@/types/assets'
 import { canOpenSection } from '@/utils/section-access'
 import { bizErrorText, isBizError } from '@/utils/http-error'
 import Form from './Form.vue'
 import { assetsScopeKey } from '../scope'
 import { syncRunsSection } from '../sections'
+import { roundStateColor } from '../sync-rounds/rounds'
 import { formatDateTime } from '@/utils/date-time'
 import { providerLabel, providerOptions } from '@/utils/cloud-provider'
 
@@ -196,8 +207,9 @@ const columns = computed(() => [
   { key: 'cloudkey_name', title: t('assets.account.cloudkey'), dataIndex: 'cloudkey_name' },
   { key: 'regions_count', title: t('assets.account.regions'), dataIndex: 'regions_count' },
   { key: 'enabled', title: t('assets.account.enabled') },
-  { key: 'last_sync_at', title: t('assets.account.last_sync_at') },
+  { key: 'last_sync_at', title: t('assets.cloud_accounts.latest_run') },
   { key: 'last_sync_status', title: t('assets.account.last_sync_status') },
+  { key: 'last_round', title: t('assets.sync_rounds.round') },
   { key: 'actions', title: '', width: 240 },
 ])
 
@@ -283,6 +295,13 @@ function healthLink(account: CloudAccountSummary) {
   return { path: '/assets/sync/runs', query: { view: 'health', account_id: String(account.id) } }
 }
 
+function roundLink(round: CloudAccountLastRound) {
+  return { path: '/assets/sync/rounds', query: { round: String(round.round_id) } }
+}
+function coveragePercent(coverage: number | null) {
+  return coverage == null ? '—' : `${Math.floor(coverage * 100)}%`
+}
+
 onMounted(reloadTable)
 onBeforeUnmount(() => { alive = false; editGeneration++; listGeneration++; table.loading.value = false })
 usePageState({ searchInput, enabledFilter, providerFilter })
@@ -291,5 +310,6 @@ usePageState({ searchInput, enabledFilter, providerFilter })
 
 <style scoped lang="scss">
 .filter-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.round-coverage { color: var(--ant-color-text-secondary); }
 .danger { color: var(--ant-color-error, #ff4d4f); }
 </style>

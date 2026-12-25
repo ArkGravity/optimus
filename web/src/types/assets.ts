@@ -138,6 +138,16 @@ export interface CloudAccountFullSummary extends CloudAccountFlags {
   limited: false
   // A whole-account read grant; independent of can_manage.
   can_view_sync_history: boolean
+  // The latest non-skipped round by admission order; present only for
+  // whole-account readers holding assets:sync:read and assets:resource:read.
+  last_round?: CloudAccountLastRound
+}
+
+export interface CloudAccountLastRound {
+  round_id: number
+  state: RoundState
+  coverage: number | null
+  started_at: string
 }
 
 // A limited row is a whitelist: every other field is absent on the wire.

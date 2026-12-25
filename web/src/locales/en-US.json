@@ -363,6 +363,9 @@
       "external_account_id": "External identity",
       "scope_revision": "Scope revision"
     },
+    "cloud_accounts": {
+      "latest_run": "Latest run"
+    },
     "resource": {
       "instance": {
         "title": "Instances",
@@ -1671,9 +1674,13 @@
     },
     "unavailable": "Unavailable",
     "summary": {
-      "synced": "Inventory last synced {time}",
-      "failed": "The latest inventory sync failed {time}",
-      "running": "An inventory sync is running",
+      "synced": "Synced {time}",
+      "partial": "Partially synced: {n} accounts incomplete",
+      "failed": "Sync failed: {n} accounts",
+      "legacy": "Unknown (recorded before rounds)",
+      "prior_revision": "Scope changed, not yet synced",
+      "missing": "Never synced in retention",
+      "running": "Running ({x} / {y} units)",
       "no_visible_runs": "No visible sync runs"
     },
     "map": {

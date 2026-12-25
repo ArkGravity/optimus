@@ -2,18 +2,27 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '@/stores/auth'
-import type { SyncRunSummary } from '@/types/assets'
+import type { SyncRoundSummary, SyncRunSummary } from '@/types/assets'
 import Index from '../Index.vue'
 
 vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
 const page = () => vi.fn().mockResolvedValue({ items: [], total: 0 })
 
-function mountDashboard(permissions: string[], runs: SyncRunSummary[] = [], families: string[] | Error = ['instance', 'database']) {
+function roundSummary(patch: Partial<SyncRoundSummary> = {}): SyncRoundSummary {
+  return {
+    as_of: '2026-12-25T10:00:00Z', accounts: 0, missing: 0, legacy: 0, prior_revision: 0,
+    failed: 0, partial: 0, running: 0, complete: 0, progress: { succeeded: 0, planned: 0 },
+    newest_complete_at: null, oldest_complete_at: null, ...patch,
+  }
+}
+
+function mountDashboard(permissions: string[], runs: SyncRunSummary[] = [], families: string[] | Error = ['instance', 'database'], summary: SyncRoundSummary | Error = roundSummary()) {
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuthStore().setPermissions(permissions)
   const listRuns = vi.fn().mockResolvedValue({ items: runs, total: runs.length })
+  const getRoundSummary = summary instanceof Error ? vi.fn().mockRejectedValue(summary) : vi.fn().mockResolvedValue(summary)
   const getScope = families instanceof Error
     ? vi.fn().mockRejectedValue(families)
     : vi.fn().mockResolvedValue({ has_read_grant: families.length > 0, families, can_create_account: false })
@@ -25,10 +34,10 @@ function mountDashboard(permissions: string[], runs: SyncRunSummary[] = [], fami
       cloudKeyApi: { list: page() }, kubeconfigApi: { list: page() }, sshKeyApi: { list: page() },
       assetsAccountApi: { list: page() }, assetsResourceApi: { listInstances: page(), listDatabases: page() },
       clusterApi: { list: page() }, dockerHostApi: { list: page() }, appsApplicationApi: { list: page() },
-      assetsSyncApi: { listRuns }, auditApi: { list: page() }, assetsScopeApi: { get: getScope },
+      assetsSyncApi: { listRuns, getRoundSummary }, auditApi: { list: page() }, assetsScopeApi: { get: getScope },
     },
   } })
-  return { wrapper, listRuns, getScope }
+  return { wrapper, listRuns, getRoundSummary, getScope }
 }
 
 beforeEach(() => setActivePinia(createPinia()))
@@ -40,9 +49,10 @@ describe('dashboard sync runs', () => {
     { codes: ['assets:resource:read'], shown: false },
     { codes: ['assets:sync:read', 'assets:resource:read'], shown: true },
   ])('requests and shows sync runs only with every code ($codes)', async ({ codes, shown }) => {
-    const { wrapper, listRuns } = mountDashboard(codes)
+    const { wrapper, listRuns, getRoundSummary } = mountDashboard(codes)
     await flushPromises()
     expect(listRuns).toHaveBeenCalledTimes(shown ? 1 : 0)
+    expect(getRoundSummary).toHaveBeenCalledTimes(shown ? 1 : 0)
     expect(wrapper.find('#runs-title').exists()).toBe(shown)
     wrapper.unmount()
   })
@@ -52,6 +62,28 @@ describe('dashboard sync runs', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('dashboard.summary.no_visible_runs')
     expect(wrapper.text()).not.toContain('dashboard.summary.never')
+    wrapper.unmount()
+  })
+
+  it('takes freshness from the round summary, not the newest feed run', async () => {
+    const success = {
+      id: 9, cloud_account_id: 3, cloud_account_name: 'prod', provider: 'aws', resource_type: 'instance', location_type: 'region',
+      location: 'eu-west-1', region: 'eu-west-1', scope_revision: 1, started_at: '2026-12-25T09:00:00Z', finished_at: '2026-12-25T09:01:00Z',
+      status: 'success', state: 'success', parent_run_id: 8, items_seen: 4, items_softdeleted: 0, trigger: 'cron',
+    } as SyncRunSummary
+    const { wrapper } = mountDashboard(['assets:sync:read', 'assets:resource:read'], [success], [], roundSummary({ accounts: 2, complete: 1, failed: 1 }))
+    await flushPromises()
+    const sub = wrapper.get('.overview-sub')
+    expect(sub.classes()).toContain('overview-sub--failed')
+    expect(sub.text()).toContain('dashboard.summary.failed')
+    expect(wrapper.text()).not.toContain('dashboard.summary.synced')
+    wrapper.unmount()
+  })
+
+  it('shows no freshness sentence when the summary request fails', async () => {
+    const { wrapper } = mountDashboard(['assets:sync:read', 'assets:resource:read'], [], [], new Error('down'))
+    await flushPromises()
+    expect(wrapper.find('.overview-sub').exists()).toBe(false)
     wrapper.unmount()
   })
 })

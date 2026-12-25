@@ -191,4 +191,50 @@ describe('CloudAccount List', () => {
       expect(JSON.parse(link.attributes('data-to')!)).toEqual({ path: '/assets/sync/runs', query: { view: 'health', account_id: '3' } })
     })
   })
+  describe('round cell', () => {
+    const syncCodes = ['assets:sync:read', 'assets:resource:read']
+    const lastRound = { round_id: 41, state: 'partial', coverage: 0.5, started_at: '2026-12-25T09:00:00Z' }
+    async function mountRow(account: Record<string, unknown>, permissions: string[]) {
+      const api = makeApi()
+      api.list.mockResolvedValue({ items: [account], total: 1 })
+      const wrapper = mountList(api, permissions)
+      await vi.waitFor(() => expect(wrapper.find('.table-row').exists()).toBe(true))
+      return wrapper
+    }
+
+    it('relabels the latest-run column', async () => {
+      const wrapper = await mountRow(row, [])
+      const columns = wrapper.findComponent(ATable).props('columns') as { key: string; title: string }[]
+      expect(columns.find(column => column.key === 'last_sync_at')?.title).toBe('assets.cloud_accounts.latest_run')
+    })
+
+    it.each([
+      { name: 'account-only reader', account: { ...row, can_view_sync_history: true }, permissions: ['assets:account:read'] },
+      { name: 'reader missing assets:resource:read', account: { ...row, can_view_sync_history: true }, permissions: ['assets:account:read', 'assets:sync:read'] },
+      { name: 'reader missing assets:sync:read', account: { ...row, can_view_sync_history: true }, permissions: ['assets:account:read', 'assets:resource:read'] },
+      { name: 'limited row', account: { id: 3, name: 'prod', provider: 'aws', limited: true, can_sync: false, can_manage: false }, permissions: syncCodes },
+      { name: 'whole reader with both codes but no round yet', account: { ...row, can_view_sync_history: true }, permissions: syncCodes },
+    ])('is hidden without last_round ($name)', async ({ account, permissions }) => {
+      const wrapper = await mountRow(account, permissions)
+      expect(wrapper.find('[data-testid="last-round-3"]').exists()).toBe(false)
+      expect(wrapper.find('.table-row').text()).not.toContain('assets.sync_rounds.state.')
+    })
+
+    it('shows state and coverage linking to the round drawer next to the health link', async () => {
+      const wrapper = await mountRow({ ...row, can_manage: false, can_view_sync_history: true, last_round: lastRound }, syncCodes)
+      const round = wrapper.get('[data-testid="last-round-3"]')
+      expect(JSON.parse(round.attributes('data-to')!)).toEqual({ path: '/assets/sync/rounds', query: { round: '41' } })
+      expect(round.text()).toContain('assets.sync_rounds.state.partial')
+      expect(round.text()).toContain('50%')
+      const health = wrapper.get('[data-testid="last-sync-3"]')
+      expect(JSON.parse(health.attributes('data-to')!)).toEqual({ path: '/assets/sync/runs', query: { view: 'health', account_id: '3' } })
+    })
+
+    it('shows a dash for coverage when the round has none', async () => {
+      const wrapper = await mountRow({ ...row, can_view_sync_history: true, last_round: { ...lastRound, state: 'planning_failed', coverage: null } }, syncCodes)
+      const round = wrapper.get('[data-testid="last-round-3"]')
+      expect(round.text()).toContain('assets.sync_rounds.state.planning_failed')
+      expect(round.text()).toContain('—')
+    })
+  })
 })

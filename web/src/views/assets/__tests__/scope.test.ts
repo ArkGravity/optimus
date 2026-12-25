@@ -321,7 +321,14 @@ describe('dashboard for a database-only user with assets but no visible runs', (
         cloudKeyApi: { list: page(0) }, kubeconfigApi: { list: page(0) }, sshKeyApi: { list: page(0) },
         assetsAccountApi: { list: page(0) }, assetsResourceApi: { listInstances: page(0), listDatabases: page(3) },
         clusterApi: { list: page(0) }, dockerHostApi: { list: page(0) }, appsApplicationApi: { list: page(0) },
-        assetsSyncApi: { listRuns: page(0) }, auditApi: { list: page(0) },
+        assetsSyncApi: {
+          listRuns: page(0),
+          getRoundSummary: vi.fn().mockResolvedValue({
+            as_of: '2026-12-25T10:00:00Z', accounts: 0, missing: 0, legacy: 0, prior_revision: 0, failed: 0, partial: 0,
+            running: 0, complete: 0, progress: { succeeded: 0, planned: 0 }, newest_complete_at: null, oldest_complete_at: null,
+          }),
+        },
+        auditApi: { list: page(0) },
       },
     } })
     await flushPromises()
