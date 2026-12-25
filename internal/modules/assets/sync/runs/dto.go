@@ -38,9 +38,9 @@ type ListQuery struct {
 	StartedAfter string `form:"started_after"`
 	// RoundID is a pointer so an explicit round_id=0 (no head) is told from
 	// an omitted one.
-	RoundID      *uint64 `form:"round_id"`
-	Page         int    `form:"page,default=1" binding:"min=1"`
-	Size         int    `form:"size,default=20" binding:"min=1,max=200"`
+	RoundID *uint64 `form:"round_id"`
+	Page    int     `form:"page,default=1" binding:"min=1"`
+	Size    int     `form:"size,default=20" binding:"min=1,max=200"`
 }
 
 // ListFilter is the validated repository input. StartedAfter is parsed once by
@@ -57,8 +57,8 @@ type ListFilter struct {
 	// children; any other id, zero included, yields an empty page.
 	RoundID    uint64
 	HasRoundID bool
-	Page    int
-	Size    int
+	Page       int
+	Size       int
 }
 
 // ListPage is a page of runs derived at AsOf.
