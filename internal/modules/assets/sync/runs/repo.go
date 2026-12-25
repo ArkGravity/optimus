@@ -320,11 +320,64 @@ WHERE r.id = ? AND r.status = 'running' AND r.attempt = ? AND NOT (`+expired+`)`
 	return nil
 }
 
-func (r *Repo) Prune(ctx context.Context, olderThanDays int) (int64, error) {
-	if olderThanDays <= 0 {
+// PruneBatch is the most roots one prune transaction deletes.
+const PruneBatch = 500
+
+// pruneBatchDeleted is a test seam, nil in production, called after each
+// non-empty prune batch with its branch ("rounds" or "legacy").
+var pruneBatchDeleted func(branch string, n int64)
+
+// Prune deletes whole rounds by their newest run, against a database cutoff
+// (clock_timestamp() - retentionDays). Round branch: closed planning heads
+// with no running child whose GREATEST(head.started_at,
+// max(child.started_at)) is before the cutoff; their children go with them
+// (ON DELETE CASCADE). Legacy branch: rows without round provenance
+// (round_version IS NULL) started before the cutoff and not running. Open
+// rounds, straddling rounds and round rows outside a closed root are kept;
+// unit fences are never touched. Each batch of PruneBatch roots is its own
+// transaction. The count is roots and legacy rows deleted, not cascaded
+// children.
+func (r *Repo) Prune(ctx context.Context, retentionDays int) (int64, error) {
+	if retentionDays <= 0 {
 		return 0, nil
 	}
-	cutoff := time.Now().AddDate(0, 0, -olderThanDays)
-	result := r.db.WithContext(ctx).Where("started_at < ?", cutoff).Delete(&models.AssetsSyncRun{})
-	return result.RowsAffected, result.Error
+	if r.db == nil {
+		return 0, errors.New("sync run repository has no database")
+	}
+	branches := []struct{ name, sql string }{
+		{"rounds", `WITH roots AS (
+  SELECT h.id FROM assets_sync_runs h
+  WHERE h.resource_type = 'planning' AND h.parent_run_id IS NULL AND h.closed_at IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM assets_sync_runs c WHERE c.parent_run_id = h.id AND c.status = 'running')
+    AND GREATEST(h.started_at, (SELECT max(c.started_at) FROM assets_sync_runs c WHERE c.parent_run_id = h.id))
+        < clock_timestamp() - make_interval(days => ?)
+  ORDER BY h.id LIMIT ? FOR UPDATE OF h SKIP LOCKED)
+DELETE FROM assets_sync_runs d USING roots WHERE d.id = roots.id`},
+		{"legacy", `WITH old AS (
+  SELECT l.id FROM assets_sync_runs l
+  WHERE l.round_version IS NULL AND l.status <> 'running'
+    AND l.started_at < clock_timestamp() - make_interval(days => ?)
+  ORDER BY l.id LIMIT ? FOR UPDATE OF l SKIP LOCKED)
+DELETE FROM assets_sync_runs d USING old WHERE d.id = old.id`},
+	}
+	var total int64
+	for _, branch := range branches {
+		for {
+			if err := ctx.Err(); err != nil {
+				return total, err
+			}
+			result := r.db.WithContext(ctx).Exec(branch.sql, retentionDays, PruneBatch)
+			if result.Error != nil {
+				return total, result.Error
+			}
+			if result.RowsAffected == 0 {
+				break
+			}
+			total += result.RowsAffected
+			if pruneBatchDeleted != nil {
+				pruneBatchDeleted(branch.name, result.RowsAffected)
+			}
+		}
+	}
+	return total, nil
 }

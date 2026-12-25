@@ -73,6 +73,9 @@ type Module struct {
 // reported as interrupted by the sync health read.
 const healthRunningGrace = 5 * time.Minute
 
+// runReaper is replaced by tests; production uses the blocking reaper loop.
+var runReaper = assetsync.RunReaper
+
 func Wire(rootCtx context.Context, in Input) *Module {
 	moduleCtx, cancel := context.WithCancel(rootCtx)
 	accountService := account.NewService(account.NewRepo(in.DB), in.Audit, in.CredentialsConsumer)
@@ -104,6 +107,14 @@ func Wire(rootCtx context.Context, in Input) *Module {
 	}
 	module.accountHandler = account.NewHandler(accountService)
 	module.accountHandler.SetTriggerSync(newManualSyncTrigger(moduleCtx, accountService, engine, in.Logger, &module.workers, accountTimeout))
+	// The reaper runs at start (asynchronously, never blocking startup) and
+	// every ReapInterval; shutdown waits for it with the other workers.
+	if module.workers.add() {
+		go func() {
+			defer module.workers.done()
+			runReaper(moduleCtx, engine, in.Logger, assetsync.ReapInterval)
+		}()
+	}
 	module.CronScheduler = assetsync.StartScheduler(moduleCtx, assetsync.Config{
 		SyncCron:          in.Config.SyncCron,
 		StartupDelay:      in.Config.SyncStartupDelay,
@@ -138,8 +149,8 @@ func providerRegistry(in Input, timeout time.Duration) *assetsync.Registry {
 	return registry
 }
 
-// Shutdown cancels scheduled and manual sync work, then waits for both to
-// release their locks before the composition root closes the database.
+// Shutdown cancels scheduled and manual sync work and the reaper, then waits
+// for them to release their locks before the composition root closes the database.
 func (m *Module) Shutdown(ctx context.Context) error {
 	m.workers.close()
 	m.cancel()

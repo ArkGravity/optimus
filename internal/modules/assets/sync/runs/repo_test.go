@@ -55,8 +55,13 @@ func TestRepoInsertFinishAndPrune(t *testing.T) {
 	require.Error(t, finishForTest(t, gdb, id, FinishRequest{Status: "failed"}))
 	require.Error(t, finishForTest(t, gdb, id+999, FinishRequest{Status: "failed"}))
 
-	require.NoError(t, gdb.Model(&row).Update("started_at", time.Now().AddDate(0, 0, -31)).Error)
+	// Only closed rounds are pruned, by DB time.
+	require.NoError(t, gdb.Exec(`UPDATE assets_sync_runs SET started_at = clock_timestamp() - interval '31 days' WHERE id = ?`, id).Error)
 	pruned, err := repo.Prune(context.Background(), 30)
+	require.NoError(t, err)
+	require.Zero(t, pruned, "an open round is never pruned")
+	require.NoError(t, gdb.Exec(`UPDATE assets_sync_runs SET closed_at = clock_timestamp(), close_reason = 'completed' WHERE id = ?`, id).Error)
+	pruned, err = repo.Prune(context.Background(), 30)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, pruned)
 }

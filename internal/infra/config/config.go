@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"strings"
 	"time"
@@ -163,6 +164,15 @@ func (c *Config) ValidateStrict() error {
 	}
 	if c.Assets.AWSRequestTimeout <= 0 {
 		return errors.New("assets.aws_request_timeout must be > 0")
+	}
+	// Pruning deletes whole closed rounds by their newest run; retention must
+	// outlast two round timeouts (days x 24h > 2 x timeout, compared as
+	// timeout >= days x 12h). Days beyond the guard would overflow and exceed
+	// every representable timeout.
+	const maxRetentionDays = int(math.MaxInt64 / int64(12*time.Hour))
+	if c.Assets.SyncRunRetentionDays < maxRetentionDays &&
+		c.Assets.SyncTimeout >= time.Duration(c.Assets.SyncRunRetentionDays)*12*time.Hour {
+		return errors.New("assets.sync_run_retention_days must exceed twice assets.sync_timeout")
 	}
 	return nil
 }

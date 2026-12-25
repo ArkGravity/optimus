@@ -54,6 +54,10 @@ type Engine struct {
 	// resolveOutcome resolves an unknown publish commit from the attempt's
 	// run row; it defaults to runs.Repo.ResolveUnitOutcome.
 	resolveOutcome func(ctx context.Context, runID uint64, attempt int64) (runs.Resolution, string, error)
+	// reapFn and pruneFn default to the runs repository; unit tests replace
+	// them.
+	reapFn  func(context.Context) (runs.ReapResult, error)
+	pruneFn func(context.Context, int) (int64, error)
 }
 
 // SetLogger enables operator diagnostics for failed sync units. A nil logger
@@ -203,8 +207,18 @@ func (e *Engine) recordLockedSkip(ctx context.Context, accountID uint64, trigger
 	return nil
 }
 
+// PruneSyncRuns reaps expired runs first, so rounds that only expired are
+// closed and become prunable, then prunes whole rounds. A failed reaper pass
+// prunes nothing.
 func (e *Engine) PruneSyncRuns(ctx context.Context, days int) (int64, error) {
-	count, err := e.runs.Prune(ctx, days)
+	if _, err := e.ReapExpiredRuns(ctx); err != nil {
+		return 0, err
+	}
+	prune := e.pruneFn
+	if prune == nil {
+		prune = e.runs.Prune
+	}
+	count, err := prune(ctx, days)
 	if err != nil {
 		return 0, safeDatabaseError()
 	}
