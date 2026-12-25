@@ -570,9 +570,9 @@ visibility map) can slow it; normal autovacuum suffices.
 **Rounds and storage model:** 20 accounts × 5 regions × 4 AWS types (20
 units per round), a round every 15 minutes for 90 days: 172,800 heads and
 3,390,735 children (planning failures have no children; ids interleave a head
-with its children as admission does). About 1 round in 5 is partial.
+with its children as admission does). About 2 rounds in 5 are partial.
 
-- `assets_sync_runs`: heap 852 MiB, TOAST 0, indexes 688 MiB (with the
+- `assets_sync_runs`: heap 855 MiB, TOAST 0, indexes 690 MiB (with the
   final counts and the covering rounds index; 847 / 675 MiB before).
   `planned_units` (`sum(pg_column_size)`) is 150 MiB (157 MB, 910 B per
   planned head), under the 200 MB threshold: **`planned_units` stays**; no
@@ -580,11 +580,16 @@ with its children as admission does). About 1 round in 5 is partial.
 
 | Read (total, page) | p50 / p95 | Budget |
 | --- | --- | --- |
-| `GET /sync-rounds` (172,800, 20) | 32 / 35 ms | ≤ 100 ms |
-| `GET /sync-rounds?latest=true` (20, 20) | 3 / 6 ms | ≤ 100 ms |
-| `GET /sync-rounds?state=partial` (34,955, 20) | 70 / 78 ms | ≤ 100 ms |
-| `GET /sync-rounds?latest=true&state=complete` (10, 10) | 4 / 8 ms | ≤ 100 ms |
-| `GET /sync-rounds/summary` (20 accounts) | 3 / 6 ms | ≤ 100 ms |
+| `GET /sync-rounds` (172,800, 20) | 29 / 33 ms | ≤ 100 ms |
+| `GET /sync-rounds?latest=true` (20, 20) | 3 / 7 ms | ≤ 100 ms |
+| `GET /sync-rounds?state=partial` (65,195, 20) | 71 / 77 ms | ≤ 100 ms |
+| `GET /sync-rounds?latest=true&state=complete` (10, 10) | 3 / 7 ms | ≤ 100 ms |
+| `GET /sync-rounds/summary` (20 accounts) | 3 / 5 ms | ≤ 100 ms |
+
+Re-measured after the latest head became an explicit `COALESCE(newest round
+head, newest legacy head)` lookup (two index probes and one primary-key read
+per account) instead of `UNION ALL … LIMIT 1`; the latest reads did not
+change measurably.
 
 The first recording (heads selected by `DISTINCT ON` over every head, a
 count needing heap visits, JIT on) gave 1.5 s / 0.73 s / 18 s / 1.0 s / 0.55 s.
@@ -617,15 +622,15 @@ dbtest asserts stored-path = live-path reads for every head shape and state
 filter.
 
 **Write path** on the rounds dataset (final 00027; client time, one
-statement round trip through the port forward is 0.5 ms p50):
+statement round trip through the port forward is 0.33 ms p50):
 
 | Step | p50 / p95 | Budget |
 | --- | --- | --- |
-| planning insert | 0.67 / 1.57 ms | p50 < 1 ms (p95 recorded) |
-| child insert (admission guard) | 0.77 / 1.46 ms | p50 < 1 ms (p95 recorded) |
-| settlement (guarded unit success, in the transaction) | 0.98 / 1.97 ms | p50 < 1 ms (p95 recorded) |
-| closure (plan target, not a spec budget; now also stores the final counts: 2.41 / 2.85 ms) | 2.29 / 5.14 ms | < 1 ms target |
-| fenced empty publish (lock, fence, verify, advance, settle, commit) | 4.8 / 11.9 ms | reference |
+| planning insert | 0.73 / 0.89 ms | p50 < 1 ms (p95 recorded) |
+| child insert (admission guard) | 0.62 / 0.93 ms | p50 < 1 ms (p95 recorded) |
+| settlement (guarded unit success, in the transaction) | 0.76 / 1.14 ms | p50 < 1 ms (p95 recorded) |
+| closure (plan target, not a spec budget; stores the final counts) | 2.04 / 3.04 ms | < 1 ms target |
+| fenced empty publish (lock, fence, verify, advance, settle, commit) | 3.69 / 4.77 ms | reference |
 
 The acceptance metric (spec budget, amended 2026-12-25) is write overhead
 p50 < 1 ms, enforced in instrumentation-free runs; p95 is recorded, not
@@ -639,16 +644,20 @@ classify a refusal (expiry first), two statements instead of three (1.07 ms
 
 **Reaper and prune** (rounds dataset):
 
-- Reaper probe with nothing to reap: 4 / 5 ms (was 1.4 s / 2.2 s: pass 2
+- Reaper probe with nothing to reap: 3 / 6 ms (was 1.4 s / 2.2 s: pass 2
   scanned every row in id order). Kept: `idx_assets_sync_runs_open_heads
   ON assets_sync_runs(id) WHERE resource_type = 'planning' AND planned_units
   IS NOT NULL AND closed_at IS NULL`. Pass 1 uses the running index.
-- One 500-row batch, pass 1: about 13 ms; pass 2: about 21 ms (batch
+- One 500-row batch, pass 1: about 14 ms; pass 2: about 39 ms, which
+  includes storing the final counts of the 500 heads it closes (batch
   duration net of the probe, which is the batch transaction's lock hold).
-- Prune with 500 eligible roots (10,220 rows): 2.0 / 2.2 s per call; the
-  rounds batch statement alone (its lock hold) 0.64 s; a call with nothing
-  eligible 1.45 / 1.58 s (rounds branch about 0.56 s of heap visits over the
-  heads, legacy branch a 0.55 s sequential scan). The rounds branch repeats
+- Prune with 500 eligible roots (10,220 rows), including the latest-head
+  guard (a newer non-skipped round head must exist; an index-only probe of
+  the rounds index per candidate): 1.8 / 2.2 s per call; the rounds batch
+  statement alone (its lock hold) 0.49 s; a call with nothing eligible
+  0.78 / 0.83 s (first recording without the guard: 2.0 / 2.2 s, 0.64 s and
+  1.45 / 1.58 s, with the rounds branch about 0.56 s of heap visits over the
+  heads and the legacy branch a 0.55 s sequential scan). The rounds branch repeats
   the cutoff on `h.started_at` (implied by the `GREATEST` condition), which
   stops the per-head child subquery for recent heads (4.7 s → 0.56 s). Prune
   runs once a day; no prune index.

@@ -479,16 +479,22 @@ WHERE h.closed_at IS NOT NULL AND c.status = 'success' AND c.expires_at < now() 
 	require.NoError(t, gdb.Raw(`SELECT id FROM assets_sync_runs WHERE resource_type = 'planning' AND status = 'success' AND closed_at IS NOT NULL
   AND expires_at < now() - interval '1 hour' ORDER BY id DESC LIMIT ?`, runs.ReapBatch).Scan(&openHeads).Error)
 	require.Len(t, openHeads, runs.ReapBatch)
+	// Reopening clears the stored final counts too (a closed head stores
+	// all of them or none, ck_assets_sync_run_final); the reaper's closure
+	// stores them again.
+	const reopenHeads = `UPDATE assets_sync_runs SET closed_at = NULL, close_reason = NULL,
+  final_planned = NULL, final_succeeded = NULL, final_empty = NULL, final_failed = NULL, final_interrupted = NULL, final_omitted = NULL
+WHERE id IN ?`
 	var pass2 []time.Duration
 	for i := 0; i < iterations; i++ {
-		require.NoError(t, gdb.Exec(`UPDATE assets_sync_runs SET closed_at = NULL, close_reason = NULL WHERE id IN ?`, openHeads).Error)
+		require.NoError(t, gdb.Exec(reopenHeads, openHeads).Error)
 		d, res := timeReap(t, repo)
 		require.Equal(t, runs.ReapResult{Heads: runs.ReapBatch}, res)
 		pass2 = append(pass2, d)
 	}
 	p50, p95 = quantiles(pass2)
 	rep.printf("- pass 2, one batch of %d expired open heads (+ empty probes): p50 %s, p95 %s; batch (lock hold) ≈ p50 %s", runs.ReapBatch, ms(p50), ms(p95), ms(p50-pp50))
-	require.NoError(t, gdb.Exec(`UPDATE assets_sync_runs SET closed_at = NULL, close_reason = NULL WHERE id IN ?`, openHeads).Error)
+	require.NoError(t, gdb.Exec(reopenHeads, openHeads).Error)
 	expired, expiredArgs := "COALESCE(r.expires_at, r.started_at + make_interval(secs => ?)) <= clock_timestamp()", []any{runs.DefaultLegacyBound.Seconds()}
 	rep.plan("reaper pass 1 select (500 eligible)", explain(t, gdb, `SELECT r.id FROM assets_sync_runs r
 WHERE r.status = 'running' AND (`+expired+`) ORDER BY r.id LIMIT 500 FOR UPDATE OF r SKIP LOCKED`, expiredArgs...))
@@ -497,6 +503,10 @@ WHERE r.resource_type = 'planning' AND r.status = 'success' AND r.planned_units 
   AND NOT EXISTS (SELECT 1 FROM assets_sync_runs c WHERE c.parent_run_id = r.id AND c.status = 'running')
 ORDER BY r.id LIMIT 500 FOR UPDATE OF r SKIP LOCKED`
 	rep.plan("reaper pass 2 select (500 eligible)", explain(t, gdb, pass2SQL, expiredArgs...))
+	// Close them again through the reaper (storing the final counts), then
+	// restore the fixture's closure time and reason.
+	_, res := timeReap(t, repo)
+	require.Equal(t, runs.ReapResult{Heads: runs.ReapBatch}, res)
 	require.NoError(t, gdb.Exec(`UPDATE assets_sync_runs SET closed_at = started_at + interval '3 minutes', close_reason = 'completed' WHERE id IN ?`, openHeads).Error)
 	rep.plan("reaper pass 2 select (probe, none eligible)", explain(t, gdb, pass2SQL, expiredArgs...))
 
@@ -536,17 +546,24 @@ WHERE id IN ? OR parent_run_id IN ?`, oldRoots, oldRoots).Error)
 	rep.printf("- one batch of %d roots (%d rows with children; + empty rounds and legacy probes): p50 %s, p95 %s", runs.PruneBatch, staged, ms(p50), ms(p95))
 	rounds := `WITH roots AS (
   SELECT h.id FROM assets_sync_runs h
-  WHERE h.resource_type = 'planning' AND h.parent_run_id IS NULL AND h.closed_at IS NOT NULL
+  WHERE h.resource_type = 'planning' AND h.parent_run_id IS NULL AND h.closed_at IS NOT NULL AND h.round_version IS NOT NULL
     AND h.started_at < clock_timestamp() - make_interval(days => ?)
     AND NOT EXISTS (SELECT 1 FROM assets_sync_runs c WHERE c.parent_run_id = h.id AND c.status = 'running')
     AND GREATEST(h.started_at, (SELECT max(c.started_at) FROM assets_sync_runs c WHERE c.parent_run_id = h.id))
         < clock_timestamp() - make_interval(days => ?)
+    AND (h.status = 'skipped' OR EXISTS (SELECT 1 FROM assets_sync_runs n
+      WHERE n.cloud_account_id = h.cloud_account_id AND n.resource_type = 'planning' AND n.parent_run_id IS NULL
+        AND n.status <> 'skipped' AND n.round_version IS NOT NULL AND n.id > h.id))
   ORDER BY h.id LIMIT ? FOR UPDATE OF h SKIP LOCKED)
 DELETE FROM assets_sync_runs d USING roots WHERE d.id = roots.id`
 	legacy := `WITH old AS (
   SELECT l.id FROM assets_sync_runs l
   WHERE l.round_version IS NULL AND l.status <> 'running'
     AND l.started_at < clock_timestamp() - make_interval(days => ?)
+    AND NOT (l.resource_type = 'planning' AND l.parent_run_id IS NULL AND l.status <> 'skipped'
+      AND NOT EXISTS (SELECT 1 FROM assets_sync_runs n
+      WHERE n.cloud_account_id = l.cloud_account_id AND n.resource_type = 'planning' AND n.parent_run_id IS NULL
+        AND n.status <> 'skipped' AND (n.round_version IS NOT NULL OR n.id > l.id)))
   ORDER BY l.id LIMIT ? FOR UPDATE OF l SKIP LOCKED)
 DELETE FROM assets_sync_runs d USING old WHERE d.id = old.id`
 	rep.plan("prune rounds branch (500 eligible; rolled back)", explain(t, gdb, rounds, retention, retention, runs.PruneBatch))
