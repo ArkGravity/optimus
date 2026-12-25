@@ -6,16 +6,18 @@ export interface SummaryToneResult {
   tone: SummaryTone
   key: string
   params?: Record<string, unknown>
+  // Plural selector for messages with pipe plural forms.
+  count?: number
 }
 
 // Dashboard freshness from GET /assets/sync-rounds/summary. Precedence:
 // failed > partial > unknown (legacy > prior_revision > missing) > running >
 // complete. "Synced" only when every readable account is complete at its
 // current revision; zero readable accounts say nothing about freshness.
-export function summaryTone(s: SyncRoundSummary, formatTime: (iso: string) => string = iso => iso): SummaryToneResult {
+export function summaryTone(s: SyncRoundSummary, formatTime: (iso: string) => string): SummaryToneResult {
   if (s.accounts <= 0) return { tone: 'idle', key: 'dashboard.summary.no_visible_runs' }
-  if (s.failed > 0) return { tone: 'failed', key: 'dashboard.summary.failed', params: { n: s.failed } }
-  if (s.partial > 0) return { tone: 'partial', key: 'dashboard.summary.partial', params: { n: s.partial } }
+  if (s.failed > 0) return { tone: 'failed', key: 'dashboard.summary.failed', params: { n: s.failed }, count: s.failed }
+  if (s.partial > 0) return { tone: 'partial', key: 'dashboard.summary.partial', params: { n: s.partial }, count: s.partial }
   if (s.legacy > 0) return { tone: 'unknown', key: 'dashboard.summary.legacy' }
   if (s.prior_revision > 0) return { tone: 'unknown', key: 'dashboard.summary.prior_revision' }
   if (s.missing > 0) return { tone: 'unknown', key: 'dashboard.summary.missing' }

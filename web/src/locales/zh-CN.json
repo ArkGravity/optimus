@@ -345,8 +345,6 @@
       "regions": "区域",
       "enabled": "启用",
       "description": "描述",
-      "last_sync_at": "上次同步",
-      "last_sync_status": "上次状态",
       "actions": {
         "create": "新增云账号",
         "edit": "编辑",
@@ -364,7 +362,8 @@
       "scope_revision": "范围版本"
     },
     "cloud_accounts": {
-      "latest_run": "最近一次运行"
+      "latest_run": "最近一次运行",
+      "latest_status": "最近状态"
     },
     "resource": {
       "instance": {

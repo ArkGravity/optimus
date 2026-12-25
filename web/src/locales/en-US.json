@@ -345,8 +345,6 @@
       "regions": "Regions",
       "enabled": "Enabled",
       "description": "Description",
-      "last_sync_at": "Last sync",
-      "last_sync_status": "Last status",
       "actions": {
         "create": "New cloud account",
         "edit": "Edit",
@@ -364,7 +362,8 @@
       "scope_revision": "Scope revision"
     },
     "cloud_accounts": {
-      "latest_run": "Latest run"
+      "latest_run": "Latest run",
+      "latest_status": "Latest status"
     },
     "resource": {
       "instance": {
@@ -1675,8 +1674,8 @@
     "unavailable": "Unavailable",
     "summary": {
       "synced": "Synced {time}",
-      "partial": "Partially synced: {n} accounts incomplete",
-      "failed": "Sync failed: {n} accounts",
+      "partial": "Partially synced: {n} account incomplete | Partially synced: {n} accounts incomplete",
+      "failed": "Sync failed: {n} account | Sync failed: {n} accounts",
       "legacy": "Unknown (recorded before rounds)",
       "prior_revision": "Scope changed, not yet synced",
       "missing": "Never synced in retention",

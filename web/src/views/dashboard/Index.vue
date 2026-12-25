@@ -197,11 +197,12 @@ const showActivity = computed(() => auth.permissions.includes('system:audit:read
 const syncSummary = computed(() => {
   if (!showRuns.value || !roundSummary.value) return null
   const summary = roundSummary.value
-  const { tone, key, params } = summaryTone(summary, ago)
+  const { tone, key, params, count } = summaryTone(summary, ago)
   const progress = tone !== 'running' && summary.running > 0
     ? t('dashboard.summary.running', runningParams(summary))
     : ''
-  return { tone, text: t(key, params ?? {}), progress }
+  const text = count === undefined ? t(key, params ?? {}) : t(key, params ?? {}, count)
+  return { tone, text, progress }
 })
 
 function formatCount(value: number | null | undefined): string {

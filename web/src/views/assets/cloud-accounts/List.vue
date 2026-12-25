@@ -208,7 +208,7 @@ const columns = computed(() => [
   { key: 'regions_count', title: t('assets.account.regions'), dataIndex: 'regions_count' },
   { key: 'enabled', title: t('assets.account.enabled') },
   { key: 'last_sync_at', title: t('assets.cloud_accounts.latest_run') },
-  { key: 'last_sync_status', title: t('assets.account.last_sync_status') },
+  { key: 'last_sync_status', title: t('assets.cloud_accounts.latest_status') },
   { key: 'last_round', title: t('assets.sync_rounds.round') },
   { key: 'actions', title: '', width: 240 },
 ])

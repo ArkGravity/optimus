@@ -202,20 +202,24 @@ describe('CloudAccount List', () => {
       return wrapper
     }
 
-    it('relabels the latest-run column', async () => {
+    it('relabels the latest-run columns', async () => {
       const wrapper = await mountRow(row, [])
       const columns = wrapper.findComponent(ATable).props('columns') as { key: string; title: string }[]
       expect(columns.find(column => column.key === 'last_sync_at')?.title).toBe('assets.cloud_accounts.latest_run')
+      expect(columns.find(column => column.key === 'last_sync_status')?.title).toBe('assets.cloud_accounts.latest_status')
     })
 
-    it.each([
-      { name: 'account-only reader', account: { ...row, can_view_sync_history: true }, permissions: ['assets:account:read'] },
-      { name: 'reader missing assets:resource:read', account: { ...row, can_view_sync_history: true }, permissions: ['assets:account:read', 'assets:sync:read'] },
-      { name: 'reader missing assets:sync:read', account: { ...row, can_view_sync_history: true }, permissions: ['assets:account:read', 'assets:resource:read'] },
-      { name: 'limited row', account: { id: 3, name: 'prod', provider: 'aws', limited: true, can_sync: false, can_manage: false }, permissions: syncCodes },
-      { name: 'whole reader with both codes but no round yet', account: { ...row, can_view_sync_history: true }, permissions: syncCodes },
-    ])('is hidden without last_round ($name)', async ({ account, permissions }) => {
-      const wrapper = await mountRow(account, permissions)
+    // The server omits last_round unless the caller holds both sync codes and
+    // reads the account whole; the component trusts that absence and never
+    // re-derives the rule from permissions.
+    it('trusts the API: no round cell when the payload omits last_round', async () => {
+      const wrapper = await mountRow({ ...row, can_view_sync_history: true }, syncCodes)
+      expect(wrapper.find('[data-testid="last-round-3"]').exists()).toBe(false)
+      expect(wrapper.find('.table-row').text()).not.toContain('assets.sync_rounds.state.')
+    })
+
+    it('renders a dash, not the round link, for a limited row carrying a leaked last_round', async () => {
+      const wrapper = await mountRow({ id: 3, name: 'prod', provider: 'aws', limited: true, can_sync: false, can_manage: false, last_round: lastRound }, syncCodes)
       expect(wrapper.find('[data-testid="last-round-3"]').exists()).toBe(false)
       expect(wrapper.find('.table-row').text()).not.toContain('assets.sync_rounds.state.')
     })
