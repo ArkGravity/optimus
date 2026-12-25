@@ -1,3 +1,4 @@
+import type { Component } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -38,14 +39,14 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function mountWith(component: unknown, locale: Locale, path: string, query: Record<string, string>, provide: Record<string, unknown>, extra: { props?: Record<string, unknown>; stubs?: Record<string, unknown> } = {}) {
+async function mountWith(component: Component, locale: Locale, path: string, query: Record<string, string>, provide: Record<string, unknown>, extra: { props?: Record<string, unknown>; stubs?: Record<string, unknown> } = {}) {
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuthStore().setPermissions(['assets:sync:read', 'assets:resource:read'])
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path, component: { template: '<div />' } }, { path: '/assets/sync/runs', component: { template: '<div />' } }] })
   await router.push({ path, query })
   await router.isReady()
-  const wrapper = mount(component as never, { attachTo: document.body, props: extra.props, global: {
+  const wrapper = mount(component, { attachTo: document.body, props: extra.props, global: {
     plugins: [pinia, router, makeI18n(locale)],
     provide: { assetsAccountApi: { list: vi.fn().mockResolvedValue({ items: [], total: 0 }) }, ...provide },
     components: { AInput: Input, AInputNumber: InputNumber, ASelect: Select, APagination: Pagination, AButton: Button },
