@@ -80,14 +80,14 @@ import type { LocationType, Provider, SyncRunResourceType, SyncRunState, SyncRun
 import { useListData, locationLabel } from '../components/use-asset-list'
 import { providerLabel, providerOptions } from '@/utils/cloud-provider'
 import { formatDateTime } from '@/utils/date-time'
-import { positiveId } from '../sync-rounds/rounds'
+import { positiveId, storedErrorKey } from '../sync-rounds/rounds'
 
 const { t, te } = useI18n()
 
 // Stored run messages are fixed English text; prefer the localized code text.
 function errorText(record: SyncRunSummary): string {
-  const key = `error.${record.error_code}`
-  return record.error_code && te(key) ? t(key) : record.error ?? ''
+  const key = record.error_code ? storedErrorKey(record.error_code) : ''
+  return key && te(key) ? t(key) : record.error ?? ''
 }
 const { has } = usePermission()
 const api = inject<AssetsSyncApi>('assetsSyncApi')!

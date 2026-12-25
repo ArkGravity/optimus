@@ -449,6 +449,9 @@
       }
     },
     "sync": {
+      "history_errors": {
+        "43101": "Superseded by a newer sync attempt"
+      },
       "title": "Sync Runs",
       "started_at": "Started",
       "finished_at": "Finished",
@@ -753,6 +756,7 @@
       "error_code": "code {code}"
     },
     "sync_rounds": {
+      "not_found": "This round does not exist or is no longer visible",
       "round": "Round",
       "round_title": "Round #{id}",
       "round_chip": "Round #{id}",

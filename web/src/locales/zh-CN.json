@@ -449,6 +449,9 @@
       }
     },
     "sync": {
+      "history_errors": {
+        "43101": "已被更新的同步尝试取代"
+      },
       "title": "同步运行记录",
       "started_at": "开始时间",
       "finished_at": "结束时间",
@@ -753,6 +756,7 @@
       "error_code": "错误码 {code}"
     },
     "sync_rounds": {
+      "not_found": "该同步轮次不存在或已不可见",
       "round": "轮次",
       "round_title": "轮次 #{id}",
       "round_chip": "轮次 #{id}",

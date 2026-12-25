@@ -67,3 +67,12 @@ export function coverageText(round: Pick<SyncRound, 'coverage' | 'succeeded' | '
   if (round.coverage == null) return '—'
   return `${round.succeeded}/${round.planned} (${Math.floor(round.coverage * 100)}%)`
 }
+
+// Locale key for an error code stored on a run. A stored 43101 marks a stale
+// attempt that a newer one superseded; it says nothing about a sync running
+// now, so it reads differently from the live manual-trigger refusal
+// (`error.43101`).
+const historyErrorCodes = new Set([43101])
+export function storedErrorKey(code: number): string {
+  return historyErrorCodes.has(code) ? `assets.sync.history_errors.${code}` : `error.${code}`
+}

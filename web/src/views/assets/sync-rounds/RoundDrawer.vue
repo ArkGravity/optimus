@@ -72,7 +72,7 @@ import { useI18n } from '@/hooks/useI18n'
 import type { RoundUnitState, SyncRoundDetail } from '@/types/assets'
 import { providerLabel } from '@/utils/cloud-provider'
 import { formatDateTime } from '@/utils/date-time'
-import { coverageText, roundStateColor, roundUnitStateColor } from './rounds'
+import { coverageText, roundStateColor, roundUnitStateColor, storedErrorKey } from './rounds'
 
 const props = defineProps<{ roundId?: number }>()
 const emit = defineEmits<{ close: [] }>()
@@ -120,7 +120,7 @@ function unitNote(state: RoundUnitState): string {
 // A unit identity is "<resource_type>/<location_type>/<location>".
 function unitResourceType(identity: string) { return identity.split('/')[0] }
 function errorText(code: number) {
-  const key = `error.${code}`
+  const key = storedErrorKey(code)
   return te(key) ? t(key) : t('assets.sync_health.error_code', { code })
 }
 function formatTime(value: string | null | undefined) { return formatDateTime(value ?? '', '—') }
