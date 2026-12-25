@@ -21,6 +21,8 @@ import { permissionDirective } from '@/directives/permission'
 import { installGuards } from '@/router/guards'
 import { staticRoutes } from '@/router/static-routes'
 import { useAuthStore } from '@/stores/auth'
+import { canOpenSection, type SectionAccess } from '@/utils/section-access'
+import { inventorySections, syncSections } from '@/views/assets/sections'
 import AppHeader from '../AppHeader.vue'
 import AppSidebar from '../AppSidebar.vue'
 
@@ -159,6 +161,7 @@ describe('assets menu matrix', () => {
             // /me/menus leaves Inventory out without resource read (no route);
             // the Sync Center route exists for everyone and the guard denies it.
             expect(router.currentRoute.value.name).toBe(base === '/assets/inventory' && !testCase.codes.includes(RESOURCE) ? 'catchall' : 'forbidden')
+            expect(assetItems).toEqual(testCase.sidebar)
             expect(requests.filter(url => url !== '/assets/scope')).toEqual([])
             return
           }
@@ -175,6 +178,35 @@ describe('assets menu matrix', () => {
           for (const url of requests) expect(permitted(url, testCase.codes), url).toBe(true)
           if (testCase.name === 'sync + resource') expect(requests.some(url => url.startsWith('/assets/cloud-accounts'))).toBe(false)
         })
+      }
+
+      // Opening a section route directly selects the same workspace menu and
+      // switcher tab as navigating to it; a denied one keeps the sidebar.
+      for (const [workspace, menuName, sections, expected] of [
+        ['/assets/inventory', 'menu.assets.inventory', inventorySections, testCase.inventory],
+        ['/assets/sync', 'menu.assets.sync_center', syncSections, testCase.sync],
+      ] as const) {
+        for (const section of sections as readonly (SectionAccess & { key: string; label: string })[]) {
+          const path = `${workspace}/${section.key}`
+          it(`renders ${path}`, async () => {
+            const { router, requests, wrapper: shell } = await open(testCase.codes, path)
+            const sidebar = shell.getComponent(AppSidebar)
+            const assetItems = sidebar.findAll('.ant-menu-item').map(item => item.text()).filter(text => text !== 'menu.dashboard')
+            expect(assetItems).toEqual(testCase.sidebar)
+            if (!canOpenSection(section, testCase.codes)) {
+              expect(router.currentRoute.value.name).toBe('forbidden')
+              expect(requests.filter(url => url !== '/assets/scope')).toEqual([])
+              return
+            }
+            expect(expected).not.toBeNull()
+            expect(router.currentRoute.value.path).toBe(path)
+            expect(shell.get('.ant-menu-item-selected').text()).toBe(menuName)
+            expect(shell.findAll('.section-tab').map(tab => tab.text())).toEqual(expected!.tabs)
+            if (expected!.tabs.length) expect(shell.get('.section-tab.is-active').text()).toBe(section.label)
+            else expect(shell.get('.page-title').text()).toBe(menuName)
+            for (const url of requests) expect(permitted(url, testCase.codes), url).toBe(true)
+          })
+        }
       }
     })
   }
