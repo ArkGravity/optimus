@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/ArkGravity/optimus/internal/infra/db"
 	"github.com/ArkGravity/optimus/internal/models"
@@ -598,4 +601,62 @@ func TestSearchMatching(t *testing.T) {
 		require.EqualValues(t, 4, total)
 		require.Len(t, rows, 4)
 	})
+}
+
+// statementRecorder keeps the interpolated SQL of every statement, in order.
+type statementRecorder struct {
+	logger.Interface
+	mu   sync.Mutex
+	sqls []string
+}
+
+func (r *statementRecorder) LogMode(logger.LogLevel) logger.Interface { return r }
+func (r *statementRecorder) Trace(_ context.Context, _ time.Time, fc func() (string, int64), _ error) {
+	sql, _ := fc()
+	r.mu.Lock()
+	r.sqls = append(r.sqls, strings.TrimSpace(sql))
+	r.mu.Unlock()
+}
+
+// TestSearchDisablesJITPerTransaction: every search issues SET LOCAL jit =
+// off before its count and page statements, inside the read transaction, and
+// the setting does not leak to the session afterwards.
+func TestSearchDisablesJITPerTransaction(t *testing.T) {
+	gdb := startSearchDB(t)
+	key := dbtest.SeedCloudKey(t, gdb, "search-jit-key")
+	acct := dbtest.SeedCloudAccount(t, gdb, key.ID, "search-jit", "us-east-1")
+	require.NoError(t, gdb.Create(&models.AWSInstance{CloudAccountID: acct.ID, Region: "us-east-1", InstanceID: "i-jit", Name: "jit-web", PrivateIP: ip("10.7.0.1"), LastSeenAt: searchNow}).Error)
+	// One connection, so a leaked session setting would be visible below.
+	sqlDB, err := gdb.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	var before string
+	require.NoError(t, gdb.Raw("SHOW jit").Scan(&before).Error)
+	require.Equal(t, "on", before, "the test database keeps the PostgreSQL default")
+
+	rec := &statementRecorder{Interface: logger.Discard}
+	repo := query.NewRepo(gdb.Session(&gorm.Session{Logger: rec}))
+	for _, c := range []query.SearchCriteria{
+		{Family: "instance", Match: query.MatchText, Text: "jit"},
+		{Family: "instance", Match: query.MatchIP, IP: "10.7.0.1"},
+	} {
+		rec.mu.Lock()
+		rec.sqls = nil
+		rec.mu.Unlock()
+		rows, total := searchRows(t, repo, scope.System(), c)
+		require.EqualValues(t, 1, total)
+		require.Len(t, rows, 1)
+		rec.mu.Lock()
+		sqls := append([]string{}, rec.sqls...)
+		rec.mu.Unlock()
+		// GORM logs BEGIN/COMMIT only through the driver, so the recorded
+		// statements are exactly the three inside the transaction.
+		require.Len(t, sqls, 3, "%v", sqls)
+		require.Equal(t, "SET LOCAL jit = off", sqls[0])
+		require.True(t, strings.HasPrefix(sqls[1], "SELECT count(*)"), sqls[1])
+		require.True(t, strings.HasPrefix(sqls[2], "SELECT id, provider,"), sqls[2])
+	}
+	var after string
+	require.NoError(t, gdb.Raw("SHOW jit").Scan(&after).Error)
+	require.Equal(t, before, after, "SET LOCAL must not change the session setting")
 }
