@@ -91,8 +91,12 @@ and Sync Runs. Optimus never creates, changes or deletes cloud resources.
 - Aliyun RDS tags come from `ListTagResources` (`ResourceType=INSTANCE`,
   `ResourceId` batches of 50, `NextToken` followed with a page bound) after
   the region's instance list completes; an empty list makes no call. A missing
-  `TagResources` set, a foreign `ResourceId`, a repeated token or a malformed
-  entry is `43210`. A `43202` denial on any batch degrades the whole unit:
+  `TagResources` set, a foreign `ResourceId`, a repeated token, more than 100
+  pages per batch or a malformed entry is `43210`. An entry is malformed when
+  its `TagKey` is missing, null or empty, its `TagValue` is missing or null
+  (an empty value arrives as `""`; omission is never read as empty), or its
+  `ResourceType` is present but neither `INSTANCE` nor
+  `ALIYUN::RDS::INSTANCE` (case-insensitive; absent is accepted). A `43202` denial on any batch degrades the whole unit:
   every row is published with `{}` tags and `tags_observed_at` NULL (earlier
   batches are discarded) and the snapshot carries a payload-free
   `SafeWarning{Code, NativeCode, Site}`; any other error fails the unit. Only
@@ -129,7 +133,9 @@ and Sync Runs. Optimus never creates, changes or deletes cloud resources.
   inferred from the tag map: every collector row carries an in-memory
   `TagsObserved` flag (never persisted), and publishers write the publish's
   `last_seen_at` when it is true and `NULL` when false, on insert, conflict
-  update and reactivation alike. Inline-tag collectors (EC2, RDS `TagList`,
+  update and reactivation alike. `NULL` therefore means no tag evidence for
+  the current snapshot, not that tags were never read: legacy rows can carry
+  earlier tags, and a later denied Aliyun RDS read clears earlier evidence. Inline-tag collectors (EC2, RDS `TagList`,
   ECS, VPC, vSwitch, Aliyun security groups, GCP instance labels, Cloud SQL
   `userLabels`) always set it; Aliyun RDS sets it only when its tag read
   succeeds (see Synchronization). A failed unit publishes nothing, so rows keep
@@ -255,7 +261,9 @@ nothing. Role grants apply even when that role carries no asset function code.
   writes it back. Auto resolution: a full `provider:family:id` key →
   `asset_key` (another family's key is an empty page; bare numbers are text,
   never legacy AWS row IDs), an IP → `ip` (IPv4-mapped unmapped), a canonical
-  prefix → `cidr` (host bits set is `CodeValidation`, except in text mode),
+  prefix → `cidr` (host bits set is `CodeValidation`, except in text mode; an
+  IPv4-mapped prefix such as `::ffff:10.0.0.0/104` becomes its IPv4 prefix,
+  as does an explicit `cidr`),
   a single `k=v` with a non-empty key → `tag_pair` (exact), else `text`
   (`name`/`native_id`/tag key or value `ILIKE` with `\ % _` escaped and
   `ESCAPE '\'`, or region/zone/location equal to `lower(q)`). IP is equality
@@ -266,7 +274,8 @@ nothing. Role grants apply even when that role carries no asset function code.
   The predicate is compiled apart and passed to `scopedWhere` with an empty
   `Filter.Q`, over a narrow per-family relation (identity, tags,
   `tags_observed_at`, derived `addresses`/`cidrs`, subnet `network_ref`);
-  count and page share one `REPEATABLE READ` read-only transaction. No
+  count and page share one `REPEATABLE READ` read-only transaction with
+  `SET LOCAL jit = off`, and the page selects only the result columns. No
   deleted rows, no `include_deleted`; families outside the scope, or
   criteria that cannot match the family, run no SQL. `project_id` is trimmed
   by the same `hideAccountIdentity` helper as the lists and filters through
@@ -358,37 +367,49 @@ Deliberate exceptions to the scope:
 
 Recorded on 2026-12-25 for Phase 1A with the opt-in harness
 `tests/explain` (`-tags dbtest`, runs only with `OPTIMUS_EXPLAIN=1`; writes
-the full plans to `OPTIMUS_EXPLAIN_OUT`): PostgreSQL `17-alpine` with default
-settings (`work_mem` 4 MB, JIT on) in dockertest on a 4 CPU / 6 GiB Colima
-VM, `scope.System()`, all data in shared buffers. Seed: 20 AWS accounts × 5
+the full plans to `OPTIMUS_EXPLAIN_OUT`, replaying the repository's
+`SET LOCAL` settings): PostgreSQL `17-alpine` with default settings
+(`work_mem` 4 MB, JIT enabled) in dockertest on a 4 CPU / 6 GiB Colima VM,
+`scope.System()`, all data in shared buffers. Seed: 20 AWS accounts × 5
 regions; `aws_instances` with N rows; about N `assets_sync_runs` (400 units
-plus planning, one run every 15 minutes, 1 in 17 failed, 1 in 5 empty). Times
-are the repository call over 30 runs (count and page together).
+plus planning, one run every 15 minutes). Run outcomes are staggered by unit
+and cycle (1 in 17 failed, 1 in 5 empty), so the newest attempts give 301
+`ok`, 75 `empty` and 24 `failed` units at both sizes (no `running` or
+`interrupted`). The harness asserts each read's total and page occupancy
+before timing it. Times are the repository call over 30 runs (count and
+page together).
 
-| Read | N = 5,000 p50 / p95 | N = 50,000 p50 / p95 | Plan at 50,000 |
+| Read (total, page) | N = 5,000 p50 / p95 | N = 50,000 p50 / p95 | Plan at 50,000 |
 | --- | --- | --- | --- |
-| Health, all accounts, page 1 | 31 / 36 ms | 430 / 444 ms | seq scan of 47,600 current-revision runs, `DISTINCT ON` sorts spill to temp (count 156 ms, page 287 ms) |
-| Health, one account | 4 / 6 ms | 24 / 41 ms | bitmap scan on `idx_assets_sync_runs_account_type` (2,499 rows) |
-| Health, `state=failed` | 26 / 28 ms | 357 / 380 ms | as all accounts; the state filter applies after the per-unit sorts |
-| Search instance, text | 62 / 70 ms | 578 / 647 ms | seq scan of all rows; the page statement builds the projection (NIC facts, addresses) for every row before the filter (join 309 ms, page 451 ms, count 145 ms) |
-| Search instance, IP | 1.24 / 1.35 s | 2.28 / 3.51 s | seq scan plus per-row address derivation; the estimated cost triggers JIT: about 0.45 s (count) + 0.75 s (page) compile time at both sizes |
-| Search instance, `k=v` | 3 / 5 ms | 10 / 12 ms | bitmap scan on the tags GIN index (500 rows) |
+| Health, all accounts, page 1 (400, 20) | 30 / 34 ms | 429 / 451 ms | seq scan of the current-revision runs, `DISTINCT ON` sorts spill to temp (count 157 ms, page 294 ms) |
+| Health, one account (20, 20) | 4 / 5 ms | 23 / 26 ms | bitmap scan on `idx_assets_sync_runs_account_type` |
+| Health, `state=failed` (24, 20) | 30 / 31 ms | 437 / 446 ms | as all accounts; the state filter applies after the per-unit sorts |
+| Search instance, text (1 / 11, ≤ 10) | 31 / 32 ms | 268 / 276 ms | seq scan of all rows; count 138 ms, page 140 ms |
+| Search instance, IP (1, 1) | 103 / 106 ms | 989 ms / 1.01 s | seq scan plus per-row address derivation (count 547 ms, page 544 ms); no JIT |
+| Search instance, `k=v` (50 / 500, 10) | 5 / 6 ms | 4 / 6 ms | bitmap scan on the tags GIN index |
 
-The planning array is a separate scan of about 2,380 planning runs (6 ms at
-50,000). Findings for 1B, deliberately not acted on in 1A (no index
-migration):
+Search runs `SET LOCAL jit = off` in its read transaction. With the same
+seed and settings but JIT left on, IP search took 1.17 / 1.22 s (5,000) and
+2.11 / 3.32 s (50,000): the derived address expressions push the estimated
+cost past the JIT thresholds, and compilation (about 0.4–0.6 s per
+statement) dominated. Text and `k=v` search were unchanged by JIT. The page
+statement selects only the result columns, so the derived `addresses` and
+`cidrs` arrays are no longer built for every row; text search at 50,000
+rows took 578 / 647 ms in the first recording, which still selected every
+column. Health plans never reach the JIT thresholds, so health keeps the
+default. The planning array is a separate scan of about 2,380 planning runs
+(7 ms at 50,000). Findings for 1B, deliberately not acted on in 1A (no
+index migration):
 
 - Health cost grows with retained runs per unit. The candidate index is
   `assets_sync_runs(cloud_account_id, scope_revision, resource_type,
   location_type, location, started_at DESC)`, which would let `DISTINCT ON`
   read each unit's newest rows instead of sorting every current-revision run.
-- IP search is dominated by JIT compilation, not by scanning; disabling JIT
-  for the search transaction (`SET LOCAL jit = off`) or lowering the derived
-  expression's cost is the first fix to evaluate, before any address index.
-- Text search scans every row of the family and builds the full projection
-  before filtering; a narrower relation for the predicate (or trigram
-  indexes) would be the next step once inventories reach tens of thousands
-  of rows per family.
+- IP search still derives every row's addresses to evaluate the predicate;
+  an address index (or a stored, indexed address array) is the next step
+  once inventories reach tens of thousands of rows per family.
+- Text search scans every row of the family; a narrower relation for the
+  predicate (or trigram indexes) would be the next step at the same scale.
 
 ## Decisions
 

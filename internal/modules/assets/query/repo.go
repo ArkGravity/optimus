@@ -118,7 +118,7 @@ type Base struct {
 	NativeStatus     string            `json:"native_status"`
 	Name             string            `json:"name"`
 	Tags             map[string]string `json:"tags"`
-	TagsObservedAt   *time.Time        `json:"tags_observed_at" extensions:"x-nullable"`
+	TagsObservedAt   *time.Time        `json:"tags_observed_at" extensions:"x-nullable"` // When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).
 	TagStatus        string            `json:"tag_status" enums:"observed,unknown,not_collected,not_applicable"`
 	LastSeenAt       time.Time         `json:"last_seen_at"`
 	Deleted          bool              `json:"deleted"`

@@ -247,6 +247,8 @@ definitions:
           type: string
         type: object
       tags_observed_at:
+        description: When the collector last read this row's tags; null means no tag
+          evidence for the current snapshot (stored tags may be historical).
         type: string
         x-nullable: true
       zone:
@@ -788,6 +790,8 @@ definitions:
           type: string
         type: object
       tags_observed_at:
+        description: When the collector last read this row's tags; null means no tag
+          evidence for the current snapshot (stored tags may be historical).
         type: string
         x-nullable: true
       zone:
@@ -859,6 +863,8 @@ definitions:
           type: string
         type: object
       tags_observed_at:
+        description: When the collector last read this row's tags; null means no tag
+          evidence for the current snapshot (stored tags may be historical).
         type: string
         x-nullable: true
       vpc_id:
@@ -942,6 +948,8 @@ definitions:
           type: string
         type: object
       tags_observed_at:
+        description: When the collector last read this row's tags; null means no tag
+          evidence for the current snapshot (stored tags may be historical).
         type: string
         x-nullable: true
       vpc_id:
@@ -1022,6 +1030,8 @@ definitions:
           type: string
         type: object
       tags_observed_at:
+        description: When the collector last read this row's tags; null means no tag
+          evidence for the current snapshot (stored tags may be historical).
         type: string
         x-nullable: true
       vpc_id:
@@ -1108,7 +1118,10 @@ definitions:
           type: string
         type: object
       tags_observed_at:
-        description: TagsObservedAt is when the tags were last read; null means never.
+        description: |-
+          TagsObservedAt is when the collector last read this row's tags; null
+          means no tag evidence for the current snapshot (stored tags may be
+          historical).
         type: string
         x-nullable: true
       vpc_id:
@@ -1181,7 +1194,10 @@ definitions:
         - not_applicable
         type: string
       tags_observed_at:
-        description: TagsObservedAt is when the tags were last read; null means never.
+        description: |-
+          TagsObservedAt is when the collector last read this row's tags; null
+          means no tag evidence for the current snapshot (stored tags may be
+          historical).
         type: string
         x-nullable: true
       vpc_id:
@@ -1394,6 +1410,8 @@ definitions:
           type: string
         type: object
       tags_observed_at:
+        description: When the collector last read this row's tags; null means no tag
+          evidence for the current snapshot (stored tags may be historical).
         type: string
         x-nullable: true
       vpc_id:
@@ -1458,6 +1476,8 @@ definitions:
           type: string
         type: object
       tags_observed_at:
+        description: When the collector last read this row's tags; null means no tag
+          evidence for the current snapshot (stored tags may be historical).
         type: string
         x-nullable: true
       vpc_id:

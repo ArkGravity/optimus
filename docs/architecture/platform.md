@@ -230,11 +230,12 @@ Feature areas are described in the other [architecture](README.md) documents.
   issue. Users with `assets:resource:read` (via `v-permission`) get an asset
   search box before the version: Enter opens
   `/assets/inventory/search?q=<trimmed>`, an empty box does nothing, and below
-  768 px it collapses to an icon that expands the input. `web/public/optimus-logo.svg` serves the sidebar, login and favicon
+  768 px it collapses to an icon that expands the input.
+  `web/public/optimus-logo.svg` serves the sidebar, login and favicon
   ([branding](../branding.md)). In section areas list cards have no title,
   create actions sit in the filter row and resource-type switches sit above
-  the toolbar. Only approved list state is kept
-  across navigation; see [workspace state](../workspace-tabs.md).
+  the toolbar. Only approved list state is kept across navigation; see
+  [workspace state](../workspace-tabs.md).
 
 ## Decisions
 

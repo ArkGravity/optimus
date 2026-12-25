@@ -41,7 +41,7 @@ type Summary struct {
 	PubliclyAccessible bool              `json:"publicly_accessible" extensions:"x-nullable"`
 	StorageGB          *int32            `json:"storage_gb,omitempty" extensions:"x-nullable" format:"int64"`
 	Tags               map[string]string `json:"tags"`
-	TagsObservedAt     *time.Time        `json:"tags_observed_at" extensions:"x-nullable"`
+	TagsObservedAt     *time.Time        `json:"tags_observed_at" extensions:"x-nullable"` // When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).
 	TagStatus          string            `json:"tag_status" enums:"observed,unknown,not_collected,not_applicable"`
 	LastSeenAt         time.Time         `json:"last_seen_at"`
 	Deleted            bool              `json:"deleted"`

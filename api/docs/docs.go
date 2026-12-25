@@ -8610,6 +8610,7 @@ const docTemplate = `{
                     }
                 },
                 "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
                     "type": "string",
                     "x-nullable": true
                 },
@@ -9396,6 +9397,7 @@ const docTemplate = `{
                     }
                 },
                 "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
                     "type": "string",
                     "x-nullable": true
                 },
@@ -9501,6 +9503,7 @@ const docTemplate = `{
                     }
                 },
                 "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
                     "type": "string",
                     "x-nullable": true
                 },
@@ -9625,6 +9628,7 @@ const docTemplate = `{
                     }
                 },
                 "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
                     "type": "string",
                     "x-nullable": true
                 },
@@ -9744,6 +9748,7 @@ const docTemplate = `{
                     }
                 },
                 "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
                     "type": "string",
                     "x-nullable": true
                 },
@@ -9872,7 +9877,7 @@ const docTemplate = `{
                     }
                 },
                 "tags_observed_at": {
-                    "description": "TagsObservedAt is when the tags were last read; null means never.",
+                    "description": "TagsObservedAt is when the collector last read this row's tags; null\nmeans no tag evidence for the current snapshot (stored tags may be\nhistorical).",
                     "type": "string",
                     "x-nullable": true
                 },
@@ -9980,7 +9985,7 @@ const docTemplate = `{
                     ]
                 },
                 "tags_observed_at": {
-                    "description": "TagsObservedAt is when the tags were last read; null means never.",
+                    "description": "TagsObservedAt is when the collector last read this row's tags; null\nmeans no tag evidence for the current snapshot (stored tags may be\nhistorical).",
                     "type": "string",
                     "x-nullable": true
                 },
@@ -10302,6 +10307,7 @@ const docTemplate = `{
                     }
                 },
                 "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
                     "type": "string",
                     "x-nullable": true
                 },
@@ -10396,6 +10402,7 @@ const docTemplate = `{
                     }
                 },
                 "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
                     "type": "string",
                     "x-nullable": true
                 },
