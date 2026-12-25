@@ -9,7 +9,9 @@
       </router-link>
     </template>
 
-    <a-alert v-if="failed" data-testid="round-error" type="error" :message="t('network.error')" show-icon class="u-mb-16">
+    <!-- The round is gone or not visible to this caller: retrying cannot help. -->
+    <a-alert v-if="notFound" data-testid="round-not-found" type="info" :message="t('assets.sync_rounds.not_found')" show-icon class="u-mb-16" />
+    <a-alert v-else-if="failed" data-testid="round-error" type="error" :message="t('network.error')" show-icon class="u-mb-16">
       <template #action>
         <a-button size="small" data-testid="round-retry" @click="load">{{ t('common.retry') }}</a-button>
       </template>
@@ -72,7 +74,11 @@ import { useI18n } from '@/hooks/useI18n'
 import type { RoundUnitState, SyncRoundDetail } from '@/types/assets'
 import { providerLabel } from '@/utils/cloud-provider'
 import { formatDateTime } from '@/utils/date-time'
+import { isBizError } from '@/utils/http-error'
 import { coverageText, roundStateColor, roundUnitStateColor, storedErrorKey } from './rounds'
+
+// GET /sync-rounds/:id answers 40401 for any id that is not a visible round.
+const NOT_FOUND = 40401
 
 const props = defineProps<{ roundId?: number }>()
 const emit = defineEmits<{ close: [] }>()
@@ -83,6 +89,7 @@ const api = inject<AssetsSyncApi>('assetsSyncApi')!
 const detail = ref<SyncRoundDetail | null>(null)
 const loading = ref(false)
 const failed = ref(false)
+const notFound = ref(false)
 let generation = 0
 let alive = true
 
@@ -93,6 +100,7 @@ async function load() {
   const current = () => alive && token === generation
   detail.value = null
   failed.value = false
+  notFound.value = false
   loading.value = false
   const id = props.roundId
   if (id === undefined) return
@@ -100,8 +108,10 @@ async function load() {
   try {
     const result = await api.getRound(id)
     if (current()) detail.value = result
-  } catch {
-    if (current()) failed.value = true
+  } catch (error) {
+    if (!current()) return
+    if (isBizError(error) && error.code === NOT_FOUND) notFound.value = true
+    else failed.value = true
   } finally {
     if (current()) loading.value = false
   }

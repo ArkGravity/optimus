@@ -12,7 +12,7 @@
       />
       <a-input-number
         v-else data-testid="rounds-account-id" :value="state.account_id" :min="1" :precision="0"
-        :placeholder="t('assets.filters.account_id')" :aria-label="t('assets.filters.account_id')" @change="setAccount"
+        :placeholder="t('assets.filters.account_id')" :aria-label="t('assets.filters.account_id')" @change="setAccountId"
       />
       <a-select
         data-testid="rounds-state" :value="state.state" :options="stateOptions" allow-clear
@@ -90,20 +90,25 @@ const canReadAccounts = computed(() => has('assets:account:read'))
 // All state lives in the URL; only well-formed values are read.
 const state = computed(() => readRoundsQuery(route.query))
 
-// Every change goes through the URL; the route watcher loads.
-function navigate(next: RoundsUrlState) {
-  void router.push({ path: route.path, query: writeRoundsQuery(next) })
+// Every change goes through the URL; the route watcher loads. Replace keeps
+// intermediate states (typing, page clamps) out of the history.
+function navigate(next: RoundsUrlState, replace = false) {
+  const target = { path: route.path, query: writeRoundsQuery(next) }
+  void (replace ? router.replace(target) : router.push(target))
 }
 // Filter changes return to the first page and close the drawer.
-function patch(values: Partial<RoundsUrlState>) { navigate({ ...state.value, ...values, page: 1, round: undefined }) }
+function patch(values: Partial<RoundsUrlState>, replace = false) { navigate({ ...state.value, ...values, page: 1, round: undefined }, replace) }
 function setProvider(value: Provider | undefined) {
   // Account options are per provider; a provider change clears the account.
   patch({ provider: value || undefined, account_id: value === state.value.provider ? state.value.account_id : undefined })
 }
-function setAccount(value: number | string | null | undefined) {
+function accountId(value: number | string | null | undefined) {
   const id = value == null || value === '' ? undefined : Number(value)
-  patch({ account_id: id !== undefined && Number.isSafeInteger(id) && id > 0 ? id : undefined })
+  return id !== undefined && Number.isSafeInteger(id) && id > 0 ? id : undefined
 }
+function setAccount(value: number | string | null | undefined) { patch({ account_id: accountId(value) }) }
+// The numeric input changes on every keystroke; each one replaces the entry.
+function setAccountId(value: number | string | null | undefined) { patch({ account_id: accountId(value) }, true) }
 function setState(value: RoundState | undefined) { patch({ state: value || undefined }) }
 function setLatest(event: { target: { checked: boolean } }) { patch({ latest: event.target.checked }) }
 function resetFilters() { navigate({ page: 1, size: state.value.size, latest: false }) }
@@ -146,6 +151,9 @@ async function load() {
     if (!current()) return
     items.value = result.items
     total.value = result.total
+    // The total shrank below the current page: go to the last valid page.
+    const last = Math.max(1, Math.ceil(result.total / state.value.size))
+    if (state.value.page > last) navigate({ ...state.value, page: last }, true)
   } catch {
     if (current()) failed.value = true
   } finally {

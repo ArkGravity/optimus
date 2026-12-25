@@ -6,6 +6,7 @@ import { Button, Checkbox, InputNumber, Pagination, Select } from 'ant-design-vu
 import enUS from '@/locales/en-US.json'
 import zhCN from '@/locales/zh-CN.json'
 import { useAuthStore } from '@/stores/auth'
+import { BizError } from '@/utils/http-error'
 import type { SyncRound, SyncRoundDetail, SyncRoundUnit } from '@/types/assets'
 import { choose, listStubs, pending } from '../../components/__tests__/resource-list-contract'
 import List from '../List.vue'
@@ -150,6 +151,31 @@ describe('sync rounds list', () => {
     expect(accountApi.list).not.toHaveBeenCalled()
   })
 
+  it('replaces, not pushes, the history entry while the account id is typed', async () => {
+    const { wrapper, router } = await setup({ permissions: ['assets:sync:read', 'assets:resource:read'] })
+    const push = vi.spyOn(router, 'push')
+    const replace = vi.spyOn(router, 'replace')
+    const input = wrapper.get('[data-testid="rounds-account-id"] input, input[data-testid="rounds-account-id"]')
+    await input.setValue('9'); await flushPromises()
+    await input.setValue('91'); await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ account_id: '91' })
+    expect(replace).toHaveBeenCalledTimes(2)
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('clamps the page to the last valid page when the total shrinks, replacing the entry', async () => {
+    const listRounds = vi.fn().mockImplementation((params: { page: number }) => Promise.resolve(
+      params.page > 2 ? { as_of: 'a', items: [], total: 30 } : { as_of: 'a', items: [round()], total: 30 },
+    ))
+    const { router } = await setup({ listRounds })
+    await router.push({ path: roundsPath, query: { page: '5' } }); await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ page: '2' })
+    expect(listRounds).toHaveBeenLastCalledWith({ page: 2, size: 20 })
+    // The clamp replaced page 5, so Back returns to the first page.
+    router.back(); await flushPromises(); await new Promise(resolve => setTimeout(resolve, 0)); await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({})
+  })
+
   it('opens the drawer from round=7, closing removes it from the URL', async () => {
     const { wrapper, router, getRound } = await setup({ query: { provider: 'gcp', round: '7' } })
     expect(getRound).toHaveBeenCalledWith(7)
@@ -223,6 +249,17 @@ describe('round drawer', () => {
     const { wrapper } = await setup({ query: { round: '7' } })
     const link = wrapper.get('[data-testid="round-view-runs"]')
     expect(JSON.parse(link.attributes('data-to')!)).toEqual({ path: '/assets/sync/runs', query: { round_id: '7' } })
+  })
+
+  it('shows a not-found state without a retry for a round that is not visible', async () => {
+    const getRound = vi.fn().mockRejectedValue(new BizError(40401, 'sync round not found', 'common.not_found'))
+    const { wrapper } = await setup({ query: { round: '7' }, getRound })
+    const drawer = wrapper.getComponent(RoundDrawer)
+    expect(drawer.get('[data-testid="round-not-found"]').text()).toContain('assets.sync_rounds.not_found')
+    expect(drawer.find('[data-testid="round-retry"]').exists()).toBe(false)
+    expect(drawer.find('[data-testid="round-error"]').exists()).toBe(false)
+    expect(enUS.assets.sync_rounds.not_found).toBeTruthy()
+    expect(zhCN.assets.sync_rounds.not_found).toBeTruthy()
   })
 
   it('shows a safe error with a retry for a failed detail', async () => {
