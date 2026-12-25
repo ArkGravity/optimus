@@ -54,7 +54,7 @@ Docker HTTP APIs are under `/api/v1/docker`.
 Assets / 资产管理 has one built-in sidebar child:
 
 - Inventory / 资产清单: `/assets/inventory`, with permission-filtered header tabs for
-  Cloud Accounts, VPCs, Firewalls, Instances, Databases and Sync Runs. Each
+  Cloud Accounts, VPCs, Firewalls, Instances, Databases, Search and Sync Runs. Each
   section has a direct URL under `/assets/inventory/<section>`. Lists stay
   cross-account and keep the existing provider and account filters. Sync Runs
   needs both `assets:sync:read` and `assets:resource:read`, as its API does;
@@ -63,6 +63,21 @@ Assets / 资产管理 has one built-in sidebar child:
   of the two codes sees no Sync Runs entry and sends no sync-run request. The
   menu row is visible when the user has `assets:account:read` or
   `assets:resource:read` (every section needs one of them).
+- Search (`/assets/inventory/search`, `assets:resource:read`) is appended
+  after Databases, so `/assets/inventory` keeps its default landing. All of
+  its state (`q`, `q_mode`, provider, account, region, tag key/operator/value)
+  lives in the URL, not in page state; the echoed `match` is shown as a chip
+  and never written back. Result groups (Instances, Databases, VPCs, Subnets,
+  Firewalls) render and request only for families in the scope summary
+  (`network` covers VPCs and Subnets), page independently and drop late
+  responses after query, filter, scope, identity, page or size changes. Rows
+  link to the named detail routes; subnets show their network reference
+  without a link. The header search box opens this section.
+- Sync Runs has a `Runs | Health` switch above the toolbar. Runs keeps its
+  in-memory filters; Health (`?view=health`) keeps its account, provider,
+  resource type, state and paging filters in the URL, so the Cloud Accounts
+  "last sync" link (`?view=health&account_id=<id>`) and Back restore it.
+  Switching views drops the other view's URL filters.
 
 Detail URLs stay at `/assets/vpcs/:id`, `/assets/instances/:id`,
 `/assets/databases/:id` and `/assets/firewalls/:id`. Opening one keeps the

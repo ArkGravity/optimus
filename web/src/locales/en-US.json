@@ -708,6 +708,29 @@
         "subnet": "Subnets",
         "firewall": "Firewalls"
       }
+    },
+    "sync_health": {
+      "view": {
+        "runs": "Runs",
+        "health": "Health"
+      },
+      "filter": {
+        "state": "State"
+      },
+      "state_label": "State",
+      "state": {
+        "ok": "OK",
+        "empty": "Empty",
+        "failed": "Failed",
+        "running": "Running",
+        "interrupted": "Interrupted"
+      },
+      "last_attempt": "Last attempt",
+      "last_success": "Last success",
+      "never": "None within retention",
+      "planning_failed": "Planning failed at {time}",
+      "empty_units": "No matching resource units",
+      "empty_records": "No visible sync records"
     }
   },
   "form": {

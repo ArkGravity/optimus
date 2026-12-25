@@ -299,6 +299,60 @@ export interface SyncRunSummary {
   triggered_by_user_id?: number
 }
 
+// Sync health mirrors GET /assets/sync-health (sync/runs/dto.go). Error
+// codes are numbers or null; error text is never returned.
+export type HealthState = 'ok' | 'empty' | 'failed' | 'running' | 'interrupted'
+export type HealthResourceType = Exclude<SyncRunResourceType, 'planning'>
+export type PlanningState = 'planned' | 'failed' | 'running' | 'interrupted'
+
+export interface HealthAttempt {
+  run_id: number
+  started_at: string
+  finished_at: string | null
+  status: Exclude<SyncRunStatus, 'skipped'>
+  error_code: number | null
+}
+
+export interface HealthSuccess {
+  run_id: number
+  finished_at: string
+  items_seen: number
+  items_softdeleted: number
+}
+
+export interface HealthItem {
+  cloud_account_id: number
+  cloud_account_name: string
+  provider: Provider
+  scope_revision: number
+  resource_type: HealthResourceType
+  location_type: LocationType
+  location: string
+  region: string
+  state: HealthState
+  last_attempt: HealthAttempt
+  last_success: HealthSuccess | null
+}
+
+export interface PlanningItem {
+  cloud_account_id: number
+  cloud_account_name: string
+  provider: Provider
+  scope_revision: number
+  run_id: number
+  started_at: string
+  finished_at: string | null
+  status: Exclude<SyncRunStatus, 'skipped'>
+  state: PlanningState
+  error_code: number | null
+}
+
+export interface HealthResponse {
+  items: HealthItem[]
+  total: number
+  planning: PlanningItem[]
+}
+
 export interface ListResponse<T> {
   items: T[]
   total: number

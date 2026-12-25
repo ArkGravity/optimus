@@ -708,6 +708,29 @@
         "subnet": "子网",
         "firewall": "防火墙"
       }
+    },
+    "sync_health": {
+      "view": {
+        "runs": "运行记录",
+        "health": "健康状态"
+      },
+      "filter": {
+        "state": "状态"
+      },
+      "state_label": "状态",
+      "state": {
+        "ok": "正常",
+        "empty": "为空",
+        "failed": "失败",
+        "running": "运行中",
+        "interrupted": "已中断"
+      },
+      "last_attempt": "最近一次尝试",
+      "last_success": "最近一次成功",
+      "never": "保留期内无成功记录",
+      "planning_failed": "范围规划于 {time} 失败",
+      "empty_units": "没有匹配的资源单元",
+      "empty_records": "没有可见的同步记录"
     }
   },
   "form": {

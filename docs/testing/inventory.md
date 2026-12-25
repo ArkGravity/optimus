@@ -143,6 +143,19 @@ sync fails with Config before SDK discovery.
    the cascaded counts are in the audit event; its sync runs and the policies
    naming it disappear), then retry the key deletion: it succeeds and records
    the shared audit event.
+10. Search from the header box (Enter opens `/assets/inventory/search?q=…`;
+    below 768 px it collapses to an icon). Check the echoed match chip for a
+    name, a full `provider:family:id` key, an IP, a canonical CIDR (a prefix
+    with host bits set is refused unless **Treat as text** is on), `k=v` and a
+    bare number (text). Groups appear only for families in your scope, page
+    independently and link to details; subnets show their network reference.
+    On the family lists and in search, the tag operators `empty` and
+    `missing` never match rows whose tags read "Tags not yet observed" or "—".
+11. Open Sync Runs > **Health**. Each unit (account, resource type, location)
+    at the current scope revision shows its state, last attempt and last
+    success; a failed planning run shows a "Planning failed at …" banner.
+    The Cloud Accounts "last sync" link opens Health filtered by that account
+    only for whole-account readers holding both sync codes.
 
 ## Data permissions
 

@@ -155,6 +155,17 @@ describe('assets API factories', () => {
     expect(methods.get).toHaveBeenCalledWith('/assets/sync-runs', { params })
   })
 
+  it('reads sync health with the given filters', async () => {
+    const { methods, client } = makeClient()
+    const api = makeAssetsSyncApi(client)
+    const params = { account_id: 2, provider: 'gcp' as const, resource_type: 'subnet' as const, state: 'failed' as const, page: 2, size: 50 }
+    const result = { items: [], total: 0, planning: [] }
+    methods.get.mockResolvedValueOnce(envelope(result))
+
+    await expect(api.getSyncHealth(params)).resolves.toBe(result)
+    expect(methods.get).toHaveBeenCalledWith('/assets/sync-health', { params })
+  })
+
   it('searches one family with the given request params', async () => {
     const { methods, client } = makeClient()
     const result = { items: [], total: 0, match: 'text' }
