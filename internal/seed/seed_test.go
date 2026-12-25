@@ -275,7 +275,7 @@ func TestRun_SeedsInitialMenuTree(t *testing.T) {
 
 	wantCodes := []string{
 		"dashboard",
-		"assets", "assets.inventory",
+		"assets", "assets.inventory", "assets.sync",
 		"system", "system.users", "system.roles", "system.user_groups", "system.data_policies", "system.permissions", "system.menus", "system.audit_logs",
 		"credentials", "credentials.ssh_keys", "credentials.kubeconfigs", "credentials.cloud_keys", "credentials.git_repos",
 		"containers", "containers.kubernetes", "containers.docker",
@@ -297,7 +297,7 @@ func TestRun_SeedsInitialMenuTree(t *testing.T) {
 	for _, menu := range assetChildren {
 		assetCodes = append(assetCodes, menu.Code)
 	}
-	require.Equal(t, []string{"assets.inventory"}, assetCodes)
+	require.Equal(t, []string{"assets.inventory", "assets.sync"}, assetCodes)
 	var topLevel []models.Menu
 	require.NoError(t, gdb.Where("parent_id IS NULL").Order("sort_order, id").Find(&topLevel).Error)
 	var topLevelCodes []string
@@ -412,7 +412,9 @@ func TestRun_ViewerRoleIncludesAppsReadPermissions(t *testing.T) {
 	}
 }
 
-func TestRun_SeedsAssetsMenuTree(t *testing.T) {
+// The Assets parent has no code of its own: /me/menus keeps it whenever a
+// child survives, and the rendered sidebar gates each workspace by section.
+func TestSeedAssetsMenus(t *testing.T) {
 	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "migrations"))
 	defer teardown()
 
@@ -429,8 +431,9 @@ func TestRun_SeedsAssetsMenuTree(t *testing.T) {
 		permission                  *string
 		sortOrder                   int
 	}{
-		{"assets", "menu.assets_group", "/assets", "", &resourceRead, 1},
-		{"assets.inventory", "menu.assets.inventory", "/assets/inventory", "assets/Inventory", nil, 1},
+		{"assets", "menu.assets_group", "/assets", "", nil, 1},
+		{"assets.inventory", "menu.assets.inventory", "/assets/inventory", "assets/Inventory", &resourceRead, 1},
+		{"assets.sync", "menu.assets.sync_center", "/assets/sync", "assets/SyncCenter", nil, 2},
 	}
 
 	var parent models.Menu
@@ -452,7 +455,35 @@ func TestRun_SeedsAssetsMenuTree(t *testing.T) {
 
 	var assetsRows int64
 	require.NoError(t, gdb.Model(&models.Menu{}).Where("code = ? OR code LIKE ?", "assets", "assets.%").Count(&assetsRows).Error)
-	require.Equal(t, int64(2), assetsRows)
+	require.Equal(t, int64(3), assetsRows)
+}
+
+// Installations seeded before the Sync Center keep their menu rows; the parent
+// code is cleared in place.
+func TestSeedUpgradeAssetsParentNull(t *testing.T) {
+	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "migrations"))
+	defer teardown()
+
+	_, err := permissions.Register(context.Background(), gdb, permissions.All)
+	require.NoError(t, err)
+	options := seed.Options{AdminUsername: "admin", AdminEmail: "admin@example.com", BcryptCost: 4}
+	_, err = seed.Run(context.Background(), gdb, options)
+	require.NoError(t, err)
+	var parent, inventory models.Menu
+	require.NoError(t, gdb.Where("code = ?", "assets").First(&parent).Error)
+	require.NoError(t, gdb.Where("code = ?", "assets.inventory").First(&inventory).Error)
+	require.NoError(t, gdb.Model(&parent).Update("permission_code", "assets:resource:read").Error)
+	require.NoError(t, gdb.Model(&inventory).Update("permission_code", nil).Error)
+
+	_, err = seed.Run(context.Background(), gdb, options)
+	require.NoError(t, err)
+	var gotParent, gotInventory models.Menu
+	require.NoError(t, gdb.Where("code = ?", "assets").First(&gotParent).Error)
+	require.NoError(t, gdb.Where("code = ?", "assets.inventory").First(&gotInventory).Error)
+	require.Equal(t, parent.ID, gotParent.ID)
+	require.Nil(t, gotParent.PermissionCode)
+	require.Equal(t, inventory.ID, gotInventory.ID)
+	require.Equal(t, "assets:resource:read", *gotInventory.PermissionCode)
 }
 
 func TestRun_AssetsMenusRemainIdempotent(t *testing.T) {
@@ -474,10 +505,10 @@ func TestRun_AssetsMenusRemainIdempotent(t *testing.T) {
 	require.NoError(t, gdb.Where("code = ?", "assets.inventory").First(&current).Error)
 	require.Equal(t, inventory.ID, current.ID)
 	require.Equal(t, "/assets/inventory", current.Path)
-	require.Nil(t, current.PermissionCode)
+	require.Equal(t, "assets:resource:read", *current.PermissionCode)
 	var assetsRows int64
 	require.NoError(t, gdb.Model(&models.Menu{}).Where("code = ? OR code LIKE ?", "assets", "assets.%").Count(&assetsRows).Error)
-	require.Equal(t, int64(2), assetsRows)
+	require.Equal(t, int64(3), assetsRows)
 }
 
 func TestRun_LegacyFirewallChildrenMoveToInventory(t *testing.T) {
@@ -551,7 +582,7 @@ func TestRun_AssetsInventoryUpgradePreservesAccountIDAndReparentsChildren(t *tes
 	require.Equal(t, product.ID, current.ID)
 	require.Equal(t, "/assets/inventory", current.Path)
 	require.Equal(t, "assets/Inventory", current.Component)
-	require.Nil(t, current.PermissionCode)
+	require.Equal(t, "assets:resource:read", *current.PermissionCode)
 	for _, child := range custom {
 		var got models.Menu
 		require.NoError(t, gdb.First(&got, child.ID).Error)

@@ -188,7 +188,7 @@ describe('CloudAccount List', () => {
     it('links a whole-account read with both codes to the health view filtered by account', async () => {
       const link = await lastSyncLink({ ...row, can_manage: false, can_view_sync_history: true }, syncCodes)
       expect(link.exists()).toBe(true)
-      expect(JSON.parse(link.attributes('data-to')!)).toEqual({ path: '/assets/inventory/sync-runs', query: { view: 'health', account_id: '3' } })
+      expect(JSON.parse(link.attributes('data-to')!)).toEqual({ path: '/assets/sync/runs', query: { view: 'health', account_id: '3' } })
     })
   })
 })

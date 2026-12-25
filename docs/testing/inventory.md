@@ -11,10 +11,14 @@ provider code changes. Fixture results are never real-provider acceptance.
 
 1. Use a disposable Dev database at the current schema head (`make migrate-up`,
    then `make seed`). Never use `docker compose down -v` on a shared database.
-2. Rerun seed. Expect one menu each for Cloud Accounts, VPCs, Firewalls,
-   Instances, Databases and Sync Runs, no duplicates, and unchanged grants.
-   Legacy URLs `/assets/cloud-accounts`, `/assets/firewalls` and
-   `/assets/security-groups` forward to `/assets/inventory/*`.
+2. Rerun seed. Expect exactly the Assets parent (no permission code), Inventory
+   (`assets:resource:read`) and Sync Center (no code), no duplicates, and
+   unchanged grants. Legacy URLs `/assets/firewalls` and
+   `/assets/security-groups` forward to `/assets/inventory/firewalls`;
+   `/assets/cloud-accounts` and `/assets/inventory/accounts` forward to
+   `/assets/sync/accounts`, `/assets/sync-runs` and
+   `/assets/inventory/sync-runs` to `/assets/sync/runs`, each keeping query
+   and hash.
 3. Permissions are `credentials:cloud_key:*`,
    `assets:account:read|write|delete`, `assets:resource:read` and
    `assets:sync:read`. Unauthenticated requests return 401, missing permissions
@@ -103,12 +107,12 @@ sync fails with Config before SDK discovery.
    (AWS/Aliyun `access_key`, GCP `service_account_json`). List, get, create and
    update responses return metadata only: no AK/SK, SA JSON, private key or
    token. Keep screenshots and reports free of secrets.
-2. Create Cloud Accounts at `/assets/inventory/accounts` with explicitly
+2. Create Cloud Accounts at `/assets/sync/accounts` with explicitly
    selected regions (never all regions). For GCP, also test a target project
    distinct from the home project. Provider, cloud key and target project are
    immutable; use a new account for a different binding.
 3. Click **Sync now**. The request returns immediately; the worker plans and
-   runs the units. At `/assets/inventory/sync-runs` expect a successful
+   runs the units. At `/assets/sync/runs` expect a successful
    `planning` run, then for AWS/Aliyun `instance`, `network`, `database` and
    `security_group` per region; for GCP global `network`/`firewall`, regional
    `subnet`/`database` and one `instance` unit per discovered zone (an empty

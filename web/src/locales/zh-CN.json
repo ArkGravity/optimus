@@ -166,6 +166,7 @@
     "assets_group": "资产管理",
     "assets": {
       "inventory": "资产清单",
+      "sync_center": "同步中心",
       "cloud_accounts": "云账号",
       "instances": "实例",
       "vpcs": "VPC",

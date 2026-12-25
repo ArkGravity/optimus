@@ -1,8 +1,8 @@
 # Inventory
 
-Read-only discovery of AWS, Aliyun and GCP resources under Assets > Inventory,
-with sections Cloud Accounts, VPCs, Firewalls, Instances, Databases, Search
-and Sync Runs. Optimus never creates, changes or deletes cloud resources.
+Read-only discovery of AWS, Aliyun and GCP resources under Assets > Inventory
+(VPCs, Firewalls, Instances, Databases, Search) and Assets > Sync Center
+(Cloud Accounts, Sync Runs). Optimus never creates, changes or deletes cloud resources.
 
 | Family | AWS | Aliyun | GCP |
 | --- | --- | --- | --- |
@@ -295,8 +295,9 @@ nothing. Role grants apply even when that role carries no asset function code.
   An empty dashboard Instances or Databases node outside the summary's
   families reads "Outside your data scope" instead of suggesting a sync; an
   unknown summary keeps the default hint.
-  The Sync Runs section, its legacy URL and the dashboard sync feed require
-  both `assets:sync:read` and `assets:resource:read`.
+  The Sync Runs section (`/assets/sync/runs`), its legacy URLs and the
+  dashboard sync feed require both `assets:sync:read` and
+  `assets:resource:read`.
 - **Accounts.** The list shows accounts with any grant. Rows without detail
   access (a `resource_read` grant on all four families with no conditions,
   "whole-account read", or `manage`) are limited summaries carrying only

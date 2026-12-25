@@ -66,7 +66,7 @@
       <section v-if="showRuns" class="feed" aria-labelledby="runs-title">
         <header class="feed-head">
           <h2 id="runs-title" class="section-title">{{ $t('dashboard.feeds.runs.title') }}</h2>
-          <router-link class="feed-more" to="/assets/inventory/sync-runs">{{ $t('dashboard.feeds.view_all') }}</router-link>
+          <router-link class="feed-more" to="/assets/sync/runs">{{ $t('dashboard.feeds.view_all') }}</router-link>
         </header>
         <p v-if="runs === null" class="feed-empty">{{ $t('dashboard.unavailable') }}</p>
         <p v-else-if="runs && !runs.length" class="feed-empty">{{ $t('dashboard.feeds.runs.empty') }}</p>

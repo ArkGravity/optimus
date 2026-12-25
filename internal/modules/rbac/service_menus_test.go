@@ -68,6 +68,42 @@ func TestMeService_ListMenus_ViewerSeesOnlyPermittedNodes(t *testing.T) {
 	}
 }
 
+// The Sync Center menu carries no code, so the raw tree keeps it (and its
+// Assets parent) for every user; the web client gates it by section.
+func TestMeMenusIncludesSyncCenterRaw(t *testing.T) {
+	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "..", "migrations"))
+	defer teardown()
+	ctx := context.Background()
+	_, err := permissions.Register(ctx, gdb, permissions.All)
+	require.NoError(t, err)
+	_, err = seed.Run(ctx, gdb, seed.Options{AdminUsername: "admin", AdminEmail: "a@x", BcryptCost: 4})
+	require.NoError(t, err)
+	svc := rbac.NewMeService(gdb, rbac.NewPermissionCache(gdb, time.Minute), nopUserWriter{})
+
+	for name, code := range map[string]string{"account": "assets:account:read", "sync": "assets:sync:read"} {
+		var perm models.Permission
+		require.NoError(t, gdb.Where("code = ?", code).First(&perm).Error)
+		role := models.Role{Code: "only_" + name, Name: "Only " + name}
+		require.NoError(t, gdb.Create(&role).Error)
+		require.NoError(t, gdb.Create(&models.RolePermission{RoleID: role.ID, PermissionID: perm.ID}).Error)
+		u := &models.User{Username: "only-" + name, Email: name + "@x", PasswordHash: "x", Status: "enabled"}
+		require.NoError(t, gdb.Create(u).Error)
+		require.NoError(t, gdb.Create(&models.UserRole{UserID: u.ID, RoleID: role.ID}).Error)
+
+		tree, err := svc.ListMenus(ctx, u.ID)
+		require.NoError(t, err)
+		var assets *rbac.MeMenuNode
+		for i := range tree {
+			if tree[i].Code == "assets" {
+				assets = &tree[i]
+			}
+		}
+		require.NotNil(t, assets, name)
+		require.Equal(t, []string{"assets.sync"}, codes(assets.Children), name)
+		require.Nil(t, assets.Children[0].PermissionCode)
+	}
+}
+
 func codes(nodes []rbac.MeMenuNode) []string {
 	out := make([]string, 0, len(nodes))
 	for _, n := range nodes {

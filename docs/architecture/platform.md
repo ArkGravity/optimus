@@ -170,7 +170,7 @@ Feature areas are described in the other [architecture](README.md) documents.
   read on every family of all accounts, and manage on all accounts. Upgrades,
   reruns, restored backups and repaired roles never get them; the operator
   creates them by hand (see the [inventory checklist](../testing/inventory.md)).
-- Top-level menus: Dashboard, Assets (Inventory), Containers (Kubernetes,
+- Top-level menus: Dashboard, Assets (Inventory, Sync Center), Containers (Kubernetes,
   Docker), Applications (Apps, Chart Repos), Observability (Coming Soon page),
   Credentials (SSH Keys, Kubeconfigs, Cloud Keys) and System (Users, Roles, User
   Groups, Data Policies, Permissions, Menus, Audit Logs). Menu names are locale
@@ -200,7 +200,9 @@ Feature areas are described in the other [architecture](README.md) documents.
 - Hashed `/assets/*` files are immutable, `index.html` is `no-store`, other
   files revalidate. Only GET and HEAD are served. Client routes fall back to
   `index.html`; missing hashed or dotted resources return 404. Under
-  `/assets/`, only known Inventory pages and valid detail URLs fall back to the
+  `/assets/`, only known Inventory and Sync Center pages (`/assets/sync`,
+  `/assets/sync/accounts`, `/assets/sync/runs`), legacy list URLs and valid
+  detail URLs fall back to the
   shell; other paths there return 404.
 - `SecurityHeaders` sets `nosniff`, `X-Frame-Options: SAMEORIGIN` and a
   referrer policy on every response. The embedded UI is same-origin and needs
@@ -225,8 +227,9 @@ Feature areas are described in the other [architecture](README.md) documents.
   menu. The jade palette lives in `web/src/theme/brand.ts`; custom surfaces use
   Ant Design tokens. Absolute timestamps use a 24-hour clock
   (`web/src/utils/date-time.ts`).
-- Section areas (Inventory, Kubernetes, Docker) show their sections as header
-  tabs (`useSectionNav`); the header also shows the version, Docs and Submit
+- Section areas (Inventory, Sync Center, Kubernetes, Docker) show their
+  sections as header tabs (`useSectionNav`), hidden when only one section is
+  readable; the header also shows the version, Docs and Submit
   issue. Users with `assets:resource:read` (via `v-permission`) get an asset
   search box before the version: Enter opens
   `/assets/inventory/search?q=<trimmed>`, an empty box does nothing, and below

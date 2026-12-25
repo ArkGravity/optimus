@@ -1,6 +1,7 @@
 <template>
   <div class="app-header">
-    <nav v-if="group && available.length" ref="tabsNav" class="section-tabs" :aria-label="t(group.label)">
+    <!-- A single readable section needs no switcher; the page name stands in. -->
+    <nav v-if="group && available.length > 1" ref="tabsNav" class="section-tabs" :aria-label="t(group.label)">
       <router-link
         v-for="section in available"
         :key="section.key"

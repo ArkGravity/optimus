@@ -285,8 +285,11 @@ func ensureInitialMenus(ctx context.Context, tx *gorm.DB) error {
 	sp := func(s string) *string { return &s }
 	tree := []spec{
 		{Code: "dashboard", Name: "menu.dashboard", Path: "/dashboard", Component: "dashboard/Index", Icon: "dashboard"},
-		{Code: "assets", Name: "menu.assets_group", Path: "/assets", Component: "", Icon: "cloud-server", PermissionCode: sp("assets:resource:read"), ChildSortStart: 1, Children: []spec{
-			{Code: "assets.inventory", Name: "menu.assets.inventory", Path: "/assets/inventory", Component: "assets/Inventory"},
+		// The parent carries no code: account-only users still reach the Sync
+		// Center. The web client gates each workspace by its sections.
+		{Code: "assets", Name: "menu.assets_group", Path: "/assets", Component: "", Icon: "cloud-server", ChildSortStart: 1, Children: []spec{
+			{Code: "assets.inventory", Name: "menu.assets.inventory", Path: "/assets/inventory", Component: "assets/Inventory", PermissionCode: sp("assets:resource:read")},
+			{Code: "assets.sync", Name: "menu.assets.sync_center", Path: "/assets/sync", Component: "assets/SyncCenter"},
 		}},
 		{Code: "containers", Name: "menu.containers_group", Path: "/containers", Component: "", Icon: "cluster", Children: []spec{
 			{Code: "containers.kubernetes", Name: "menu.containers.kubernetes", Path: "/containers/kubernetes", Component: "containers/Kubernetes"},

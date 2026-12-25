@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { columnLive, lanes, loadCounts, nodeState, visibleLanes, type EstateApis } from '../estate'
+import { columnLive, lanes, loadCounts, nodes, nodeState, visibleLanes, type EstateApis } from '../estate'
 
 function apis(overrides: Partial<Record<string, number | Error>> = {}): EstateApis {
   const page = (key: string) => vi.fn(async () => {
@@ -20,6 +20,10 @@ function apis(overrides: Partial<Record<string, number | Error>> = {}): EstateAp
 }
 
 describe('dashboard estate map', () => {
+  it('links cloud accounts to the Sync Center', () => {
+    expect(nodes.cloud_account.route).toBe('/assets/sync/accounts')
+  })
+
   it('keeps only readable nodes and drops lanes with none', () => {
     const visible = visibleLanes(['k8s:cluster:read', 'assets:resource:read'])
     expect(visible).toEqual([

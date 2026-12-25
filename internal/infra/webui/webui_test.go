@@ -113,6 +113,7 @@ func assetPagePaths() []string {
 		"/assets/cloud-accounts", "/assets/vpcs", "/assets/firewalls",
 		"/assets/instances", "/assets/databases", "/assets/sync-runs",
 		"/assets/security-groups",
+		"/assets/sync", "/assets/sync/accounts", "/assets/sync/runs",
 		"/assets/vpcs/gcp%3Avpc%3A42", "/assets/instances/aws%3Ainstance%3A9223372036854775807",
 	}
 	for _, family := range []string{"instance", "vpc", "database", "firewall"} {
@@ -124,6 +125,25 @@ func assetPagePaths() []string {
 		}
 	}
 	return paths
+}
+
+func TestKnownAssetsPage(t *testing.T) {
+	for p, want := range map[string]bool{
+		"/assets/sync": true, "/assets/sync/accounts": true, "/assets/sync/runs": true,
+		"/assets/sync/x": false, "/assets/sync/runs/1": false, "/assets/sync/accounts/extra": false,
+		// Inventory sections and legacy deep links stay valid.
+		"/assets/inventory/search": true, "/assets/inventory/accounts": true,
+		"/assets/cloud-accounts": true, "/assets/sync-runs": true,
+	} {
+		t.Run(p, func(t *testing.T) {
+			rec := do(embedded(t), http.MethodGet, p, nil)
+			if want {
+				require.Equal(t, http.StatusOK, rec.Code)
+			} else {
+				require.Equal(t, http.StatusNotFound, rec.Code)
+			}
+		})
+	}
 }
 
 func TestAssetsPageReusesIndexGzipAndETag(t *testing.T) {
@@ -196,6 +216,7 @@ func TestUnknownAssetsPathsRemainNotFound(t *testing.T) {
 		"/assets/instances/42.js", "/assets/instances/42.js.map",
 		"/assets/instances/42/extra", "/assets/instances/gcp:instance:42/index.js",
 		"/assets/inventory/nope", "/assets/inventory/accounts/extra", "/assets/inventory/search/extra", "/assets/inventory/aws:instance:1",
+		"/assets/sync/x", "/assets/sync/runs/1", "/assets/sync/accounts/extra",
 		"/assets/cloud-accounts/new", "/assets/cloud-accounts/42", "/assets/sync-runs/42",
 		"/assets/security-groups/42", "/assets/subnets/42",
 		"/assets/instances/aws:vpc:42", "/assets/vpcs/gcp:instance:42",

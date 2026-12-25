@@ -280,7 +280,7 @@ function formatTime(value: string) { return formatDateTime(value) }
 // The server flag (whole-account read) and the sync runs section codes.
 function canOpenHealth(account: CloudAccountSummary) { return canViewSyncHistory(account) && canOpenSection(syncRunsSection, has) }
 function healthLink(account: CloudAccountSummary) {
-  return { path: '/assets/inventory/sync-runs', query: { view: 'health', account_id: String(account.id) } }
+  return { path: '/assets/sync/runs', query: { view: 'health', account_id: String(account.id) } }
 }
 
 onMounted(reloadTable)

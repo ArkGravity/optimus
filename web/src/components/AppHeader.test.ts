@@ -65,11 +65,11 @@ it('replaces the page name with readable section tabs and navigates between them
   expect(wrapper.find('.page-title').exists()).toBe(false)
   const tabs = wrapper.findAll('.section-tab')
   expect(tabs.map(tab => tab.text())).toEqual([
-    'menu.assets.cloud_accounts', 'menu.assets.vpcs', 'menu.assets.firewalls',
-    'menu.assets.instances', 'menu.assets.databases', 'menu.assets.search', 'menu.assets.sync_runs',
+    'menu.assets.vpcs', 'menu.assets.firewalls',
+    'menu.assets.instances', 'menu.assets.databases', 'menu.assets.search',
   ])
-  expect(wrapper.findAll('[aria-current="page"]').map(tab => tab.text())).toEqual(['menu.assets.cloud_accounts'])
-  await tabs[2]!.trigger('click')
+  expect(wrapper.findAll('[aria-current="page"]').map(tab => tab.text())).toEqual(['menu.assets.vpcs'])
+  await tabs[1]!.trigger('click')
   await flushPromises()
   expect(router.currentRoute.value.path).toBe('/assets/inventory/firewalls')
   expect(wrapper.get('.is-active').text()).toBe('menu.assets.firewalls')

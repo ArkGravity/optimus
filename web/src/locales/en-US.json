@@ -166,6 +166,7 @@
     "assets_group": "Assets",
     "assets": {
       "inventory": "Inventory",
+      "sync_center": "Sync Center",
       "cloud_accounts": "Cloud Accounts",
       "instances": "Instances",
       "vpcs": "VPCs",

@@ -1,7 +1,7 @@
 import { computed } from 'vue'
 import { useRoute, type RouteLocationNormalizedLoaded } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { highlightsInventory, inventorySections } from '@/views/assets/sections'
+import { highlightsInventory, inventorySections, syncSections } from '@/views/assets/sections'
 import { dockerSections, kubernetesSections } from '@/views/containers/sections'
 import { canOpenSection, type SectionAccess } from '@/utils/section-access'
 
@@ -11,7 +11,7 @@ export interface PageSection extends SectionAccess {
 }
 
 export interface SectionGroup {
-  key: 'inventory' | 'kubernetes' | 'docker'
+  key: 'inventory' | 'sync' | 'kubernetes' | 'docker'
   base: string
   // Accessible name of the section navigation.
   label: string
@@ -34,6 +34,14 @@ export const sectionGroups: Record<SectionGroup['key'], SectionGroup> = {
     // Asset detail pages keep their family's section highlighted.
     requested: route => (route.meta.assetsSection as string | undefined) ?? route.path.match(assetDetail)?.[1],
   },
+  sync: {
+    key: 'sync',
+    base: '/assets/sync',
+    label: 'menu.assets.sync_center',
+    sections: syncSections,
+    owns: under('/assets/sync'),
+    requested: route => route.meta.syncSection as string | undefined,
+  },
   kubernetes: {
     key: 'kubernetes',
     base: '/containers/kubernetes',
@@ -50,6 +58,13 @@ export const sectionGroups: Record<SectionGroup['key'], SectionGroup> = {
     owns: under('/containers/docker'),
     requested: route => route.meta.dockerSection as string | undefined,
   },
+}
+
+// Menu entries whose workspace opens by its sections rather than one code:
+// the sidebar, the dynamic route meta and the router guard read this map.
+export const menuSectionGroups: Partial<Record<string, SectionGroup['key']>> = {
+  'assets.inventory': 'inventory',
+  'assets.sync': 'sync',
 }
 
 // Sections of the group that the user may read, and the one to show: the

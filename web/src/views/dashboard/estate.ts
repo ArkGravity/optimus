@@ -39,7 +39,7 @@ export const nodes: Record<NodeKey, EstateNode> = {
     count: async ({ cloudKeyApi }) => (await cloudKeyApi.list({ page: 1, page_size: 1 })).total,
   },
   cloud_account: {
-    key: 'cloud_account', permission: 'assets:account:read', route: '/assets/inventory/accounts',
+    key: 'cloud_account', permission: 'assets:account:read', route: '/assets/sync/accounts',
     count: async ({ assetsAccountApi }) => (await assetsAccountApi.list({ page: 1, size: 1 })).total,
   },
   instance: {
