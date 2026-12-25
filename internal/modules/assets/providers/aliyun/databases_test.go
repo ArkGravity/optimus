@@ -328,6 +328,32 @@ func TestDatabaseTagsMalformed(t *testing.T) {
 		"conflict-pair": func(_ tagCall, w http.ResponseWriter) {
 			writeTagPage(w, "", tagEntry("rm-0", "env", "a"), tagEntry("rm-0", "env", "b"))
 		},
+		"omitted-key": func(_ tagCall, w http.ResponseWriter) {
+			writeTagPage(w, "", map[string]any{"ResourceId": "rm-0", "ResourceType": "INSTANCE", "TagValue": "prod"})
+		},
+		"null-key": func(_ tagCall, w http.ResponseWriter) {
+			writeTagPage(w, "", map[string]any{"ResourceId": "rm-0", "ResourceType": "INSTANCE", "TagKey": nil, "TagValue": "prod"})
+		},
+		"omitted-value": func(_ tagCall, w http.ResponseWriter) {
+			writeTagPage(w, "", map[string]any{"ResourceId": "rm-0", "ResourceType": "INSTANCE", "TagKey": "env"})
+		},
+		"null-value": func(_ tagCall, w http.ResponseWriter) {
+			writeTagPage(w, "", map[string]any{"ResourceId": "rm-0", "ResourceType": "INSTANCE", "TagKey": "env", "TagValue": nil})
+		},
+		"foreign-resource-type": func(_ tagCall, w http.ResponseWriter) {
+			writeTagPage(w, "", map[string]any{"ResourceId": "rm-0", "ResourceType": "ALIYUN::ECS::INSTANCE", "TagKey": "env", "TagValue": "prod"})
+		},
+		"empty-resource-type": func(_ tagCall, w http.ResponseWriter) {
+			writeTagPage(w, "", map[string]any{"ResourceId": "rm-0", "ResourceType": "", "TagKey": "env", "TagValue": "prod"})
+		},
+		"page-limit": func(call tagCall, w http.ResponseWriter) {
+			// A fresh token on every page never ends; the page bound must stop it.
+			n := 0
+			if call.Token != "" {
+				_, _ = fmt.Sscanf(call.Token, "t-%d", &n)
+			}
+			writeTagPage(w, fmt.Sprintf("t-%d", n+1), tagEntry("rm-0", "env", "prod"))
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			transport, _ := manyDatabasesFixture(t, 2, func(_ int, call tagCall, w http.ResponseWriter) { page(call, w) })
@@ -347,6 +373,29 @@ func TestDatabaseTagsMalformed(t *testing.T) {
 			require.Nil(t, snapshot.Publish)
 		})
 	}
+}
+
+// TestDatabaseTagsAcceptsResourceTypeSpellings pins the accepted ResourceType
+// encodings: absent, the request's "INSTANCE" and the ROS-style
+// "ALIYUN::RDS::INSTANCE", case-insensitively.
+func TestDatabaseTagsAcceptsResourceTypeSpellings(t *testing.T) {
+	transport, _ := manyDatabasesFixture(t, 0, func(_ int, _ tagCall, w http.ResponseWriter) {
+		writeTagPage(w, "",
+			map[string]any{"ResourceId": "rm-0", "TagKey": "absent", "TagValue": "a"},
+			map[string]any{"ResourceId": "rm-0", "ResourceType": "INSTANCE", "TagKey": "upper", "TagValue": "b"},
+			map[string]any{"ResourceId": "rm-0", "ResourceType": "instance", "TagKey": "lower", "TagValue": "c"},
+			map[string]any{"ResourceId": "rm-1", "ResourceType": "ALIYUN::RDS::INSTANCE", "TagKey": "ros", "TagValue": ""},
+			map[string]any{"ResourceId": "rm-1", "ResourceType": "aliyun::rds::instance", "TagKey": "ros-lower", "TagValue": "d"},
+		)
+	})
+	p := New(Options{Transport: transport})
+	tags, warning, err := p.databaseTags(context.Background(), fixtureKey(), "cn-hangzhou", idRange(2))
+	require.NoError(t, err)
+	require.Nil(t, warning)
+	require.Equal(t, map[string]map[string]string{
+		"rm-0": {"absent": "a", "upper": "b", "lower": "c"},
+		"rm-1": {"ros": "", "ros-lower": "d"},
+	}, tags)
 }
 
 func TestDatabaseTagsDeniedDegradesUnit(t *testing.T) {

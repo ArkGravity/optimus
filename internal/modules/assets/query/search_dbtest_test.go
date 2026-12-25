@@ -82,7 +82,7 @@ func searchService(t *testing.T, gdb *gorm.DB, g scope.Grants, in search.SearchQ
 	return rowNames(out.Items), out
 }
 
-func ip(s string) *net.IP { v := net.ParseIP(s); return &v }
+func ip(s string) *net.IP  { v := net.ParseIP(s); return &v }
 func str(s string) *string { return &s }
 
 func gcpAccount(t *testing.T, gdb *gorm.DB, keyID uint64, name, project string, regions ...string) *models.CloudAccount {
@@ -347,6 +347,46 @@ func TestSearchAccountIdentity(t *testing.T) {
 	}
 }
 
+// TestSearchScopeNonTextCriteria: the IP, CIDR, asset-key and tag-pair
+// criteria go through the same data scope as text; a row outside the grant
+// is hidden with a zero total in every mode, while the in-scope twin matches.
+func TestSearchScopeNonTextCriteria(t *testing.T) {
+	gdb := startSearchDB(t)
+	key := dbtest.SeedCloudKey(t, gdb, "search-modes-key")
+	a := dbtest.SeedCloudAccount(t, gdb, key.ID, "search-modes-a", "us-east-1")
+	b := dbtest.SeedCloudAccount(t, gdb, key.ID, "search-modes-b", "us-east-1")
+	in := models.AWSInstance{CloudAccountID: a.ID, Region: "us-east-1", InstanceID: "i-in", Name: "in-scope", PrivateIP: ip("10.9.0.1"), Tags: datatypes.JSON(`{"team":"in"}`), LastSeenAt: searchNow}
+	out := models.AWSInstance{CloudAccountID: b.ID, Region: "us-east-1", InstanceID: "i-out", Name: "out-of-scope", PrivateIP: ip("10.9.1.1"), Tags: datatypes.JSON(`{"team":"out"}`), LastSeenAt: searchNow}
+	require.NoError(t, gdb.Create(&in).Error)
+	require.NoError(t, gdb.Create(&out).Error)
+	require.NoError(t, gdb.Create(&models.AWSSubnet{CloudAccountID: b.ID, Region: "us-east-1", VPCID: "vpc-out", SubnetID: "subnet-out", Name: "out-subnet", CIDRBlock: str("10.9.1.0/24"), LastSeenAt: searchNow}).Error)
+	grant := scope.Grants{Read: []scope.ReadGrant{{PolicyID: 1, AccountID: a.ID, Families: []scope.Family{scope.FamilyInstance, scope.FamilyNetwork}}}}
+	for _, tc := range []struct {
+		name, family, q string
+		match           query.SearchMatch
+		sys, scoped     []string
+	}{
+		{"ip out", "instance", "10.9.1.1", query.MatchIP, []string{"out-of-scope"}, []string{}},
+		{"ip in", "instance", "10.9.0.1", query.MatchIP, []string{"in-scope"}, []string{"in-scope"}},
+		{"cidr", "instance", "10.9.0.0/16", query.MatchCIDR, []string{"in-scope", "out-of-scope"}, []string{"in-scope"}},
+		{"subnet cidr out", "subnet", "10.9.0.0/16", query.MatchCIDR, []string{"out-subnet"}, []string{}},
+		{"asset key out", "instance", "aws:instance:" + strconv.FormatUint(out.ID, 10), query.MatchAssetKey, []string{"out-of-scope"}, []string{}},
+		{"asset key in", "instance", "aws:instance:" + strconv.FormatUint(in.ID, 10), query.MatchAssetKey, []string{"in-scope"}, []string{"in-scope"}},
+		{"tag pair out", "instance", "team=out", query.MatchTagPair, []string{"out-of-scope"}, []string{}},
+		{"tag pair in", "instance", "team=in", query.MatchTagPair, []string{"in-scope"}, []string{"in-scope"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			names, resp := searchService(t, gdb, scope.System(), search.SearchQuery{Family: tc.family, Q: tc.q})
+			require.Equal(t, tc.match, resp.Match)
+			require.Equal(t, tc.sys, names, "the row exists under System()")
+			names, resp = searchService(t, gdb, grant, search.SearchQuery{Family: tc.family, Q: tc.q})
+			require.Equal(t, tc.match, resp.Match)
+			require.Equal(t, tc.scoped, names)
+			require.EqualValues(t, len(tc.scoped), resp.Total)
+		})
+	}
+}
+
 // TestSearchMatching covers text escaping, tag text, bare numbers, GCP
 // decimal native IDs, IP equality, CIDR within, hostname endpoints,
 // firewalls, deleted rows, paging totals and the unchanged list q.
@@ -355,6 +395,8 @@ func TestSearchMatching(t *testing.T) {
 	key := dbtest.SeedCloudKey(t, gdb, "search-match-key")
 	acct := dbtest.SeedCloudAccount(t, gdb, key.ID, "search-match", "us-east-1")
 	g := gcpAccount(t, gdb, key.ID, "search-match-gcp", "match-proj", "us-central1")
+	ali := dbtest.SeedCloudAccount(t, gdb, key.ID, "search-match-ali", "cn-hangzhou")
+	require.NoError(t, gdb.Model(ali).Update("provider", "aliyun").Error)
 	nic := func(addresses string) datatypes.JSON {
 		return datatypes.JSON(`[{"id":"nic0","network_ref":"projects/match-proj/global/networks/net","private_ipv4":` + addresses + `,"public_ipv6":["2001:db8::7"]}]`)
 	}
@@ -374,6 +416,11 @@ func TestSearchMatching(t *testing.T) {
 		&models.GCPFirewall{CloudAccountID: g.ID, FirewallID: "7777", NetworkRef: "projects/match-proj/global/networks/net", Name: "g-fw", Description: "10.128.0.7", LastSeenAt: searchNow},
 		&models.GCPDatabase{CloudAccountID: g.ID, Region: "us-central1", DatabaseID: "g-db", Name: "g-db", Endpoints: datatypes.JSON(`[{"address":"10.128.0.9","type":"private"},{"address":"g-db.example.com","type":"dns"}]`), LastSeenAt: searchNow},
 		&models.AWSDatabase{CloudAccountID: acct.ID, Region: "us-east-1", DBInstanceID: "aws-db", Endpoint: "10.0.0.99.example.com", LastSeenAt: searchNow},
+		// Aliyun shapes as the collector writes them.
+		&models.AliyunInstance{CloudAccountID: ali.ID, Region: "cn-hangzhou", Zone: "cn-hangzhou-h", InstanceID: "i-bp1ali", Name: "ali-inst", NetworkInterfaces: datatypes.JSON(`[{"id":"eni-1","network_ref":"vpc-ali","subnet_ref":"vsw-ali","private_ipv4":["172.16.3.4"],"public_ipv4":["47.96.0.10"]}]`), Tags: datatypes.JSON(`{"app":"ali-web"}`), LastSeenAt: searchNow},
+		&models.AliyunVPC{CloudAccountID: ali.ID, Region: "cn-hangzhou", NetworkID: "vpc-ali", NativeRef: "vpc-ali", Name: "ali-vpc", CIDRBlocks: datatypes.JSON(`["172.16.0.0/12"]`), LastSeenAt: searchNow},
+		&models.AliyunVSwitch{CloudAccountID: ali.ID, Region: "cn-hangzhou", Zone: "cn-hangzhou-h", SubnetID: "vsw-ali", NetworkRef: "vpc-ali", Name: "ali-vsw", CIDRBlocks: datatypes.JSON(`["172.16.3.0/24"]`), LastSeenAt: searchNow},
+		&models.AliyunDatabase{CloudAccountID: ali.ID, Region: "cn-hangzhou", DatabaseID: "rm-ali", Name: "ali-db", Endpoints: datatypes.JSON(`[{"address":"172.16.3.20","port":3306,"type":"private"},{"address":"rm-ali.mysql.rds.aliyuncs.com","port":3306,"type":"public"}]`), LastSeenAt: searchNow},
 	} {
 		require.NoError(t, gdb.Create(row).Error)
 		if r, ok := row.(*models.AWSInstance); ok && r.InstanceID == "i-us" {
@@ -479,6 +526,36 @@ func TestSearchMatching(t *testing.T) {
 		names, out := searchService(t, gdb, sys, search.SearchQuery{Family: "subnet", CIDR: "10.0.0.0/16"})
 		require.Equal(t, query.MatchCIDR, out.Match)
 		require.Equal(t, []string{"aws-sub"}, names)
+		// IPv4-mapped prefixes are unmapped like IP inputs.
+		names, match = q("instance", "::ffff:10.128.0.0/120")
+		require.Equal(t, query.MatchCIDR, match)
+		require.Equal(t, []string{"g-inst", "g-mapped"}, names)
+		names, _ = searchService(t, gdb, sys, search.SearchQuery{Family: "subnet", CIDR: "::ffff:10.0.0.0/112"})
+		require.Equal(t, []string{"aws-sub"}, names)
+	})
+	t.Run("Aliyun shapes", func(t *testing.T) {
+		names, _ := q("instance", "172.16.3.4")
+		require.Equal(t, []string{"ali-inst"}, names)
+		names, _ = q("instance", "47.96.0.10")
+		require.Equal(t, []string{"ali-inst"}, names)
+		names, _ = q("instance", "172.16.0.0/16")
+		require.Equal(t, []string{"ali-inst"}, names)
+		names, _ = q("database", "172.16.3.20")
+		require.Equal(t, []string{"ali-db"}, names)
+		names, _ = q("database", "172.16.3.0/24")
+		require.Equal(t, []string{"ali-db"}, names, "hostname endpoints are skipped, private addresses match")
+		names, _ = q("subnet", "172.16.3.9")
+		require.Equal(t, []string{"ali-vsw"}, names)
+		names, _ = q("vpc", "172.16.3.9")
+		require.Equal(t, []string{"ali-vpc"}, names)
+		names, _ = q("vpc", "172.16.0.0/16")
+		require.Empty(t, names, "a parent block is not within a child query")
+		names, _ = q("instance", "app=ali-web")
+		require.Equal(t, []string{"ali-inst"}, names)
+		names, _ = q("instance", "i-bp1ali")
+		require.Equal(t, []string{"ali-inst"}, names)
+		names, _ = searchService(t, gdb, sys, search.SearchQuery{Family: "subnet", Q: "ali", Provider: "aliyun"})
+		require.Equal(t, []string{"ali-vsw"}, names)
 	})
 	t.Run("subnet rows carry the network reference", func(t *testing.T) {
 		_, out := searchService(t, gdb, sys, search.SearchQuery{Family: "subnet", Q: "g-sub"})

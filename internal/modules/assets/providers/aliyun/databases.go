@@ -141,6 +141,16 @@ const rdsTagPages = 100
 // rdsTagSite labels the degraded tag read in payload-free warnings.
 const rdsTagSite = "aliyun/rds.ListTagResources"
 
+// rdsTagResourceType accepts an absent ResourceType, or the spellings that
+// name an RDS instance ("INSTANCE" as requested, or "ALIYUN::RDS::INSTANCE"),
+// case-insensitively; anything else contradicts the request.
+func rdsTagResourceType(value *string) bool {
+	if value == nil {
+		return true
+	}
+	return strings.EqualFold(*value, "INSTANCE") || strings.EqualFold(*value, "ALIYUN::RDS::INSTANCE")
+}
+
 // databaseTags reads RDS instance tags in ResourceId batches. A denied batch
 // (43202) degrades the unit: it returns a warning and no tags, discarding
 // batches already read. Any other failure fails the unit.
@@ -178,10 +188,15 @@ func (p *Provider) databaseTags(ctx context.Context, key *credentials.CloudKey, 
 				return nil, nil, unexpectedResponse()
 			}
 			for _, entry := range response.Body.TagResources.TagResource {
-				if entry == nil || entry.TagKey == nil || *entry.TagKey == "" || !members[dara.StringValue(entry.ResourceId)] {
+				// TagKey and TagValue are both required. The API documents no
+				// omitted-value encoding (an empty value arrives as ""), so a
+				// missing or null TagValue is malformed rather than evidence of
+				// an empty value.
+				if entry == nil || entry.TagKey == nil || *entry.TagKey == "" || entry.TagValue == nil ||
+					!members[dara.StringValue(entry.ResourceId)] || !rdsTagResourceType(entry.ResourceType) {
 					return nil, nil, unexpectedResponse()
 				}
-				id, name, value := *entry.ResourceId, *entry.TagKey, dara.StringValue(entry.TagValue)
+				id, name, value := *entry.ResourceId, *entry.TagKey, *entry.TagValue
 				if tags[id] == nil {
 					tags[id] = map[string]string{}
 				}

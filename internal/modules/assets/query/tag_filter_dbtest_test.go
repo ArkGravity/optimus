@@ -34,9 +34,10 @@ func vpcNames(t *testing.T, repo *Repo, f Filter) []string {
 	return names
 }
 
-// TestTagOperatorTruthTable: exists/equals match observed and unknown rows
-// that carry the key; empty/missing match only observed rows. Unknown and
-// not-applicable rows never match empty or missing.
+// TestTagOperatorTruthTable: exists/equals match any row that carries the
+// key (observed, unknown or a stored not-applicable pair); empty/missing
+// match only observed rows. Unknown and not-applicable rows never match
+// empty or missing.
 func TestTagOperatorTruthTable(t *testing.T) {
 	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "..", "..", "migrations"))
 	t.Cleanup(teardown)
@@ -52,6 +53,9 @@ func TestTagOperatorTruthTable(t *testing.T) {
 		&models.AWSVPC{CloudAccountID: acct, Region: "us-east-1", VPCID: "unk-empty", Name: "unk-empty", Tags: datatypes.JSON(`{"k":""}`), LastSeenAt: now},
 		&models.AWSVPC{CloudAccountID: acct, Region: "us-east-1", VPCID: "unk-none", Name: "unk-none", Tags: empty, LastSeenAt: now},
 		&models.GCPNetwork{CloudAccountID: acct, NetworkID: "gcp-net", Name: "gcp-net", CIDRBlocks: list, Tags: empty, NativeDetails: empty, LastSeenAt: now},
+		// A not-applicable row that holds the key with an empty value: exists
+		// and equals see the stored pair, empty and missing never match.
+		&models.GCPNetwork{CloudAccountID: acct, NetworkID: "gcp-key", Name: "gcp-key", CIDRBlocks: list, Tags: datatypes.JSON(`{"k":""}`), NativeDetails: empty, LastSeenAt: now},
 	} {
 		require.NoError(t, gdb.Create(row).Error)
 	}
@@ -61,12 +65,12 @@ func TestTagOperatorTruthTable(t *testing.T) {
 		op, value string
 		want      []string
 	}{
-		{"exists", "", []string{"obs-empty", "obs-v", "unk-empty", "unk-v"}},
+		{"exists", "", []string{"gcp-key", "obs-empty", "obs-v", "unk-empty", "unk-v"}},
 		{"equals", "v", []string{"obs-v", "unk-v"}},
 		{"empty", "", []string{"obs-empty"}},
-		{"missing", "", []string{"obs-none"}},
+		{"missing", "", []string{"obs-none"}}, // gcp-net and gcp-key never match
 		// The absent operator keeps the legacy matching.
-		{"", "", []string{"obs-empty", "obs-v", "unk-empty", "unk-v"}},
+		{"", "", []string{"gcp-key", "obs-empty", "obs-v", "unk-empty", "unk-v"}},
 		{"", "v", []string{"obs-v", "unk-v"}},
 	} {
 		require.Equal(t, test.want, vpcNames(t, repo, Filter{TagKey: "k", TagOp: test.op, TagValue: test.value}), "op %q", test.op)
@@ -79,6 +83,7 @@ func TestTagOperatorTruthTable(t *testing.T) {
 		status[r.Name] = r.TagStatus
 	}
 	require.Equal(t, "not_applicable", status["gcp-net"])
+	require.Equal(t, "not_applicable", status["gcp-key"])
 	require.Equal(t, "unknown", status["unk-none"])
 	require.Equal(t, "observed", status["obs-none"])
 }

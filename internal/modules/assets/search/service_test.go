@@ -44,6 +44,9 @@ func TestResolveQuery(t *testing.T) {
 		{"::ffff:10.0.0.5", "instance", query.MatchIP, func(t *testing.T, c query.SearchCriteria) { require.Equal(t, "10.0.0.5", c.IP) }},
 		{"2001:db8::1", "instance", query.MatchIP, func(t *testing.T, c query.SearchCriteria) { require.Equal(t, "2001:db8::1", c.IP) }},
 		{"10.0.0.0/24", "vpc", query.MatchCIDR, func(t *testing.T, c query.SearchCriteria) { require.Equal(t, "10.0.0.0/24", c.CIDR) }},
+		{"::ffff:10.128.0.0/120", "instance", query.MatchCIDR, func(t *testing.T, c query.SearchCriteria) { require.Equal(t, "10.128.0.0/24", c.CIDR) }},
+		{"::ffff:0:0/96", "instance", query.MatchCIDR, func(t *testing.T, c query.SearchCriteria) { require.Equal(t, "0.0.0.0/0", c.CIDR) }},
+		{"2001:db8::/32", "vpc", query.MatchCIDR, func(t *testing.T, c query.SearchCriteria) { require.Equal(t, "2001:db8::/32", c.CIDR) }},
 		{"env=prod", "instance", query.MatchTagPair, func(t *testing.T, c query.SearchCriteria) {
 			require.Equal(t, "env", c.TagPairKey)
 			require.Equal(t, "prod", c.TagPairValue)
@@ -136,6 +139,9 @@ func TestCriteriaRules(t *testing.T) {
 	bad(SearchQuery{Family: "instance", IP: "fe80::1%eth0"})
 	c = ok(SearchQuery{Family: "subnet", CIDR: "10.1.0.0/16"})
 	require.Equal(t, query.MatchCIDR, c.Match)
+	c = ok(SearchQuery{Family: "subnet", CIDR: "::ffff:10.1.0.0/112"})
+	require.Equal(t, "10.1.0.0/16", c.CIDR)
+	bad(SearchQuery{Family: "subnet", CIDR: "::ffff:10.1.0.1/112"})
 	bad(SearchQuery{Family: "subnet", CIDR: "10.1.0.1/16"})
 	bad(SearchQuery{Family: "subnet", CIDR: "10.1.0.1"})
 

@@ -89,7 +89,7 @@ func ResolveQuery(q, mode, family string) (query.SearchCriteria, error) {
 		if prefix.Masked() != prefix {
 			return c, validationError("CIDR has host bits set")
 		}
-		c.Match, c.CIDR = query.MatchCIDR, prefix.String()
+		c.Match, c.CIDR = query.MatchCIDR, unmapPrefix(prefix).String()
 		return c, nil
 	}
 	if strings.Count(q, "=") == 1 {
@@ -101,6 +101,16 @@ func ResolveQuery(q, mode, family string) (query.SearchCriteria, error) {
 	}
 	c.Match, c.Text = query.MatchText, q
 	return c, nil
+}
+
+// unmapPrefix rewrites an IPv4-mapped IPv6 prefix (within ::ffff:0:0/96) as
+// the IPv4 prefix it covers, since stored addresses are unmapped like IP
+// inputs. Other prefixes are returned unchanged.
+func unmapPrefix(prefix netip.Prefix) netip.Prefix {
+	if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+		return netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+	}
+	return prefix
 }
 
 // criteria validates a request: a known family, at most one of q, ip and
@@ -169,7 +179,7 @@ func criteria(in SearchQuery) (query.SearchCriteria, error) {
 		if prefix.Masked() != prefix {
 			return query.SearchCriteria{}, validationError("CIDR has host bits set")
 		}
-		c = query.SearchCriteria{Family: family, Match: query.MatchCIDR, CIDR: prefix.String()}
+		c = query.SearchCriteria{Family: family, Match: query.MatchCIDR, CIDR: unmapPrefix(prefix).String()}
 	default:
 		if filter.TagKey == "" {
 			return query.SearchCriteria{}, validationError("q, ip, cidr or tag_key is required")

@@ -36,7 +36,12 @@ func TestSearchRoutePermissions(t *testing.T) {
 	require.NoError(t, err)
 	key := dbtest.SeedCloudKey(t, gdb, "search-route-key")
 	a := dbtest.SeedCloudAccount(t, gdb, key.ID, "search-route-a", "us-east-1")
+	b := dbtest.SeedCloudAccount(t, gdb, key.ID, "search-route-b", "us-east-1")
 	require.NoError(t, gdb.Create(&models.AWSInstance{CloudAccountID: a.ID, Region: "us-east-1", InstanceID: "i-route", Name: "route-web", LastSeenAt: time.Now().UTC()}).Error)
+	// Out-of-scope rows that a scope-blind handler would return: an instance
+	// in another account and a VPC in the granted account's unscoped family.
+	require.NoError(t, gdb.Create(&models.AWSInstance{CloudAccountID: b.ID, Region: "us-east-1", InstanceID: "i-route-b", Name: "route-other", LastSeenAt: time.Now().UTC()}).Error)
+	require.NoError(t, gdb.Create(&models.AWSVPC{CloudAccountID: a.ID, Region: "us-east-1", VPCID: "vpc-route", Name: "route-vpc", LastSeenAt: time.Now().UTC()}).Error)
 
 	reader := userWithCodes(t, gdb, "search-reader", "assets:resource:read")
 	syncOnly := userWithCodes(t, gdb, "search-sync-only", "assets:sync:read", "assets:account:read")
@@ -72,15 +77,18 @@ func TestSearchRoutePermissions(t *testing.T) {
 		} `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
-	require.EqualValues(t, 1, env.Data.Total)
+	require.EqualValues(t, 1, env.Data.Total, "the other account's instance is hidden")
+	require.Len(t, env.Data.Items, 1)
 	require.Equal(t, "text", env.Data.Match)
 	require.Equal(t, "route-web", env.Data.Items[0]["name"])
 
 	// A family outside the reader's scope is an empty page, not an error.
 	w = call(reader, "/api/v1/assets/search?family=vpc&q=route")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	env.Data.Items, env.Data.Total = nil, -1
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
-	require.Zero(t, env.Data.Total)
+	require.Zero(t, env.Data.Total, "the VPC exists but its family is outside the scope")
+	require.Empty(t, env.Data.Items)
 
 	w = call(syncOnly, "/api/v1/assets/search?family=instance&q=route")
 	require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())

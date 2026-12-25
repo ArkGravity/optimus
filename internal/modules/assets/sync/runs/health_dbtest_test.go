@@ -181,11 +181,15 @@ func TestSyncHealthRunningBound(t *testing.T) {
 	f := newHealthFixture(t)
 	inside := f.account("health-inside")
 	outside := f.account("health-outside")
-	now := time.Now()
-	f.run(inside, runSpec{rt: "instance", started: now.Add(-healthBound + time.Second), status: "running"})
-	f.run(inside, runSpec{rt: "planning", started: now.Add(-healthBound + time.Second), status: "running"})
-	f.run(outside, runSpec{rt: "instance", started: now.Add(-healthBound - time.Second), status: "running"})
-	f.run(outside, runSpec{rt: "planning", started: now.Add(-healthBound - time.Second), status: "running"})
+	// Seed relative to the database clock, which computes the state; the
+	// host clock may drift from the Colima VM.
+	var now time.Time
+	require.NoError(t, f.gdb.Raw("SELECT now()").Scan(&now).Error)
+	const margin = 30 * time.Second
+	f.run(inside, runSpec{rt: "instance", started: now.Add(-healthBound + margin), status: "running"})
+	f.run(inside, runSpec{rt: "planning", started: now.Add(-healthBound + margin), status: "running"})
+	f.run(outside, runSpec{rt: "instance", started: now.Add(-healthBound - margin), status: "running"})
+	f.run(outside, runSpec{rt: "planning", started: now.Add(-healthBound - margin), status: "running"})
 
 	items, total, planning := f.health(scope.System(), HealthFilter{})
 	require.EqualValues(t, 2, total)

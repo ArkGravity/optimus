@@ -4,8 +4,11 @@ package instance
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -136,4 +139,53 @@ func TestRepoListMapsIPsTagsAndNullableFields(t *testing.T) {
 	require.NotNil(t, got.LaunchTime)
 	require.True(t, got.LaunchTime.Equal(launchTime))
 	require.False(t, got.Deleted)
+}
+
+// TestServiceLegacyTagFilterWhitespace sends absent-operator tag filters
+// through the public service boundary into PostgreSQL: a whitespace-only
+// value trims to empty (key exists), a padded exact value trims, and
+// multibyte and long values survive unchanged.
+func TestServiceLegacyTagFilterWhitespace(t *testing.T) {
+	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "..", "..", "migrations"))
+	t.Cleanup(teardown)
+	key := dbtest.SeedCloudKey(t, gdb, "legacy-ws-key")
+	acct := dbtest.SeedCloudAccount(t, gdb, key.ID, "legacy-ws-a", "us-east-1").ID
+	now := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	long := strings.Repeat("长", 512)
+	tagsOf := func(m map[string]string) datatypes.JSON { raw, _ := json.Marshal(m); return raw }
+	for name, tags := range map[string]map[string]string{
+		"blank":     {"env": "  "},
+		"empty":     {"env": ""},
+		"prod":      {"env": "prod"},
+		"multibyte": {"环境": "生产"},
+		"long":      {"env": long},
+		"none":      {},
+	} {
+		require.NoError(t, gdb.Create(&models.AWSInstance{CloudAccountID: acct, Region: "us-east-1", InstanceID: name, Name: name, Tags: tagsOf(tags), LastSeenAt: now}).Error)
+	}
+	svc := NewService(NewRepo(gdb))
+	ctx := scope.WithGrants(context.Background(), scope.System())
+	names := func(k, v string) ([]string, int64) {
+		t.Helper()
+		resp, err := svc.List(ctx, ListQuery{TagKey: k, TagValue: v, Page: 1, Size: 100})
+		require.NoError(t, err)
+		out := []string{}
+		for _, item := range resp.Items {
+			out = append(out, item.Name)
+		}
+		sort.Strings(out)
+		require.EqualValues(t, len(out), resp.Total)
+		return out, resp.Total
+	}
+	emptyNames, emptyTotal := names("env", "")
+	require.Equal(t, []string{"blank", "empty", "long", "prod"}, emptyNames)
+	blankNames, blankTotal := names("env", "  ")
+	require.Equal(t, emptyNames, blankNames, "whitespace-only value equals the empty value")
+	require.Equal(t, emptyTotal, blankTotal)
+	got, _ := names(" env ", " prod ")
+	require.Equal(t, []string{"prod"}, got)
+	got, _ = names(" 环境 ", " 生产 ")
+	require.Equal(t, []string{"multibyte"}, got)
+	got, _ = names("env", " "+long+" ")
+	require.Equal(t, []string{"long"}, got)
 }

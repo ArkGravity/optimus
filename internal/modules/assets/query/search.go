@@ -172,6 +172,10 @@ type searchRow struct {
 	NetworkRef       string
 }
 
+// searchColumns are the searchRow columns. The page selects only these, so
+// the derived addresses and cidrs arrays are not built for returned rows.
+const searchColumns = "id, provider, cloud_account_id, cloud_account_name, project_id, region, zone, location_type, location, native_id, native_status, name, tags, tags_observed_at, last_seen_at, deleted_at, network_ref"
+
 func (row *searchRow) accountID() uint64 { return row.CloudAccountID }
 func (row *searchRow) hideIdentity()     { row.ProjectID = "" }
 
@@ -207,12 +211,17 @@ func (r *Repo) Search(ctx context.Context, g scope.Grants, c SearchCriteria) ([]
 	var rows []searchRow
 	var total int64
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// The derived address expressions inflate cost estimates past the JIT
+		// thresholds; compiling them costs far more than these short scans.
+		if err := tx.Exec("SET LOCAL jit = off").Error; err != nil {
+			return err
+		}
 		base := " FROM (" + spec.relation(f.Provider) + ") assets WHERE " + where
 		if err := tx.Raw("SELECT count(*)"+base, args...).Scan(&total).Error; err != nil {
 			return err
 		}
 		pageArgs := append(append([]any{}, args...), f.Size, (f.Page-1)*f.Size)
-		return tx.Raw("SELECT *"+base+" ORDER BY "+stableOrder+" LIMIT ? OFFSET ?", pageArgs...).Scan(&rows).Error
+		return tx.Raw("SELECT "+searchColumns+base+" ORDER BY "+stableOrder+" LIMIT ? OFFSET ?", pageArgs...).Scan(&rows).Error
 	}, readTxOptions)
 	if err != nil {
 		return nil, 0, err
