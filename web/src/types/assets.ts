@@ -136,6 +136,8 @@ export interface CloudAccountFullSummary extends CloudAccountFlags {
   created_at: string
   updated_at: string
   limited: false
+  // A whole-account read grant; independent of can_manage.
+  can_view_sync_history: boolean
 }
 
 // A limited row is a whitelist: every other field is absent on the wire.
@@ -144,9 +146,15 @@ export interface CloudAccountLimitedSummary extends CloudAccountFlags {
   name: string
   provider: Provider
   limited: true
+  can_view_sync_history?: never
 }
 
 export type CloudAccountSummary = CloudAccountFullSummary | CloudAccountLimitedSummary
+
+// Limited rows never carry the flag; they read as false.
+export function canViewSyncHistory(account: CloudAccountSummary): boolean {
+  return !account.limited && account.can_view_sync_history === true
+}
 
 export interface CloudAccountDetail extends CloudAccountFullSummary {
   enabled_regions: string[]
@@ -410,4 +418,30 @@ export interface FirewallDetail extends FirewallSummary {
   inbound_rules: FirewallRule[]
   outbound_rules: FirewallRule[]
   native_details: FirewallNativeDetails
+}
+
+// Cross-family search (GET /assets/search). One family per request; vpc and
+// subnet both fall under the network scope family.
+export type SearchFamily = 'instance' | 'vpc' | 'subnet' | 'firewall' | 'database'
+// The resolved meaning echoed by the server; display only, never a request input.
+export type SearchMatch = 'text' | 'ip' | 'cidr' | 'asset_key' | 'tag_pair' | 'filters'
+
+export interface SearchRow extends AssetIdentity {
+  id: number
+  family: SearchFamily
+  cloud_account_id: number
+  cloud_account_name?: string
+  region: string
+  name: string
+  tags: Record<string, string>
+  last_seen_at: string
+  deleted: boolean
+  // Subnets only: the parent network reference.
+  network_ref?: string
+}
+
+export interface SearchResponse {
+  items: SearchRow[]
+  total: number
+  match: SearchMatch
 }

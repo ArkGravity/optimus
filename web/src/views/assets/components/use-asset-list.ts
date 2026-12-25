@@ -22,10 +22,17 @@ export function resourceEmptyKey(filters: AssetFilterState, latestSyncFailed: bo
   return latestSyncFailed ? 'assets.empty.sync_failed' : 'assets.empty.none'
 }
 
+// tagFilterIncomplete reports an equals operator still waiting for its value;
+// the server refuses it, so no request is sent until the value is entered.
+export function tagFilterIncomplete(filters: Pick<AssetFilterState, 'tag_key' | 'tag_op' | 'tag_value'>): boolean {
+  return filters.tag_op === 'equals' && !filters.tag_value?.trim()
+}
+
 // The controller owns request generations. Rows and totals are never workspace state.
 // afterLoad runs only for the current request: after it succeeds (true) or
-// fails (false). A superseded request never calls it.
-export function useListData<T>(controller: AssetFiltersController, request: () => Promise<ListResponse<T>>, afterLoad?: (loaded: boolean, total: number) => void) {
+// fails (false). A superseded request never calls it. While ready() is
+// false no request is sent and the table stays empty.
+export function useListData<T>(controller: AssetFiltersController, request: () => Promise<ListResponse<T>>, afterLoad?: (loaded: boolean, total: number) => void, ready: () => boolean = () => true) {
   const items = shallowRef<T[]>([])
   const total = ref(0)
   const { t } = useI18n()
@@ -33,6 +40,11 @@ export function useListData<T>(controller: AssetFiltersController, request: () =
   async function reload() {
     items.value = []
     total.value = 0
+    if (!ready()) {
+      // Supersede any request still in flight for the previous filters.
+      controller.invalidateRequests()
+      return
+    }
     let loaded: boolean
     try {
       // false: the request was superseded and its result discarded.
@@ -84,8 +96,12 @@ export function useResourceList<T>(family: Exclude<AssetFamily, 'subnet'>, fetch
       if (value !== undefined && value !== '') Object.assign(params, { [key]: value })
     }
     return fetcher(params)
-  }, (loaded, count) => { void checkLatestSync(loaded, count) })
-  const emptyText = computed(() => data.errorMessage.value || t(resourceEmptyKey(controller.filters.value, latestSyncFailed.value)))
+  }, (loaded, count) => { void checkLatestSync(loaded, count) }, () => !tagFilterIncomplete(controller.filters.value))
+  const emptyText = computed(() => {
+    if (data.errorMessage.value) return data.errorMessage.value
+    if (tagFilterIncomplete(controller.filters.value)) return t('assets.tags.op.value_required')
+    return t(resourceEmptyKey(controller.filters.value, latestSyncFailed.value))
+  })
   return { controller, ...data, emptyText }
 }
 export function locationLabel(record: { location_type: LocationType; location: string }, t: (key: string) => string) {

@@ -5,6 +5,8 @@ import { makeAssetsAccountApi } from '../account'
 import { makeAssetsResourceApi } from '../resource'
 import { makeAssetsScopeApi } from '../scope'
 import { makeAssetsSyncApi } from '../sync'
+import { makeAssetsSearchApi } from '../search'
+import { canViewSyncHistory, type CloudAccountSummary } from '@/types/assets'
 
 function envelope<T>(data: T) {
   return { data: { code: 0, data, message: 'ok' } }
@@ -151,5 +153,26 @@ describe('assets API factories', () => {
 
     await expect(api.listRuns(params)).resolves.toBe(result)
     expect(methods.get).toHaveBeenCalledWith('/assets/sync-runs', { params })
+  })
+
+  it('searches one family with the given request params', async () => {
+    const { methods, client } = makeClient()
+    const result = { items: [], total: 0, match: 'text' }
+    methods.get.mockResolvedValue(envelope(result))
+    const params = { family: 'subnet' as const, q: 'web', q_mode: 'text' as const, page: 2, size: 10 }
+    await expect(makeAssetsSearchApi(client).searchAssets(params)).resolves.toBe(result)
+    expect(methods.get).toHaveBeenCalledWith('/assets/search', { params })
+  })
+})
+
+describe('account sync history flag', () => {
+  it('is read only from full rows; limited rows read as false', () => {
+    const limited = { id: 1, name: 'a', provider: 'aws', limited: true, can_sync: true, can_manage: true } as CloudAccountSummary
+    expect(canViewSyncHistory(limited)).toBe(false)
+    // A stray wire field on a limited row is still ignored.
+    expect(canViewSyncHistory({ ...limited, can_view_sync_history: true } as unknown as CloudAccountSummary)).toBe(false)
+    const full = { id: 2, name: 'b', provider: 'gcp', limited: false, can_sync: false, can_manage: false, can_view_sync_history: true } as CloudAccountSummary
+    expect(canViewSyncHistory(full)).toBe(true)
+    expect(canViewSyncHistory({ ...full, can_view_sync_history: false } as CloudAccountSummary)).toBe(false)
   })
 })

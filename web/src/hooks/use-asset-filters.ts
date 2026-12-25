@@ -23,6 +23,26 @@ export interface AssetFiltersOptions {
   defaultPageSize?: number
 }
 
+export type AccountChoice = { label: string; value: number }
+
+// fetchAccountChoices pages through every account the caller may list for
+// the provider. It returns undefined once current() turns false, so a
+// superseded load never applies its options.
+export async function fetchAccountChoices(api: Pick<AssetsAccountApi, 'list'>, provider: ResourceListParams['provider'], current: () => boolean): Promise<AccountChoice[] | undefined> {
+  const choices: AccountChoice[] = []
+  let currentPage = 1
+  let total = 0
+  do {
+    const result = await api.list({ provider, page: currentPage, size: 100 })
+    if (!current()) return undefined
+    choices.push(...result.items.map(account => ({ label: account.name, value: account.id })))
+    total = result.total
+    if (result.items.length === 0) break
+    currentPage += 1
+  } while (choices.length < total)
+  return choices
+}
+
 // Only controls are restored. Responses, options and request generations are ephemeral.
 export function useAssetFilters(options: AssetFiltersOptions) {
   const filters = ref<AssetFilterState>({ ...options.defaultFilters })
@@ -30,7 +50,7 @@ export function useAssetFilters(options: AssetFiltersOptions) {
   const pageSize = ref(options.defaultPageSize ?? 20)
   usePageState({ filters, page, pageSize }, 'asset-filters')
   const canReadAccounts = computed(() => toValue(options.canReadAccounts))
-  const accountOptions = ref<Array<{ label: string; value: number }>>([])
+  const accountOptions = ref<AccountChoice[]>([])
   const loadingAccounts = ref(false)
   const accountError = ref<unknown>()
   const loading = ref(false)
@@ -101,18 +121,8 @@ export function useAssetFilters(options: AssetFiltersOptions) {
     const current = () => alive && canReadAccounts.value && token === accountGeneration
     const provider = filters.value.provider
     try {
-      const choices: Array<{ label: string; value: number }> = []
-      let currentPage = 1
-      let total = 0
-      do {
-        const result = await options.accountApi.list({ provider, page: currentPage, size: 100 })
-        if (!current()) return
-        choices.push(...result.items.map(account => ({ label: account.name, value: account.id })))
-        total = result.total
-        if (result.items.length === 0) break
-        currentPage += 1
-      } while (choices.length < total)
-      if (current()) accountOptions.value = choices
+      const choices = await fetchAccountChoices(options.accountApi, provider, current)
+      if (choices && current()) accountOptions.value = choices
     } catch (error) {
       if (current()) accountError.value = error
     } finally {

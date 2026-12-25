@@ -9073,6 +9073,10 @@ const docTemplate = `{
                 "can_sync": {
                     "type": "boolean"
                 },
+                "can_view_sync_history": {
+                    "description": "CanViewSyncHistory is serialised only on the full summary: a\nwhole-account read grant, independent of CanManage.",
+                    "type": "boolean"
+                },
                 "cloudkey_id": {
                     "type": "integer"
                 },
@@ -9181,6 +9185,10 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "can_sync": {
+                    "type": "boolean"
+                },
+                "can_view_sync_history": {
+                    "description": "CanViewSyncHistory is serialised only on the full summary: a\nwhole-account read grant, independent of CanManage.",
                     "type": "boolean"
                 },
                 "cloudkey_id": {

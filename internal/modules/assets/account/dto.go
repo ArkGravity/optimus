@@ -25,6 +25,9 @@ type Summary struct {
 	Limited   bool `json:"limited"`
 	CanSync   bool `json:"can_sync"`
 	CanManage bool `json:"can_manage"`
+	// CanViewSyncHistory is serialised only on the full summary: a
+	// whole-account read grant, independent of CanManage.
+	CanViewSyncHistory bool `json:"can_view_sync_history"`
 }
 
 // limit zeroes every field reserved for full detail readers.
@@ -41,6 +44,7 @@ func (s *Summary) limit() {
 	s.Enabled = false
 	s.CreatedAt = time.Time{}
 	s.UpdatedAt = time.Time{}
+	s.CanViewSyncHistory = false
 }
 
 // limitedSummary is the only shape a limited row serialises to.

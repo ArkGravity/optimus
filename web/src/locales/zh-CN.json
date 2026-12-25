@@ -167,6 +167,7 @@
       "instances": "实例",
       "vpcs": "VPC",
       "databases": "数据库",
+      "search": "搜索",
       "sync_runs": "同步运行记录",
       "security_groups": "安全组",
       "firewalls": "防火墙"
@@ -678,7 +679,34 @@
         "equals": "等于",
         "empty": "为空",
         "missing": "缺失",
-        "help": "不选运算符时，填写值按键值对精确匹配，不填值则匹配存在该键的资源。标签尚未观测或云厂商无标签的资源永远不会匹配“为空”或“缺失”。"
+        "help": "不选运算符时，填写值按键值对精确匹配，不填值则匹配存在该键的资源。标签尚未观测或云厂商无标签的资源永远不会匹配“为空”或“缺失”。",
+        "value_required": "“等于”需要填写标签值。"
+      }
+    },
+    "search": {
+      "header_placeholder": "搜索资产",
+      "header_open": "打开资产搜索",
+      "q": "名称、ID、IP、CIDR、资产键或 键=值",
+      "treat_as_text": "按文本匹配",
+      "submit": "搜索",
+      "prompt": "请输入搜索内容或标签键。",
+      "no_groups": "你的数据范围不包含可搜索的资源类型。",
+      "empty": "无匹配结果",
+      "match_label": "匹配方式",
+      "match": {
+        "text": "文本",
+        "ip": "IP 地址",
+        "cidr": "CIDR",
+        "asset_key": "资产键",
+        "tag_pair": "标签键值对",
+        "filters": "筛选条件"
+      },
+      "groups": {
+        "instance": "实例",
+        "database": "数据库",
+        "vpc": "VPC",
+        "subnet": "子网",
+        "firewall": "防火墙"
       }
     }
   },

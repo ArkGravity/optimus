@@ -17,6 +17,13 @@ describe('static asset routes', () => {
     expect(router.resolve('/assets/sync-runs').meta.permissionsAll).toEqual(['assets:sync:read', 'assets:resource:read'])
     expect(router.resolve('/assets/inventory/sync-runs').meta.permissionsAll).toEqual(['assets:sync:read', 'assets:resource:read'])
   })
+  it('gates the inventory search section with resource read', () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })
+    const route = router.resolve('/assets/inventory/search')
+    expect(route.name).toBe('assets.inventory.search')
+    expect(route.meta.permissionsAny).toEqual(['assets:resource:read'])
+    expect(route.meta.assetsSection).toBe('search')
+  })
   it('resolves encoded server keys and legacy numeric IDs under each resource menu', () => {
     const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })
     for (const [path, family] of [['instances', 'instance'], ['vpcs', 'vpc'], ['databases', 'database'], ['firewalls', 'firewall']]) {

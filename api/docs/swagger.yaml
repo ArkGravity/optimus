@@ -562,6 +562,11 @@ definitions:
         type: boolean
       can_sync:
         type: boolean
+      can_view_sync_history:
+        description: |-
+          CanViewSyncHistory is serialised only on the full summary: a
+          whole-account read grant, independent of CanManage.
+        type: boolean
       cloudkey_id:
         type: integer
       cloudkey_name:
@@ -635,6 +640,11 @@ definitions:
       can_manage:
         type: boolean
       can_sync:
+        type: boolean
+      can_view_sync_history:
+        description: |-
+          CanViewSyncHistory is serialised only on the full summary: a
+          whole-account read grant, independent of CanManage.
         type: boolean
       cloudkey_id:
         type: integer

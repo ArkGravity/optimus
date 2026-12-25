@@ -201,6 +201,18 @@ export function resourceListContract(component: Component, family: Exclude<Asset
       expect(load.mock.lastCall?.[0]).toMatchObject({ tag_key: 'env', tag_op: 'missing' })
       expect(load.mock.lastCall?.[0]).not.toHaveProperty('tag_value')
     })
+    it('sends no request for equals until a tag value is entered', async () => {
+      const { wrapper, load } = setup(); await flushPromises()
+      await wrapper.get('input[data-testid="tag_key"], [data-testid="tag_key"] input').setValue('env')
+      load.mockClear()
+      await choose(wrapper, 'tag_op', 'assets.tags.op.equals')
+      expect(load).not.toHaveBeenCalled()
+      expect(wrapper.findAll('[data-row]')).toHaveLength(0)
+      expect(wrapper.get('[data-loading]').attributes('data-loading')).toBe('false')
+      await wrapper.get('input[data-testid="tag_value"], [data-testid="tag_value"] input').setValue('prod')
+      expect(load).toHaveBeenCalledTimes(1)
+      expect(load.mock.lastCall?.[0]).toMatchObject({ tag_key: 'env', tag_op: 'equals', tag_value: 'prod' })
+    })
     it('restores only controls and refetches on return without persisting rows or options', async () => {
       const state = { values: { 'asset-filters.page': 3, 'asset-filters.pageSize': 50, 'asset-filters.filters': { provider: 'gcp', q: 'saved filter' } }, scrollTop: 0, scrollLeft: 0 }
       const first = setup(undefined, state); await flushPromises()

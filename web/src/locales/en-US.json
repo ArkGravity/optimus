@@ -167,6 +167,7 @@
       "instances": "Instances",
       "vpcs": "VPCs",
       "databases": "Databases",
+      "search": "Search",
       "sync_runs": "Sync Runs",
       "security_groups": "Security Groups",
       "firewalls": "Firewalls"
@@ -678,7 +679,34 @@
         "equals": "Equals",
         "empty": "Empty",
         "missing": "Missing",
-        "help": "Without an operator, a value matches the exact pair and no value matches the key. Rows whose tags were not yet observed, or whose provider has no tags, never match Empty or Missing."
+        "help": "Without an operator, a value matches the exact pair and no value matches the key. Rows whose tags were not yet observed, or whose provider has no tags, never match Empty or Missing.",
+        "value_required": "Enter a tag value for Equals."
+      }
+    },
+    "search": {
+      "header_placeholder": "Search assets",
+      "header_open": "Open asset search",
+      "q": "Name, ID, IP, CIDR, asset key or key=value",
+      "treat_as_text": "Treat as text",
+      "submit": "Search",
+      "prompt": "Enter a search term or a tag key.",
+      "no_groups": "Your data scope covers no searchable resource family.",
+      "empty": "No matches",
+      "match_label": "Matched as",
+      "match": {
+        "text": "Text",
+        "ip": "IP address",
+        "cidr": "CIDR",
+        "asset_key": "Asset key",
+        "tag_pair": "Tag pair",
+        "filters": "Filters"
+      },
+      "groups": {
+        "instance": "Instances",
+        "database": "Databases",
+        "vpc": "VPCs",
+        "subnet": "Subnets",
+        "firewall": "Firewalls"
       }
     }
   },

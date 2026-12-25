@@ -22,6 +22,7 @@
       <Firewalls v-else-if="active === 'firewalls'" />
       <Instances v-else-if="active === 'instances'" />
       <Databases v-else-if="active === 'databases'" />
+      <Search v-else-if="active === 'search'" />
       <SyncRuns v-else-if="active === 'sync-runs'" />
       <a-empty v-else :description="$t('errors.403_title')" />
     </div>
@@ -41,6 +42,7 @@ import VPCs from '@/views/assets/vpcs/List.vue'
 import Firewalls from '@/views/assets/firewalls/List.vue'
 import Instances from '@/views/assets/instances/List.vue'
 import Databases from '@/views/assets/databases/List.vue'
+import Search from '@/views/assets/search/List.vue'
 import SyncRuns from '@/views/assets/sync-runs/List.vue'
 
 const auth = useAuthStore()

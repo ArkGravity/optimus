@@ -105,7 +105,7 @@ describe('CloudAccount Form', () => {
       project_id: '', external_account_id: '', scope_revision: 1,
       regions_count: 1, enabled_regions: ['eu-west-1'], enabled: false, description: 'old desc',
       created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
-      limited: false as const, can_sync: true, can_manage: true,
+      limited: false as const, can_sync: true, can_manage: true, can_view_sync_history: false,
     }
     const wrapper = mount(Form, {
       props: { open: true, editing },
@@ -130,7 +130,7 @@ describe('CloudAccount Form', () => {
       id: 7, name: 'old', provider: 'gcp' as const, cloudkey_id: 11, cloudkey_name: 'gcp-prod',
       project_id: 'target-project', external_account_id: '', scope_revision: 1,
       regions_count: 1, enabled_regions: ['europe-west1'], enabled: true, description: '',
-      created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', limited: false as const, can_sync: true, can_manage: true,
+      created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', limited: false as const, can_sync: true, can_manage: true, can_view_sync_history: false,
     }
     const wrapper = mount(Form, {
       props: { open: true, editing },

@@ -15,6 +15,33 @@
     <div v-else-if="title" class="page-title">{{ title }}</div>
     <div v-else />
     <div class="header-tools">
+      <div v-permission="'assets:resource:read'" class="header-search" role="search" data-testid="header-search">
+        <button
+          v-if="narrow && !searchOpen"
+          type="button"
+          class="header-link"
+          data-testid="header-search-toggle"
+          :aria-label="t('assets.search.header_open')"
+          :title="t('assets.search.header_open')"
+          @click="openSearch"
+        >
+          <SearchOutlined />
+        </button>
+        <label v-else class="header-search-box">
+          <SearchOutlined class="header-search-icon" />
+          <input
+            ref="searchInput"
+            v-model="searchText"
+            type="search"
+            data-testid="header-search-input"
+            :placeholder="t('assets.search.header_placeholder')"
+            :aria-label="t('assets.search.header_placeholder')"
+            @keydown.enter.prevent="submitSearch"
+            @keydown.esc="closeSearch"
+            @blur="onSearchBlur"
+          >
+        </label>
+      </div>
       <span v-if="version" class="version" :title="$t('common.version')">{{ version }}</span>
       <a class="header-link" :href="DOCS_URL" target="_blank" rel="noopener noreferrer">
         <ReadOutlined />
@@ -35,9 +62,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
-import { GithubOutlined, ReadOutlined } from '@ant-design/icons-vue'
-import { useRoute } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { GithubOutlined, ReadOutlined, SearchOutlined } from '@ant-design/icons-vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from '@/hooks/useI18n'
 import { useActiveMenu } from '@/hooks/useActiveMenu'
 import { useSectionNav } from '@/hooks/useSectionNav'
@@ -50,6 +77,36 @@ const { trail } = useActiveMenu()
 const version = useAppVersion()
 const { group, available, active } = useSectionNav()
 const tabsNav = ref<HTMLElement>()
+const router = useRouter()
+
+// Asset search box: Enter opens the inventory search section with the
+// trimmed query. Below 768 px it collapses to an icon that expands it.
+const NARROW_WIDTH = 768
+const searchText = ref('')
+const searchOpen = ref(false)
+const searchInput = ref<HTMLInputElement>()
+const narrow = ref(window.innerWidth < NARROW_WIDTH)
+function onResize() { narrow.value = window.innerWidth < NARROW_WIDTH }
+window.addEventListener('resize', onResize)
+onBeforeUnmount(() => window.removeEventListener('resize', onResize))
+
+async function openSearch() {
+  searchOpen.value = true
+  await nextTick()
+  searchInput.value?.focus()
+}
+function closeSearch() {
+  searchOpen.value = false
+  searchInput.value?.blur()
+}
+function onSearchBlur() {
+  if (!searchText.value.trim()) searchOpen.value = false
+}
+function submitSearch() {
+  const q = searchText.value.trim()
+  if (!q) return
+  void router.push({ path: '/assets/inventory/search', query: { q } })
+}
 
 // On narrow screens the tab row scrolls; keep the active tab in view.
 watch([active, tabsNav], async () => {
@@ -148,6 +205,46 @@ const title = computed(() => {
   align-items: center;
   gap: 4px;
 }
+.header-search {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-end: 4px;
+}
+.header-search-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 220px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--ant-color-border);
+  border-radius: 6px;
+  background: var(--ant-color-bg-container);
+  cursor: text;
+  transition: border-color 0.2s;
+
+  &:hover,
+  &:focus-within {
+    border-color: var(--ant-color-primary);
+  }
+  input {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--ant-color-text);
+    font-size: 14px;
+
+    &::placeholder {
+      color: var(--ant-color-text-placeholder);
+    }
+  }
+}
+.header-search-icon {
+  color: var(--ant-color-text-tertiary);
+}
 .version {
   margin-inline-end: 8px;
   padding: 1px 8px;
@@ -180,6 +277,14 @@ const title = computed(() => {
   .header-link-text,
   .version {
     display: none;
+  }
+  .header-search-box {
+    width: 160px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .header-search-box {
+    transition: none;
   }
 }
 </style>
