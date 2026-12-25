@@ -320,6 +320,10 @@ func TestRoundsWholeAccountTruthTable(t *testing.T) {
 	f.account = b
 	headB := f.closedRound(CloseCompleted, []string{elemUSEast}, elemUSEast)
 	f.account = a
+	// headB carries stored final counts (as its closure would), headA does
+	// not: state reads cover both derivation branches.
+	require.NoError(t, f.gdb.Exec(`UPDATE assets_sync_runs SET final_planned = 1, final_succeeded = 1, final_empty = 0,
+  final_failed = 0, final_interrupted = 0, final_omitted = 0 WHERE id = ?`, headB).Error)
 
 	rec := &sqlRecorder{}
 	rec.install(t, f.gdb)
@@ -370,6 +374,12 @@ func TestRoundsWholeAccountTruthTable(t *testing.T) {
 			require.EqualValues(t, len(tc.want), page.Total)
 			latest := f.rounds(tc.grants, RoundsQuery{AccountID: tc.account, Latest: true, State: RoundStateComplete})
 			require.EqualValues(t, len(tc.want), latest.Total)
+			// The state filter without latest selects heads apart from the
+			// list (stateScan); the same grants apply.
+			state := f.rounds(tc.grants, RoundsQuery{AccountID: tc.account, State: RoundStateComplete})
+			require.Equal(t, append([]uint64{}, tc.want...), roundIDs(state))
+			require.EqualValues(t, len(tc.want), state.Total)
+			require.Empty(t, roundIDs(f.rounds(tc.grants, RoundsQuery{AccountID: tc.account, State: RoundStatePartial})))
 
 			gctx := scope.WithGrants(context.Background(), tc.grants)
 			detail := tc.want
@@ -398,6 +408,12 @@ func TestRoundsWholeAccountTruthTable(t *testing.T) {
 		page := f.rounds(all, RoundsQuery{})
 		require.EqualValues(t, 1, page.Total)
 		require.Equal(t, headA, page.Items[0].RoundID)
+		for _, g := range []scope.Grants{all, scope.System()} {
+			state := f.rounds(g, RoundsQuery{State: RoundStateComplete})
+			require.Equal(t, []uint64{headA}, roundIDs(state), "a deleted account's heads are absent from state reads")
+			require.EqualValues(t, 1, state.Total)
+			require.Empty(t, roundIDs(f.rounds(g, RoundsQuery{AccountID: b.ID, State: RoundStateComplete})))
+		}
 		_, err := f.roundsSvc().Round(scope.WithGrants(context.Background(), scope.System()), headB)
 		requireNotFound(t, err)
 	})

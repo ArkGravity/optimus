@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/models"
@@ -306,19 +307,33 @@ func keys(m map[uint64]RoundBrief) []uint64 {
 func TestLatestRoundsTxScopesJITOff(t *testing.T) {
 	f := newExpiryFixture(t)
 	f.closedRound(CloseCompleted, []string{elemUSEast}, elemUSEast)
-	tx := f.gdb.Begin()
-	require.NoError(t, tx.Error)
-	defer tx.Rollback()
-	var before, after string
-	require.NoError(t, tx.Raw(`SHOW jit`).Scan(&before).Error)
-	got, err := f.repo.LatestRoundsTx(context.Background(), tx, scope.System(), []uint64{f.account.ID})
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	require.NoError(t, tx.Raw(`SHOW jit`).Scan(&after).Error)
-	require.Equal(t, before, after)
-	require.NoError(t, tx.Commit().Error)
+	var inside []string
+	latestRoundsRead = func(tx *gorm.DB) {
+		var v string
+		require.NoError(t, tx.Raw(`SHOW jit`).Scan(&v).Error)
+		inside = append(inside, v)
+	}
+	t.Cleanup(func() { latestRoundsRead = nil })
+	// The caller's own value is restored, whether it is the default or a
+	// value the caller set itself.
+	for _, callerSetting := range []string{"", "on", "off"} {
+		tx := f.gdb.Begin()
+		require.NoError(t, tx.Error)
+		if callerSetting != "" {
+			require.NoError(t, tx.Exec(`SET LOCAL jit = `+callerSetting).Error)
+		}
+		var before, after string
+		require.NoError(t, tx.Raw(`SHOW jit`).Scan(&before).Error)
+		got, err := f.repo.LatestRoundsTx(context.Background(), tx, scope.System(), []uint64{f.account.ID})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		require.NoError(t, tx.Raw(`SHOW jit`).Scan(&after).Error)
+		require.Equal(t, before, after, "caller setting %q", callerSetting)
+		require.NoError(t, tx.Commit().Error)
+	}
 	// On the pool the read runs in a transaction of its own.
-	got, err = f.repo.LatestRoundsTx(context.Background(), f.gdb, scope.System(), []uint64{f.account.ID})
+	got, err := f.repo.LatestRoundsTx(context.Background(), f.gdb, scope.System(), []uint64{f.account.ID})
 	require.NoError(t, err)
 	require.Len(t, got, 1)
+	require.Equal(t, []string{"off", "off", "off", "off"}, inside, "JIT is off inside every read")
 }

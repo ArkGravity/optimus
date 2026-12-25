@@ -3,7 +3,7 @@ package runs
 import (
 	"context"
 	"errors"
-	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 )
@@ -15,6 +15,10 @@ const ReapBatch = 500
 // interruption transition (unit runs and planning heads still planning),
 // Heads are open successful heads closed 'expired'.
 type ReapResult struct{ Runs, Heads int64 }
+
+// finalCountsMarker stands for the per-batch FROM clause of the closing pass,
+// substituted literally (never as a format string).
+const finalCountsMarker = "/*final_counts_from*/"
 
 const (
 	reapRunning = 1
@@ -91,7 +95,7 @@ ORDER BY r.id LIMIT ? FOR UPDATE OF r SKIP LOCKED`
 		// The final counts are stored with the closure; settled guarantees no
 		// running child, so they are always written here.
 		updateSQL = `UPDATE assets_sync_runs r SET closed_at = clock_timestamp(), close_reason = ?, ` + finalSetSQL + `
-%s
+` + finalCountsMarker + `
 WHERE r.id = f.head_id AND r.id IN ? AND ` + openHead + ` AND (` + expired + `) AND ` + settled
 		updateArgs = []any{CloseExpired}
 	default:
@@ -116,7 +120,7 @@ WHERE r.id = f.head_id AND r.id IN ? AND ` + openHead + ` AND (` + expired + `) 
 		stmt := updateSQL
 		if pass == reapHeads {
 			from, fromArgs := r.finalCountsFrom(ids)
-			stmt = fmt.Sprintf(updateSQL, from)
+			stmt = strings.Replace(updateSQL, finalCountsMarker, from, 1)
 			args = append(args, fromArgs...)
 		}
 		args = append(append(args, ids), expiredArgs...)

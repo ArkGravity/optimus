@@ -51,6 +51,28 @@ func (f *expiryFixture) roundsView(heads []uint64, accounts []uint64) roundsView
 			v.Lists[state+"/"+map[bool]string{false: "all", true: "latest"}[latest]] = page
 		}
 	}
+	// A restricted grant, an account filter, skipped=false and a second
+	// state page (ids and total from one statement, heads derived by id).
+	restricted := scope.Grants{Read: []scope.ReadGrant{
+		{AccountID: accounts[1], Families: allFamilies}, {AccountID: accounts[2], Families: allFamilies},
+		{AccountID: accounts[3], Families: []scope.Family{scope.FamilyInstance}}, // partial: not whole-account
+	}}
+	no := false
+	for key, c := range map[string]struct {
+		g scope.Grants
+		q RoundsQuery
+	}{
+		"restricted/all":     {restricted, RoundsQuery{Page: 1, Size: 200}},
+		"restricted/partial": {restricted, RoundsQuery{State: RoundStatePartial, Page: 1, Size: 200}},
+		"account/partial":    {scope.System(), RoundsQuery{AccountID: accounts[1], State: RoundStatePartial, Page: 1, Size: 200}},
+		"noskip/latest":      {scope.System(), RoundsQuery{Latest: true, Skipped: &no, Page: 1, Size: 200}},
+		"partial/page2":      {scope.System(), RoundsQuery{State: RoundStatePartial, Page: 2, Size: 2}},
+		"complete/page2":     {scope.System(), RoundsQuery{State: RoundStateComplete, Page: 2, Size: 1}},
+	} {
+		page := f.rounds(c.g, c.q)
+		page.AsOf = time.Time{}
+		v.Lists[key] = page
+	}
 	for _, id := range heads {
 		d := f.round(id)
 		d.AsOf = time.Time{}
@@ -195,6 +217,9 @@ func TestRoundsStoredCountsMatchLiveDerivation(t *testing.T) {
 	}
 	require.Len(t, states, 8, "every round state is covered: %v", states)
 	require.Equal(t, int64(1), stored.Summary.PriorRevision)
+	require.Len(t, stored.Lists["partial/page2"].Items, 2, "the second state page is not empty")
+	require.Greater(t, stored.Lists["partial/page2"].Total, int64(4))
+	require.Len(t, stored.Lists["restricted/all"].Items, 3, "only the two whole-account grants' heads")
 	// A state page past the end still reports the filtered total.
 	partials := stored.Lists[RoundStatePartial+"/all"]
 	require.Len(t, partials.Items, int(partials.Total))

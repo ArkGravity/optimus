@@ -308,7 +308,11 @@ type FinishRequest struct {
 // The guarded update runs right after the lock and carries both guards
 // (attempt, not expired at its own clock_timestamp()), so the common path is
 // two statements; only a refused update reads expiry again to classify the
-// refusal, expiry first. Measured in tests/perf (settlement < 1 ms).
+// refusal, expiry first. Measured in tests/perf (settlement < 1 ms). Because
+// expiry is read after the refused update, an attempt mismatch whose expiry
+// passes between the update and that read reports ErrRunInterrupted rather
+// than ErrAttemptMismatch; expiry outranks the attempt check either way (N2)
+// and neither outcome writes anything.
 func (r *Repo) FinishUnitSuccessTx(ctx context.Context, tx *gorm.DB, runID uint64, attempt int64, seen, softDeleted int32) error {
 	db := tx.WithContext(ctx)
 	locked, ok, err := lockRunTx(db, runID)

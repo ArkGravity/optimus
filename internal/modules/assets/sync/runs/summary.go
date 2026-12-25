@@ -115,6 +115,10 @@ func (r *Repo) RoundSummary(ctx context.Context, g scope.Grants, provider string
 	}, nil
 }
 
+// latestRoundsRead is a test seam, nil in production: it runs inside
+// LatestRoundsTx's savepoint right after the read.
+var latestRoundsRead func(tx *gorm.DB)
+
 // LatestRoundsTx returns, per requested account, the latest non-skipped round
 // head by admission order. It runs one statement on the caller's handle (the
 // pool or a write transaction): the live-account join and g's whole-account
@@ -133,16 +137,24 @@ func (r *Repo) LatestRoundsTx(ctx context.Context, tx *gorm.DB, g scope.Grants, 
 	q.add(" " + derivedColumns)
 	var rows []roundHeadRow
 	// A savepoint on a caller's transaction, else a transaction of its own:
-	// JIT is disabled for this statement only (see roundsJITOff) and restored
-	// before the caller's next statement.
+	// JIT is disabled for this statement only (see roundsJITOff), and the
+	// caller's own value is restored before its next statement (a released
+	// savepoint keeps SET LOCAL until the outer transaction ends).
 	err := tx.WithContext(ctx).Transaction(func(inner *gorm.DB) error {
+		var prev string
+		if err := inner.Raw(`SELECT current_setting('jit')`).Scan(&prev).Error; err != nil {
+			return err
+		}
 		if err := inner.Exec(roundsJITOff).Error; err != nil {
 			return err
 		}
 		if err := inner.Raw(q.b.String(), q.args...).Scan(&rows).Error; err != nil {
 			return err
 		}
-		return inner.Exec(`SET LOCAL jit TO DEFAULT`).Error
+		if latestRoundsRead != nil {
+			latestRoundsRead(inner)
+		}
+		return inner.Exec(`SELECT set_config('jit', ?, true)`, prev).Error
 	})
 	if err != nil {
 		return nil, err
