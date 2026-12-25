@@ -39,10 +39,17 @@ ALTER TABLE assets_sync_runs
   ADD CONSTRAINT ck_assets_sync_run_version CHECK (round_version IS NULL OR round_version = 1);
 CREATE UNIQUE INDEX uq_assets_sync_runs_child_unit ON assets_sync_runs(parent_run_id, resource_type, location_type, location)
   WHERE parent_run_id IS NOT NULL;
-CREATE INDEX idx_assets_sync_runs_rounds ON assets_sync_runs(cloud_account_id, id DESC) WHERE resource_type = 'planning';
+-- Round heads only; status is included so the rounds count is an index-only
+-- scan (measured in tests/perf, docs/architecture/inventory.md).
+CREATE INDEX idx_assets_sync_runs_rounds ON assets_sync_runs(cloud_account_id, id DESC) INCLUDE (status)
+  WHERE resource_type = 'planning' AND parent_run_id IS NULL;
 CREATE INDEX idx_assets_sync_runs_running ON assets_sync_runs(expires_at, id) WHERE status = 'running';
+-- Open planned heads, for the reaper's closing pass (expired, children settled).
+CREATE INDEX idx_assets_sync_runs_open_heads ON assets_sync_runs(id)
+  WHERE resource_type = 'planning' AND planned_units IS NOT NULL AND closed_at IS NULL;
 
 -- +goose Down
+DROP INDEX IF EXISTS idx_assets_sync_runs_open_heads;
 DROP INDEX IF EXISTS idx_assets_sync_runs_running;
 DROP INDEX IF EXISTS idx_assets_sync_runs_rounds;
 DROP INDEX IF EXISTS uq_assets_sync_runs_child_unit;

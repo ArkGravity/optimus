@@ -98,7 +98,7 @@ func (r *Repo) RoundSummary(ctx context.Context, g scope.Grants, provider string
 		ProgressSucceeded, ProgressPlanned                                           int64
 		NewestCompleteAt, OldestCompleteAt                                           *time.Time
 	}
-	asOf, err := r.readTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
+	asOf, err := r.roundsReadTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
 		q := r.roundsCTE(atValue(asOf), src)
 		r.roundsDerive(q, "src", atValue(asOf))
 		q.add(summaryBuckets)
@@ -132,7 +132,19 @@ func (r *Repo) LatestRoundsTx(ctx context.Context, tx *gorm.DB, g scope.Grants, 
 	r.roundsDerive(q, "src", atClock)
 	q.add(" " + derivedColumns)
 	var rows []roundHeadRow
-	if err := tx.WithContext(ctx).Raw(q.b.String(), q.args...).Scan(&rows).Error; err != nil {
+	// A savepoint on a caller's transaction, else a transaction of its own:
+	// JIT is disabled for this statement only (see roundsJITOff) and restored
+	// before the caller's next statement.
+	err := tx.WithContext(ctx).Transaction(func(inner *gorm.DB) error {
+		if err := inner.Exec(roundsJITOff).Error; err != nil {
+			return err
+		}
+		if err := inner.Raw(q.b.String(), q.args...).Scan(&rows).Error; err != nil {
+			return err
+		}
+		return inner.Exec(`SET LOCAL jit TO DEFAULT`).Error
+	})
+	if err != nil {
 		return nil, err
 	}
 	for _, row := range rows {

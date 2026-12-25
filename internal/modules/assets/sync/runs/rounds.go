@@ -114,29 +114,45 @@ func (r *Repo) roundsCTE(at sqlAt, src roundsSource) *sqlBuf {
     acc.scope_revision AS current_revision, h.trigger, h.started_at, h.finished_at, h.status, h.error_code,
     h.closed_at, h.close_reason, h.round_version, h.planned_units,
     COALESCE(h.expires_at, h.started_at + make_interval(secs => ?)) AS expiry,
-    (`+expired+`) AS expired
-  FROM assets_sync_runs h JOIN acc ON acc.id = h.cloud_account_id
-  WHERE h.resource_type = 'planning' AND h.parent_run_id IS NULL`, r.legacy().Seconds())
+    (`+expired+`) AS expired`, r.legacy().Seconds())
 	q.args = append(q.args, expiredArgs...)
 	q.args = append(q.args, at.args...)
+	if src.latest {
+		// Admission order: any round head outranks legacy evidence, then the
+		// highest id. Timestamps are never compared. Each account probes the
+		// rounds index twice at most (newest round head, else newest legacy
+		// head), so the cost does not grow with retained history.
+		q.add(`
+  FROM acc CROSS JOIN LATERAL (
+    (SELECT * FROM assets_sync_runs h WHERE h.cloud_account_id = acc.id AND `)
+		r.headWhere(q, src)
+		q.add(` AND h.round_version IS NOT NULL ORDER BY h.id DESC LIMIT 1)
+    UNION ALL
+    (SELECT * FROM assets_sync_runs h WHERE h.cloud_account_id = acc.id AND `)
+		r.headWhere(q, src)
+		q.add(` AND h.round_version IS NULL ORDER BY h.id DESC LIMIT 1)
+    LIMIT 1) h
+), src AS (SELECT * FROM heads)`)
+		return q
+	}
+	q.add(`
+  FROM assets_sync_runs h JOIN acc ON acc.id = h.cloud_account_id
+  WHERE `)
+	r.headWhere(q, src)
+	q.add("\n), src AS (SELECT * FROM heads)")
+	return q
+}
+
+// headWhere appends the head predicate on alias h: a planning head, skips
+// excluded unless asked, optionally one id.
+func (r *Repo) headWhere(q *sqlBuf, src roundsSource) {
+	q.add(`h.resource_type = 'planning' AND h.parent_run_id IS NULL`)
 	if !src.skipped {
 		q.add(` AND h.status <> 'skipped'`)
 	}
 	if src.headID != 0 {
 		q.add(` AND h.id = ?`, src.headID)
 	}
-	q.add("\n)")
-	if src.latest {
-		// Admission order: any round head outranks legacy evidence, then the
-		// highest id. Timestamps are never compared.
-		q.add(`, src AS (
-  SELECT DISTINCT ON (cloud_account_id) * FROM heads
-  ORDER BY cloud_account_id, (round_version IS NULL), id DESC
-)`)
-	} else {
-		q.add(`, src AS (SELECT * FROM heads)`)
-	}
-	return q
 }
 
 // roundsDerive appends the one shared derivation over the relation named
@@ -285,6 +301,23 @@ func (r *Repo) readTx(ctx context.Context, fn func(tx *gorm.DB, asOf time.Time) 
 	return asOf, err
 }
 
+// roundsJITOff disables JIT for the rest of the current transaction. Rounds
+// statements do little work, but the planner's cost estimate for the
+// per-account latest-head probe (whose legacy branch rarely runs) passes the
+// JIT thresholds, and compilation then dominated (about 40 ms per statement
+// on the 3.46 M-child model in tests/perf); search does the same.
+const roundsJITOff = `SET LOCAL jit = off`
+
+// roundsReadTx is readTx with JIT disabled for the transaction.
+func (r *Repo) roundsReadTx(ctx context.Context, fn func(tx *gorm.DB, asOf time.Time) error) (time.Time, error) {
+	return r.readTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
+		if err := tx.Exec(roundsJITOff).Error; err != nil {
+			return err
+		}
+		return fn(tx, asOf)
+	})
+}
+
 // Rounds lists round heads of live accounts that g reads whole, in one
 // read-only REPEATABLE READ transaction with one bound as_of. Without a state
 // filter a page of heads is selected first and only that page is derived;
@@ -301,7 +334,7 @@ func (r *Repo) Rounds(ctx context.Context, g scope.Grants, f RoundsFilter) (*Rou
 	}
 	src := roundsSource{readable: readable, readableArgs: readableArgs, accountID: f.AccountID, provider: f.Provider, skipped: f.Skipped, latest: f.Latest}
 	page := &RoundsPage{Items: []RoundItem{}}
-	asOf, err := r.readTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
+	asOf, err := r.roundsReadTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
 		offset := (f.Page - 1) * f.Size
 		var rows []roundHeadRow
 		if f.State == "" {
@@ -375,7 +408,7 @@ func (r *Repo) Round(ctx context.Context, g scope.Grants, id uint64) (*RoundDeta
 	}
 	src := roundsSource{readable: readable, readableArgs: readableArgs, headID: id, skipped: true}
 	var detail *RoundDetail
-	asOf, err := r.readTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
+	asOf, err := r.roundsReadTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
 		q := r.roundsCTE(atValue(asOf), src)
 		r.roundsDerive(q, "src", atValue(asOf))
 		head := q.clone().add(" " + derivedColumns)

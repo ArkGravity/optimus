@@ -26,7 +26,7 @@ var syncRoundColumns = []string{"parent_run_id", "planned_units", "attempt", "ex
 
 var syncRoundConstraints = []string{"ck_assets_sync_run_parent", "ck_assets_sync_run_planned", "ck_assets_sync_run_closed", "ck_assets_sync_run_version"}
 
-var syncRoundIndexes = []string{"uq_assets_sync_runs_child_unit", "idx_assets_sync_runs_rounds", "idx_assets_sync_runs_running"}
+var syncRoundIndexes = []string{"uq_assets_sync_runs_child_unit", "idx_assets_sync_runs_rounds", "idx_assets_sync_runs_running", "idx_assets_sync_runs_open_heads"}
 
 // insertSyncRun inserts one assets_sync_runs row; extra maps column to a SQL
 // literal appended to the legacy required columns.
@@ -136,10 +136,13 @@ func TestMigrateSyncRoundsUpgradeFrom26(t *testing.T) {
 	}{
 		{"uq_assets_sync_runs_child_unit", "ref_child_unit", "parent_run_id IS NOT NULL", true,
 			[]string{"parent_run_id", "resource_type", "location_type", "location"}, []bool{false, false, false, false}},
-		{"idx_assets_sync_runs_rounds", "ref_rounds", "resource_type = 'planning'", false,
-			[]string{"cloud_account_id", "id"}, []bool{false, true}},
+		// indkey lists the INCLUDE column after the keys; indoption covers keys only.
+		{"idx_assets_sync_runs_rounds", "ref_rounds", "resource_type = 'planning' AND parent_run_id IS NULL", false,
+			[]string{"cloud_account_id", "id", "status"}, []bool{false, true}},
 		{"idx_assets_sync_runs_running", "ref_running", "status = 'running'", false,
 			[]string{"expires_at", "id"}, []bool{false, false}},
+		{"idx_assets_sync_runs_open_heads", "ref_open_heads", "resource_type = 'planning' AND planned_units IS NOT NULL AND closed_at IS NULL", false,
+			[]string{"id"}, []bool{false}},
 	} {
 		unique, keys, desc, pred := indexShape(t, conn, tc.name)
 		require.Equal(t, tc.unique, unique, tc.name)

@@ -410,8 +410,10 @@ nothing. Role grants apply even when that role carries no asset function code.
   whole; list, detail, create and update responses share the rule, limited
   rows keep their six fields, and when no row qualifies (or the response is
   `{id}`) the rounds read is skipped. The read runs on the caller's handle
-  as one statement with its own `clock_timestamp()` CTE, the live-account
-  join and the whole-account predicate in SQL; writes read it inside their
+  (inside a savepoint, or a transaction of its own on the pool, so that
+  `SET LOCAL jit = off` covers only this statement) as one statement with
+  its own `clock_timestamp()` CTE, the live-account join and the
+  whole-account predicate in SQL; writes read it inside their
   transaction, so a failing read rolls the write back like a failing detail
   read. Unit rows of soft-deleted accounts or removed regions are never
   treated as live scope. The existing `last_sync_*` fields are unchanged.
@@ -472,11 +474,128 @@ index migration):
   `assets_sync_runs(cloud_account_id, scope_revision, resource_type,
   location_type, location, started_at DESC)`, which would let `DISTINCT ON`
   read each unit's newest rows instead of sorting every current-revision run.
+  Measured in Phase 1B and rejected (below).
 - IP search still derives every row's addresses to evaluate the predicate;
   an address index (or a stored, indexed address array) is the next step
   once inventories reach tens of thousands of rows per family.
 - Text search scans every row of the family; a narrower relation for the
   predicate (or trigram indexes) would be the next step at the same scale.
+
+### Phase 1B PR 1 measurements
+
+Recorded on 2026-12-25 with the opt-in harness `tests/perf` (`-tags
+dbtest`, runs only with `OPTIMUS_PERF=1`; Markdown results and full
+`EXPLAIN (ANALYZE, BUFFERS)` plans go to `OPTIMUS_PERF_OUT`), same
+environment as above (PostgreSQL `17-alpine` defaults, 4 CPU / 6 GiB Colima,
+warm buffers, `scope.System()`, 30 iterations, nearest-rank p50/p95, client
+time through dockertest's port forward). The project gate runs it with
+`-race`; the numbers below are from the separate instrumentation-free run
+(`go test -tags dbtest -count=1 -timeout 3h ./tests/perf/ -v`), which is also
+the only run that enforces the < 1 ms write budgets. Each seed load is
+vacuumed, analysed and checkpointed before timing.
+
+**Rounds and storage model:** 20 accounts × 5 regions × 4 AWS types (20
+units per round), a round every 15 minutes for 90 days: 172,800 heads and
+3,390,735 children (planning failures have no children; ids interleave a head
+with its children as admission does). About 1 round in 5 is partial.
+
+- `assets_sync_runs`: heap 847 MiB, TOAST 0, indexes 675 MiB.
+  `planned_units` (`sum(pg_column_size)`) is 150 MiB (157 MB, 910 B per
+  planned head), under the 200 MB threshold: **`planned_units` stays**; no
+  deduplicated plan table.
+
+| Read (total, page) | p50 / p95 | Budget |
+| --- | --- | --- |
+| `GET /sync-rounds` (172,800, 20) | 24 / 26 ms | ≤ 100 ms |
+| `GET /sync-rounds?latest=true` (20, 20) | 4 / 6 ms | ≤ 100 ms |
+| `GET /sync-rounds?state=partial` (34,955, 20) | 15.1 / 19.9 s | **over** |
+| `GET /sync-rounds?latest=true&state=complete` (10, 10) | 6 / 10 ms | ≤ 100 ms |
+| `GET /sync-rounds/summary` (20 accounts) | 4 / 7 ms | ≤ 100 ms |
+
+The first recording (heads selected by `DISTINCT ON` over every head, a
+count needing heap visits, JIT on) gave 1.5 s / 0.73 s / 18 s / 1.0 s / 0.55 s.
+Changes kept: `latest` probes the rounds index per account (newest round
+head, else newest legacy head; same admission order); the rounds index is
+`(cloud_account_id, id DESC) INCLUDE (status) WHERE resource_type =
+'planning' AND parent_run_id IS NULL`, so the count is an index-only scan; rounds reads run with `SET LOCAL jit =
+off` (the latest probe's estimated cost passed the JIT thresholds and
+compilation took about 40 ms per statement). The **state filter over the
+whole retained history stays over budget**: it derives every head
+(3.4 M child lookups) to count the matches, which no index removes; it
+needs a product decision (stored per-head counts at closure, or a bounded
+window for `state`).
+
+**Write path** on the rounds dataset (final 00027; client time, one
+statement round trip through the port forward is 0.5 ms p50):
+
+| Step | p50 / p95 | Budget |
+| --- | --- | --- |
+| planning insert | 0.67 / 1.57 ms | < 1 ms |
+| child insert (admission guard) | 0.77 / 1.46 ms | < 1 ms |
+| settlement (guarded unit success, in the transaction) | 0.98 / 1.97 ms | < 1 ms |
+| closure (plan target, not a spec budget) | 2.29 / 5.14 ms | < 1 ms target |
+| fenced empty publish (lock, fence, verify, advance, settle, commit) | 4.8 / 11.9 ms | reference |
+
+Every p50 is within the budget and is two to four transport round trips;
+the p95 tails track the transport floor (`SELECT 1` p95 up to 1.2 ms on the
+same host), so on this host the p95 budget is not met. Settlement now issues
+the guarded update right after the row lock and reads expiry again only to
+classify a refusal (expiry first), two statements instead of three (1.07 ms
+→ 0.8 ms p50 in the first comparison).
+
+**Reaper and prune** (rounds dataset):
+
+- Reaper probe with nothing to reap: 4 / 5 ms (was 1.4 s / 2.2 s: pass 2
+  scanned every row in id order). Kept: `idx_assets_sync_runs_open_heads
+  ON assets_sync_runs(id) WHERE resource_type = 'planning' AND planned_units
+  IS NOT NULL AND closed_at IS NULL`. Pass 1 uses the running index.
+- One 500-row batch, pass 1: about 13 ms; pass 2: about 21 ms (batch
+  duration net of the probe, which is the batch transaction's lock hold).
+- Prune with 500 eligible roots (10,220 rows): 2.0 / 2.2 s per call; the
+  rounds batch statement alone (its lock hold) 0.64 s; a call with nothing
+  eligible 1.45 / 1.58 s (rounds branch about 0.56 s of heap visits over the
+  heads, legacy branch a 0.55 s sequential scan). The rounds branch repeats
+  the cutoff on `h.started_at` (implied by the `GREATEST` condition), which
+  stops the per-head child subquery for recent heads (4.7 s → 0.56 s). Prune
+  runs once a day; no prune index.
+
+**Health index decision** (the 1A model above at 5,000 / 50,000 rows;
+"Health, all accounts", count and page statements): (a) current query
+28 / 31 ms and 418 / 430 ms (temp spill at 50,000); (b) the candidate index
+`(cloud_account_id, scope_revision, resource_type, location_type, location,
+started_at DESC, id DESC) WHERE status <> 'skipped' AND resource_type <>
+'planning'` with `cur AS NOT MATERIALIZED`: 23 / 25 ms and 251 / 276 ms
+(−36 % p95 at 50,000) but the success branch still sorts to temp (external
+merge, 3.6 MB) because `DISTINCT ON` cannot skip within an index; settlement
+with the index was 1.08 ms p95. The gate (≥ 30 % and no spill and inserts
+< 1 ms) fails: **no health index, no query rewrite**.
+
+**Publish baseline** for PR 2 (fenced, nil observer; one AWS unit with N
+live rows plus N tombstones, restored outside the timing; contender `UPDATE
+cloud_accounts` started from inside the publisher, i.e. after the account
+lock; heap high-water sampled every 1 ms; WAL from the insert LSN, because
+`pg_stat_wal` is flushed late by backends):
+
+| Scenario | N | tx p50 / p95 | lock wait p95 | heap high-water | allocations | WAL |
+| --- | --- | --- | --- | --- | --- | --- |
+| instance zero-change | 1,000 | 43 / 47 ms | 45 ms | 5.4 MiB | 7.7 MiB | 1.0 MiB |
+| instance mass-change | 1,000 | 48 / 74 ms | 72 ms | 6.3 MiB | 7.9 MiB | 1.2 MiB |
+| network zero-change | 1,000 | 40 / 43 ms | 41 ms | 3.9 MiB | 5.3 MiB | 0.7 MiB |
+| network churn | 1,000 | 42 / 57 ms | 54 ms | 3.9 MiB | 5.3 MiB | 0.7 MiB |
+| instance zero-change | 5,000 | 193 / 228 ms | 226 ms | 11.2 MiB | 38.5 MiB | 5.0 MiB |
+| instance mass-change | 5,000 | 202 / 242 ms | 238 ms | 12.2 MiB | 40.4 MiB | 5.8 MiB |
+| network zero-change | 5,000 | 155 / 189 ms | 187 ms | 10.0 MiB | 28.3 MiB | 3.3 MiB |
+| network churn | 5,000 | 160 / 190 ms | 186 ms | 9.7 MiB | 28.3 MiB | 3.6 MiB |
+| instance zero-change | 50,000 | 1.77 / 1.85 s | 1.85 s | 60.1 MiB | 387 MiB | 50.5 MiB |
+| instance mass-change | 50,000 | 1.99 / 2.16 s | 2.16 s | 66.1 MiB | 406 MiB | 58.8 MiB |
+| network zero-change | 50,000 | 1.51 / 1.59 s | 1.59 s | 48.6 MiB | 284 MiB | 33.4 MiB |
+| network churn | 50,000 | 1.53 / 1.93 s | 1.93 s | 48.6 MiB | 284 MiB | 35.8 MiB |
+
+Mass change: every live row flips status, 10 % change address, 10 % are
+missing, 10 % are new and 5 % of tombstones reactivate; network churn: 10 %
+missing and 10 % new (VPC:subnet 1:4). The contender waits for the rest of
+the transaction, always within transaction p95 + 100 ms and under 2 s at
+5,000. With `-race` the 50,000-row transactions take about twice as long.
 
 ## Decisions
 
@@ -493,9 +612,14 @@ index migration):
   `empty`/`missing` always require evidence; `exists`, `equals` and the
   legacy absent-operator path match historic facts.
 - **Sync health is derived on read** from `assets_sync_runs`, with planning
-  reported apart from units (never as `empty`) and no health table; any index
-  is a later migration decided on the measurements in
-  [Query measurements](#query-measurements).
+  reported apart from units (never as `empty`) and no health table and no
+  health index: the Phase 1B candidate failed its gate
+  ([Query measurements](#phase-1b-pr-1-measurements)).
+- **Round plans stay inline** in `planned_units` (150 MiB at 90 days of 20
+  accounts × 20 units every 15 minutes, under the 200 MB threshold); no
+  deduplicated plan table. Migration 00027 carries two measured indexes: the
+  rounds index covers `status` for an index-only count, and an open-heads
+  partial index serves the reaper's closing pass.
 - **Search** auto-detects only full asset keys, IPs, canonical CIDRs and
   `k=v`; bare numbers are text; one primary criterion; CIDR means "within".
   It compiles its own predicate and scan struct but shares `scopedWhere`,

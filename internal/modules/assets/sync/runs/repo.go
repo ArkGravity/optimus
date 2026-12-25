@@ -304,6 +304,11 @@ type FinishRequest struct {
 // success with the counts, exactly one row. No error path writes anything, so
 // the caller's rollback discards the snapshot and its failure path records
 // the outcome. The success is durable only when the caller commits.
+//
+// The guarded update runs right after the lock and carries both guards
+// (attempt, not expired at its own clock_timestamp()), so the common path is
+// two statements; only a refused update reads expiry again to classify the
+// refusal, expiry first. Measured in tests/perf (settlement < 1 ms).
 func (r *Repo) FinishUnitSuccessTx(ctx context.Context, tx *gorm.DB, runID uint64, attempt int64, seen, softDeleted int32) error {
 	db := tx.WithContext(ctx)
 	locked, ok, err := lockRunTx(db, runID)
@@ -314,18 +319,6 @@ func (r *Repo) FinishUnitSuccessTx(ctx context.Context, tx *gorm.DB, runID uint6
 		return ErrRunNotRunning
 	}
 	expired, args := r.expiredSQL("r", "clock_timestamp()")
-	var isExpired []bool
-	if err := db.Raw(`SELECT `+expired+` FROM assets_sync_runs r WHERE r.id = ?`, append(args, runID)...).Scan(&isExpired).Error; err != nil {
-		return err
-	}
-	if len(isExpired) != 1 || isExpired[0] {
-		return ErrRunInterrupted
-	}
-	if locked.Attempt == nil || *locked.Attempt != attempt {
-		return ErrAttemptMismatch
-	}
-	// The update keeps its own expiry guard, so expiry reached between the two
-	// statements still refuses the success.
 	result := db.Exec(`UPDATE assets_sync_runs r
 SET status = 'success', finished_at = clock_timestamp(), items_seen = ?, items_softdeleted = ?
 WHERE r.id = ? AND r.status = 'running' AND r.attempt = ? AND NOT (`+expired+`)`,
@@ -334,6 +327,15 @@ WHERE r.id = ? AND r.status = 'running' AND r.attempt = ? AND NOT (`+expired+`)`
 		return result.Error
 	}
 	if result.RowsAffected != 1 {
+		// Locked and running: only expiry or another attempt refuses the
+		// update. Expiry outranks the attempt check.
+		var isExpired []bool
+		if err := db.Raw(`SELECT `+expired+` FROM assets_sync_runs r WHERE r.id = ?`, append(args, runID)...).Scan(&isExpired).Error; err != nil {
+			return err
+		}
+		if len(isExpired) == 1 && !isExpired[0] && (locked.Attempt == nil || *locked.Attempt != attempt) {
+			return ErrAttemptMismatch
+		}
 		return ErrRunInterrupted
 	}
 	if afterGuardedUpdate != nil {
@@ -366,21 +368,28 @@ func (r *Repo) Prune(ctx context.Context, retentionDays int) (int64, error) {
 	if r.db == nil {
 		return 0, errors.New("sync run repository has no database")
 	}
-	branches := []struct{ name, sql string }{
+	// The rounds branch repeats the cutoff on h.started_at (implied by the
+	// GREATEST condition) so the per-head child subquery runs only for heads
+	// that started before the cutoff (measured in tests/perf).
+	branches := []struct {
+		name, sql string
+		args      []any
+	}{
 		{"rounds", `WITH roots AS (
   SELECT h.id FROM assets_sync_runs h
   WHERE h.resource_type = 'planning' AND h.parent_run_id IS NULL AND h.closed_at IS NOT NULL
+    AND h.started_at < clock_timestamp() - make_interval(days => ?)
     AND NOT EXISTS (SELECT 1 FROM assets_sync_runs c WHERE c.parent_run_id = h.id AND c.status = 'running')
     AND GREATEST(h.started_at, (SELECT max(c.started_at) FROM assets_sync_runs c WHERE c.parent_run_id = h.id))
         < clock_timestamp() - make_interval(days => ?)
   ORDER BY h.id LIMIT ? FOR UPDATE OF h SKIP LOCKED)
-DELETE FROM assets_sync_runs d USING roots WHERE d.id = roots.id`},
+DELETE FROM assets_sync_runs d USING roots WHERE d.id = roots.id`, []any{retentionDays, retentionDays, PruneBatch}},
 		{"legacy", `WITH old AS (
   SELECT l.id FROM assets_sync_runs l
   WHERE l.round_version IS NULL AND l.status <> 'running'
     AND l.started_at < clock_timestamp() - make_interval(days => ?)
   ORDER BY l.id LIMIT ? FOR UPDATE OF l SKIP LOCKED)
-DELETE FROM assets_sync_runs d USING old WHERE d.id = old.id`},
+DELETE FROM assets_sync_runs d USING old WHERE d.id = old.id`, []any{retentionDays, PruneBatch}},
 	}
 	var total int64
 	for _, branch := range branches {
@@ -388,7 +397,7 @@ DELETE FROM assets_sync_runs d USING old WHERE d.id = old.id`},
 			if err := ctx.Err(); err != nil {
 				return total, err
 			}
-			result := r.db.WithContext(ctx).Exec(branch.sql, retentionDays, PruneBatch)
+			result := r.db.WithContext(ctx).Exec(branch.sql, branch.args...)
 			if result.Error != nil {
 				return total, result.Error
 			}

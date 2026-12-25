@@ -299,3 +299,26 @@ func keys(m map[uint64]RoundBrief) []uint64 {
 	}
 	return out
 }
+
+// LatestRoundsTx disables JIT for its own statement only: inside a caller's
+// transaction the setting is back to the default afterwards, and the caller's
+// transaction stays usable.
+func TestLatestRoundsTxScopesJITOff(t *testing.T) {
+	f := newExpiryFixture(t)
+	f.closedRound(CloseCompleted, []string{elemUSEast}, elemUSEast)
+	tx := f.gdb.Begin()
+	require.NoError(t, tx.Error)
+	defer tx.Rollback()
+	var before, after string
+	require.NoError(t, tx.Raw(`SHOW jit`).Scan(&before).Error)
+	got, err := f.repo.LatestRoundsTx(context.Background(), tx, scope.System(), []uint64{f.account.ID})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.NoError(t, tx.Raw(`SHOW jit`).Scan(&after).Error)
+	require.Equal(t, before, after)
+	require.NoError(t, tx.Commit().Error)
+	// On the pool the read runs in a transaction of its own.
+	got, err = f.repo.LatestRoundsTx(context.Background(), f.gdb, scope.System(), []uint64{f.account.ID})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+}
