@@ -285,11 +285,13 @@ describe('asset search page', () => {
 
   it('shows a validation rejection once with its message key instead of a network error per group', async () => {
     const search = vi.fn((params: SearchParams) => params.q === '10.0.0.1/8'
-      ? Promise.reject(new BizError(40002, 'cidr has host bits set', 'common.validation'))
+      ? Promise.reject(new BizError(40002, 'cidr has host bits set', 'common.cidr_host_bits'))
       : params.family === 'vpc' ? Promise.reject(new Error('offline')) : Promise.resolve(response(params.family)))
     const { wrapper, router } = await setup({ query: { q: '10.0.0.1/8' }, search })
     expect(wrapper.findAll('[data-testid="search-query-error"]')).toHaveLength(1)
-    expect(wrapper.get('[data-testid="search-query-error"]').text()).toContain('common.validation')
+    // The translated server key is shown, not the generic fallback.
+    expect(wrapper.get('[data-testid="search-query-error"]').text()).toContain('common.cidr_host_bits')
+    expect(wrapper.get('[data-testid="search-query-error"]').text()).not.toContain('common.validation')
     expect(wrapper.get('[data-testid="search-query-error"]').text()).toContain('cidr has host bits set')
     expect(wrapper.text()).not.toContain('network.error')
     // Network failures stay on their own group.
@@ -329,5 +331,50 @@ describe('asset search page', () => {
     const labels = [...document.body.querySelectorAll('.ant-select-item-option')].map(node => node.textContent?.trim())
     expect(labels).toContain('account-eight')
     expect(labels).not.toContain('account-seven')
+  })
+
+  it.each([
+    { name: 'a failed page-one group beside a paged group', query: { instance_page: '2' }, failed: { family: 'vpc', page: 1, size: 10 }, kept: { family: 'instance', page: 2, size: 10 } },
+    { name: 'a size-only paged group', query: { instance_size: '20' }, failed: { family: 'vpc', page: 1, size: 10 }, kept: { family: 'instance', page: 1, size: 20 } },
+    { name: 'a failed group on a later page', query: { vpc_page: '3', vpc_size: '20' }, failed: { family: 'vpc', page: 3, size: 20 }, kept: { family: 'instance', page: 1, size: 10 } },
+  ] as Array<{ name: string; query: Record<string, string>; failed: { family: SearchFamily; page: number; size: number }; kept: { family: SearchFamily; page: number; size: number } }>)('retries only the failed group on unchanged submit, keeping paging, for $name', async ({ query, failed, kept }) => {
+    let fail = true
+    const search = vi.fn((params: SearchParams) => params.family === failed.family && fail ? Promise.reject(new Error('offline')) : Promise.resolve(response(params.family, [row(params.family, params.page ?? 1)], 'text', 200)))
+    const { wrapper, router } = await setup({ query: { q: 'web', ...query }, families: ['instance', 'network'], search })
+    expect(wrapper.get(`[data-testid="group-${failed.family}"]`).text()).toContain('network.error')
+    search.mockClear()
+    fail = false
+    await wrapper.get('[data-testid="search-submit"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ q: 'web', ...query })
+    expect(search).toHaveBeenCalledTimes(1)
+    expect(search).toHaveBeenCalledWith({ family: failed.family, q: 'web', page: failed.page, size: failed.size })
+    expect(wrapper.get(`[data-testid="group-${failed.family}"]`).text()).not.toContain('network.error')
+    expect(wrapper.get(`[data-testid="group-${failed.family}"]`).text()).toContain(`${failed.family}-native-${failed.page}`)
+    expect(wrapper.get(`[data-testid="group-${kept.family}"]`).text()).toContain(`${kept.family}-native-${kept.page}`)
+    const pagination = wrapper.get(`[data-testid="group-${kept.family}"]`).getComponent(Pagination)
+    expect(pagination.props('current')).toBe(kept.page)
+    expect(pagination.props('pageSize')).toBe(kept.size)
+  })
+
+  it('keeps unsent draft edits across paging without reloading account options', async () => {
+    const search = vi.fn((params: SearchParams) => Promise.resolve(response(params.family, [row(params.family, params.page ?? 1)], 'text', 200)))
+    const { wrapper, router, accountApi } = await setup({ query: { q: 'web', provider: 'gcp' }, families: ['instance'], search })
+    const input = wrapper.get<HTMLInputElement>('[data-testid="search-q"] input, input[data-testid="search-q"]')
+    await input.setValue('new-draft')
+    accountApi.list.mockClear()
+    search.mockClear()
+    wrapper.get('[data-testid="group-instance"]').getComponent(Pagination).vm.$emit('change', 2, 10)
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ q: 'web', provider: 'gcp', instance_page: '2' })
+    expect(search).toHaveBeenCalledTimes(1)
+    expect(search).toHaveBeenCalledWith({ family: 'instance', q: 'web', provider: 'gcp', page: 2, size: 10 })
+    expect(input.element.value).toBe('new-draft')
+    expect(accountApi.list).not.toHaveBeenCalled()
+    // A real criteria change replaces the draft and drops paging.
+    await router.push({ path: searchPath, query: { q: 'other', provider: 'gcp' } })
+    await flushPromises()
+    expect(input.element.value).toBe('other')
+    expect(accountApi.list).not.toHaveBeenCalled()
   })
 })

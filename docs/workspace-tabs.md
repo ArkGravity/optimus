@@ -74,8 +74,10 @@ Assets / 资产管理 has one built-in sidebar child:
   group's non-default page and size are in the URL as `<family>_page` and
   `<family>_size` (for example `vpc_page=3&vpc_size=20`), so Back from a
   detail and reload restore every group's page; paging one group reloads only
-  that group, and a criterion edit drops every group's page. Submitting the
-  unchanged query retries what failed. Searches wait for a fresh scope
+  that group and keeps unsent edits in the query bar, and a criterion edit
+  drops every group's page. Submitting unchanged criteria keeps every
+  group's page and size and retries only what failed (the scope lookup, a
+  rejected query or the failed groups). Searches wait for a fresh scope
   summary: a failed lookup is shown with a retry, and a rejected query is
   reported once above the groups. Rows link to the named detail routes;
   subnets show their network reference without a link. The header search box opens this section.

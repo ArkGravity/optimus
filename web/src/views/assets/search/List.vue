@@ -219,9 +219,17 @@ function toQuery(state: SearchState): Record<string, string> {
 
 const state = computed(() => readQuery(route.query))
 const draft = reactive<SearchState>({})
-watch(state, value => {
-  for (const key of Object.keys(draft) as Array<keyof SearchState>) delete draft[key]
-  Object.assign(draft, value)
+// The normalized criteria, without paging: paging alone never touches the
+// draft, so unsent edits survive it.
+const criteriaKey = computed(() => JSON.stringify(toQuery(state.value)))
+const draftKeys: Array<keyof SearchState> = ['q', 'q_mode', 'provider', 'account_id', 'region', 'tag_key', 'tag_op', 'tag_value']
+watch(criteriaKey, () => {
+  // Replace the draft in one pass, writing only fields that differ, so a
+  // provider that stays the same never re-triggers the account options.
+  const next = state.value
+  for (const key of draftKeys) {
+    if (draft[key] !== next[key]) Object.assign(draft, { [key]: next[key] })
+  }
 }, { immediate: true })
 
 const tagValueAllowed = computed(() => !!draft.tag_key?.trim() && (!draft.tag_op || draft.tag_op === 'equals'))
@@ -243,11 +251,12 @@ function setTagOp(value: TagOp | undefined) {
 }
 
 // submit writes the user's choices to the URL; the route watcher loads.
-// Criterion edits drop every group's page. Submitting the current query
-// unchanged retries what failed (the scope lookup, the query or a group).
+// Criterion edits drop every group's page. Submitting unchanged criteria
+// keeps every group's page and size and retries what failed (the scope
+// lookup, the query or a group).
 function submit() {
   const query = toQuery(readQuery(toQuery({ ...draft, q: draft.q?.trim(), region: draft.region?.trim(), tag_key: draft.tag_key?.trim(), tag_value: draft.tag_value?.trim() })))
-  if (JSON.stringify(query) === JSON.stringify(toQuery(state.value)) && JSON.stringify(paging.value) === JSON.stringify(readPaging({}))) {
+  if (JSON.stringify(query) === criteriaKey.value) {
     retryFailed()
     return
   }
@@ -352,7 +361,7 @@ function onPageChange(family: SearchFamily, page: number, size: number) {
 // The request key: query and filters, scope summary, identity and each
 // group's page and size. A paging-only change reloads only that group.
 watch(
-  [() => JSON.stringify(state.value), () => scope.value, () => auth.user?.id, () => auth.permissions.join('|'), () => JSON.stringify(paging.value)],
+  [criteriaKey, () => scope.value, () => auth.user?.id, () => auth.permissions.join('|'), () => JSON.stringify(paging.value)],
   (next, previous) => {
     if (!previous || next.slice(0, 4).some((value, index) => value !== previous[index])) { reloadAll(); return }
     const before = JSON.parse(previous[4] as string) as Record<SearchFamily, Paging>
