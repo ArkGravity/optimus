@@ -56,7 +56,11 @@
           <a-tag :color="record.enabled ? 'green' : 'default'">{{ record.enabled ? '✓' : '—' }}</a-tag>
         </template>
         <template v-else-if="column.key === 'last_sync_at'">
-          {{ record.last_sync_at ? formatTime(record.last_sync_at) : '—' }}
+          <!-- Health filtered by this account, for whole-account readers who may open sync runs. -->
+          <RouterLink v-if="record.last_sync_at && canOpenHealth(record)" :data-testid="`last-sync-${record.id}`" :to="healthLink(record)">
+            {{ formatTime(record.last_sync_at) }}
+          </RouterLink>
+          <template v-else>{{ record.last_sync_at ? formatTime(record.last_sync_at) : '—' }}</template>
         </template>
         <template v-else-if="column.key === 'last_sync_status'">
           <a-tag v-if="record.last_sync_status" :color="statusColor(record.last_sync_status)">
@@ -112,19 +116,24 @@
 import { usePageState } from '@/hooks/usePageState'
 import { computed, inject, onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
 import { message } from 'ant-design-vue'
+import { RouterLink } from 'vue-router'
 import type { AssetsAccountApi, AssetsAccountListParams } from '@/api/assets/account'
 import { useI18n } from '@/hooks/useI18n'
+import { usePermission } from '@/hooks/usePermission'
 import { useAssetsStore } from '@/stores/assets'
-import type { CloudAccountDetail, CloudAccountSummary, Provider } from '@/types/assets'
-import { isBizError } from '@/utils/http-error'
+import { canViewSyncHistory, type CloudAccountDetail, type CloudAccountSummary, type Provider } from '@/types/assets'
+import { canOpenSection } from '@/utils/section-access'
+import { bizErrorText, isBizError } from '@/utils/http-error'
 import Form from './Form.vue'
 import { assetsScopeKey } from '../scope'
+import { syncRunsSection } from '../sections'
 import { formatDateTime } from '@/utils/date-time'
 import { providerLabel, providerOptions } from '@/utils/cloud-provider'
 
 const accountApi = inject<AssetsAccountApi>('assetsAccountApi')!
-const { t } = useI18n()
+const { t, te } = useI18n()
 const store = useAssetsStore()
+const { has } = usePermission()
 const scope = inject(assetsScopeKey, ref(null) as Ref<null>)
 // Creating needs manage on all accounts; an unknown scope never offers it.
 const canCreate = computed(() => scope.value?.can_create_account === true)
@@ -193,7 +202,7 @@ const columns = computed(() => [
 ])
 
 function showError(error: unknown) {
-  message.error(isBizError(error) ? error.message : t('network.error'))
+  message.error(isBizError(error) ? bizErrorText(error, t, te) : t('network.error'))
 }
 async function runTableAction(action: () => Promise<unknown>) {
   try {
@@ -268,6 +277,11 @@ function statusColor(status: string) {
   return ({ success: 'green', failed: 'red', running: 'blue', skipped: 'gold' } as Record<string, string>)[status] ?? 'default'
 }
 function formatTime(value: string) { return formatDateTime(value) }
+// The server flag (whole-account read) and the sync runs section codes.
+function canOpenHealth(account: CloudAccountSummary) { return canViewSyncHistory(account) && canOpenSection(syncRunsSection, has) }
+function healthLink(account: CloudAccountSummary) {
+  return { path: '/assets/inventory/sync-runs', query: { view: 'health', account_id: String(account.id) } }
+}
 
 onMounted(reloadTable)
 onBeforeUnmount(() => { alive = false; editGeneration++; listGeneration++; table.loading.value = false })

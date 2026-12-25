@@ -79,6 +79,11 @@ func TestInstancesAllStatusesPagesNativeFactsAndExactNICAssociations(t *testing.
 	if string(rows[1].NetworkInterfaces) != "[]" {
 		t.Fatalf("no-public VM lost empty shape %s", rows[1].NetworkInterfaces)
 	}
+	for _, row := range rows {
+		if !row.TagsObserved {
+			t.Fatalf("inline ECS tags must be observed: %s", row.InstanceID)
+		}
+	}
 }
 
 // DescribeNetworkInterfaces returns a NextToken cursor even when the request is

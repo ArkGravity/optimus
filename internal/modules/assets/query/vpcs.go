@@ -24,9 +24,9 @@ type VPC struct {
 }
 
 var vpcSources = map[string]string{
-	"aws":    projection("aws", "aws_vpcs", "r.vpc_id", "r.name", "r.state", "''", "region", `jsonb_build_object('network_ref',r.vpc_id,'cidr_blocks',CASE WHEN r.cidr_block IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(r.cidr_block::text) END,'cidr_block',COALESCE(r.cidr_block::text,''),'is_default',r.is_default)`, `'{}'::jsonb`),
-	"aliyun": projection("aliyun", "aliyun_vpcs", "r.network_id", "r.name", "r.native_status", "''", "region", `jsonb_build_object('network_ref',r.native_ref,'cidr_blocks',r.cidr_blocks)`, "r.native_details"),
-	"gcp":    projection("gcp", "gcp_networks", "r.network_id", "r.name", "r.native_status", "''", "global", `jsonb_build_object('network_ref',r.native_ref,'cidr_blocks',r.cidr_blocks)`, "r.native_details"),
+	"aws":    projection("aws", "aws_vpcs", "r.vpc_id", "r.name", "r.state", "''", "region", `jsonb_build_object('network_ref',r.vpc_id,'cidr_blocks',CASE WHEN r.cidr_block IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(r.cidr_block::text) END,'cidr_block',COALESCE(r.cidr_block::text,''),'is_default',r.is_default)`, `'{}'::jsonb`, tagsObserved),
+	"aliyun": projection("aliyun", "aliyun_vpcs", "r.network_id", "r.name", "r.native_status", "''", "region", `jsonb_build_object('network_ref',r.native_ref,'cidr_blocks',r.cidr_blocks)`, "r.native_details", tagsObserved),
+	"gcp":    projection("gcp", "gcp_networks", "r.network_id", "r.name", "r.native_status", "''", "global", `jsonb_build_object('network_ref',r.native_ref,'cidr_blocks',r.cidr_blocks)`, "r.native_details", noTagsObserved),
 }
 
 func vpcFrom(row projectionRow) (VPC, error) {

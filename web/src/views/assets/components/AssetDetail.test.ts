@@ -12,7 +12,8 @@ vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key })
 const permission = reactive({ allowed: true })
 vi.mock('@/hooks/usePermission', () => ({ usePermission: () => ({ has: () => permission.allowed }) }))
 const push = vi.fn()
-vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
+const routerHistory: { state: Record<string, unknown> } = { state: {} }
+vi.mock('vue-router', () => ({ useRouter: () => ({ push, options: { history: routerHistory } }) }))
 const stubs = { 'a-card': { template: '<section><slot/></section>' }, 'a-spin': { template: '<div><slot/></div>' }, 'a-alert': { props: ['message'], template: '<p role="alert">{{ message }}</p>' }, 'a-button': { template: '<button v-bind="$attrs"><slot/></button>' }, PageHeader: { props: ['title'], template: '<header>{{ title }}<slot/></header>' } }
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (reason: Error) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 function setup(props: { family: 'instance' | 'vpc' | 'database' | 'firewall'; assetKey: string | number; open?: boolean }, api: Partial<AssetsResourceApi> = {}) {
@@ -21,7 +22,7 @@ function setup(props: { family: 'instance' | 'vpc' | 'database' | 'firewall'; as
   const wrapper = mount(AssetDetail, { props, global: { provide: { assetsResourceApi: resourceApi, [pageStateKey as symbol]: state }, stubs } })
   return { wrapper, api: resourceApi, state }
 }
-beforeEach(() => { permission.allowed = true; push.mockReset() })
+beforeEach(() => { permission.allowed = true; push.mockReset(); routerHistory.state = {} })
 describe('shared asset details', () => {
   it.each([
     ['instance', '/assets/inventory/instances'],
@@ -170,6 +171,48 @@ describe('shared asset details', () => {
     expect(wrapper.find('[data-rule="inbound-0"]').text()).toContain('sg-1')
     expect(wrapper.find('[data-rule="inbound-1"] [data-rule-field="ports"]').text()).toBe('assets.firewall_rules.all')
     expect(wrapper.find('[data-rule="inbound-1"]').text()).toContain('pl-1')
+    wrapper.unmount()
+  })
+  it('renders detail tags through their evidence status, keeping native network tags separate', async () => {
+    const tooltip = { 'a-tooltip': { props: ['title'], template: '<span :data-title="title"><slot/></span>' } }
+    const cases = [
+      [{ ...database, provider: 'aliyun', tags: {}, tags_observed_at: '2026-11-04T12:00:00Z', tag_status: 'observed' }, 'tags', '—'],
+      [{ ...database, provider: 'aliyun', tags: {}, tags_observed_at: null, tag_status: 'unknown' }, 'tags', 'assets.tags.status.unknown'],
+      [{ ...database, provider: 'aliyun', tags: { env: 'prod' }, tags_observed_at: null, tag_status: 'unknown' }, 'tags', 'env=prodassets.tags.status.unknown'],
+    ] as const
+    for (const [data, label, text] of cases) {
+      const resourceApi = { getDatabase: vi.fn().mockResolvedValue(data) }
+      const wrapper = mount(AssetDetail, { props: { family: 'database', assetKey: 'aliyun:database:42' }, global: { provide: { assetsResourceApi: resourceApi }, stubs: { ...stubs, ...tooltip } } })
+      await flushPromises()
+      expect(wrapper.get(`[data-field="${label}"] dd`).text()).toBe(text)
+      expect(wrapper.get(`[data-field="${label}"] dd`).text()).not.toContain('assets.detail.not_applicable')
+      wrapper.unmount()
+    }
+    const gcp = mount(AssetDetail, { props: { family: 'vpc', assetKey: 'gcp:vpc:42' }, global: { provide: { assetsResourceApi: { getVPC: vi.fn().mockResolvedValue({ ...vpc, tags: {}, tags_observed_at: null, tag_status: 'not_applicable' }), listSubnets: vi.fn().mockResolvedValue({ items: [], total: 0 }) } }, stubs: { ...stubs, ...tooltip } } })
+    await flushPromises()
+    expect(gcp.get('[data-section="common"] [data-field="labels"] dd').text()).toBe('—')
+    expect(gcp.get('[data-section="common"] [data-field="labels"] [data-title]').attributes('data-title')).toBe('assets.tags.status.not_applicable')
+    gcp.unmount()
+    const vm = mount(AssetDetail, { props: { family: 'instance', assetKey: 'gcp:instance:42' }, global: { provide: { assetsResourceApi: { getInstance: vi.fn().mockResolvedValue(instance) } }, stubs: { ...stubs, ...tooltip } } })
+    await flushPromises()
+    expect(vm.get('[data-field="labels"] dd').text()).toBe('label=value')
+    expect(vm.get('[data-field="network_tags"] li').text()).toBe('network-tag')
+    vm.unmount()
+  })
+  it('returns to the search that opened the detail, with its query and paging', async () => {
+    routerHistory.state = { assetsSearchFrom: '/assets/inventory/search?q=10.0.0.1&instance_page=2' }
+    const { wrapper } = setup({ family: 'instance', assetKey: 'gcp:instance:42' })
+    await flushPromises()
+    await wrapper.get('[data-testid="asset-detail-back"]').trigger('click')
+    expect(push).toHaveBeenCalledWith('/assets/inventory/search?q=10.0.0.1&instance_page=2')
+    wrapper.unmount()
+  })
+  it.each(['https://evil.example/assets/inventory/search?q=x', '//evil.example/assets/inventory/search', '/\\evil.example/assets/inventory/search', '/assets/inventory/instances?q=x', 'javascript:alert(1)', 42])('falls back to the family list for a recorded source %s', async (from) => {
+    routerHistory.state = { assetsSearchFrom: from }
+    const { wrapper } = setup({ family: 'instance', assetKey: 'gcp:instance:42' })
+    await flushPromises()
+    await wrapper.get('[data-testid="asset-detail-back"]').trigger('click')
+    expect(push).toHaveBeenCalledWith('/assets/inventory/instances')
     wrapper.unmount()
   })
 })

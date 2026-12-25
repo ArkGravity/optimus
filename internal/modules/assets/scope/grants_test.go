@@ -78,15 +78,48 @@ func TestPredicate_TagConditions(t *testing.T) {
 	require.Equal(t, "((cloud_account_id = ? AND tags @> ?::jsonb AND jsonb_exists(tags, ?)))", sql)
 	require.Equal(t, []any{acctA, `{"env":"prod"}`, "owner"}, args)
 
-	// Database excludes providers that do not collect tags.
+	// Aliyun databases need tag evidence; other providers keep historic matching.
 	sql, args = g.Predicate(FamilyDatabase)
-	require.Equal(t, "((cloud_account_id = ? AND tags @> ?::jsonb AND jsonb_exists(tags, ?) AND provider <> ALL(?::text[])))", sql)
-	require.Equal(t, []any{acctA, `{"env":"prod"}`, "owner", models.StringArray{"aliyun"}}, args)
+	require.Equal(t, "((cloud_account_id = ? AND tags @> ?::jsonb AND jsonb_exists(tags, ?) AND (provider <> 'aliyun' OR tags_observed_at IS NOT NULL)))", sql)
+	require.Equal(t, []any{acctA, `{"env":"prod"}`, "owner"}, args)
 
-	// Without a provider column the tag-conditioned database branch fails closed.
-	sql, args = g.PredicateCols(FamilyDatabase, Columns{Account: "a", Region: "r", Name: "n", Tags: "t"})
+	// Without a provider or evidence column the tag-conditioned database
+	// branch fails closed.
+	sql, args = g.PredicateCols(FamilyDatabase, Columns{Account: "a", Region: "r", Name: "n", Tags: "t", TagsObservedAt: "o"})
 	require.Equal(t, "FALSE", sql)
 	require.Empty(t, args)
+	sql, args = g.PredicateCols(FamilyDatabase, Columns{Account: "a", Region: "r", Name: "n", Tags: "t", Provider: "p"})
+	require.Equal(t, "FALSE", sql)
+	require.Empty(t, args)
+	sql, _ = g.PredicateCols(FamilyDatabase, Columns{Account: "a", Region: "r", Name: "n", Tags: "t", Provider: "p", TagsObservedAt: "o"})
+	require.Equal(t, "((a = ? AND t @> ?::jsonb AND jsonb_exists(t, ?) AND (p <> 'aliyun' OR o IS NOT NULL)))", sql)
+
+	// The instance branch is unchanged: every provider collects instance tags
+	// and none requires evidence, so no provider or evidence column is needed.
+	sql, _ = g.PredicateCols(FamilyInstance, Columns{Account: "a", Region: "r", Name: "n", Tags: "t"})
+	require.Equal(t, "((a = ? AND t @> ?::jsonb AND jsonb_exists(t, ?)))", sql)
+}
+
+func TestPredicate_TagGrantExcludesNotApplicableProviders(t *testing.T) {
+	// Policies only attach conditions to instance and database grants; this
+	// grant is built directly to pin the derivation for the other families.
+	for _, f := range []Family{FamilyNetwork, FamilyFirewall} {
+		g := Grants{Read: []ReadGrant{{PolicyID: 1, AccountID: acctA, Families: []Family{f}, TagPresent: []string{"owner"}}}}
+		sql, args := g.Predicate(f)
+		require.Equal(t, "((cloud_account_id = ? AND jsonb_exists(tags, ?) AND provider <> ALL(?::text[])))", sql, f)
+		require.Equal(t, []any{acctA, "owner", models.StringArray{"gcp"}}, args, f)
+	}
+}
+
+func TestScopeTagListsMatchCapability(t *testing.T) {
+	require.Empty(t, taglessProviders(FamilyInstance))
+	require.Empty(t, taglessProviders(FamilyDatabase))
+	require.Equal(t, []string{"gcp"}, taglessProviders(FamilyNetwork))
+	require.Equal(t, []string{"gcp"}, taglessProviders(FamilyFirewall))
+	require.Equal(t, []string{"aliyun"}, evidenceProviders(FamilyDatabase))
+	for _, f := range []Family{FamilyInstance, FamilyNetwork, FamilyFirewall} {
+		require.Empty(t, evidenceProviders(f), f)
+	}
 }
 
 func TestPredicate_CustomColumnsAndEmptyRegion(t *testing.T) {

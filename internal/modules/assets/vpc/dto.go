@@ -31,6 +31,8 @@ type Summary struct {
 	IsDefault        bool              `json:"is_default" extensions:"x-nullable"`
 	State            string            `json:"state"`
 	Tags             map[string]string `json:"tags"`
+	TagsObservedAt   *time.Time        `json:"tags_observed_at" extensions:"x-nullable"` // When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).
+	TagStatus        string            `json:"tag_status" enums:"observed,unknown,not_collected,not_applicable"`
 	LastSeenAt       time.Time         `json:"last_seen_at"`
 	Deleted          bool              `json:"deleted"`
 }
@@ -57,6 +59,8 @@ type SubnetSummary struct {
 	CIDRBlock        string                    `json:"cidr_block,omitempty"`
 	AvailabilityZone string                    `json:"availability_zone"`
 	Tags             map[string]string         `json:"tags"`
+	TagsObservedAt   *time.Time                `json:"tags_observed_at" extensions:"x-nullable"` // When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).
+	TagStatus        string                    `json:"tag_status" enums:"observed,unknown,not_collected,not_applicable"`
 	LastSeenAt       time.Time                 `json:"last_seen_at"`
 	Deleted          bool                      `json:"deleted"`
 }
@@ -68,6 +72,9 @@ type ListQuery struct {
 
 	AccountID      uint64 `form:"account_id"`
 	Region         string `form:"region"`
+	TagKey         string `form:"tag_key"`
+	TagOp          string `form:"tag_op"`
+	TagValue       string `form:"tag_value"`
 	Q              string `form:"q"`
 	IncludeDeleted bool   `form:"include_deleted"`
 	Page           int    `form:"page,default=1" binding:"min=1"`
@@ -88,6 +95,9 @@ type ListFilter struct {
 
 	AccountID      uint64
 	Region         string
+	TagKey         string
+	TagOp          string
+	TagValue       string
 	Q              string
 	IncludeDeleted bool
 	Page           int

@@ -20,9 +20,12 @@ type AliyunInstance struct {
 	Tags              datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	NativeDetails     datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt        time.Time      `gorm:"not null"`
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	DeletedAt         gorm.DeletedAt `gorm:"index"`
+	TagsObservedAt    *time.Time     `gorm:"column:tags_observed_at"`
+	// TagsObserved is collector evidence for this publish only; never persisted.
+	TagsObserved bool `gorm:"-" json:"-"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	DeletedAt    gorm.DeletedAt `gorm:"index"`
 }
 
 func (AliyunInstance) TableName() string { return "aliyun_instances" }
@@ -39,9 +42,12 @@ type AliyunVPC struct {
 	Tags           datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	NativeDetails  datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt     time.Time      `gorm:"not null"`
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	DeletedAt      gorm.DeletedAt `gorm:"index"`
+	TagsObservedAt *time.Time     `gorm:"column:tags_observed_at"`
+	// TagsObserved is collector evidence for this publish only; never persisted.
+	TagsObserved bool `gorm:"-" json:"-"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	DeletedAt    gorm.DeletedAt `gorm:"index"`
 }
 
 func (AliyunVPC) TableName() string { return "aliyun_vpcs" }
@@ -58,9 +64,12 @@ type AliyunVSwitch struct {
 	Tags           datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	NativeDetails  datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt     time.Time      `gorm:"not null"`
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	DeletedAt      gorm.DeletedAt `gorm:"index"`
+	TagsObservedAt *time.Time     `gorm:"column:tags_observed_at"`
+	// TagsObserved is collector evidence for this publish only; never persisted.
+	TagsObserved bool `gorm:"-" json:"-"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	DeletedAt    gorm.DeletedAt `gorm:"index"`
 }
 
 func (AliyunVSwitch) TableName() string { return "aliyun_vswitches" }
@@ -84,9 +93,12 @@ type AliyunDatabase struct {
 	Tags               datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	NativeDetails      datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt         time.Time      `gorm:"not null"`
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
-	DeletedAt          gorm.DeletedAt `gorm:"index"`
+	TagsObservedAt     *time.Time     `gorm:"column:tags_observed_at"`
+	// TagsObserved is collector evidence for this publish only; never persisted.
+	TagsObserved bool `gorm:"-" json:"-"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	DeletedAt    gorm.DeletedAt `gorm:"index"`
 }
 
 func (AliyunDatabase) TableName() string { return "aliyun_databases" }
@@ -104,9 +116,12 @@ type AliyunSecurityGroup struct {
 	Tags           datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	NativeDetails  datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt     time.Time      `gorm:"not null"`
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	DeletedAt      gorm.DeletedAt `gorm:"index"`
+	TagsObservedAt *time.Time     `gorm:"column:tags_observed_at"`
+	// TagsObserved is collector evidence for this publish only; never persisted.
+	TagsObserved bool `gorm:"-" json:"-"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	DeletedAt    gorm.DeletedAt `gorm:"index"`
 }
 
 func (AliyunSecurityGroup) TableName() string { return "aliyun_security_groups" }

@@ -24,9 +24,9 @@ type Subnet struct {
 }
 
 var subnetSources = map[string]string{
-	"aws":    projection("aws", "aws_subnets", "r.subnet_id", "r.name", "''", "r.availability_zone", "region", `jsonb_build_object('network_ref',r.vpc_id,'vpc_id',r.vpc_id,'cidr_blocks',CASE WHEN r.cidr_block IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(r.cidr_block::text) END,'cidr_block',COALESCE(r.cidr_block::text,''),'availability_zone',r.availability_zone)`, `'{}'::jsonb`),
-	"aliyun": projection("aliyun", "aliyun_vswitches", "r.subnet_id", "r.name", "''", "r.zone", "region", `jsonb_build_object('network_ref',r.network_ref,'cidr_blocks',r.cidr_blocks)`, "r.native_details"),
-	"gcp":    projection("gcp", "gcp_subnets", "r.subnet_id", "r.name", "''", "r.zone", "region", `jsonb_build_object('network_ref',r.network_ref,'cidr_blocks',r.cidr_blocks)`, "r.native_details"),
+	"aws":    projection("aws", "aws_subnets", "r.subnet_id", "r.name", "''", "r.availability_zone", "region", `jsonb_build_object('network_ref',r.vpc_id,'vpc_id',r.vpc_id,'cidr_blocks',CASE WHEN r.cidr_block IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(r.cidr_block::text) END,'cidr_block',COALESCE(r.cidr_block::text,''),'availability_zone',r.availability_zone)`, `'{}'::jsonb`, tagsObserved),
+	"aliyun": projection("aliyun", "aliyun_vswitches", "r.subnet_id", "r.name", "''", "r.zone", "region", `jsonb_build_object('network_ref',r.network_ref,'cidr_blocks',r.cidr_blocks)`, "r.native_details", tagsObserved),
+	"gcp":    projection("gcp", "gcp_subnets", "r.subnet_id", "r.name", "''", "r.zone", "region", `jsonb_build_object('network_ref',r.network_ref,'cidr_blocks',r.cidr_blocks)`, "r.native_details", noTagsObserved),
 }
 
 func subnetFrom(row projectionRow) (Subnet, error) {

@@ -33,6 +33,9 @@ func TestDetailRequestsBoundConcurrencyAndDrainAfterCancellation(t *testing.T) {
 						}
 						_ = json.NewEncoder(w).Encode(map[string]any{"PageNumber": 1, "PageRecordCount": 9, "TotalRecordCount": 9, "Items": map[string]any{"DBInstance": items}})
 						return
+					case "ListTagResources":
+						_, _ = w.Write([]byte(`{"TagResources":{"TagResource":[]}}`))
+						return
 					case "DescribeSecurityGroups":
 						items := []map[string]string{}
 						for i := 0; i < 9; i++ {

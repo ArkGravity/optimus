@@ -43,9 +43,12 @@ type AWSInstance struct {
 	LaunchTime       *time.Time
 	Tags             datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt       time.Time      `gorm:"not null"`
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	DeletedAt        gorm.DeletedAt `gorm:"index"`
+	TagsObservedAt   *time.Time     `gorm:"column:tags_observed_at"`
+	// TagsObserved is collector evidence for this publish only; never persisted.
+	TagsObserved bool `gorm:"-" json:"-"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	DeletedAt    gorm.DeletedAt `gorm:"index"`
 }
 
 func (AWSInstance) TableName() string { return "aws_instances" }
@@ -61,9 +64,12 @@ type AWSVPC struct {
 	State          string         `gorm:"size:16;not null;default:''"`
 	Tags           datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt     time.Time      `gorm:"not null"`
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	DeletedAt      gorm.DeletedAt `gorm:"index"`
+	TagsObservedAt *time.Time     `gorm:"column:tags_observed_at"`
+	// TagsObserved is collector evidence for this publish only; never persisted.
+	TagsObserved bool `gorm:"-" json:"-"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	DeletedAt    gorm.DeletedAt `gorm:"index"`
 }
 
 func (AWSVPC) TableName() string { return "aws_vpcs" }
@@ -79,9 +85,12 @@ type AWSSubnet struct {
 	Name             string         `gorm:"type:text;not null;default:''"`
 	Tags             datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt       time.Time      `gorm:"not null"`
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	DeletedAt        gorm.DeletedAt `gorm:"index"`
+	TagsObservedAt   *time.Time     `gorm:"column:tags_observed_at"`
+	// TagsObserved is collector evidence for this publish only; never persisted.
+	TagsObserved bool `gorm:"-" json:"-"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	DeletedAt    gorm.DeletedAt `gorm:"index"`
 }
 
 func (AWSSubnet) TableName() string { return "aws_subnets" }
@@ -102,9 +111,12 @@ type AWSDatabase struct {
 	StorageGB          *int32         `gorm:"column:storage_gb"`
 	Tags               datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt         time.Time      `gorm:"not null"`
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
-	DeletedAt          gorm.DeletedAt `gorm:"index"`
+	TagsObservedAt     *time.Time     `gorm:"column:tags_observed_at"`
+	// TagsObserved is collector evidence for this publish only; never persisted.
+	TagsObserved bool `gorm:"-" json:"-"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	DeletedAt    gorm.DeletedAt `gorm:"index"`
 }
 
 func (AWSDatabase) TableName() string { return "aws_databases" }

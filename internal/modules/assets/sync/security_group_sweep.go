@@ -31,12 +31,13 @@ func UpsertSecurityGroupsTx(ctx context.Context, tx *gorm.DB, accountID uint64, 
 		for i := range items {
 			items[i].ID = 0
 			items[i].CloudAccountID, items[i].Region, items[i].LastSeenAt = accountID, region, started
+			items[i].TagsObservedAt = tagsObservedAt(items[i].TagsObserved, started)
 			items[i].DeletedAt = gorm.DeletedAt{}
 		}
 		if len(items) > 0 {
 			conflict := clause.OnConflict{
 				Columns:   []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "group_id"}},
-				DoUpdates: clause.AssignmentColumns([]string{"group_name", "name", "description", "vpc_id", "owner_id", "inbound_rules", "outbound_rules", "tags", "last_seen_at", "updated_at", "deleted_at"}),
+				DoUpdates: clause.AssignmentColumns([]string{"group_name", "name", "description", "vpc_id", "owner_id", "inbound_rules", "outbound_rules", "tags", "tags_observed_at", "last_seen_at", "updated_at", "deleted_at"}),
 			}
 			if err := tx.Clauses(conflict).CreateInBatches(&items, sweepBatchSize).Error; err != nil {
 				return err

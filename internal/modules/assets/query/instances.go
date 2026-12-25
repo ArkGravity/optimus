@@ -44,9 +44,9 @@ const awsNICs = `jsonb_build_array(jsonb_build_object('id','','name','','network
  'public_ipv6',CASE WHEN family(r.public_ip)=6 THEN jsonb_build_array(host(r.public_ip)) ELSE '[]'::jsonb END))`
 
 var instanceSources = map[string]string{
-	"aws":    projection("aws", "aws_instances", "r.instance_id", "r.name", "r.state", "r.availability_zone", "region", `jsonb_build_object('instance_type',r.instance_type,'network_interfaces',`+awsNICs+`,'private_ip',COALESCE(host(r.private_ip),''),'public_ip',COALESCE(host(r.public_ip),''),'vpc_id',r.vpc_id,'subnet_id',r.subnet_id,'availability_zone',r.availability_zone,'launch_time',r.launch_time)`, `'{}'::jsonb`),
-	"aliyun": projection("aliyun", "aliyun_instances", "r.instance_id", "r.name", "r.native_status", "r.zone", "region", `jsonb_build_object('instance_type',r.instance_type,'network_interfaces',r.network_interfaces)`, "r.native_details"),
-	"gcp":    projection("gcp", "gcp_instances", "r.instance_id", "r.name", "r.native_status", "r.zone", "zone", `jsonb_build_object('instance_type',r.instance_type,'network_interfaces',r.network_interfaces)`, "r.native_details"),
+	"aws":    projection("aws", "aws_instances", "r.instance_id", "r.name", "r.state", "r.availability_zone", "region", `jsonb_build_object('instance_type',r.instance_type,'network_interfaces',`+awsNICs+`,'private_ip',COALESCE(host(r.private_ip),''),'public_ip',COALESCE(host(r.public_ip),''),'vpc_id',r.vpc_id,'subnet_id',r.subnet_id,'availability_zone',r.availability_zone,'launch_time',r.launch_time)`, `'{}'::jsonb`, tagsObserved),
+	"aliyun": projection("aliyun", "aliyun_instances", "r.instance_id", "r.name", "r.native_status", "r.zone", "region", `jsonb_build_object('instance_type',r.instance_type,'network_interfaces',r.network_interfaces)`, "r.native_details", tagsObserved),
+	"gcp":    projection("gcp", "gcp_instances", "r.instance_id", "r.name", "r.native_status", "r.zone", "zone", `jsonb_build_object('instance_type',r.instance_type,'network_interfaces',r.network_interfaces)`, "r.native_details", tagsObserved),
 }
 
 // State retains native status separately and maps only established provider values.

@@ -21,7 +21,7 @@ async function setup(permissions: string[] = [...inventoryPermissions]) {
   const wrapper = mount(Inventory, { global: {
     plugins: [pinia, router], mocks: { $t: (key: string) => key },
     provide: { assetsScopeApi: { get: () => Promise.resolve({ has_read_grant: true, families: ['database', 'firewall', 'instance', 'network'], can_create_account: false }) } },
-    stubs: { Accounts: true, VPCs: true, Firewalls: true, Instances: true, Databases: true, SyncRuns: true, 'a-empty': true },
+    stubs: { Accounts: true, VPCs: true, Firewalls: true, Instances: true, Databases: true, Search: true, SyncRuns: true, 'a-empty': true },
   } })
   return { wrapper, router, auth }
 }
@@ -34,6 +34,19 @@ describe('inventory page sections', () => {
     await router.push('/assets/inventory/firewalls')
     await flushPromises()
     expect(wrapper.findComponent({ name: 'Firewalls' }).exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('appends search after databases without changing the default landing', async () => {
+    expect(inventorySections.map(section => section.key)).toEqual(['accounts', 'vpcs', 'firewalls', 'instances', 'databases', 'search', 'sync-runs'])
+    expect(inventorySections.find(section => section.key === 'search')).toEqual({ key: 'search', label: 'menu.assets.search', permissions: ['assets:resource:read'] })
+    const { wrapper, router } = await setup(['assets:resource:read'])
+    // The first readable section stays VPCs, not search.
+    expect(wrapper.findComponent({ name: 'VPCs' }).exists()).toBe(true)
+    expect(wrapper.findComponent({ name: 'Search' }).exists()).toBe(false)
+    await router.push('/assets/inventory/search')
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'Search' }).exists()).toBe(true)
     wrapper.unmount()
   })
 

@@ -2,13 +2,18 @@ package vpc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/infra/response"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
@@ -143,5 +148,56 @@ func assertSafeDBError(t *testing.T, err error) {
 	}
 	if biz.Message != "database operation failed" || biz.MessageKey != "common.database_error" {
 		t.Fatalf("unsafe BizError = %#v", biz)
+	}
+}
+
+// TestSubnetsByVPCRejectsTagParams: the nested subnet list shares ListQuery
+// with the VPC list but filters tags only in search, so any of the tag trio
+// is a validation error on both the service and the HTTP entry (canonical
+// and legacy numeric parents) before reaching the repository.
+func TestSubnetsByVPCRejectsTagParams(t *testing.T) {
+	repo := &subnetKeyRepo{}
+	service := NewService(repo)
+	for _, query := range []ListQuery{{TagKey: "env"}, {TagOp: "exists"}, {TagValue: "prod"}, {TagKey: "env", TagOp: "equals", TagValue: "prod"}} {
+		_, err := service.ListSubnetsByVPCKey(context.Background(), "gcp:vpc:42", query)
+		assertBizCode(t, err, apperr.CodeValidation)
+	}
+	router := gin.New()
+	router.GET("/vpcs/:asset_key/subnets", NewHandler(service).ListSubnets)
+	for _, path := range []string{
+		"/vpcs/aws:vpc:8/subnets?tag_key=env", "/vpcs/aws:vpc:8/subnets?tag_op=exists", "/vpcs/aws:vpc:8/subnets?tag_value=prod",
+		"/vpcs/aws:vpc:8/subnets?tag_key=", "/vpcs/8/subnets?tag_key=env", "/vpcs/8/subnets?tag_op=missing",
+	} {
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		var envelope response.Envelope
+		if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if recorder.Code != http.StatusBadRequest || envelope.Code != int(apperr.CodeValidation) || envelope.MessageKey != "common.validation" {
+			t.Fatalf("%s status=%d envelope=%#v", path, recorder.Code, envelope)
+		}
+	}
+	if repo.calls != 0 {
+		t.Fatal("tag parameters reached the subnet repository")
+	}
+}
+
+// TestServiceListAcceptsTagOperators: the VPC list trims and forwards the tag
+// trio and rejects invalid operators.
+func TestServiceListAcceptsTagOperators(t *testing.T) {
+	repo := &stubRepo{}
+	if _, err := NewService(repo).List(context.Background(), ListQuery{TagKey: " env ", TagOp: " missing "}); err != nil {
+		t.Fatal(err)
+	}
+	if repo.listFilter.TagKey != "env" || repo.listFilter.TagOp != "missing" || repo.listFilter.TagValue != "" {
+		t.Fatalf("filter = %#v", repo.listFilter)
+	}
+	if got := repo.listFilter.queryFilter(); got.TagKey != "env" || got.TagOp != "missing" {
+		t.Fatalf("query filter = %#v", got)
+	}
+	for _, query := range []ListQuery{{TagKey: "env", TagOp: "bogus"}, {TagOp: "exists"}, {TagKey: "env", TagOp: "equals", TagValue: "  "}} {
+		_, err := NewService(&stubRepo{}).List(context.Background(), query)
+		assertBizCode(t, err, apperr.CodeValidation)
 	}
 }

@@ -31,7 +31,7 @@ const keys = [
   { id: 14, name: 'legacy-gcp', provider: 'gcp', auth_type: 'legacy_invalid', needs_configuration: true },
 ]
 function account(overrides: Partial<CloudAccountDetail> = {}): CloudAccountDetail {
-  return { id: 7, name: 'old', provider: 'gcp', cloudkey_id: 13, cloudkey_name: 'gcp-prod', project_id: 'target-project', external_account_id: 'target-project', scope_revision: 1, regions_count: 1, enabled_regions: ['us-central1'], enabled: false, description: 'old desc', created_at: '', updated_at: '', limited: false, can_sync: true, can_manage: true, ...overrides }
+  return { id: 7, name: 'old', provider: 'gcp', cloudkey_id: 13, cloudkey_name: 'gcp-prod', project_id: 'target-project', external_account_id: 'target-project', scope_revision: 1, regions_count: 1, enabled_regions: ['us-central1'], enabled: false, description: 'old desc', created_at: '', updated_at: '', limited: false, can_sync: true, can_manage: true, can_view_sync_history: false, ...overrides }
 }
 const mounted: VueWrapper[] = []
 function setup(editing: CloudAccountDetail | null = null, permissions = ['credentials:cloud_key:read']) {

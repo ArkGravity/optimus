@@ -39,8 +39,19 @@ type Filter struct {
 	IP             string
 	PrivateIPOnly  bool
 	TagKey         string
-	TagValue       string
+	// TagOp is "" (legacy matching), "exists", "equals", "empty" or "missing".
+	TagOp    string
+	TagValue string
 }
+
+// Tag filter operators. The absent operator keeps the legacy matching:
+// an empty value tests key existence, otherwise the exact pair.
+const (
+	TagOpExists  = "exists"
+	TagOpEquals  = "equals"
+	TagOpEmpty   = "empty"
+	TagOpMissing = "missing"
+)
 
 func (f Filter) Validate() error {
 	if f.Provider != "" && f.Provider != "aws" && f.Provider != "aliyun" && f.Provider != "gcp" {
@@ -55,8 +66,8 @@ func (f Filter) Validate() error {
 	if f.Page-1 > math.MaxInt/f.Size {
 		return invalid("pagination offset exceeds supported range")
 	}
-	if f.TagValue != "" && f.TagKey == "" {
-		return invalid("tag_value requires tag_key")
+	if err := f.validateTag(); err != nil {
+		return err
 	}
 	if f.IP != "" {
 		if address, err := netip.ParseAddr(f.IP); err != nil || address.Zone() != "" {
@@ -65,6 +76,29 @@ func (f Filter) Validate() error {
 	}
 	return nil
 }
+
+// validateTag applies the operator value rules. Values arrive trimmed from
+// the services; the absent operator adds no new rule (no length limit).
+func (f Filter) validateTag() error {
+	if (f.TagValue != "" || f.TagOp != "") && f.TagKey == "" {
+		return invalid("tag_op and tag_value require tag_key")
+	}
+	switch f.TagOp {
+	case "":
+	case TagOpEquals:
+		if strings.TrimSpace(f.TagValue) == "" {
+			return invalid("tag_op equals requires tag_value")
+		}
+	case TagOpExists, TagOpEmpty, TagOpMissing:
+		if f.TagValue != "" {
+			return invalid("tag_op " + f.TagOp + " does not accept tag_value")
+		}
+	default:
+		return invalid("invalid tag_op")
+	}
+	return nil
+}
+
 func invalid(message string) error {
 	return apperr.New(apperr.CodeValidation, "common.validation", message)
 }
@@ -84,6 +118,8 @@ type Base struct {
 	NativeStatus     string            `json:"native_status"`
 	Name             string            `json:"name"`
 	Tags             map[string]string `json:"tags"`
+	TagsObservedAt   *time.Time        `json:"tags_observed_at" extensions:"x-nullable"` // When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).
+	TagStatus        string            `json:"tag_status" enums:"observed,unknown,not_collected,not_applicable"`
 	LastSeenAt       time.Time         `json:"last_seen_at"`
 	Deleted          bool              `json:"deleted"`
 }
@@ -102,6 +138,7 @@ type projectionRow struct {
 	NativeStatus     string
 	Name             string
 	Tags             datatypes.JSON
+	TagsObservedAt   *time.Time
 	LastSeenAt       time.Time
 	DeletedAt        *time.Time
 	Facts            datatypes.JSON
@@ -118,12 +155,19 @@ func (row projectionRow) base(family string) Base {
 	if tags == nil {
 		tags = map[string]string{}
 	}
-	return Base{ID: row.ID, AssetKey: (resource.AssetKey{Provider: row.Provider, Family: family, ID: row.ID}).String(), Provider: row.Provider, CloudAccountID: row.CloudAccountID, CloudAccountName: row.CloudAccountName, ProjectID: row.ProjectID, LocationType: row.LocationType, Location: row.Location, Region: row.Region, Zone: row.Zone, NativeID: row.NativeID, NativeStatus: row.NativeStatus, Name: row.Name, Tags: tags, LastSeenAt: row.LastSeenAt, Deleted: row.DeletedAt != nil}
+	return Base{ID: row.ID, AssetKey: (resource.AssetKey{Provider: row.Provider, Family: family, ID: row.ID}).String(), Provider: row.Provider, CloudAccountID: row.CloudAccountID, CloudAccountName: row.CloudAccountName, ProjectID: row.ProjectID, LocationType: row.LocationType, Location: row.Location, Region: row.Region, Zone: row.Zone, NativeID: row.NativeID, NativeStatus: row.NativeStatus, Name: row.Name, Tags: tags, TagsObservedAt: row.TagsObservedAt, TagStatus: string(resource.RowTagStatus(row.Provider, family, row.TagsObservedAt)), LastSeenAt: row.LastSeenAt, Deleted: row.DeletedAt != nil}
 }
+
+// Tag evidence expressions for projection: tables with the tags_observed_at
+// column, and the sources whose tags are not applicable (no column).
+const (
+	tagsObserved   = "r.tags_observed_at"
+	noTagsObserved = "NULL::timestamptz"
+)
 
 // All arguments here originate in static family definitions, never in request input.
 // Rows of a soft-deleted account are excluded for every caller, System() included.
-func projection(provider, table, nativeID, name, status, zone, locationScope, facts, details string) string {
+func projection(provider, table, nativeID, name, status, zone, locationScope, facts, details, observed string) string {
 	locationType, location := "'region'", "r.region"
 	if locationScope == "global" {
 		locationType, location = "'global'", "'global'"
@@ -131,7 +175,7 @@ func projection(provider, table, nativeID, name, status, zone, locationScope, fa
 	if locationScope == "zone" {
 		locationType, location = "'zone'", zone
 	}
-	return "SELECT r.id, '" + provider + "'::text AS provider, r.cloud_account_id, COALESCE(a.name,'') AS cloud_account_name, COALESCE(a.project_id,'') AS project_id, r.region::text, " + zone + "::text AS zone, " + locationType + "::text AS location_type, " + location + "::text AS location, " + nativeID + "::text AS native_id, " + status + "::text AS native_status, " + name + "::text AS name, r.tags, r.last_seen_at, r.deleted_at, " + facts + " AS facts, " + details + " AS native_details FROM " + table + " r LEFT JOIN cloud_accounts a ON a.id = r.cloud_account_id WHERE a.deleted_at IS NULL"
+	return "SELECT r.id, '" + provider + "'::text AS provider, r.cloud_account_id, COALESCE(a.name,'') AS cloud_account_name, COALESCE(a.project_id,'') AS project_id, r.region::text, " + zone + "::text AS zone, " + locationType + "::text AS location_type, " + location + "::text AS location, " + nativeID + "::text AS native_id, " + status + "::text AS native_status, " + name + "::text AS name, r.tags, " + observed + " AS tags_observed_at, r.last_seen_at, r.deleted_at, " + facts + " AS facts, " + details + " AS native_details FROM " + table + " r LEFT JOIN cloud_accounts a ON a.id = r.cloud_account_id WHERE a.deleted_at IS NULL"
 }
 
 func union(sources map[string]string, provider string) string {
@@ -169,11 +213,28 @@ func commonWhere(f Filter) (string, []any) {
 		args = append(args, term, term, term, term, term, term, term)
 	}
 	if f.TagKey != "" {
-		if f.TagValue == "" {
+		pair := func(value string) string {
+			raw, _ := json.Marshal(map[string]string{f.TagKey: value})
+			return string(raw)
+		}
+		switch f.TagOp {
+		case TagOpExists:
 			add("jsonb_exists(tags, ?)", f.TagKey)
-		} else {
-			raw, _ := json.Marshal(map[string]string{f.TagKey: f.TagValue})
-			add("tags @> ?::jsonb", string(raw))
+		case TagOpEquals:
+			add("tags @> ?::jsonb", pair(f.TagValue))
+		case TagOpEmpty:
+			// Governance operators need evidence: rows whose tags were never
+			// observed, or whose provider has no tags (NULL), never match.
+			add("(tags_observed_at IS NOT NULL AND tags @> ?::jsonb)", pair(""))
+		case TagOpMissing:
+			add("(tags_observed_at IS NOT NULL AND NOT jsonb_exists(tags, ?))", f.TagKey)
+		default:
+			// Legacy matching, unchanged.
+			if f.TagValue == "" {
+				add("jsonb_exists(tags, ?)", f.TagKey)
+			} else {
+				add("tags @> ?::jsonb", pair(f.TagValue))
+			}
 		}
 	}
 	return strings.Join(clauses, " AND "), args
@@ -223,16 +284,36 @@ func scopedWhere(g scope.Grants, fam scope.Family, f Filter, extra string, extra
 	return where, args, true
 }
 
+// accountIdentity is a scanned row that carries account identifiers.
+type accountIdentity interface {
+	accountID() uint64
+	hideIdentity()
+}
+
+func (row *projectionRow) accountID() uint64 { return row.CloudAccountID }
+func (row *projectionRow) hideIdentity() {
+	row.ProjectID = ""
+	row.identityHidden = true
+}
+
 // hideAccountIdentity blanks the account identifiers of rows whose account
-// the caller cannot read in detail, matching the limited account rows.
-func hideAccountIdentity(g scope.Grants, rows []projectionRow) {
+// the caller cannot read in detail, matching the limited account rows. It is
+// the one rule for every scanned row type (family reads and search).
+func hideAccountIdentity[T any, P interface {
+	*T
+	accountIdentity
+}](g scope.Grants, rows []T) {
 	for i := range rows {
-		if !g.ReadsAccountDetail(rows[i].CloudAccountID) {
-			rows[i].ProjectID = ""
-			rows[i].identityHidden = true
+		row := P(&rows[i])
+		if !g.ReadsAccountDetail(row.accountID()) {
+			row.hideIdentity()
 		}
 	}
 }
+
+// readTxOptions are the transaction options of every count-plus-page read:
+// the count and the page observe one snapshot.
+var readTxOptions = &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
 
 func (r *Repo) page(ctx context.Context, g scope.Grants, fam scope.Family, sources map[string]string, f Filter, extra string, extraArgs []any) ([]projectionRow, int64, error) {
 	if err := f.Validate(); err != nil {
@@ -252,7 +333,7 @@ func (r *Repo) page(ctx context.Context, g scope.Grants, fam scope.Family, sourc
 		}
 		pageArgs := append(append([]any{}, args...), f.Size, (f.Page-1)*f.Size)
 		return tx.Raw("SELECT *"+base+" ORDER BY "+stableOrder+" LIMIT ? OFFSET ?", pageArgs...).Scan(&rows).Error
-	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	}, readTxOptions)
 	if err != nil {
 		return nil, 0, err
 	}

@@ -19,6 +19,13 @@ Every published release upgrades the previous one in place:
    firewall, database), and `account_action` for all accounts with action
    `manage`. Follow the
    [production upgrade checklist](../testing/inventory.md#production-upgrade-to-data-permissions).
+6. Upgrading to the first release with asset tag evidence (migration 00026):
+   existing data policies whose tag conditions cover databases start matching
+   Aliyun RDS rows only after the first successful sync that reads their tags.
+   Add the read-only RAM action `rds:ListTagResources` to each Aliyun key's
+   policy (see the [inventory checklist](../testing/inventory.md)); without
+   it database units keep syncing, their tags stay "not yet observed" and the
+   server logs `assets.sync.unit.tags_unavailable` once per unit.
 
 `seed` is idempotent: it adds new built-in menus and permissions and grants them to built-in roles. Custom roles keep their existing grants but must be granted new permissions explicitly (for example `k8s:storage:read`, `docker:environment:read`, `docker:environment:write`, `docker:compose:read`, `docker:compose:write`, `docker:compose:deploy`,
 `credentials:git_repo:read`, `credentials:git_repo:write`,
@@ -30,7 +37,7 @@ Every published release upgrades the previous one in place:
 | v0.1.3 | 00020 |
 | v0.1.4–v0.1.5 | 00021 |
 | v0.1.6 | 00023 |
-| main after v0.1.6 (unreleased) | 00025 |
+| unreleased (after v0.1.6) | 00026 |
 
 Keep the Compose project name and volumes stable across upgrades. Never use `docker compose down -v` to upgrade, recover or rotate passwords: it deletes the database.
 

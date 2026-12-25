@@ -7,7 +7,7 @@ import VPCSubnets from './VPCSubnets.vue'
 import type { AssetKey, ListResponse, SubnetSummary } from '@/types/assets'
 import { pageStateKey } from '@/hooks/usePageState'
 vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
-const subnet: SubnetSummary = { id: 42, asset_key: 'gcp:subnet:42', provider: 'gcp', cloud_account_id: 7, cloud_account_name: 'account-a', project_id: 'host-project', location_type: 'region', location: 'europe-west4', region: 'europe-west4', zone: '', native_id: '9223372036854775807', native_status: '', network_ref: 'projects/host/global/networks/shared', cidr_blocks: ['10.0.0.0/24', 'fd20::/64'], native_details: { available_ip_count: 0, purpose: 'PRIVATE', private_ip_google_access: false }, subnet_id: '9223372036854775807', vpc_id: '', name: 'subnet-a', availability_zone: '', tags: {}, last_seen_at: '', deleted: false }
+const subnet: SubnetSummary = { id: 42, asset_key: 'gcp:subnet:42', provider: 'gcp', cloud_account_id: 7, cloud_account_name: 'account-a', project_id: 'host-project', location_type: 'region', location: 'europe-west4', region: 'europe-west4', zone: '', native_id: '9223372036854775807', native_status: '', tags_observed_at: null, tag_status: 'not_applicable', network_ref: 'projects/host/global/networks/shared', cidr_blocks: ['10.0.0.0/24', 'fd20::/64'], native_details: { available_ip_count: 0, purpose: 'PRIVATE', private_ip_google_access: false }, subnet_id: '9223372036854775807', vpc_id: '', name: 'subnet-a', availability_zone: '', tags: {}, last_seen_at: '', deleted: false }
 const page = defineComponent({ emits: ['change', 'showSizeChange'], setup(_, { emit }) { return () => h('button', { class: 'page', onClick: () => emit('change', 2) }) } })
 const search = defineComponent({ emits: ['search', 'change'], setup(_, { emit }) { return () => h('button', { class: 'search', onClick: () => emit('search', 'private') }) } })
 const stubs = { 'a-spin': { template: '<div><slot/></div>' }, 'a-alert': { props: ['message'], template: '<p role="alert">{{ message }}</p>' }, 'a-checkbox': true, 'a-pagination': page, 'a-input-search': search }
@@ -101,6 +101,24 @@ describe('parent-scoped subnet details', () => {
     await wrapper.find('.page').trigger('click'); await flushPromises()
     expect(wrapper.text()).not.toContain('subnet-a')
     expect(wrapper.find('[role="alert"]').text()).toBe('network.error')
+    wrapper.unmount()
+  })
+  it('renders nested subnet tags through their evidence status', async () => {
+    const tooltip = { 'a-tooltip': { props: ['title'], template: '<span :data-title="title"><slot/></span>' } }
+    const rows: SubnetSummary[] = [
+      { ...subnet, asset_key: 'gcp:subnet:1' },
+      { ...subnet, asset_key: 'aliyun:subnet:2', provider: 'aliyun', tags: {}, tags_observed_at: '2026-11-04T12:00:00Z', tag_status: 'observed' },
+      { ...subnet, asset_key: 'aliyun:subnet:3', provider: 'aliyun', tags: {}, tags_observed_at: null, tag_status: 'unknown' },
+      { ...subnet, asset_key: 'aliyun:subnet:4', provider: 'aliyun', tags: { env: 'prod' }, tags_observed_at: null, tag_status: 'unknown' },
+    ]
+    const wrapper = mount(VPCSubnets, { props: { assetKey: 'gcp:vpc:42' }, global: { provide: { assetsResourceApi: { listSubnets: vi.fn().mockResolvedValue({ items: rows, total: 4 }) } }, stubs: { ...stubs, ...tooltip } } })
+    await flushPromises()
+    const cell = (key: string, label: string) => wrapper.get(`[data-section="${key}"] [data-field="${label}"] dd`)
+    expect(cell('gcp:subnet:1', 'labels').text()).toBe('—')
+    expect(cell('gcp:subnet:1', 'labels').get('[data-title]').attributes('data-title')).toBe('assets.tags.status.not_applicable')
+    expect(cell('aliyun:subnet:2', 'tags').text()).toBe('—')
+    expect(cell('aliyun:subnet:3', 'tags').text()).toBe('assets.tags.status.unknown')
+    expect(cell('aliyun:subnet:4', 'tags').text()).toMatch(/^env=prod\s*assets\.tags\.status\.unknown$/)
     wrapper.unmount()
   })
 })

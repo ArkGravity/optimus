@@ -1,7 +1,7 @@
 import { computed, onScopeDispose, ref, toValue, watch, type MaybeRefOrGetter } from 'vue'
 import type { AssetsAccountApi } from '@/api/assets/account'
 import type { ResourceListParams } from '@/api/assets/resource'
-import type { AssetFamily } from '@/types/assets'
+import type { AssetFamily, TagOp } from '@/types/assets'
 import { usePageState } from './usePageState'
 
 export interface AssetFilterState extends Omit<ResourceListParams, 'page' | 'size'> {
@@ -10,6 +10,7 @@ export interface AssetFilterState extends Omit<ResourceListParams, 'page' | 'siz
   network_ref?: string
   ip?: string
   tag_key?: string
+  tag_op?: TagOp
   tag_value?: string
   engine?: string
   status?: string
@@ -22,6 +23,60 @@ export interface AssetFiltersOptions {
   defaultPageSize?: number
 }
 
+export type AccountChoice = { label: string; value: number }
+
+// fetchAccountChoices pages through every account the caller may list for
+// the provider. It returns undefined once current() turns false, so a
+// superseded load never applies its options.
+export async function fetchAccountChoices(api: Pick<AssetsAccountApi, 'list'>, provider: ResourceListParams['provider'], current: () => boolean): Promise<AccountChoice[] | undefined> {
+  const choices: AccountChoice[] = []
+  let currentPage = 1
+  let total = 0
+  do {
+    const result = await api.list({ provider, page: currentPage, size: 100 })
+    if (!current()) return undefined
+    choices.push(...result.items.map(account => ({ label: account.name, value: account.id })))
+    total = result.total
+    if (result.items.length === 0) break
+    currentPage += 1
+  } while (choices.length < total)
+  return choices
+}
+
+// useAccountChoices owns the account selector options of a URL-driven view
+// (search, sync health). Options belong to one identity, permission and
+// provider: any change clears them at once and drops a pending load.
+export function useAccountChoices(options: {
+  accountApi?: Pick<AssetsAccountApi, 'list'>
+  canReadAccounts: MaybeRefOrGetter<boolean>
+  provider: () => ResourceListParams['provider']
+  identity: () => unknown
+}) {
+  const accountOptions = ref<AccountChoice[]>([])
+  const loadingAccounts = ref(false)
+  let generation = 0
+  let alive = true
+  async function load() {
+    const token = ++generation
+    accountOptions.value = []
+    loadingAccounts.value = false
+    if (!toValue(options.canReadAccounts) || !options.accountApi) return
+    loadingAccounts.value = true
+    const current = () => alive && token === generation
+    try {
+      const choices = await fetchAccountChoices(options.accountApi, options.provider(), current)
+      if (choices && current()) accountOptions.value = choices
+    } catch {
+      // The selector stays empty; the other filters still work.
+    } finally {
+      if (current()) loadingAccounts.value = false
+    }
+  }
+  watch([() => toValue(options.canReadAccounts), options.provider, options.identity], () => { void load() }, { immediate: true, flush: 'sync' })
+  onScopeDispose(() => { alive = false; generation += 1; accountOptions.value = []; loadingAccounts.value = false })
+  return { accountOptions, loadingAccounts }
+}
+
 // Only controls are restored. Responses, options and request generations are ephemeral.
 export function useAssetFilters(options: AssetFiltersOptions) {
   const filters = ref<AssetFilterState>({ ...options.defaultFilters })
@@ -29,7 +84,7 @@ export function useAssetFilters(options: AssetFiltersOptions) {
   const pageSize = ref(options.defaultPageSize ?? 20)
   usePageState({ filters, page, pageSize }, 'asset-filters')
   const canReadAccounts = computed(() => toValue(options.canReadAccounts))
-  const accountOptions = ref<Array<{ label: string; value: number }>>([])
+  const accountOptions = ref<AccountChoice[]>([])
   const loadingAccounts = ref(false)
   const accountError = ref<unknown>()
   const loading = ref(false)
@@ -69,7 +124,12 @@ export function useAssetFilters(options: AssetFiltersOptions) {
     } else if (changed('project_id')) {
       for (const key of ['region', 'zone', 'vpc_id', 'network_ref'] as const) delete next[key]
     } else if (changed('region')) delete next.zone
+    // The server refuses an operator or value without a key, and a value
+    // with exists, empty or missing.
+    const tagKeyRemoved = changed('tag_key') && !patch.tag_key
     Object.assign(next, patch)
+    if (tagKeyRemoved) { delete next.tag_op; delete next.tag_value }
+    if (next.tag_op && next.tag_op !== 'equals') delete next.tag_value
     for (const key of Object.keys(next) as Array<keyof AssetFilterState>) {
       if (next[key] === undefined || next[key] === '') delete next[key]
     }
@@ -95,18 +155,8 @@ export function useAssetFilters(options: AssetFiltersOptions) {
     const current = () => alive && canReadAccounts.value && token === accountGeneration
     const provider = filters.value.provider
     try {
-      const choices: Array<{ label: string; value: number }> = []
-      let currentPage = 1
-      let total = 0
-      do {
-        const result = await options.accountApi.list({ provider, page: currentPage, size: 100 })
-        if (!current()) return
-        choices.push(...result.items.map(account => ({ label: account.name, value: account.id })))
-        total = result.total
-        if (result.items.length === 0) break
-        currentPage += 1
-      } while (choices.length < total)
-      if (current()) accountOptions.value = choices
+      const choices = await fetchAccountChoices(options.accountApi, provider, current)
+      if (choices && current()) accountOptions.value = choices
     } catch (error) {
       if (current()) accountError.value = error
     } finally {

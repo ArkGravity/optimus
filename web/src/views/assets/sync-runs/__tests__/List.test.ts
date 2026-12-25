@@ -2,7 +2,7 @@ import { defineComponent, h } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Input, InputNumber, Pagination, Select } from 'ant-design-vue'
-import List from '../List.vue'
+import List from '../Runs.vue'
 import { choose, listStubs, pending, permission } from '../../components/__tests__/resource-list-contract'
 import type { SyncRunSummary } from '@/types/assets'
 vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key, te: (key: string) => key === 'error.43210' }) }))

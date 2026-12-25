@@ -61,6 +61,14 @@ func TestNetworkPagesCIDRsTagsAndCanonicalReferences(t *testing.T) {
 	if strings.Contains(string(vpcs[0].NativeDetails), "discard-me") {
 		t.Fatal("stored raw metadata")
 	}
+	for _, vpc := range vpcs {
+		if !vpc.TagsObserved {
+			t.Fatalf("inline VPC tags must be observed: %s", vpc.NetworkID)
+		}
+	}
+	if !subnets[0].TagsObserved {
+		t.Fatal("inline vSwitch tags must be observed")
+	}
 }
 
 func TestNetworkPartialResponsesNeverReturnRows(t *testing.T) {

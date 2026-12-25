@@ -77,7 +77,7 @@ func (p *Provider) instances(ctx context.Context, key *credentials.CloudKey, reg
 					tags[dara.StringValue(tag.TagKey)] = dara.StringValue(tag.TagValue)
 				}
 			}
-			rows = append(rows, models.AliyunInstance{InstanceID: id, Name: dara.StringValue(item.InstanceName), InstanceType: dara.StringValue(item.InstanceType), NativeStatus: dara.StringValue(item.Status), Region: region, Zone: dara.StringValue(item.ZoneId), NetworkInterfaces: jsonValue(nics), Tags: jsonValue(tags), NativeDetails: jsonValue(instanceDetails{CPUCount: int64Fact(item.Cpu), MemoryMB: int64Fact(item.Memory), ImageID: dara.StringValue(item.ImageId), OS: dara.StringValue(item.OSType)})})
+			rows = append(rows, models.AliyunInstance{InstanceID: id, Name: dara.StringValue(item.InstanceName), InstanceType: dara.StringValue(item.InstanceType), NativeStatus: dara.StringValue(item.Status), Region: region, Zone: dara.StringValue(item.ZoneId), NetworkInterfaces: jsonValue(nics), Tags: jsonValue(tags), TagsObserved: true, NativeDetails: jsonValue(instanceDetails{CPUCount: int64Fact(item.Cpu), MemoryMB: int64Fact(item.Memory), ImageID: dara.StringValue(item.ImageId), OS: dara.StringValue(item.OSType)})})
 		}
 		if done {
 			return rows, nil

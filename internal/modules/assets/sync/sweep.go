@@ -42,6 +42,7 @@ func UpsertInstancesTx(ctx context.Context, tx *gorm.DB, accountID uint64, regio
 			items[i].CloudAccountID = accountID
 			items[i].Region = region
 			items[i].LastSeenAt = sweepStart
+			items[i].TagsObservedAt = tagsObservedAt(items[i].TagsObserved, sweepStart)
 			items[i].DeletedAt = gorm.DeletedAt{}
 		}
 		if len(items) > 0 {
@@ -80,6 +81,7 @@ func UpsertVPCsAndSubnetsTx(ctx context.Context, tx *gorm.DB, accountID uint64, 
 			vpcs[i].CloudAccountID = accountID
 			vpcs[i].Region = region
 			vpcs[i].LastSeenAt = sweepStart
+			vpcs[i].TagsObservedAt = tagsObservedAt(vpcs[i].TagsObserved, sweepStart)
 			vpcs[i].DeletedAt = gorm.DeletedAt{}
 		}
 		for i := range subnets {
@@ -87,6 +89,7 @@ func UpsertVPCsAndSubnetsTx(ctx context.Context, tx *gorm.DB, accountID uint64, 
 			subnets[i].CloudAccountID = accountID
 			subnets[i].Region = region
 			subnets[i].LastSeenAt = sweepStart
+			subnets[i].TagsObservedAt = tagsObservedAt(subnets[i].TagsObserved, sweepStart)
 			subnets[i].DeletedAt = gorm.DeletedAt{}
 		}
 		if len(vpcs) > 0 {
@@ -136,6 +139,7 @@ func UpsertDatabasesTx(ctx context.Context, tx *gorm.DB, accountID uint64, regio
 			items[i].CloudAccountID = accountID
 			items[i].Region = region
 			items[i].LastSeenAt = sweepStart
+			items[i].TagsObservedAt = tagsObservedAt(items[i].TagsObserved, sweepStart)
 			items[i].DeletedAt = gorm.DeletedAt{}
 		}
 		if len(items) > 0 {
@@ -174,27 +178,36 @@ func lockEligibleAccount(tx *gorm.DB, accountID uint64, region string) error {
 func instanceConflict() clause.OnConflict {
 	return clause.OnConflict{
 		Columns:   []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "instance_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"name", "instance_type", "state", "private_ip", "public_ip", "vpc_id", "subnet_id", "availability_zone", "launch_time", "tags", "last_seen_at", "updated_at", "deleted_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"name", "instance_type", "state", "private_ip", "public_ip", "vpc_id", "subnet_id", "availability_zone", "launch_time", "tags", "tags_observed_at", "last_seen_at", "updated_at", "deleted_at"}),
 	}
 }
 
 func vpcConflict() clause.OnConflict {
 	return clause.OnConflict{
 		Columns:   []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "vpc_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"name", "cidr_block", "is_default", "state", "tags", "last_seen_at", "updated_at", "deleted_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"name", "cidr_block", "is_default", "state", "tags", "tags_observed_at", "last_seen_at", "updated_at", "deleted_at"}),
 	}
 }
 
 func subnetConflict() clause.OnConflict {
 	return clause.OnConflict{
 		Columns:   []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "subnet_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"vpc_id", "cidr_block", "availability_zone", "name", "tags", "last_seen_at", "updated_at", "deleted_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"vpc_id", "cidr_block", "availability_zone", "name", "tags", "tags_observed_at", "last_seen_at", "updated_at", "deleted_at"}),
 	}
 }
 
 func databaseConflict() clause.OnConflict {
 	return clause.OnConflict{
 		Columns:   []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "db_instance_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"engine", "engine_version", "instance_class", "status", "endpoint", "port", "multi_az", "publicly_accessible", "storage_gb", "tags", "last_seen_at", "updated_at", "deleted_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"engine", "engine_version", "instance_class", "status", "endpoint", "port", "multi_az", "publicly_accessible", "storage_gb", "tags", "tags_observed_at", "last_seen_at", "updated_at", "deleted_at"}),
 	}
+}
+
+// tagsObservedAt returns the publish time when the collector observed the
+// row's tags in this snapshot and nil otherwise. Each row gets its own copy.
+func tagsObservedAt(observed bool, at time.Time) *time.Time {
+	if !observed {
+		return nil
+	}
+	return &at
 }

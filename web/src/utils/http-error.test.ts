@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { BizError, parseEnvelopeError, isBizError } from './http-error'
+import { BizError, bizErrorText, parseEnvelopeError, isBizError } from './http-error'
 
 describe('BizError', () => {
   it('carries code, message, message_key', () => {
@@ -30,5 +30,15 @@ describe('parseEnvelopeError', () => {
     expect(parseEnvelopeError(null)).toBeNull()
     expect(parseEnvelopeError(undefined)).toBeNull()
     expect(parseEnvelopeError('whatever')).toBeNull()
+  })
+})
+
+describe('bizErrorText', () => {
+  const t = (key: string) => `t:${key}`
+  it('prefers a localised message key, then error.<code>, then the server message', () => {
+    const e = new BizError(43010, 'sync unavailable', 'assets.sync.unavailable')
+    expect(bizErrorText(e, t, key => key === 'assets.sync.unavailable')).toBe('t:assets.sync.unavailable')
+    expect(bizErrorText(e, t, key => key === 'error.43010')).toBe('t:error.43010')
+    expect(bizErrorText(e, t, () => false)).toBe('sync unavailable')
   })
 })

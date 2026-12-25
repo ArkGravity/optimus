@@ -35,7 +35,7 @@ const ATable = defineComponent({
 })
 const Picker = defineComponent({
   name: 'PickerStub',
-  props: ['value', 'options', 'disabled'],
+  props: ['value', 'options', 'disabled', 'showSearch', 'placeholder'],
   emits: ['update:value', 'change', 'search'],
   setup(props) {
     return () => h('div', (props.options ?? []).map((o: { value: unknown }) => h('span', { class: 'opt' }, String(o.value))))
@@ -147,6 +147,30 @@ describe('User groups list', () => {
     await flushPromises()
     expect(api.setMembers).toHaveBeenCalledWith(4, { user_ids: [] })
     expect(userApi.list).not.toHaveBeenCalled()
+  })
+
+  it('explains that members cannot be added without system:user:read and offers no search', async () => {
+    const { wrapper } = mountList(['system:user_group:read', 'system:user_group:write'])
+    await flushPromises()
+    await wrapper.get('.row-4 .members-group').trigger('click')
+    await flushPromises()
+    const select = wrapper.findAllComponents(Picker).find(c => c.classes().includes('member-select'))!
+    expect(select.props('showSearch')).toBe(false)
+    expect(select.props('placeholder')).toBe('system.user_groups.members_remove_placeholder')
+    expect(wrapper.get('[data-testid="members-add-forbidden"]').text()).toBe('system.user_groups.members_add_forbidden')
+    // Existing members stay listed (and removable) beside the hint.
+    expect(select.findAll('.opt').map(o => o.text())).toEqual(['5'])
+  })
+
+  it('offers member search without a hint when the user directory is readable', async () => {
+    const { wrapper } = mountList(['system:user_group:read', 'system:user_group:write', 'system:user:read'])
+    await flushPromises()
+    await wrapper.get('.row-4 .members-group').trigger('click')
+    await flushPromises()
+    const select = wrapper.findAllComponents(Picker).find(c => c.classes().includes('member-select'))!
+    expect(select.props('showSearch')).toBe(true)
+    expect(select.props('placeholder')).toBe('system.user_groups.members_placeholder')
+    expect(wrapper.find('[data-testid="members-add-forbidden"]').exists()).toBe(false)
   })
 
   it('locks the member select while a save and its re-read are pending', async () => {

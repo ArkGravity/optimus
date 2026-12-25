@@ -1452,6 +1452,30 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "description": "tag key",
+                        "name": "tag_key",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "exists",
+                            "equals",
+                            "empty",
+                            "missing"
+                        ],
+                        "type": "string",
+                        "description": "tag operator; absent keeps legacy matching (empty value tests key existence). empty and missing match only rows whose tags were observed",
+                        "name": "tag_op",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag value (requires tag_key; required by equals, refused by exists, empty and missing)",
+                        "name": "tag_value",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "search database ID or endpoint",
                         "name": "q",
                         "in": "query"
@@ -1660,6 +1684,30 @@ const docTemplate = `{
                         "type": "string",
                         "description": "full native network reference",
                         "name": "network_ref",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag key",
+                        "name": "tag_key",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "exists",
+                            "equals",
+                            "empty",
+                            "missing"
+                        ],
+                        "type": "string",
+                        "description": "tag operator; absent keeps legacy matching (empty value tests key existence). empty and missing match only rows whose tags were observed",
+                        "name": "tag_op",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag value (requires tag_key; required by equals, refused by exists, empty and missing)",
+                        "name": "tag_value",
                         "in": "query"
                     },
                     {
@@ -1894,8 +1942,20 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "exists",
+                            "equals",
+                            "empty",
+                            "missing"
+                        ],
                         "type": "string",
-                        "description": "tag value (requires tag_key)",
+                        "description": "tag operator; absent keeps legacy matching (empty value tests key existence). empty and missing match only rows whose tags were observed",
+                        "name": "tag_op",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag value (requires tag_key; required by equals, refused by exists, empty and missing)",
                         "name": "tag_value",
                         "in": "query"
                     },
@@ -2092,6 +2152,180 @@ const docTemplate = `{
                 }
             }
         },
+        "/assets/search": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Exactly one of q, ip and cidr, or none with tag_key (match=filters). In auto mode q resolves to a full provider:family:id asset key, an IP, a canonical CIDR (host bits set is refused), a single k=v tag pair, else text; bare numbers are text. Structured filters always AND. Soft-deleted rows are never returned.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "Search assets in one family",
+                "parameters": [
+                    {
+                        "enum": [
+                            "instance",
+                            "vpc",
+                            "subnet",
+                            "firewall",
+                            "database"
+                        ],
+                        "type": "string",
+                        "description": "public resource family",
+                        "name": "family",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "search text, at most 128 characters; whitespace-only counts as absent",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "auto",
+                            "text"
+                        ],
+                        "type": "string",
+                        "default": "auto",
+                        "description": "how q is read; only with a non-empty q",
+                        "name": "q_mode",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "exact IP address (instance and database addresses; VPC and subnet blocks containing it; firewalls never match)",
+                        "name": "ip",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "canonical CIDR; matches addresses or blocks within it (firewalls never match)",
+                        "name": "cidr",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag key",
+                        "name": "tag_key",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "exists",
+                            "equals",
+                            "empty",
+                            "missing"
+                        ],
+                        "type": "string",
+                        "description": "tag operator; absent keeps legacy matching (empty value tests key existence). empty and missing match only rows whose tags were observed",
+                        "name": "tag_op",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag value (requires tag_key; required by equals, refused by exists, empty and missing)",
+                        "name": "tag_value",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "aws",
+                            "aliyun",
+                            "gcp"
+                        ],
+                        "type": "string",
+                        "description": "cloud provider",
+                        "name": "provider",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "cloud account ID",
+                        "name": "account_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "GCP project; matches only accounts the caller reads in detail",
+                        "name": "project_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "region",
+                        "name": "region",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "page",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 50,
+                        "type": "integer",
+                        "default": 10,
+                        "description": "page size",
+                        "name": "size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_search.SearchResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
         "/assets/security-groups": {
             "get": {
                 "security": [
@@ -2274,6 +2508,108 @@ const docTemplate = `{
                 }
             }
         },
+        "/assets/sync-health": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Per collection unit (account, current scope revision, resource type, location) the last attempt and last success, with state ok|empty|failed|running|interrupted; planning runs are reported separately and never counted. Only accounts the caller reads whole are included; soft-deleted accounts never appear. No error text or trigger user is returned. last_success is null when no success exists within run retention.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "Sync health",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "filter by cloud account (also filters planning)",
+                        "name": "account_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "aws|aliyun|gcp (also filters planning)",
+                        "name": "provider",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "instance|network|database|security_group|subnet|firewall",
+                        "name": "resource_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "ok|empty|failed|running|interrupted",
+                        "name": "state",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "page",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "type": "integer",
+                        "default": 20,
+                        "description": "page size",
+                        "name": "size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_sync_runs.HealthResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
         "/assets/sync-runs": {
             "get": {
                 "security": [
@@ -2442,6 +2778,30 @@ const docTemplate = `{
                         "type": "string",
                         "description": "filter by region",
                         "name": "region",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag key",
+                        "name": "tag_key",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "exists",
+                            "equals",
+                            "empty",
+                            "missing"
+                        ],
+                        "type": "string",
+                        "description": "tag operator; absent keeps legacy matching (empty value tests key existence). empty and missing match only rows whose tags were observed",
+                        "name": "tag_op",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag value (requires tag_key; required by equals, refused by exists, empty and missing)",
+                        "name": "tag_value",
                         "in": "query"
                     },
                     {
@@ -8164,6 +8524,101 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_ArkGravity_optimus_internal_modules_assets_query.SearchMatch": {
+            "type": "string",
+            "enum": [
+                "text",
+                "ip",
+                "cidr",
+                "asset_key",
+                "tag_pair",
+                "filters"
+            ],
+            "x-enum-varnames": [
+                "MatchText",
+                "MatchIP",
+                "MatchCIDR",
+                "MatchAssetKey",
+                "MatchTagPair",
+                "MatchFilters"
+            ]
+        },
+        "github_com_ArkGravity_optimus_internal_modules_assets_query.SearchRow": {
+            "type": "object",
+            "properties": {
+                "asset_key": {
+                    "type": "string"
+                },
+                "cloud_account_id": {
+                    "type": "integer"
+                },
+                "cloud_account_name": {
+                    "type": "string"
+                },
+                "deleted": {
+                    "type": "boolean"
+                },
+                "family": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "last_seen_at": {
+                    "type": "string"
+                },
+                "location": {
+                    "type": "string"
+                },
+                "location_type": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "native_id": {
+                    "type": "string"
+                },
+                "native_status": {
+                    "type": "string"
+                },
+                "network_ref": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "region": {
+                    "type": "string"
+                },
+                "tag_status": {
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
+                "tags": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "zone": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_ArkGravity_optimus_internal_modules_assets_query.SubnetNativeDetails": {
             "type": "object",
             "properties": {
@@ -8619,6 +9074,10 @@ const docTemplate = `{
                 "can_sync": {
                     "type": "boolean"
                 },
+                "can_view_sync_history": {
+                    "description": "CanViewSyncHistory is serialised only on the full summary: a\nwhole-account read grant, independent of CanManage.",
+                    "type": "boolean"
+                },
                 "cloudkey_id": {
                     "type": "integer"
                 },
@@ -8727,6 +9186,10 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "can_sync": {
+                    "type": "boolean"
+                },
+                "can_view_sync_history": {
+                    "description": "CanViewSyncHistory is serialised only on the full summary: a\nwhole-account read grant, independent of CanManage.",
                     "type": "boolean"
                 },
                 "cloudkey_id": {
@@ -8918,11 +9381,25 @@ const docTemplate = `{
                     "format": "int64",
                     "x-nullable": true
                 },
+                "tag_status": {
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
                 "tags": {
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "zone": {
                     "type": "string"
@@ -9010,11 +9487,25 @@ const docTemplate = `{
                 "region": {
                     "type": "string"
                 },
+                "tag_status": {
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
                 "tags": {
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "vpc_id": {
                     "type": "string"
@@ -9121,11 +9612,25 @@ const docTemplate = `{
                 "region": {
                     "type": "string"
                 },
+                "tag_status": {
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
                 "tags": {
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "vpc_id": {
                     "type": "string"
@@ -9227,11 +9732,25 @@ const docTemplate = `{
                 "subnet_id": {
                     "type": "string"
                 },
+                "tag_status": {
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
                 "tags": {
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "vpc_id": {
                     "type": "string"
@@ -9255,6 +9774,35 @@ const docTemplate = `{
                 },
                 "has_read_grant": {
                     "type": "boolean"
+                }
+            }
+        },
+        "internal_modules_assets_search.SearchResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_query.SearchRow"
+                    }
+                },
+                "match": {
+                    "enum": [
+                        "text",
+                        "ip",
+                        "cidr",
+                        "asset_key",
+                        "tag_pair",
+                        "filters"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_query.SearchMatch"
+                        }
+                    ]
+                },
+                "total": {
+                    "type": "integer"
                 }
             }
         },
@@ -9312,11 +9860,26 @@ const docTemplate = `{
                 "region": {
                     "type": "string"
                 },
+                "tag_status": {
+                    "description": "TagStatus is derived from the AWS firewall tag capability.",
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
                 "tags": {
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "tags_observed_at": {
+                    "description": "TagsObservedAt is when the collector last read this row's tags; null\nmeans no tag evidence for the current snapshot (stored tags may be\nhistorical).",
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "vpc_id": {
                     "type": "string"
@@ -9411,8 +9974,118 @@ const docTemplate = `{
                 "region": {
                     "type": "string"
                 },
+                "tag_status": {
+                    "description": "TagStatus is derived from the AWS firewall tag capability.",
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
+                "tags_observed_at": {
+                    "description": "TagsObservedAt is when the collector last read this row's tags; null\nmeans no tag evidence for the current snapshot (stored tags may be\nhistorical).",
+                    "type": "string",
+                    "x-nullable": true
+                },
                 "vpc_id": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_modules_assets_sync_runs.HealthAttempt": {
+            "type": "object",
+            "properties": {
+                "error_code": {
+                    "type": "integer"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "integer"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_modules_assets_sync_runs.HealthItem": {
+            "type": "object",
+            "properties": {
+                "cloud_account_id": {
+                    "type": "integer"
+                },
+                "cloud_account_name": {
+                    "type": "string"
+                },
+                "last_attempt": {
+                    "$ref": "#/definitions/internal_modules_assets_sync_runs.HealthAttempt"
+                },
+                "last_success": {
+                    "$ref": "#/definitions/internal_modules_assets_sync_runs.HealthSuccess"
+                },
+                "location": {
+                    "type": "string"
+                },
+                "location_type": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "region": {
+                    "type": "string"
+                },
+                "resource_type": {
+                    "type": "string"
+                },
+                "scope_revision": {
+                    "type": "integer"
+                },
+                "state": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_modules_assets_sync_runs.HealthResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_modules_assets_sync_runs.HealthItem"
+                    }
+                },
+                "planning": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_modules_assets_sync_runs.PlanningItem"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "internal_modules_assets_sync_runs.HealthSuccess": {
+            "type": "object",
+            "properties": {
+                "finished_at": {
+                    "type": "string"
+                },
+                "items_seen": {
+                    "type": "integer"
+                },
+                "items_softdeleted": {
+                    "type": "integer"
+                },
+                "run_id": {
+                    "type": "integer"
                 }
             }
         },
@@ -9427,6 +10100,41 @@ const docTemplate = `{
                 },
                 "total": {
                     "type": "integer"
+                }
+            }
+        },
+        "internal_modules_assets_sync_runs.PlanningItem": {
+            "type": "object",
+            "properties": {
+                "cloud_account_id": {
+                    "type": "integer"
+                },
+                "cloud_account_name": {
+                    "type": "string"
+                },
+                "error_code": {
+                    "type": "integer"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "integer"
+                },
+                "scope_revision": {
+                    "type": "integer"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
                 }
             }
         },
@@ -9583,11 +10291,25 @@ const docTemplate = `{
                 "subnet_id": {
                     "type": "string"
                 },
+                "tag_status": {
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
                 "tags": {
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "vpc_id": {
                     "type": "string"
@@ -9664,11 +10386,25 @@ const docTemplate = `{
                 "state": {
                     "type": "string"
                 },
+                "tag_status": {
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
                 "tags": {
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "vpc_id": {
                     "type": "string"

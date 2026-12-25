@@ -69,7 +69,7 @@ func (p *Provider) instances(ctx context.Context, client *compute.Service, proje
 			if labels == nil {
 				labels = map[string]string{}
 			}
-			rows = append(rows, models.GCPInstance{InstanceID: id, Name: item.Name, InstanceType: machine, NativeStatus: item.Status, Region: region, Zone: zone, NetworkInterfaces: jsonValue(nics), Tags: jsonValue(labels), NativeDetails: jsonValue(facts)})
+			rows = append(rows, models.GCPInstance{InstanceID: id, Name: item.Name, InstanceType: machine, NativeStatus: item.Status, Region: region, Zone: zone, NetworkInterfaces: jsonValue(nics), Tags: jsonValue(labels), TagsObserved: true, NativeDetails: jsonValue(facts)})
 		}
 		done, err := pagination.next(page.NextPageToken)
 		if err != nil {

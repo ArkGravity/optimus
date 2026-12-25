@@ -9,7 +9,7 @@ import { choose, ListTable, pending } from '../../components/__tests__/resource-
 import { ref } from 'vue'
 import List from '../List.vue'
 import { assetsScopeKey } from '../../scope'
-vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key, te: () => false }) }))
 vi.mock('ant-design-vue', async original => ({ ...await original<typeof AntDesignVue>(), message: { success: vi.fn(), error: vi.fn() } }))
 const rows = [{ id: 3, name: 'project account', provider: 'gcp', project_id: 'target-project', external_account_id: 'external-identity', scope_revision: 4, cloudkey_name: 'gcp-key', regions_count: 2, enabled: true, limited: false, can_sync: true, can_manage: true }]
 const mounted: VueWrapper[] = []

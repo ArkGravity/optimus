@@ -71,6 +71,7 @@ func CanReadDetail(g scope.Grants, id uint64) bool {
 func setFlags(s *Summary, g scope.Grants) {
 	s.CanSync = g.Can(scope.ActionOperate, s.ID)
 	s.CanManage = g.Can(scope.ActionManage, s.ID)
+	s.CanViewSyncHistory = g.WholeAccountRead(s.ID)
 }
 
 // WriteOption tunes the response of a write.

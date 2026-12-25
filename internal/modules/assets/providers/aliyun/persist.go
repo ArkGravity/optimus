@@ -40,6 +40,7 @@ func PublishInstances(ctx context.Context, tx *gorm.DB, scope account.Scope, loc
 		row.CloudAccountID = scope.AccountID
 		row.Region = location.Region
 		row.LastSeenAt = sweepStart
+		row.TagsObservedAt = tagsObservedAt(row.TagsObserved, sweepStart)
 		row.CreatedAt = sweepStart
 		row.UpdatedAt = sweepStart
 		row.DeletedAt = gorm.DeletedAt{}
@@ -54,7 +55,7 @@ func PublishInstances(ctx context.Context, tx *gorm.DB, scope account.Scope, loc
 		}
 	}
 	if len(items) > 0 {
-		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "instance_id"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "instance_type", "native_status", "zone", "network_interfaces", "tags", "native_details", "last_seen_at", "updated_at", "deleted_at"})}).CreateInBatches(&items, batchSize).Error; err != nil {
+		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "instance_id"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "instance_type", "native_status", "zone", "network_interfaces", "tags", "tags_observed_at", "native_details", "last_seen_at", "updated_at", "deleted_at"})}).CreateInBatches(&items, batchSize).Error; err != nil {
 			return 0, 0, err
 		}
 	}
@@ -85,6 +86,7 @@ func PublishNetwork(ctx context.Context, tx *gorm.DB, scope account.Scope, locat
 		row.CloudAccountID = scope.AccountID
 		row.Region = location.Region
 		row.LastSeenAt = sweepStart
+		row.TagsObservedAt = tagsObservedAt(row.TagsObserved, sweepStart)
 		row.CreatedAt = sweepStart
 		row.UpdatedAt = sweepStart
 		row.DeletedAt = gorm.DeletedAt{}
@@ -105,6 +107,7 @@ func PublishNetwork(ctx context.Context, tx *gorm.DB, scope account.Scope, locat
 		row.CloudAccountID = scope.AccountID
 		row.Region = location.Region
 		row.LastSeenAt = sweepStart
+		row.TagsObservedAt = tagsObservedAt(row.TagsObserved, sweepStart)
 		row.CreatedAt = sweepStart
 		row.UpdatedAt = sweepStart
 		row.DeletedAt = gorm.DeletedAt{}
@@ -119,12 +122,12 @@ func PublishNetwork(ctx context.Context, tx *gorm.DB, scope account.Scope, locat
 		}
 	}
 	if len(items) > 0 {
-		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "network_id"}}, DoUpdates: clause.AssignmentColumns([]string{"native_ref", "name", "cidr_blocks", "native_status", "tags", "native_details", "last_seen_at", "updated_at", "deleted_at"})}).CreateInBatches(&items, batchSize).Error; err != nil {
+		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "network_id"}}, DoUpdates: clause.AssignmentColumns([]string{"native_ref", "name", "cidr_blocks", "native_status", "tags", "tags_observed_at", "native_details", "last_seen_at", "updated_at", "deleted_at"})}).CreateInBatches(&items, batchSize).Error; err != nil {
 			return 0, 0, err
 		}
 	}
 	if len(switches) > 0 {
-		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "subnet_id"}}, DoUpdates: clause.AssignmentColumns([]string{"network_ref", "name", "zone", "cidr_blocks", "tags", "native_details", "last_seen_at", "updated_at", "deleted_at"})}).CreateInBatches(&switches, batchSize).Error; err != nil {
+		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "subnet_id"}}, DoUpdates: clause.AssignmentColumns([]string{"network_ref", "name", "zone", "cidr_blocks", "tags", "tags_observed_at", "native_details", "last_seen_at", "updated_at", "deleted_at"})}).CreateInBatches(&switches, batchSize).Error; err != nil {
 			return 0, 0, err
 		}
 	}
@@ -160,6 +163,7 @@ func PublishDatabases(ctx context.Context, tx *gorm.DB, scope account.Scope, loc
 		row.CloudAccountID = scope.AccountID
 		row.Region = location.Region
 		row.LastSeenAt = sweepStart
+		row.TagsObservedAt = tagsObservedAt(row.TagsObserved, sweepStart)
 		row.CreatedAt = sweepStart
 		row.UpdatedAt = sweepStart
 		row.DeletedAt = gorm.DeletedAt{}
@@ -174,7 +178,7 @@ func PublishDatabases(ctx context.Context, tx *gorm.DB, scope account.Scope, loc
 		}
 	}
 	if len(items) > 0 {
-		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "database_id"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "product", "engine", "engine_version", "instance_class", "native_status", "zone", "endpoints", "storage_gb", "ha_mode", "publicly_accessible", "tags", "native_details", "last_seen_at", "updated_at", "deleted_at"})}).CreateInBatches(&items, batchSize).Error; err != nil {
+		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "database_id"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "product", "engine", "engine_version", "instance_class", "native_status", "zone", "endpoints", "storage_gb", "ha_mode", "publicly_accessible", "tags", "tags_observed_at", "native_details", "last_seen_at", "updated_at", "deleted_at"})}).CreateInBatches(&items, batchSize).Error; err != nil {
 			return 0, 0, err
 		}
 	}
@@ -204,6 +208,7 @@ func PublishSecurityGroups(ctx context.Context, tx *gorm.DB, scope account.Scope
 		row.CloudAccountID = scope.AccountID
 		row.Region = location.Region
 		row.LastSeenAt = sweepStart
+		row.TagsObservedAt = tagsObservedAt(row.TagsObserved, sweepStart)
 		row.CreatedAt = sweepStart
 		row.UpdatedAt = sweepStart
 		row.DeletedAt = gorm.DeletedAt{}
@@ -221,7 +226,7 @@ func PublishSecurityGroups(ctx context.Context, tx *gorm.DB, scope account.Scope
 		}
 	}
 	if len(items) > 0 {
-		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "firewall_id"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "network_ref", "description", "inbound_rules", "outbound_rules", "tags", "native_details", "last_seen_at", "updated_at", "deleted_at"})}).CreateInBatches(&items, batchSize).Error; err != nil {
+		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "firewall_id"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "network_ref", "description", "inbound_rules", "outbound_rules", "tags", "tags_observed_at", "native_details", "last_seen_at", "updated_at", "deleted_at"})}).CreateInBatches(&items, batchSize).Error; err != nil {
 			return 0, 0, err
 		}
 	}
@@ -249,4 +254,13 @@ func normalizeJSON(value *datatypes.JSON, shape byte) error {
 		return errors.New("invalid native asset JSON collection")
 	}
 	return nil
+}
+
+// tagsObservedAt returns the publish time when the collector observed the
+// row's tags in this snapshot and nil otherwise. Each row gets its own copy.
+func tagsObservedAt(observed bool, at time.Time) *time.Time {
+	if !observed {
+		return nil
+	}
+	return &at
 }

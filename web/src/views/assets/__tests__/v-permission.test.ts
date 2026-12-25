@@ -21,6 +21,7 @@ const expectedGates: Record<string, string[]> = {
   'components/AssetDetail.vue': [],
   'components/DetailSections.vue': [],
   'components/FirewallRules.vue': [],
+  'components/TagsCell.vue': [],
   'components/VPCSubnets.vue': [],
   'cloud-accounts/List.vue': [
     'assets:account:write',
@@ -31,8 +32,11 @@ const expectedGates: Record<string, string[]> = {
   'databases/List.vue': [],
   'firewalls/List.vue': [],
   'instances/List.vue': [],
+  'search/List.vue': [],
   'security-groups/List.vue': [],
+  'sync-runs/Health.vue': [],
   'sync-runs/List.vue': [],
+  'sync-runs/Runs.vue': [],
   'vpcs/Detail.vue': [],
   'vpcs/List.vue': [],
 }

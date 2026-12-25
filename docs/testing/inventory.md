@@ -69,7 +69,8 @@ which needs no IAM permission.
       "vpc:DescribeVSwitches",
       "rds:DescribeDBInstances",
       "rds:DescribeDBInstanceAttribute",
-      "rds:DescribeDBInstanceNetInfo"
+      "rds:DescribeDBInstanceNetInfo",
+      "rds:ListTagResources"
     ],
     "Resource": "*"
   }]
@@ -80,6 +81,9 @@ NIC enrichment needs
 [ecs:DescribeNetworkInterfaces](https://next.api.alibabacloud.com/document/Ecs/2014-05-26/DescribeNetworkInterfaces);
 database detail uses
 [rds:DescribeDBInstanceNetInfo](https://www.alibabacloud.com/help/en/rds/developer-reference/api-rds-2014-08-15-describedbinstancenetinfo).
+Database tags use `rds:ListTagResources`; without it database units still
+succeed with tags shown as not yet observed, and the server logs
+`assets.sync.unit.tags_unavailable` ("tag read denied") once per database unit.
 STS [GetCallerIdentity](https://help.aliyun.com/zh/ram/developer-reference/api-sts-2015-04-01-getcalleridentity)
 must succeed with the AK/SK; it needs no extra RAM action.
 
@@ -139,6 +143,19 @@ sync fails with Config before SDK discovery.
    the cascaded counts are in the audit event; its sync runs and the policies
    naming it disappear), then retry the key deletion: it succeeds and records
    the shared audit event.
+10. Search from the header box (Enter opens `/assets/inventory/search?q=…`;
+    below 768 px it collapses to an icon). Check the echoed match chip for a
+    name, a full `provider:family:id` key, an IP, a canonical CIDR (a prefix
+    with host bits set is refused unless **Treat as text** is on), `k=v` and a
+    bare number (text). Groups appear only for families in your scope, page
+    independently and link to details; subnets show their network reference.
+    On the family lists and in search, the tag operators `empty` and
+    `missing` never match rows whose tags read "Tags not yet observed" or "—".
+11. Open Sync Runs > **Health**. Each unit (account, resource type, location)
+    at the current scope revision shows its state, last attempt and last
+    success; a failed planning run shows a "Planning failed at …" banner.
+    The Cloud Accounts "last sync" link opens Health filtered by that account
+    only for whole-account readers holding both sync codes.
 
 ## Data permissions
 
@@ -166,7 +183,8 @@ Run as the admin unless noted; use a disposable database.
    found, never 403 with details. **Include deleted** shows no deleted rows
    for a partial grant.
 4. Add a name pattern or tag condition and confirm only matching rows remain;
-   Aliyun databases never match a tag condition. Delete the policy: the next
+   Aliyun databases match a tag condition only after a sync that read their
+   tags (`tag_status` `observed`). Delete the policy: the next
    request shows nothing. Repeat with the policy attached to a user group and
    directly to the user; the user detail shows each grant's source.
 5. Add `assets:account:write` to the dba role (Sync now needs the write code

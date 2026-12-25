@@ -163,6 +163,8 @@ func databaseRow(item *sqladmin.DatabaseInstance) (models.GCPDatabase, error) {
 	}
 	row.Endpoints = jsonValue(endpoints)
 	row.Tags = jsonValue(labels)
+	// Cloud SQL userLabels arrive inline, so the tag map is always observed.
+	row.TagsObserved = true
 	row.NativeDetails = jsonValue(facts)
 	return row, nil
 }

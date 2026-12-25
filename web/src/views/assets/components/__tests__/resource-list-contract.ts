@@ -191,6 +191,50 @@ export function resourceListContract(component: Component, family: Exclude<Asset
       expect(load.mock.lastCall?.[0]).not.toHaveProperty('location_type')
       expect(wrapper.text()).toContain(fixture.native_status)
     })
+    it('sends the tag key and operator and drops the value for value-free operators', async () => {
+      const { wrapper, load } = setup(); await flushPromises()
+      await wrapper.get('input[data-testid="tag_key"], [data-testid="tag_key"] input').setValue('env')
+      await wrapper.get('input[data-testid="tag_value"], [data-testid="tag_value"] input').setValue('prod')
+      expect(load.mock.lastCall?.[0]).toMatchObject({ tag_key: 'env', tag_value: 'prod' })
+      expect(load.mock.lastCall?.[0]).not.toHaveProperty('tag_op')
+      await choose(wrapper, 'tag_op', 'assets.tags.op.missing')
+      expect(load.mock.lastCall?.[0]).toMatchObject({ tag_key: 'env', tag_op: 'missing' })
+      expect(load.mock.lastCall?.[0]).not.toHaveProperty('tag_value')
+    })
+    it('sends no request for equals until a tag value is entered', async () => {
+      const { wrapper, load } = setup(); await flushPromises()
+      await wrapper.get('input[data-testid="tag_key"], [data-testid="tag_key"] input').setValue('env')
+      load.mockClear()
+      await choose(wrapper, 'tag_op', 'assets.tags.op.equals')
+      expect(load).not.toHaveBeenCalled()
+      expect(wrapper.findAll('[data-row]')).toHaveLength(0)
+      expect(wrapper.get('[data-loading]').attributes('data-loading')).toBe('false')
+      await wrapper.get('input[data-testid="tag_value"], [data-testid="tag_value"] input').setValue('prod')
+      expect(load).toHaveBeenCalledTimes(1)
+      expect(load.mock.lastCall?.[0]).toMatchObject({ tag_key: 'env', tag_op: 'equals', tag_value: 'prod' })
+    })
+    it('requires a nonblank key before a tag value and keeps the key-only existence match', async () => {
+      const { wrapper, load } = setup(); await flushPromises()
+      const value = () => wrapper.get<HTMLInputElement>('input[data-testid="tag_value"], [data-testid="tag_value"] input')
+      expect(value().element.disabled).toBe(true)
+      await wrapper.get('input[data-testid="tag_key"], [data-testid="tag_key"] input').setValue('env')
+      expect(value().element.disabled).toBe(false)
+      expect(load.mock.lastCall?.[0]).toEqual({ page: 1, size: 20, tag_key: 'env' })
+      await value().setValue('prod')
+      await wrapper.get('input[data-testid="tag_key"], [data-testid="tag_key"] input').setValue('')
+      expect(value().element.disabled).toBe(true)
+      expect(load.mock.lastCall?.[0]).toEqual({ page: 1, size: 20 })
+    })
+    it('sends nothing for a restored tag value or operator without a key', async () => {
+      for (const filters of [{ tag_value: 'prod' }, { tag_op: 'missing' }]) {
+        const state = { values: { 'asset-filters.filters': filters }, scrollTop: 0, scrollLeft: 0 }
+        const { wrapper, load } = setup(undefined, state); await flushPromises()
+        expect(load).not.toHaveBeenCalled()
+        expect(wrapper.findAll('[data-row]')).toHaveLength(0)
+        expect(wrapper.text()).not.toContain('network.error')
+        wrapper.unmount(); mounted.pop()
+      }
+    })
     it('restores only controls and refetches on return without persisting rows or options', async () => {
       const state = { values: { 'asset-filters.page': 3, 'asset-filters.pageSize': 50, 'asset-filters.filters': { provider: 'gcp', q: 'saved filter' } }, scrollTop: 0, scrollLeft: 0 }
       const first = setup(undefined, state); await flushPromises()

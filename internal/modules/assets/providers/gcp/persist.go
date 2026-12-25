@@ -40,6 +40,7 @@ func PublishInstances(ctx context.Context, tx *gorm.DB, scope account.Scope, loc
 		row.CloudAccountID = scope.AccountID
 		row.Region = location.Region
 		row.LastSeenAt = sweepStart
+		row.TagsObservedAt = tagsObservedAt(row.TagsObserved, sweepStart)
 		row.CreatedAt = sweepStart
 		row.UpdatedAt = sweepStart
 		row.DeletedAt = gorm.DeletedAt{}
@@ -55,7 +56,7 @@ func PublishInstances(ctx context.Context, tx *gorm.DB, scope account.Scope, loc
 		}
 	}
 	if len(items) > 0 {
-		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "cloud_account_id"}, {Name: "zone"}, {Name: "instance_id"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "instance_type", "native_status", "region", "network_interfaces", "tags", "native_details", "last_seen_at", "updated_at", "deleted_at"})}).CreateInBatches(&items, batchSize).Error; err != nil {
+		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "cloud_account_id"}, {Name: "zone"}, {Name: "instance_id"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "instance_type", "native_status", "region", "network_interfaces", "tags", "tags_observed_at", "native_details", "last_seen_at", "updated_at", "deleted_at"})}).CreateInBatches(&items, batchSize).Error; err != nil {
 			return 0, 0, err
 		}
 	}
@@ -173,6 +174,7 @@ func PublishDatabases(ctx context.Context, tx *gorm.DB, scope account.Scope, loc
 		row.CloudAccountID = scope.AccountID
 		row.Region = location.Region
 		row.LastSeenAt = sweepStart
+		row.TagsObservedAt = tagsObservedAt(row.TagsObserved, sweepStart)
 		row.CreatedAt = sweepStart
 		row.UpdatedAt = sweepStart
 		row.DeletedAt = gorm.DeletedAt{}
@@ -187,7 +189,7 @@ func PublishDatabases(ctx context.Context, tx *gorm.DB, scope account.Scope, loc
 		}
 	}
 	if len(items) > 0 {
-		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "database_id"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "product", "engine", "engine_version", "instance_class", "native_status", "zone", "endpoints", "storage_gb", "ha_mode", "publicly_accessible", "tags", "native_details", "last_seen_at", "updated_at", "deleted_at"})}).CreateInBatches(&items, batchSize).Error; err != nil {
+		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "database_id"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "product", "engine", "engine_version", "instance_class", "native_status", "zone", "endpoints", "storage_gb", "ha_mode", "publicly_accessible", "tags", "tags_observed_at", "native_details", "last_seen_at", "updated_at", "deleted_at"})}).CreateInBatches(&items, batchSize).Error; err != nil {
 			return 0, 0, err
 		}
 	}
@@ -261,4 +263,13 @@ func normalizeJSON(value *datatypes.JSON, shape byte) error {
 		return errors.New("invalid native asset JSON collection")
 	}
 	return nil
+}
+
+// tagsObservedAt returns the publish time when the collector observed the
+// row's tags in this snapshot and nil otherwise. Each row gets its own copy.
+func tagsObservedAt(observed bool, at time.Time) *time.Time {
+	if !observed {
+		return nil
+	}
+	return &at
 }

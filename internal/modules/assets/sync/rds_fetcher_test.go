@@ -80,6 +80,11 @@ func TestRDSFetcher_PaginatesAndMapsFields(t *testing.T) {
 	if got[1].DBInstanceID != "db-replica-1" {
 		t.Errorf("second database = %#v", got[1])
 	}
+	for _, row := range got {
+		if !row.TagsObserved {
+			t.Errorf("inline RDS TagList must be observed: %q", row.DBInstanceID)
+		}
+	}
 }
 
 func TestRDSDatabaseToModel_NilFieldsAndPointerCopiesAreSafe(t *testing.T) {
@@ -103,6 +108,9 @@ func TestRDSDatabaseToModel_NilFieldsAndPointerCopiesAreSafe(t *testing.T) {
 	empty := rdsDatabaseToModel(rdstypes.DBInstance{})
 	if empty.Endpoint != "" || empty.Port != nil || empty.StorageGB != nil || string(empty.Tags) != `{}` {
 		t.Fatalf("empty database = %#v", empty)
+	}
+	if !row.TagsObserved || !empty.TagsObserved {
+		t.Fatal("RDS rows without tags must still be observed")
 	}
 }
 

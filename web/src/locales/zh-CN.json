@@ -46,7 +46,9 @@
     "account_menu": "账户菜单",
     "selected": "已选择",
     "report_issue": "在 GitHub 上反馈问题",
-    "submit_issue": "提交 Issue"
+    "submit_issue": "提交 Issue",
+    "retry": "重试",
+    "validation": "请求参数无效"
   },
   "placeholder": {
     "coming_soon": "敬请期待",
@@ -167,6 +169,7 @@
       "instances": "实例",
       "vpcs": "VPC",
       "databases": "数据库",
+      "search": "搜索",
       "sync_runs": "同步运行记录",
       "security_groups": "安全组",
       "firewalls": "防火墙"
@@ -665,13 +668,84 @@
       "none": "当前数据范围内暂无该类资源",
       "no_match": "没有符合筛选条件的资源",
       "sync_failed": "最近一次可见的资产同步失败，列表可能不完整"
+    },
+    "tags": {
+      "status": {
+        "unknown": "标签尚未观测",
+        "not_applicable": "该云厂商的此类资源没有键值标签",
+        "not_collected": "未采集"
+      },
+      "op": {
+        "label": "标签运算符",
+        "exists": "存在",
+        "equals": "等于",
+        "empty": "为空",
+        "missing": "缺失",
+        "help": "不选运算符时，填写值按键值对精确匹配，不填值则匹配存在该键的资源。标签尚未观测或云厂商无标签的资源永远不会匹配“为空”或“缺失”。",
+        "value_required": "“等于”需要填写标签值。",
+        "key_required": "请先输入标签键，再选择运算符或填写值。"
+      }
+    },
+    "search": {
+      "header_placeholder": "搜索资产",
+      "header_open": "打开资产搜索",
+      "q": "名称、ID、IP、CIDR、资产键或 键=值",
+      "treat_as_text": "按文本匹配",
+      "submit": "搜索",
+      "prompt": "请输入搜索内容或标签键。",
+      "no_groups": "你的数据范围不包含可搜索的资源类型。",
+      "empty": "无匹配结果",
+      "match_label": "匹配方式",
+      "match": {
+        "text": "文本",
+        "ip": "IP 地址",
+        "cidr": "CIDR",
+        "asset_key": "资产键",
+        "tag_pair": "标签键值对",
+        "filters": "筛选条件"
+      },
+      "groups": {
+        "instance": "实例",
+        "database": "数据库",
+        "vpc": "VPC",
+        "subnet": "子网",
+        "firewall": "防火墙"
+      },
+      "scope_failed": "无法加载您的资产数据范围，搜索未发送。"
+    },
+    "sync_health": {
+      "view": {
+        "runs": "运行记录",
+        "health": "健康状态"
+      },
+      "filter": {
+        "state": "状态"
+      },
+      "state_label": "状态",
+      "state": {
+        "ok": "正常",
+        "empty": "为空",
+        "failed": "失败",
+        "running": "运行中",
+        "interrupted": "已中断"
+      },
+      "last_attempt": "最近一次尝试",
+      "last_success": "最近一次成功",
+      "never": "保留期内无成功记录",
+      "planning_failed": "范围规划于 {time} 失败",
+      "empty_units": "没有匹配的资源单元",
+      "empty_records": "没有可见的同步记录",
+      "planning_banner": "{account}：{message}",
+      "planning_banner_code": "{account}：{message}（{code}）",
+      "error_code": "错误码 {code}"
     }
   },
   "form": {
     "required": "此项必填",
     "invalid_email": "邮箱格式不正确",
     "min_length": "至少 {n} 个字符",
-    "max_length": "最多 {n} 个字符"
+    "max_length": "最多 {n} 个字符",
+    "length_range": "长度须为 {min}–{max} 个字符"
   },
   "confirm": {
     "delete_title": "确认删除？",
@@ -773,7 +847,9 @@
       "members_ok": "成员已更新",
       "create_ok": "已创建",
       "update_ok": "已保存",
-      "delete_ok": "已删除"
+      "delete_ok": "已删除",
+      "members_add_forbidden": "您无法添加成员：添加成员需要读取用户目录的权限（system:user:read）。仍可移除现有成员。",
+      "members_remove_placeholder": "当前成员（仅可移除）"
     },
     "data_policies": {
       "create": "新建数据权限",

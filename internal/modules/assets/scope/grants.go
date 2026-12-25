@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
 )
 
 // Family is a policy resource family.
@@ -28,11 +29,46 @@ var familiesSorted = []Family{FamilyDatabase, FamilyFirewall, FamilyInstance, Fa
 // conditionFamilies are the only families that may carry conditions.
 var conditionFamilies = map[Family]bool{FamilyInstance: true, FamilyDatabase: true}
 
-// taglessProviders lists, per family, the providers whose rows carry no tags
-// for that family. A tag condition never matches such rows. Update this map
-// when the provider starts collecting tags.
-var taglessProviders = map[Family][]string{
-	FamilyDatabase: {"aliyun"},
+// publicFamilies lists the public resource families of each policy family.
+var publicFamilies = map[Family][]string{
+	FamilyInstance: {"instance"},
+	FamilyNetwork:  {"vpc", "subnet"},
+	FamilyFirewall: {"firewall"},
+	FamilyDatabase: {"database"},
+}
+
+// taglessProviders derives, from the resource tag capability table, the
+// providers whose rows of every public family in f carry no collected tags. A
+// tag condition never matches such rows. Byte order.
+func taglessProviders(f Family) []string {
+	var out []string
+	for _, p := range resource.TagProviders() {
+		supported := false
+		for _, pub := range publicFamilies[f] {
+			if resource.Capability(p, pub) == resource.TagSupported {
+				supported = true
+			}
+		}
+		if !supported {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// evidenceProviders derives the providers whose rows in f match a tag
+// condition only when tags_observed_at is set. Byte order.
+func evidenceProviders(f Family) []string {
+	var out []string
+	for _, p := range resource.TagProviders() {
+		for _, pub := range publicFamilies[f] {
+			if resource.RequiresEvidence(p, pub) {
+				out = append(out, p)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // FamilyOf maps a public resource family name to its policy family.
@@ -125,11 +161,11 @@ func System() Grants { return Grants{system: true} }
 
 // Columns names the projection columns a predicate references.
 type Columns struct {
-	Account, Region, Name, Tags, Provider string
+	Account, Region, Name, Tags, Provider, TagsObservedAt string
 }
 
 // DefaultColumns matches the unified asset projection.
-var DefaultColumns = Columns{"cloud_account_id", "region", "name", "tags", "provider"}
+var DefaultColumns = Columns{"cloud_account_id", "region", "name", "tags", "provider", "tags_observed_at"}
 
 // Predicate compiles the read scope for a family against DefaultColumns.
 func (g Grants) Predicate(f Family) (string, []any) {
@@ -220,12 +256,20 @@ func branch(r ReadGrant, f Family, c Columns) (string, []any, bool) {
 			parts = append(parts, "jsonb_exists("+c.Tags+", ?)")
 			args = append(args, k)
 		}
-		if tagless := taglessProviders[f]; len(tagless) > 0 {
+		if tagless := taglessProviders(f); len(tagless) > 0 {
 			if c.Provider == "" {
 				return "", nil, false
 			}
 			parts = append(parts, c.Provider+" <> ALL(?::text[])")
-			args = append(args, models.StringArray(slices.Clone(tagless)))
+			args = append(args, models.StringArray(tagless))
+		}
+		// Provider names come from the static capability table, never from
+		// request input, so they are inlined as literals.
+		for _, p := range evidenceProviders(f) {
+			if c.Provider == "" || c.TagsObservedAt == "" {
+				return "", nil, false
+			}
+			parts = append(parts, "("+c.Provider+" <> '"+p+"' OR "+c.TagsObservedAt+" IS NOT NULL)")
 		}
 	}
 	if len(parts) == 0 {

@@ -80,16 +80,18 @@ func TestAccountList_LimitedSummary(t *testing.T) {
 	b := seedScopedAccount(t, gdb, "operate-b", key)
 	c := seedScopedAccount(t, gdb, "whole-c", key)
 	seedScopedAccount(t, gdb, "invisible-d", key)
+	e := seedScopedAccount(t, gdb, "manage-e", key)
+	f := seedScopedAccount(t, gdb, "partial-manage-f", key)
 	require.NoError(t, gdb.Create(&models.AssetsSyncRun{CloudAccountID: a.ID, Provider: "aws", LocationType: "region", Location: "us-east-1", ScopeRevision: 3, Region: "us-east-1", ResourceType: "instance", Status: "success", Trigger: "manual", StartedAt: time.Now()}).Error)
 
 	g := scope.Grants{
-		Read:    []scope.ReadGrant{readGrant(a.ID, scope.FamilyDatabase), readGrant(c.ID, allFamilies...)},
-		Actions: []scope.ActionGrant{actionGrant(b.ID, scope.ActionOperate)},
+		Read:    []scope.ReadGrant{readGrant(a.ID, scope.FamilyDatabase), readGrant(c.ID, allFamilies...), readGrant(f.ID, scope.FamilyInstance)},
+		Actions: []scope.ActionGrant{actionGrant(b.ID, scope.ActionOperate), actionGrant(e.ID, scope.ActionManage), actionGrant(f.ID, scope.ActionManage)},
 	}
 	got, err := svc.List(grantsCtx(g), ListQuery{Page: 1, Size: 20})
 	require.NoError(t, err)
-	require.Equal(t, int64(3), got.Total)
-	require.Len(t, got.Items, 3)
+	require.Equal(t, int64(5), got.Total)
+	require.Len(t, got.Items, 5)
 	byID := map[uint64]Summary{}
 	for _, item := range got.Items {
 		byID[item.ID] = item
@@ -150,15 +152,33 @@ func TestAccountList_LimitedSummary(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(rawWhole), `"enabled":true`)
 	require.Contains(t, string(rawWhole), `"cloudkey_id"`)
+	// Only the full summary carries can_view_sync_history, true only for a
+	// whole-account read grant; manage and partial read never imply it.
+	require.True(t, whole.CanViewSyncHistory)
+	require.Contains(t, string(rawWhole), `"can_view_sync_history":true`)
+	for _, id := range []uint64{e.ID, f.ID} {
+		row := byID[id]
+		require.False(t, row.Limited, row.Name)
+		require.True(t, row.CanManage, row.Name)
+		require.False(t, row.CanViewSyncHistory, row.Name)
+		rawRow, err := json.Marshal(row)
+		require.NoError(t, err)
+		require.Contains(t, string(rawRow), `"can_view_sync_history":false`, row.Name)
+	}
+	require.False(t, limited.CanViewSyncHistory)
 
 	// The enabled filter matches only rows whose enabled flag is readable;
 	// list and total agree. a and b are enabled but limited.
 	enabled := true
 	filtered, err := svc.List(grantsCtx(g), ListQuery{Enabled: &enabled, Page: 1, Size: 20})
 	require.NoError(t, err)
-	require.Equal(t, int64(1), filtered.Total)
-	require.Len(t, filtered.Items, 1)
-	require.Equal(t, c.ID, filtered.Items[0].ID)
+	require.Equal(t, int64(3), filtered.Total)
+	require.Len(t, filtered.Items, 3)
+	filteredIDs := []uint64{}
+	for _, item := range filtered.Items {
+		filteredIDs = append(filteredIDs, item.ID)
+	}
+	require.ElementsMatch(t, []uint64{c.ID, e.ID, f.ID}, filteredIDs)
 	disabled := false
 	filtered, err = svc.List(grantsCtx(g), ListQuery{Enabled: &disabled, Page: 1, Size: 20})
 	require.NoError(t, err)
@@ -180,6 +200,8 @@ func TestAccountList_LimitedSummary(t *testing.T) {
 	// Deleted accounts never return, whatever the grant.
 	require.NoError(t, gdb.Delete(&models.CloudAccount{}, c.ID).Error)
 	require.NoError(t, gdb.Delete(&models.CloudAccount{}, a.ID).Error)
+	require.NoError(t, gdb.Delete(&models.CloudAccount{}, e.ID).Error)
+	require.NoError(t, gdb.Delete(&models.CloudAccount{}, f.ID).Error)
 	deleted, err := svc.List(grantsCtx(g), ListQuery{Page: 1, Size: 20})
 	require.NoError(t, err)
 	require.Len(t, deleted.Items, 1)

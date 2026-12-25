@@ -1,8 +1,8 @@
 # Inventory
 
 Read-only discovery of AWS, Aliyun and GCP resources under Assets > Inventory,
-with sections Cloud Accounts, VPCs, Firewalls, Instances, Databases and Sync
-Runs. Optimus never creates, changes or deletes cloud resources.
+with sections Cloud Accounts, VPCs, Firewalls, Instances, Databases, Search
+and Sync Runs. Optimus never creates, changes or deletes cloud resources.
 
 | Family | AWS | Aliyun | GCP |
 | --- | --- | --- | --- |
@@ -88,6 +88,23 @@ Runs. Optimus never creates, changes or deletes cloud resources.
   tooltip shows the localized code text. Raw SDK payloads, SA JSON, tokens and
   AK/SK are never logged or returned, and collectors never change process-wide
   environment variables.
+- Aliyun RDS tags come from `ListTagResources` (`ResourceType=INSTANCE`,
+  `ResourceId` batches of 50, `NextToken` followed with a page bound) after
+  the region's instance list completes; an empty list makes no call. A missing
+  `TagResources` set, a foreign `ResourceId`, a repeated token, more than 100
+  pages per batch or a malformed entry is `43210`. An entry is malformed when
+  its `TagKey` is missing, null or empty, its `TagValue` is missing or null
+  (an empty value arrives as `""`; omission is never read as empty), or its
+  `ResourceType` is present but neither `INSTANCE` nor
+  `ALIYUN::RDS::INSTANCE` (case-insensitive; absent is accepted). A `43202` denial on any batch degrades the whole unit:
+  every row is published with `{}` tags and `tags_observed_at` NULL (earlier
+  batches are discarded) and the snapshot carries a payload-free
+  `SafeWarning{Code, NativeCode, Site}`; any other error fails the unit. Only
+  after the publish commits does the engine log
+  `assets.sync.unit.tags_unavailable` ("tag read denied", `run_id`, `code`,
+  `native_code`, `site`); a rolled-back publish logs only the failure. The
+  read-only RAM action is `rds:ListTagResources`; accounts without it keep
+  syncing.
 
 ## Storage and reads
 
@@ -107,6 +124,36 @@ Runs. Optimus never creates, changes or deletes cloud resources.
   CIDRs still require an explicit prefix length.
 - Network interfaces keep all private/public IPv4/IPv6 addresses; IP search
   uses address equality, not substring matching.
+- **Tag evidence.** The 12 tables whose tags are collected
+  (`aws_{instances,vpcs,subnets,security_groups,databases}`,
+  `aliyun_{instances,vpcs,vswitches,security_groups,databases}`,
+  `gcp_{instances,databases}`) have a nullable `tags_observed_at`
+  (migration 00026, no backfill, no index); `gcp_{networks,subnets,firewalls}`
+  have none and their projections emit `NULL`. Evidence is explicit, never
+  inferred from the tag map: every collector row carries an in-memory
+  `TagsObserved` flag (never persisted), and publishers write the publish's
+  `last_seen_at` when it is true and `NULL` when false, on insert, conflict
+  update and reactivation alike. `NULL` therefore means no tag evidence for
+  the current snapshot, not that tags were never read: legacy rows can carry
+  earlier tags, and a later denied Aliyun RDS read clears earlier evidence. Inline-tag collectors (EC2, RDS `TagList`,
+  ECS, VPC, vSwitch, Aliyun security groups, GCP instance labels, Cloud SQL
+  `userLabels`) always set it; Aliyun RDS sets it only when its tag read
+  succeeds (see Synchronization). A failed unit publishes nothing, so rows keep
+  their previous value, as do unvisited and soft-deleted rows.
+- **Tag capability** (`resource/tagcap.go`, static, normalized key-value tags
+  only):
+
+  | | instance | vpc | subnet | firewall | database |
+  | --- | --- | --- | --- | --- | --- |
+  | aws | supported | supported | supported | supported | supported |
+  | aliyun | supported | supported | supported | supported | supported, evidence required |
+  | gcp | supported (labels) | not_applicable | not_applicable | not_applicable | supported (user labels) |
+
+  GCP networks, subnets and firewalls are `not_applicable`: Compute v1 exposes
+  no labels, and secure tags would need the Resource Manager tag-binding API.
+  A row's `tag_status` is computed in Go: the capability when it is not
+  `supported`, else `observed` when `tags_observed_at` is set and `unknown`
+  otherwise.
 - `assets.Consumer` is the non-HTTP lookup seam for other modules
   (instance by private IP, scoped by account/network when IPs repeat, by ID,
   by VPC). It returns `ErrAssetsInstanceNotFound` when nothing matches.
@@ -159,8 +206,17 @@ nothing. Role grants apply even when that role carries no asset function code.
   conditions) or an `OR` of per-grant `AND`s over `cloud_account_id`,
   `region = ANY(...)` (global rows have an empty region and never match a
   region list), `name ILIKE ... ESCAPE` on the projected name and
-  `tags @> ...`/`jsonb_exists`. A tag condition never matches a family or
-  provider that does not collect tags (Aliyun databases). List, count and
+  `tags @> ...`/`jsonb_exists`. Tag coverage derives from the static
+  capability table in `internal/modules/assets/resource/tagcap.go`: a tag
+  condition never matches a provider whose tags are `not_applicable` for the
+  family (GCP networks, subnets and firewalls), and Aliyun databases (the only
+  pair marked "evidence required": their tag read can be denied, and rows
+  from before the first tag read carry no tags) match only rows with
+  `tags_observed_at` set (`provider <> 'aliyun' OR tags_observed_at IS NOT
+  NULL`). AWS, GCP and Aliyun ECS rows keep matching historic tags without
+  evidence. Projections carry `tags_observed_at` (`NULL` for GCP networks,
+  subnets and firewalls, which have no column) and a derived `tag_status`
+  (`observed`, `unknown` or the non-supported capability). List, count and
   detail share the predicate, so totals equal the readable set; client
   filters are ANDed outside it and only narrow. The scope is a required
   argument of every read; the zero value denies. `scope.System()` is the
@@ -179,6 +235,55 @@ nothing. Role grants apply even when that role carries no asset function code.
   matches only such accounts. The dashboard uses API totals
   only. `GET /assets/scope` returns `{has_read_grant, families,
   can_create_account}` for the UI without exposing policy detail.
+- **Tag filters.** The instance, database, VPC and firewall lists accept
+  `tag_key`, `tag_op` and `tag_value` (shared `query.Filter`, trimmed by the
+  services). Without `tag_op` matching is the legacy one, unchanged: an empty
+  value tests `jsonb_exists`, otherwise `tags @>` the exact pair, with no new
+  length limit. `exists` (no value) and `equals` (value required) also match
+  historic tags; `empty` (`tags @> {k:""}`) and `missing`
+  (`NOT jsonb_exists`) take no value and additionally require
+  `tags_observed_at IS NOT NULL`, so `unknown` and `not_applicable` rows
+  never match them. `tag_op`/`tag_value` need `tag_key`; an unknown operator
+  is `CodeValidation` (`common.validation`). The nested
+  `GET /vpcs/:asset_key/subnets` shares `ListQuery` but refuses any of the
+  three parameters, even empty, with `CodeValidation`. Every resource row,
+  including legacy security groups, returns `tags_observed_at` and
+  `tag_status`; tag cells show "Tags not yet observed" for `unknown` (historic
+  pairs stay visible beside it), "—" with a tooltip for `not_applicable` and
+  "Not collected" for `not_collected`.
+- **Cross-family search.** `GET /assets/search` (`assets:resource:read`
+  only; module `assets/search`, repository `query/search.go`) reads one
+  public family per request (`family` = `instance|vpc|subnet|firewall|database`,
+  `page` 1, `size` 10, max 50). At most one of `q` (trimmed, ≤ 128 runes,
+  whitespace-only is absent), `ip`, `cidr`; with none, `tag_key` is required
+  and the response echoes `match=filters`. `q_mode` (`auto`|`text`) is valid
+  only with `q`; the response echoes the resolved `match` and the UI never
+  writes it back. Auto resolution: a full `provider:family:id` key →
+  `asset_key` (another family's key is an empty page; bare numbers are text,
+  never legacy AWS row IDs), an IP → `ip` (IPv4-mapped unmapped), a canonical
+  prefix → `cidr` (host bits set is `CodeValidation`, except in text mode; an
+  IPv4-mapped prefix such as `::ffff:10.0.0.0/104` becomes its IPv4 prefix,
+  as does an explicit `cidr`),
+  a single `k=v` with a non-empty key → `tag_pair` (exact), else `text`
+  (`name`/`native_id`/tag key or value `ILIKE` with `\ % _` escaped and
+  `ESCAPE '\'`, or region/zone/location equal to `lower(q)`). IP is equality
+  on instance NIC and database endpoint addresses that are valid inet
+  (hostnames skipped) and block containment for VPCs and subnets; CIDR is
+  "within" only (addresses or blocks `<<=` the query); firewalls never match
+  either. Structured filters (tags, provider, account, project, region) AND.
+  The predicate is compiled apart and passed to `scopedWhere` with an empty
+  `Filter.Q`, over a narrow per-family relation (identity, tags,
+  `tags_observed_at`, derived `addresses`/`cidrs`, subnet `network_ref`);
+  count and page share one `REPEATABLE READ` read-only transaction with
+  `SET LOCAL jit = off`, and the page selects only the result columns. No
+  deleted rows, no `include_deleted`; families outside the scope, or
+  criteria that cannot match the family, run no SQL. `project_id` is trimmed
+  by the same `hideAccountIdentity` helper as the lists and filters through
+  the `AccountDetailPredicate` guard. In the web UI the header search box opens
+  the Search section, which keeps its query and filters in the URL and shows
+  one independently paged group per family in the scope summary (VPCs and
+  Subnets both need `network`); see
+  [workspace state](../workspace-tabs.md).
 - **UI states.** Without any read grant the resource sections show "no asset
   scope" (the account list stays, with limited rows, for action-only users).
   A resource section whose family the summary leaves out shows "scope does
@@ -196,7 +301,13 @@ nothing. Role grants apply even when that role carries no asset function code.
   access (a `resource_read` grant on all four families with no conditions,
   "whole-account read", or `manage`) are limited summaries carrying only
   `id`, `name`, `provider`, `limited`, `can_sync` and `can_manage`; the
-  `enabled` filter matches only rows whose state the caller may read. Writes
+  `enabled` filter matches only rows whose state the caller may read. Only
+  the full summary carries `can_view_sync_history` (= whole-account read,
+  independent of `can_manage`, assigned once in the account service); limited
+  rows keep exactly their six fields and the web treats the flag as false for
+  them. The "last sync" cell links to the Sync Runs health view filtered by
+  the account only when the flag is true and the caller can open the Sync
+  Runs section (both codes). Writes
   check the grant before reading names, keys or state: a missing grant on a
   visible account is 403, on an invisible one not found. Region options for
   an existing account use the stored key, provider and project, never the
@@ -214,6 +325,29 @@ nothing. Role grants apply even when that role carries no asset function code.
   of accounts the caller reads whole; the account last-sync status is part of
   the full detail only. Manual sync checks the grant when queuing; the worker
   then scans the account's full configured scope.
+- **Sync health** (`GET /assets/sync-health`, same codes and whole-account
+  predicate as sync runs) is computed on read from `assets_sync_runs`; there
+  is no health table. A unit is (account, resource type, location type,
+  location) at the account's current `scope_revision`; `skipped` and
+  `planning` runs never form a unit. The last attempt and last success are
+  picked independently (`DISTINCT ON … ORDER BY started_at DESC, id DESC`).
+  States: `ok` (success, items seen), `empty` (success, nothing seen),
+  `failed`, `running` (started within `assets.sync_timeout` + 5 min of
+  `transaction_timestamp()`) and `interrupted` (older `running`). Units,
+  `total` and the separate `planning` array (newest current-revision planning
+  run per account: `planned|failed|running|interrupted`; filtered only by
+  account and provider) come from one read-only REPEATABLE READ transaction.
+  Units appear only after their first run at the current revision, so a
+  region edit restarts the list; `last_success: null` means none within
+  `assets.sync_run_retention_days`; accounts never planned at the current
+  revision are absent from `planning`. Responses carry error codes, never
+  error text or the triggering user. There is no denominator ("units
+  expected") yet. In the UI the Sync Runs section has a `Runs | Health`
+  switch (`?view=health`) with account, provider, resource type and state
+  filters in the URL; failed or interrupted planning entries render as
+  account banners ("Planning failed at …"). The table empty state reads "No
+  visible sync records" only when both `items` and `planning` are empty,
+  otherwise "No matching resource units".
 - **Locking.** Creating or retargeting a policy locks its subject `FOR SHARE`
   and its target account(s) `FOR UPDATE` in ascending ID order, so it
   serialises with account deletion; a recreated account with the same name
@@ -229,6 +363,54 @@ Deliberate exceptions to the scope:
 - **Account name uniqueness** may reveal that a name is taken; a duplicate
   returns the generic "cloud account name unavailable" without details.
 
+## Query measurements
+
+Recorded on 2026-12-25 for Phase 1A with the opt-in harness
+`tests/explain` (`-tags dbtest`, runs only with `OPTIMUS_EXPLAIN=1`; writes
+the full plans to `OPTIMUS_EXPLAIN_OUT`, replaying the repository's
+`SET LOCAL` settings): PostgreSQL `17-alpine` with default settings
+(`work_mem` 4 MB, JIT enabled) in dockertest on a 4 CPU / 6 GiB Colima VM,
+`scope.System()`, all data in shared buffers. Seed: 20 AWS accounts × 5
+regions; `aws_instances` with N rows; about N `assets_sync_runs` (400 units
+plus planning, one run every 15 minutes). Run outcomes are staggered by unit
+and cycle (1 in 17 failed, 1 in 5 empty), so the newest attempts give 301
+`ok`, 75 `empty` and 24 `failed` units at both sizes (no `running` or
+`interrupted`). The harness asserts each read's total and page occupancy
+before timing it. Times are the repository call over 30 runs (count and
+page together).
+
+| Read (total, page) | N = 5,000 p50 / p95 | N = 50,000 p50 / p95 | Plan at 50,000 |
+| --- | --- | --- | --- |
+| Health, all accounts, page 1 (400, 20) | 30 / 34 ms | 429 / 451 ms | seq scan of the current-revision runs, `DISTINCT ON` sorts spill to temp (count 157 ms, page 294 ms) |
+| Health, one account (20, 20) | 4 / 5 ms | 23 / 26 ms | bitmap scan on `idx_assets_sync_runs_account_type` |
+| Health, `state=failed` (24, 20) | 30 / 31 ms | 437 / 446 ms | as all accounts; the state filter applies after the per-unit sorts |
+| Search instance, text (1 / 11, ≤ 10) | 31 / 32 ms | 268 / 276 ms | seq scan of all rows; count 138 ms, page 140 ms |
+| Search instance, IP (1, 1) | 103 / 106 ms | 989 ms / 1.01 s | seq scan plus per-row address derivation (count 547 ms, page 544 ms); no JIT |
+| Search instance, `k=v` (50 / 500, 10) | 5 / 6 ms | 4 / 6 ms | bitmap scan on the tags GIN index |
+
+Search runs `SET LOCAL jit = off` in its read transaction. With the same
+seed and settings but JIT left on, IP search took 1.17 / 1.22 s (5,000) and
+2.11 / 3.32 s (50,000): the derived address expressions push the estimated
+cost past the JIT thresholds, and compilation (about 0.4–0.6 s per
+statement) dominated. Text and `k=v` search were unchanged by JIT. The page
+statement selects only the result columns, so the derived `addresses` and
+`cidrs` arrays are no longer built for every row; text search at 50,000
+rows took 578 / 647 ms in the first recording, which still selected every
+column. Health plans never reach the JIT thresholds, so health keeps the
+default. The planning array is a separate scan of about 2,380 planning runs
+(7 ms at 50,000). Findings for 1B, deliberately not acted on in 1A (no
+index migration):
+
+- Health cost grows with retained runs per unit. The candidate index is
+  `assets_sync_runs(cloud_account_id, scope_revision, resource_type,
+  location_type, location, started_at DESC)`, which would let `DISTINCT ON`
+  read each unit's newest rows instead of sorting every current-revision run.
+- IP search still derives every row's addresses to evaluate the predicate;
+  an address index (or a stored, indexed address array) is the next step
+  once inventories reach tens of thousands of rows per family.
+- Text search scans every row of the family; a narrower relation for the
+  predicate (or trigram indexes) would be the next step at the same scale.
+
 ## Decisions
 
 - **Provider-native tables plus unified projections** instead of one generic
@@ -238,6 +420,20 @@ Deliberate exceptions to the scope:
   endpoints and rejects `GOOGLE_API_USE_CLIENT_CERTIFICATE=true`.
 - **Conservative deletion**: a resource disappears only after a successful
   full sweep or an explicit scope change.
+- **Tag evidence is an explicit per-row flag** from collect to publish, and
+  only the newly collected pair (Aliyun databases) requires it in grants;
+  other providers keep matching historic tags. The governance operators
+  `empty`/`missing` always require evidence; `exists`, `equals` and the
+  legacy absent-operator path match historic facts.
+- **Sync health is derived on read** from `assets_sync_runs`, with planning
+  reported apart from units (never as `empty`) and no health table; any index
+  is a later migration decided on the measurements in
+  [Query measurements](#query-measurements).
+- **Search** auto-detects only full asset keys, IPs, canonical CIDRs and
+  `k=v`; bare numbers are text; one primary criterion; CIDR means "within".
+  It compiles its own predicate and scan struct but shares `scopedWhere`,
+  the transaction options and identity trimming. No account group and no
+  `include_deleted` yet.
 - **Data policies compiled to SQL** instead of a policy engine (per-object
   decisions break page totals) or a precomputed user-to-asset table (grows
   with users times assets and goes stale on cascades). Two grant kinds instead

@@ -13,6 +13,8 @@ export const inventorySections = [
   { key: 'firewalls', label: 'menu.assets.firewalls', permissions: ['assets:resource:read'] },
   { key: 'instances', label: 'menu.assets.instances', permissions: ['assets:resource:read'] },
   { key: 'databases', label: 'menu.assets.databases', permissions: ['assets:resource:read'] },
+  // Appended after the family sections so /assets/inventory keeps its default landing.
+  { key: 'search', label: 'menu.assets.search', permissions: ['assets:resource:read'] },
   syncRunsSection,
 ] as const
 

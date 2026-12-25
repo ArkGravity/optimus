@@ -20,9 +20,12 @@ type GCPInstance struct {
 	Tags              datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	NativeDetails     datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt        time.Time      `gorm:"not null"`
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	DeletedAt         gorm.DeletedAt `gorm:"index"`
+	TagsObservedAt    *time.Time     `gorm:"column:tags_observed_at"`
+	// TagsObserved is collector evidence for this publish only; never persisted.
+	TagsObserved bool `gorm:"-" json:"-"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	DeletedAt    gorm.DeletedAt `gorm:"index"`
 }
 
 func (GCPInstance) TableName() string { return "gcp_instances" }
@@ -84,9 +87,12 @@ type GCPDatabase struct {
 	Tags               datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	NativeDetails      datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt         time.Time      `gorm:"not null"`
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
-	DeletedAt          gorm.DeletedAt `gorm:"index"`
+	TagsObservedAt     *time.Time     `gorm:"column:tags_observed_at"`
+	// TagsObserved is collector evidence for this publish only; never persisted.
+	TagsObserved bool `gorm:"-" json:"-"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	DeletedAt    gorm.DeletedAt `gorm:"index"`
 }
 
 func (GCPDatabase) TableName() string { return "gcp_databases" }

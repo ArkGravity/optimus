@@ -35,9 +35,12 @@ type AWSSecurityGroup struct {
 	OutboundRules  datatypes.JSON `gorm:"type:jsonb;not null;default:'[]'"`
 	Tags           datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	LastSeenAt     time.Time      `gorm:"not null"`
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	DeletedAt      gorm.DeletedAt `gorm:"index"`
+	TagsObservedAt *time.Time     `gorm:"column:tags_observed_at"`
+	// TagsObserved is collector evidence for this publish only; never persisted.
+	TagsObserved bool `gorm:"-" json:"-"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	DeletedAt    gorm.DeletedAt `gorm:"index"`
 }
 
 func (AWSSecurityGroup) TableName() string { return "aws_security_groups" }

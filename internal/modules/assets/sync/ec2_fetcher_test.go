@@ -108,6 +108,11 @@ func TestEC2Fetcher_PaginatesFlattensAndMapsFields(t *testing.T) {
 	if got[1].InstanceID != "i-bbb" || got[2].InstanceID != "i-ccc" {
 		t.Errorf("flattened IDs = %q, %q, %q", got[0].InstanceID, got[1].InstanceID, got[2].InstanceID)
 	}
+	for _, row := range got {
+		if !row.TagsObserved {
+			t.Errorf("inline EC2 tags must be observed: %q", row.InstanceID)
+		}
+	}
 }
 
 func TestEC2InstanceToModel_NilAndInvalidFieldsAreSafe(t *testing.T) {
@@ -131,6 +136,9 @@ func TestEC2InstanceToModel_NilAndInvalidFieldsAreSafe(t *testing.T) {
 	}
 	if string(row.Tags) != `{}` {
 		t.Fatalf("Tags = %q", row.Tags)
+	}
+	if !row.TagsObserved {
+		t.Fatal("untagged EC2 instance must still be observed")
 	}
 }
 

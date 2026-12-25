@@ -5,9 +5,12 @@ import (
 	"strconv"
 	"strings"
 
+	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/query"
 	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
+	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
 	"github.com/ArkGravity/optimus/internal/modules/credentials"
 	rds "github.com/alibabacloud-go/rds-20140815/v17/client"
 	"github.com/alibabacloud-go/tea/dara"
@@ -55,7 +58,7 @@ func collectDetails(ctx context.Context, count int, call func(context.Context, i
 	return group.Wait()
 }
 
-func (p *Provider) databases(ctx context.Context, key *credentials.CloudKey, region string) ([]models.AliyunDatabase, error) {
+func (p *Provider) databases(ctx context.Context, key *credentials.CloudKey, region string) ([]models.AliyunDatabase, *assetsync.SafeWarning, error) {
 	ids := []string{}
 	seen := map[string]bool{}
 	var total int32
@@ -64,31 +67,31 @@ func (p *Provider) databases(ctx context.Context, key *credentials.CloudKey, reg
 			return client.DescribeDBInstancesWithOptions(&rds.DescribeDBInstancesRequest{RegionId: dara.String(region), PageNumber: dara.Int32(page), PageSize: dara.Int32(100)}, runtimeOptions())
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if response == nil || response.Body == nil || response.Body.Items == nil {
-			return nil, unexpectedResponse()
+			return nil, nil, unexpectedResponse()
 		}
 		body := response.Body
 		count := len(body.Items.DBInstance)
 		if body.PageNumber == nil || *body.PageNumber != page || body.PageRecordCount == nil || int(*body.PageRecordCount) != count || count > 100 || body.TotalRecordCount == nil || *body.TotalRecordCount < 0 || dara.StringValue(body.NextToken) != "" || page > 10000 {
-			return nil, unexpectedResponse()
+			return nil, nil, unexpectedResponse()
 		}
 		if page == 1 {
 			total = *body.TotalRecordCount
 		} else if total != *body.TotalRecordCount {
-			return nil, unexpectedResponse()
+			return nil, nil, unexpectedResponse()
 		}
 		if len(ids)+count > int(total) || (count == 0 && len(ids) < int(total)) {
-			return nil, unexpectedResponse()
+			return nil, nil, unexpectedResponse()
 		}
 		for _, item := range body.Items.DBInstance {
 			if item == nil {
-				return nil, unexpectedResponse()
+				return nil, nil, unexpectedResponse()
 			}
 			id := dara.StringValue(item.DBInstanceId)
 			if id == "" || seen[id] || (item.RegionId != nil && *item.RegionId != region) {
-				return nil, unexpectedResponse()
+				return nil, nil, unexpectedResponse()
 			}
 			seen[id] = true
 			ids = append(ids, id)
@@ -107,9 +110,112 @@ func (p *Provider) databases(ctx context.Context, key *credentials.CloudKey, reg
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return rows, nil
+	tags, warning, err := p.databaseTags(ctx, key, region, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Tag evidence is unit-wide: a denied batch discards every batch's tags.
+	for i := range rows {
+		if warning != nil {
+			rows[i].Tags, rows[i].TagsObserved = jsonValue(map[string]string{}), false
+			continue
+		}
+		found := tags[rows[i].DatabaseID]
+		if found == nil {
+			found = map[string]string{}
+		}
+		rows[i].Tags, rows[i].TagsObserved = jsonValue(found), true
+	}
+	return rows, warning, nil
+}
+
+// rdsTagBatch is the ListTagResources ResourceId limit per request.
+const rdsTagBatch = 50
+
+// rdsTagPages bounds NextToken pages per batch (50 instances × 20 tags fit in
+// far fewer pages); exceeding it is an unexpected response.
+const rdsTagPages = 100
+
+// rdsTagSite labels the degraded tag read in payload-free warnings.
+const rdsTagSite = "aliyun/rds.ListTagResources"
+
+// rdsTagResourceType accepts an absent ResourceType, or the spellings that
+// name an RDS instance ("INSTANCE" as requested, or "ALIYUN::RDS::INSTANCE"),
+// case-insensitively; anything else contradicts the request.
+func rdsTagResourceType(value *string) bool {
+	if value == nil {
+		return true
+	}
+	return strings.EqualFold(*value, "INSTANCE") || strings.EqualFold(*value, "ALIYUN::RDS::INSTANCE")
+}
+
+// databaseTags reads RDS instance tags in ResourceId batches. A denied batch
+// (43202) degrades the unit: it returns a warning and no tags, discarding
+// batches already read. Any other failure fails the unit.
+func (p *Provider) databaseTags(ctx context.Context, key *credentials.CloudKey, region string, ids []string) (map[string]map[string]string, *assetsync.SafeWarning, error) {
+	tags := map[string]map[string]string{}
+	for start := 0; start < len(ids); start += rdsTagBatch {
+		batch := ids[start:min(start+rdsTagBatch, len(ids))]
+		members := make(map[string]bool, len(batch))
+		resourceIDs := make([]*string, len(batch))
+		for i, id := range batch {
+			members[id] = true
+			resourceIDs[i] = dara.String(id)
+		}
+		tokens := map[string]bool{}
+		token := ""
+		for page := 0; ; page++ {
+			if page >= rdsTagPages {
+				return nil, nil, unexpectedResponse()
+			}
+			request := &rds.ListTagResourcesRequest{RegionId: dara.String(region), ResourceType: dara.String("INSTANCE"), ResourceId: resourceIDs}
+			if token != "" {
+				request.NextToken = dara.String(token)
+			}
+			response, err := rdsRequest(ctx, p, key, region, func(client *rds.Client) (*rds.ListTagResourcesResponse, error) {
+				return client.ListTagResourcesWithOptions(request, runtimeOptions())
+			})
+			if err != nil {
+				if biz, ok := apperr.AsBiz(err); ok && biz.Code == errs.CodeAssetsForbidden && ctx.Err() == nil {
+					diagnosis, _ := errs.DiagnosisOf(err)
+					return nil, &assetsync.SafeWarning{Code: strconv.Itoa(int(errs.CodeAssetsForbidden)), NativeCode: diagnosis.NativeCode, Site: rdsTagSite}, nil
+				}
+				return nil, nil, err
+			}
+			if response == nil || response.Body == nil || response.Body.TagResources == nil {
+				return nil, nil, unexpectedResponse()
+			}
+			for _, entry := range response.Body.TagResources.TagResource {
+				// TagKey and TagValue are both required. The API documents no
+				// omitted-value encoding (an empty value arrives as ""), so a
+				// missing or null TagValue is malformed rather than evidence of
+				// an empty value.
+				if entry == nil || entry.TagKey == nil || *entry.TagKey == "" || entry.TagValue == nil ||
+					!members[dara.StringValue(entry.ResourceId)] || !rdsTagResourceType(entry.ResourceType) {
+					return nil, nil, unexpectedResponse()
+				}
+				id, name, value := *entry.ResourceId, *entry.TagKey, *entry.TagValue
+				if tags[id] == nil {
+					tags[id] = map[string]string{}
+				}
+				if old, ok := tags[id][name]; ok && old != value {
+					return nil, nil, unexpectedResponse()
+				}
+				tags[id][name] = value
+			}
+			token = dara.StringValue(response.Body.NextToken)
+			if token == "" {
+				break
+			}
+			if tokens[token] {
+				return nil, nil, unexpectedResponse()
+			}
+			tokens[token] = true
+		}
+	}
+	return tags, nil, nil
 }
 
 func (p *Provider) databaseDetail(ctx context.Context, key *credentials.CloudKey, region, id string) (models.AliyunDatabase, error) {

@@ -6,7 +6,8 @@
       <div v-for="field in section.fields" :key="field.label" :data-field="field.label">
         <dt>{{ t(`assets.detail.fields.${field.label}`) }}</dt>
         <dd>
-          <ul v-if="Array.isArray(field.value) && field.value.length"><li v-for="(value, index) in field.value" :key="index">{{ value }}</li></ul>
+          <TagsCell v-if="isTagsValue(field.value)" :tags="field.value.tags" :tag-status="field.value.status" />
+          <ul v-else-if="Array.isArray(field.value) && field.value.length"><li v-for="(value, index) in field.value" :key="index">{{ value }}</li></ul>
           <template v-else-if="field.label === 'location_type' && typeof field.value === 'string'">{{ t(`assets.filters.location.${field.value}`) }}</template>
           <template v-else-if="typeof field.value === 'boolean'">{{ t(`assets.detail.${field.value ? 'yes' : 'no'}`) }}</template>
           <template v-else>{{ display(field.value) }}</template>
@@ -18,10 +19,11 @@
 
 <script setup lang="ts">
 import { useI18n } from '@/hooks/useI18n'
-import type { DetailField, DetailSection } from './detail-fields'
+import TagsCell from './TagsCell.vue'
+import { isTagsValue, type DetailField, type DetailSection } from './detail-fields'
 defineProps<{ sections: DetailSection[] }>()
 const { t } = useI18n()
-function display(value: DetailField['value']) { return value == null || value === '' || Array.isArray(value) ? t('assets.detail.not_applicable') : value }
+function display(value: DetailField['value']) { return value == null || value === '' || typeof value === 'object' ? t('assets.detail.not_applicable') : value }
 </script>
 
 <style scoped>

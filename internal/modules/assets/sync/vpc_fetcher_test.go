@@ -70,6 +70,16 @@ func TestVPCFetcher_PaginatesBothAPIsAndMapsFields(t *testing.T) {
 	if got := subnets[1]; got.SubnetID != "subnet-2" || got.VPCID != "vpc-2" || got.CIDRBlock != nil || got.AvailabilityZone != "us-east-1b" || got.Name != "" || string(got.Tags) != `{"Name":"","env":"prod"}` {
 		t.Errorf("second subnet = %#v", got)
 	}
+	for _, vpc := range vpcs {
+		if !vpc.TagsObserved {
+			t.Errorf("inline VPC tags must be observed: %q", vpc.VPCID)
+		}
+	}
+	for _, subnet := range subnets {
+		if !subnet.TagsObserved {
+			t.Errorf("inline subnet tags must be observed: %q", subnet.SubnetID)
+		}
+	}
 }
 
 func assertPaginationRequest(t *testing.T, request *http.Request, call int, secondToken string) {
@@ -94,6 +104,9 @@ func TestVPCModelHelpers_NilPointersAndTagsAreSafe(t *testing.T) {
 	subnet := subnetToModel(ec2types.Subnet{Tags: []ec2types.Tag{{Key: nil, Value: nil}}})
 	if subnet.SubnetID != "" || subnet.VPCID != "" || subnet.CIDRBlock != nil || subnet.AvailabilityZone != "" || subnet.Name != "" || string(subnet.Tags) != `{}` {
 		t.Fatalf("subnet = %#v", subnet)
+	}
+	if !vpc.TagsObserved || !subnet.TagsObserved {
+		t.Fatal("untagged VPC and subnet must still be observed")
 	}
 }
 

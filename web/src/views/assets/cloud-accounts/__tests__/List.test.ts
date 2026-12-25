@@ -2,14 +2,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h, nextTick, ref } from 'vue'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import List from '../List.vue'
 import { assetsScopeKey } from '../../scope'
 import { permissionDirective } from '@/directives/permission'
 import { useAssetsStore } from '@/stores/assets'
 import { useAuthStore } from '@/stores/auth'
+import { BizError } from '@/utils/http-error'
 
-vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string, args?: { count?: number }) => args?.count === undefined ? key : `${key}:${args.count}` }) }))
+const knownKeys = new Set<string>()
+vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string, args?: { count?: number }) => args?.count === undefined ? key : `${key}:${args.count}`, te: (key: string) => knownKeys.has(key) }) }))
 const { success, showError } = vi.hoisted(() => ({ success: vi.fn(), showError: vi.fn() }))
 vi.mock('ant-design-vue', () => ({ message: { success, error: showError } }))
 
@@ -56,6 +58,7 @@ const stubs = {
   'a-popconfirm': { emits: ['confirm'], template: '<span><slot/><button class="confirm-delete" @click="$emit(\'confirm\')">confirm</button></span>' },
   'a-table': ATable, 'a-pagination': APagination,
   PageHeader: { template: '<div><slot/></div>' },
+  RouterLink: { props: ['to'], template: '<a class="router-link" :data-to="JSON.stringify(to)"><slot/></a>' },
   Form: true,
 }
 
@@ -64,6 +67,7 @@ describe('CloudAccount List', () => {
     setActivePinia(createPinia())
     success.mockClear()
     showError.mockClear()
+    knownKeys.clear()
   })
   afterEach(() => { vi.useRealTimers() })
 
@@ -97,6 +101,21 @@ describe('CloudAccount List', () => {
     resolveSync({ queued: true, started_at: '2026-07-16T10:01:00Z' })
     await vi.runAllTicks(); await nextTick()
     expect(success).toHaveBeenCalledWith({ content: 'assets.account.sync_queued', key: 'assets-sync-queued', duration: 1.5 })
+  })
+
+  it.each([
+    { name: 'the shared error.<code> text when the message key has no locale', known: ['error.43010'], shown: 'error.43010' },
+    { name: 'the message key when the locale has it', known: ['assets.sync.unavailable', 'error.43010'], shown: 'assets.sync.unavailable' },
+    { name: 'the server message when neither is localised', known: [], shown: 'sync unavailable for this account right now' },
+  ])('localises a refused manual sync (43010) using $name', async ({ known, shown }) => {
+    known.forEach(key => knownKeys.add(key))
+    const api = makeApi()
+    api.triggerSync.mockRejectedValueOnce(new BizError(43010, 'sync unavailable for this account right now', 'assets.sync.unavailable'))
+    const wrapper = mountList(api, ['assets:account:write'])
+    await flushPromises()
+    await wrapper.find('[data-testid="sync-3"]').trigger('click')
+    await flushPromises()
+    expect(showError).toHaveBeenCalledWith(shown)
   })
 
   it('reports delete cascade count and reloads the table', async () => {
@@ -138,5 +157,38 @@ describe('CloudAccount List', () => {
     api.list.mockRejectedValueOnce(new Error('offline'))
     mountList(api, [])
     await vi.waitFor(() => expect(showError).toHaveBeenCalledWith('network.error'))
+  })
+  describe('last sync link to the health view', () => {
+    const syncCodes = ['assets:sync:read', 'assets:resource:read']
+    async function lastSyncLink(account: Record<string, unknown>, permissions: string[]) {
+      const api = makeApi()
+      api.list.mockResolvedValue({ items: [account], total: 1 })
+      const wrapper = mountList(api, permissions)
+      await vi.waitFor(() => expect(wrapper.find('.table-row').exists()).toBe(true))
+      return wrapper.find('[data-testid="last-sync-3"]')
+    }
+
+    it('is hidden for a limited row even with both sync codes', async () => {
+      const link = await lastSyncLink({ id: 3, name: 'prod', provider: 'aws', limited: true, can_sync: true, can_manage: true }, syncCodes)
+      expect(link.exists()).toBe(false)
+    })
+
+    it('is hidden for a manage-only full row', async () => {
+      const link = await lastSyncLink({ ...row, can_manage: true, can_view_sync_history: false }, syncCodes)
+      expect(link.exists()).toBe(false)
+    })
+
+    it('is hidden for a whole-account read without both sync codes', async () => {
+      for (const permissions of [[], ['assets:sync:read'], ['assets:resource:read']]) {
+        const link = await lastSyncLink({ ...row, can_view_sync_history: true }, permissions)
+        expect(link.exists()).toBe(false)
+      }
+    })
+
+    it('links a whole-account read with both codes to the health view filtered by account', async () => {
+      const link = await lastSyncLink({ ...row, can_manage: false, can_view_sync_history: true }, syncCodes)
+      expect(link.exists()).toBe(true)
+      expect(JSON.parse(link.attributes('data-to')!)).toEqual({ path: '/assets/inventory/sync-runs', query: { view: 'health', account_id: '3' } })
+    })
   })
 })

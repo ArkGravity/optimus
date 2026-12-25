@@ -121,3 +121,35 @@ describe('AssetFilters actual Ant Design controls', () => {
     closed.wrapper.unmount()
   })
 })
+
+describe('AssetFilters tag operators', () => {
+  it('offers the tag key, operator and value on the four family lists with operator help', () => {
+    for (const family of ['instance', 'vpc', 'database', 'firewall'] as const) {
+      const { wrapper } = setup(family)
+      for (const field of ['tag_key', 'tag_op', 'tag_value']) expect(wrapper.find(`[data-testid="${field}"]`).exists(), `${family} ${field}`).toBe(true)
+      const select = wrapper.getComponent<typeof control>('[data-testid="tag_op"]')
+      expect((select.props('options') as Array<{ value: string }>).map(option => option.value)).toEqual(['exists', 'equals', 'empty', 'missing'])
+      expect(wrapper.get('[data-testid="tag-op-help"]').text()).toBe('assets.tags.op.help')
+      wrapper.unmount()
+    }
+  })
+  it('explains that unknown and not-applicable rows never match empty or missing', async () => {
+    const [en, zh] = await Promise.all([import('@/locales/en-US.json'), import('@/locales/zh-CN.json')])
+    expect(en.default.assets.tags.op.help).toMatch(/never match/i)
+    expect(en.default.assets.tags.op.help).toMatch(/Empty/)
+    expect(en.default.assets.tags.op.help).toMatch(/Missing/)
+    expect(en.default.assets.tags.status.unknown).toBe('Tags not yet observed')
+    expect(zh.default.assets.tags.op.help).toBeTruthy()
+  })
+  it('clears the value for value-free operators and the operator when the key is removed', async () => {
+    const { wrapper, controller } = setup('vpc')
+    controller.setFilters({ tag_key: 'env', tag_value: 'prod' })
+    await nextTick()
+    await wrapper.find('[data-testid="tag_op"]').setValue('missing')
+    expect(controller.filters.value).toEqual({ tag_key: 'env', tag_op: 'missing' })
+    expect(wrapper.get('[data-testid="tag_value"]').attributes('disabled')).toBeDefined()
+    controller.setFilters({ tag_key: undefined })
+    expect(controller.filters.value).toEqual({})
+    wrapper.unmount()
+  })
+})

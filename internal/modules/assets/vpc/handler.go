@@ -32,6 +32,9 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(code stri
 // @Param    zone            query string false "zone"
 // @Param    account_id      query int    false "filter by cloud account"
 // @Param    region          query string false "filter by region"
+// @Param    tag_key         query string false "tag key"
+// @Param    tag_op          query string false "tag operator; absent keeps legacy matching (empty value tests key existence). empty and missing match only rows whose tags were observed" Enums(exists,equals,empty,missing)
+// @Param    tag_value       query string false "tag value (requires tag_key; required by equals, refused by exists, empty and missing)"
 // @Param    q               query string false "match VPC name or native ID"
 // @Param    include_deleted query bool   false "include soft-deleted snapshots"
 // @Param    page            query int    false "page" default(1)
@@ -79,6 +82,15 @@ func (h *Handler) ListSubnets(c *gin.Context) {
 	if err != nil {
 		response.Error(c, validationError("invalid asset key"))
 		return
+	}
+	// Subnets filter tags only in search: any tag parameter, even empty, is
+	// refused before shared validation, for canonical and numeric parents.
+	params := c.Request.URL.Query()
+	for _, name := range []string{"tag_key", "tag_op", "tag_value"} {
+		if params.Has(name) {
+			response.Error(c, validationError("tag filters are not supported on nested subnet lists"))
+			return
+		}
 	}
 	var input ListQuery
 	if err := c.ShouldBindQuery(&input); err != nil {

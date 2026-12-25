@@ -34,6 +34,7 @@ func TestInstancesPreserveNICAddressesAndSeparateNativeTags(t *testing.T) {
 	require.Equal(t, "custom-7-12345", row.InstanceType)
 	require.Equal(t, "TERMINATED", row.NativeStatus)
 	require.JSONEq(t, `{"label":"value"}`, string(row.Tags))
+	require.True(t, row.TagsObserved)
 	require.Equal(t, 2, calls)
 	require.Equal(t, 1, *tokens)
 	var nics []resource.NetworkInterface

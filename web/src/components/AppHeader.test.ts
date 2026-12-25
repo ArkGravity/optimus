@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { useMenuStore } from '@/stores/menu'
 import { useAuthStore } from '@/stores/auth'
 import { resetAppVersion } from '@/hooks/useAppVersion'
+import { permissionDirective } from '@/directives/permission'
 import AppHeader from './AppHeader.vue'
 
 vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: { value: 'en-US' } }) }))
@@ -24,7 +25,7 @@ it('shows the page name, server version and issue links', async () => {
   }])
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }] })
   await router.push('/system/users')
-  const wrapper = mount(AppHeader, { global: { plugins: [pinia, router], mocks: { $t: (key: string) => key } } })
+  const wrapper = mount(AppHeader, { global: { plugins: [pinia, router], directives: { permission: permissionDirective }, mocks: { $t: (key: string) => key } } })
   await flushPromises()
   expect(wrapper.get('.page-title').text()).toBe('menu.system.users')
   expect(wrapper.find('.section-tabs').exists()).toBe(false)
@@ -54,7 +55,7 @@ async function mountAt(path: string, permissions: string[]) {
   ] })
   router.beforeEach(to => { to.meta.assetsSection = to.params.section })
   await router.push(path)
-  const wrapper = mount(AppHeader, { global: { plugins: [pinia, router], mocks: { $t: (key: string) => key } } })
+  const wrapper = mount(AppHeader, { global: { plugins: [pinia, router], directives: { permission: permissionDirective }, mocks: { $t: (key: string) => key } } })
   await flushPromises()
   return { wrapper, router }
 }
@@ -65,7 +66,7 @@ it('replaces the page name with readable section tabs and navigates between them
   const tabs = wrapper.findAll('.section-tab')
   expect(tabs.map(tab => tab.text())).toEqual([
     'menu.assets.cloud_accounts', 'menu.assets.vpcs', 'menu.assets.firewalls',
-    'menu.assets.instances', 'menu.assets.databases', 'menu.assets.sync_runs',
+    'menu.assets.instances', 'menu.assets.databases', 'menu.assets.search', 'menu.assets.sync_runs',
   ])
   expect(wrapper.findAll('[aria-current="page"]').map(tab => tab.text())).toEqual(['menu.assets.cloud_accounts'])
   await tabs[2]!.trigger('click')
@@ -77,7 +78,7 @@ it('replaces the page name with readable section tabs and navigates between them
 
 it('keeps the family tab active on asset detail pages and hides unreadable sections', async () => {
   const { wrapper } = await mountAt('/assets/instances/i-123', ['assets:resource:read'])
-  expect(wrapper.findAll('.section-tab')).toHaveLength(4)
+  expect(wrapper.findAll('.section-tab')).toHaveLength(5)
   expect(wrapper.get('[aria-current="page"]').text()).toBe('menu.assets.instances')
   wrapper.unmount()
 })

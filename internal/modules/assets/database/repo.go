@@ -61,6 +61,8 @@ func fromProjection(row query.Database) Summary {
 		Endpoint:         row.Endpoint,
 		Port:             row.Port,
 		Tags:             row.Tags,
+		TagsObservedAt:   row.TagsObservedAt,
+		TagStatus:        row.TagStatus,
 		LastSeenAt:       row.LastSeenAt,
 		Deleted:          row.Deleted,
 	}
@@ -92,5 +94,8 @@ func (f ListFilter) queryFilter() query.Filter {
 		Size:           f.Size,
 		Engine:         f.Engine,
 		Status:         f.Status,
+		TagKey:         f.TagKey,
+		TagOp:          f.TagOp,
+		TagValue:       f.TagValue,
 	}
 }

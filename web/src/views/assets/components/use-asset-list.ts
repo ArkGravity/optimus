@@ -22,10 +22,20 @@ export function resourceEmptyKey(filters: AssetFilterState, latestSyncFailed: bo
   return latestSyncFailed ? 'assets.empty.sync_failed' : 'assets.empty.none'
 }
 
+// tagFilterIncomplete reports a tag filter the server refuses: an equals
+// operator still waiting for its value, or an operator or value (for example
+// restored from page state) without a key. No request is sent until it is
+// completed. A key alone keeps the legacy existence match.
+export function tagFilterIncomplete(filters: Pick<AssetFilterState, 'tag_key' | 'tag_op' | 'tag_value'>): boolean {
+  if (!filters.tag_key?.trim()) return !!filters.tag_op || !!filters.tag_value?.trim()
+  return filters.tag_op === 'equals' && !filters.tag_value?.trim()
+}
+
 // The controller owns request generations. Rows and totals are never workspace state.
 // afterLoad runs only for the current request: after it succeeds (true) or
-// fails (false). A superseded request never calls it.
-export function useListData<T>(controller: AssetFiltersController, request: () => Promise<ListResponse<T>>, afterLoad?: (loaded: boolean, total: number) => void) {
+// fails (false). A superseded request never calls it. While ready() is
+// false no request is sent and the table stays empty.
+export function useListData<T>(controller: AssetFiltersController, request: () => Promise<ListResponse<T>>, afterLoad?: (loaded: boolean, total: number) => void, ready: () => boolean = () => true) {
   const items = shallowRef<T[]>([])
   const total = ref(0)
   const { t } = useI18n()
@@ -33,6 +43,11 @@ export function useListData<T>(controller: AssetFiltersController, request: () =
   async function reload() {
     items.value = []
     total.value = 0
+    if (!ready()) {
+      // Supersede any request still in flight for the previous filters.
+      controller.invalidateRequests()
+      return
+    }
     let loaded: boolean
     try {
       // false: the request was superseded and its result discarded.
@@ -78,20 +93,24 @@ export function useResourceList<T>(family: Exclude<AssetFamily, 'subnet'>, fetch
   }
   const data = useListData(controller, () => {
     const params: AssetFilterState & ResourceListParams = { page: controller.page.value, size: controller.pageSize.value }
-    for (const key of ['provider', 'account_id', 'project_id', 'region', 'zone', 'q', 'include_deleted', ...extraFields] as Array<keyof AssetFilterState>) {
+    // Every family list accepts the tag trio; only the nested subnet list refuses it.
+    for (const key of ['provider', 'account_id', 'project_id', 'region', 'zone', 'q', 'include_deleted', 'tag_key', 'tag_op', 'tag_value', ...extraFields] as Array<keyof AssetFilterState>) {
       const value = controller.filters.value[key]
       if (value !== undefined && value !== '') Object.assign(params, { [key]: value })
     }
     return fetcher(params)
-  }, (loaded, count) => { void checkLatestSync(loaded, count) })
-  const emptyText = computed(() => data.errorMessage.value || t(resourceEmptyKey(controller.filters.value, latestSyncFailed.value)))
+  }, (loaded, count) => { void checkLatestSync(loaded, count) }, () => !tagFilterIncomplete(controller.filters.value))
+  const emptyText = computed(() => {
+    if (data.errorMessage.value) return data.errorMessage.value
+    if (tagFilterIncomplete(controller.filters.value)) return t(controller.filters.value.tag_key?.trim() ? 'assets.tags.op.value_required' : 'assets.tags.op.key_required')
+    return t(resourceEmptyKey(controller.filters.value, latestSyncFailed.value))
+  })
   return { controller, ...data, emptyText }
 }
 export function locationLabel(record: { location_type: LocationType; location: string }, t: (key: string) => string) {
   const type = t(`assets.filters.location.${record.location_type}`)
   return record.location_type === 'global' ? type : `${type}: ${record.location || '—'}`
 }
-export function formatTags(tags: Record<string, string>) { return Object.entries(tags).map(([key, value]) => `${key}=${value}`).join(', ') || '—' }
 export function booleanFact(value: boolean | null | undefined, t: (key: string) => string) { return t(value == null ? 'assets.detail.not_applicable' : value ? 'assets.detail.yes' : 'assets.detail.no') }
 
 export function observedAddresses(nics: NetworkInterface[], visibility: 'private' | 'public') {

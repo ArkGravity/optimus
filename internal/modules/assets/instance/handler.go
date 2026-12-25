@@ -32,7 +32,8 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(code stri
 // @Param    vpc_id          query string false "filter by full native network reference"
 // @Param    ip              query string false "exact private or public NIC IP address"
 // @Param    tag_key         query string false "tag key"
-// @Param    tag_value       query string false "tag value (requires tag_key)"
+// @Param    tag_op          query string false "tag operator; absent keeps legacy matching (empty value tests key existence). empty and missing match only rows whose tags were observed" Enums(exists,equals,empty,missing)
+// @Param    tag_value       query string false "tag value (requires tag_key; required by equals, refused by exists, empty and missing)"
 // @Param    q               query string false "search name, native ID, private IP, or tag values"
 // @Param    include_deleted query bool   false "include soft-deleted instances" default(false)
 // @Param    page            query int    false "page" default(1)

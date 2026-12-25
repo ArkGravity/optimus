@@ -64,9 +64,9 @@ type Firewall struct {
 }
 
 var firewallSources = map[string]string{
-	"aws":    projection("aws", "aws_security_groups", "r.group_id", "r.name", "''", "''", "region", `jsonb_build_object('group_id',r.group_id,'group_name',r.group_name,'vpc_id',r.vpc_id,'owner_id',r.owner_id,'network_ref',r.vpc_id,'description',r.description,'inbound_rules',r.inbound_rules,'outbound_rules',r.outbound_rules)`, `'{}'::jsonb`),
-	"aliyun": projection("aliyun", "aliyun_security_groups", "r.firewall_id", "r.name", "''", "''", "region", `jsonb_build_object('network_ref',r.network_ref,'description',r.description,'inbound_rules',r.inbound_rules,'outbound_rules',r.outbound_rules)`, "r.native_details"),
-	"gcp":    projection("gcp", "gcp_firewalls", "r.firewall_id", "r.name", "''", "''", "global", `jsonb_build_object('network_ref',r.network_ref,'description',r.description,'inbound_rules',r.inbound_rules,'outbound_rules',r.outbound_rules)`, "r.native_details"),
+	"aws":    projection("aws", "aws_security_groups", "r.group_id", "r.name", "''", "''", "region", `jsonb_build_object('group_id',r.group_id,'group_name',r.group_name,'vpc_id',r.vpc_id,'owner_id',r.owner_id,'network_ref',r.vpc_id,'description',r.description,'inbound_rules',r.inbound_rules,'outbound_rules',r.outbound_rules)`, `'{}'::jsonb`, tagsObserved),
+	"aliyun": projection("aliyun", "aliyun_security_groups", "r.firewall_id", "r.name", "''", "''", "region", `jsonb_build_object('network_ref',r.network_ref,'description',r.description,'inbound_rules',r.inbound_rules,'outbound_rules',r.outbound_rules)`, "r.native_details", tagsObserved),
+	"gcp":    projection("gcp", "gcp_firewalls", "r.firewall_id", "r.name", "''", "''", "global", `jsonb_build_object('network_ref',r.network_ref,'description',r.description,'inbound_rules',r.inbound_rules,'outbound_rules',r.outbound_rules)`, "r.native_details", noTagsObserved),
 }
 
 func firewallFrom(row projectionRow) (Firewall, error) {

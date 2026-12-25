@@ -89,6 +89,28 @@
           :placeholder="t('assets.filters.network_ref')" :aria-label="t('assets.filters.network_ref')" @change="setText('network_ref', $event)"
         />
       </span>
+      <template v-if="hasTagFilters">
+        <span class="filter-control">
+          <a-input
+            data-testid="tag_key" :value="controller.filters.value.tag_key" allow-clear
+            :placeholder="t('assets.filters.tag_key')" :aria-label="t('assets.filters.tag_key')" @change="setText('tag_key', $event)"
+          />
+        </span>
+        <span class="filter-control">
+          <a-select
+            data-testid="tag_op" :value="controller.filters.value.tag_op" :options="tagOpOptions" allow-clear
+            :disabled="!controller.filters.value.tag_key"
+            :placeholder="t('assets.tags.op.label')" :aria-label="t('assets.tags.op.label')" @change="setTagOp"
+          />
+        </span>
+        <span class="filter-control">
+          <a-input
+            data-testid="tag_value" :value="controller.filters.value.tag_value" allow-clear :disabled="!tagValueAllowed"
+            :placeholder="t('assets.filters.tag_value')" :aria-label="t('assets.filters.tag_value')" @change="setText('tag_value', $event)"
+          />
+        </span>
+        <span class="tag-op-help" data-testid="tag-op-help">{{ t('assets.tags.op.help') }}</span>
+      </template>
     </div>
   </div>
 </template>
@@ -98,20 +120,32 @@ import { computed, ref } from 'vue'
 import { DownOutlined } from '@ant-design/icons-vue'
 import type { AssetFilterState, AssetFiltersController } from '@/hooks/use-asset-filters'
 import { useI18n } from '@/hooks/useI18n'
-import type { LocationType, Provider } from '@/types/assets'
+import type { LocationType, Provider, TagOp } from '@/types/assets'
 import { providerOptions } from '@/utils/cloud-provider'
 
 const props = defineProps<{ controller: AssetFiltersController; locationType?: LocationType }>()
 const emit = defineEmits<{ change: [] }>()
 const { t } = useI18n()
 const scopeFields = ['project_id', 'region', 'zone'] as const
-const instanceFields = ['vpc_id', 'ip', 'tag_key', 'tag_value'] as const
+const instanceFields = ['vpc_id', 'ip'] as const
+const tagFields = ['tag_key', 'tag_op', 'tag_value'] as const
+const tagOps: TagOp[] = ['exists', 'equals', 'empty', 'missing']
 const stateOptions = ['pending', 'running', 'stopping', 'stopped', 'suspended', 'terminated', 'error', 'unknown'].map(value => ({ value, label: value }))
+// The four family lists filter tags; the nested subnet list does not.
+const hasTagFilters = computed(() => props.controller.family !== 'subnet')
+const tagOpOptions = computed(() => tagOps.map(value => ({ value, label: t(`assets.tags.op.${value}`) })))
+// A value is meaningful only with a key, for the legacy (absent) operator
+// and equals.
+const tagValueAllowed = computed(() => {
+  const filters = props.controller.filters.value
+  return !!filters.tag_key?.trim() && (!filters.tag_op || filters.tag_op === 'equals')
+})
 const advancedFields = computed(() => {
   const fields: Array<keyof AssetFilterState> = [...scopeFields]
   if (props.controller.family === 'instance') fields.push('state', ...instanceFields)
   if (props.controller.family === 'database') fields.push('engine', 'status')
   if (props.controller.family === 'firewall') fields.push('network_ref')
+  if (hasTagFilters.value) fields.push(...tagFields)
   return fields
 })
 const advancedCount = computed(() => advancedFields.value.filter(field => {
@@ -123,7 +157,13 @@ function update(patch: Partial<AssetFilterState>) { props.controller.setFilters(
 function setProvider(value: Provider | undefined) { update({ provider: value }) }
 function setAccount(value: number | string | null | undefined) { update({ account_id: value == null || value === '' ? undefined : Number(value) }) }
 function setValue(field: 'state', value: string | undefined) { update({ [field]: value }) }
-function setText(field: keyof AssetFilterState, event: Event) { update({ [field]: (event.target as HTMLInputElement).value.trim() || undefined }) }
+function setTagOp(value: TagOp | undefined) { update({ tag_op: value || undefined }) }
+function setText(field: keyof AssetFilterState, event: Event) {
+  const value = (event.target as HTMLInputElement).value.trim() || undefined
+  // Clearing the key clears the operator and value that depend on it.
+  if (field === 'tag_key' && !value) update({ tag_key: undefined, tag_op: undefined, tag_value: undefined })
+  else update({ [field]: value })
+}
 function setDeleted(event: { target?: { checked?: boolean } }) { update({ include_deleted: event.target?.checked || undefined }) }
 function resetFilters() {
   props.controller.resetFilters()
@@ -170,6 +210,7 @@ function resetFilters() {
   line-height: 16px;
   text-align: center;
 }
+.tag-op-help { flex: 1 1 100%; color: var(--ant-color-text-secondary); font-size: 12px; }
 .more-filter-fields {
   padding: 12px;
   border: 1px solid var(--ant-color-border-secondary);

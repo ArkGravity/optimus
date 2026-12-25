@@ -31,7 +31,7 @@
             <a-descriptions-item :label="t('assets.resource.vpc.vpc_id')">{{ detail.vpc_id || '—' }}</a-descriptions-item>
             <a-descriptions-item :label="t('assets.resource.security_group.owner_id')">{{ detail.owner_id || '—' }}</a-descriptions-item>
             <a-descriptions-item :label="t('assets.resource.security_group.description')">{{ detail.description || '—' }}</a-descriptions-item>
-            <a-descriptions-item :label="t('assets.resource.common.tags')">{{ Object.entries(detail.tags).map(([key, value]) => `${key}=${value}`).join(', ') || '—' }}</a-descriptions-item>
+            <a-descriptions-item :label="t('assets.resource.common.tags')"><TagsCell :tags="detail.tags" :tag-status="detail.tag_status" /></a-descriptions-item>
           </a-descriptions>
           <a-tag v-if="detail.deleted" color="red">{{ t('assets.resource.common.deleted_badge') }}</a-tag>
           <a-tabs>
@@ -62,6 +62,7 @@ import { useI18n } from '@/hooks/useI18n'
 import { usePermission } from '@/hooks/usePermission'
 import { useTable } from '@/hooks/useTable'
 import { formatRulePorts, formatRuleProtocol } from './rules'
+import TagsCell from '../components/TagsCell.vue'
 import type { SecurityGroupDetail, SecurityGroupSummary } from '@/types/assets'
 import { isBizError } from '@/utils/http-error'
 
