@@ -434,6 +434,16 @@ index migration):
   It compiles its own predicate and scan struct but shares `scopedWhere`,
   the transaction options and identity trimming. No account group and no
   `include_deleted` yet.
+- **GCP network, subnet and firewall tags are `not_applicable`**, not a
+  collection gap: Compute v1 exposes no labels on them, and secure tags need
+  the Resource Manager tag-binding API and permission. Aliyun RDS tags need
+  the read-only `rds:ListTagResources`; a denial degrades the whole unit to
+  unknown instead of failing it.
+- **Sync history visibility travels on rows**: `can_view_sync_history` is set
+  only on the full account summary, never on the six-field limited row, and
+  search keeps the request mode (`q_mode`) apart from the response echo
+  (`match`) so only user choices enter the URL. No capability endpoint and no
+  new permission codes.
 - **Data policies compiled to SQL** instead of a policy engine (per-object
   decisions break page totals) or a precomputed user-to-asset table (grows
   with users times assets and goes stale on cascades). Two grant kinds instead
