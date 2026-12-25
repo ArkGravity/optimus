@@ -791,7 +791,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Lists accounts the caller has any grant on; soft-deleted accounts are never listed. Rows without detail access are limited summaries carrying only id, name, provider, limited, can_sync and can_manage.",
+                "description": "Lists accounts the caller has any grant on; soft-deleted accounts are never listed. Rows without detail access are limited summaries carrying only id, name, provider, limited, can_sync and can_manage. last_round (the latest non-skipped sync round by admission order: round_id, state, coverage, started_at) is present only when the caller holds assets:sync:read and assets:resource:read and reads the account whole (can_view_sync_history).",
                 "produces": [
                     "application/json"
                 ],
@@ -1073,6 +1073,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
+                "description": "last_round is present only when the caller holds assets:sync:read and assets:resource:read and reads the account whole; the same rule applies to create and update responses.",
                 "produces": [
                     "application/json"
                 ],
@@ -2687,6 +2688,75 @@ const docTemplate = `{
                                     "properties": {
                                         "data": {
                                             "$ref": "#/definitions/internal_modules_assets_sync_runs.RoundsPage"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/assets/sync-rounds/summary": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One snapshot over every live account the caller reads whole (no pagination), optionally one provider. Per account the latest non-skipped round head by admission order (round heads before legacy heads, then highest id) puts the account in one bucket, with precedence missing (no retained non-skipped head) \u003e legacy (recorded before rounds) \u003e prior_revision (older scope revision) \u003e failed (planning_failed or planning_interrupted) \u003e partial \u003e running (planning or running) \u003e complete. accounts is the denominator; progress sums succeeded/planned units over running rounds; newest_complete_at and oldest_complete_at range over complete accounts. Synced means accounts \u003e 0 and complete = accounts. Skipped rounds never count. All values are derived at the returned as_of.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "Sync rounds summary",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "aws|aliyun|gcp",
+                        "name": "provider",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_sync_runs.RoundSummary"
                                         }
                                     }
                                 }
@@ -9291,6 +9361,14 @@ const docTemplate = `{
                 "id": {
                     "type": "integer"
                 },
+                "last_round": {
+                    "description": "LastRound is the latest non-skipped sync round, present only for a\ncaller holding assets:sync:read and assets:resource:read with a\nwhole-account read grant on the row.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_modules_assets_account.LastRound"
+                        }
+                    ]
+                },
                 "last_sync_at": {
                     "type": "string"
                 },
@@ -9326,6 +9404,23 @@ const docTemplate = `{
             "properties": {
                 "id": {
                     "type": "integer"
+                }
+            }
+        },
+        "internal_modules_assets_account.LastRound": {
+            "type": "object",
+            "properties": {
+                "coverage": {
+                    "type": "number"
+                },
+                "round_id": {
+                    "type": "integer"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string"
                 }
             }
         },
@@ -9395,6 +9490,14 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "integer"
+                },
+                "last_round": {
+                    "description": "LastRound is the latest non-skipped sync round, present only for a\ncaller holding assets:sync:read and assets:resource:read with a\nwhole-account read grant on the row.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_modules_assets_account.LastRound"
+                        }
+                    ]
                 },
                 "last_sync_at": {
                     "type": "string"
@@ -10486,6 +10589,58 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_modules_assets_sync_runs.RoundProgress": {
+            "type": "object",
+            "properties": {
+                "planned": {
+                    "type": "integer"
+                },
+                "succeeded": {
+                    "type": "integer"
+                }
+            }
+        },
+        "internal_modules_assets_sync_runs.RoundSummary": {
+            "type": "object",
+            "properties": {
+                "accounts": {
+                    "type": "integer"
+                },
+                "as_of": {
+                    "type": "string"
+                },
+                "complete": {
+                    "type": "integer"
+                },
+                "failed": {
+                    "type": "integer"
+                },
+                "legacy": {
+                    "type": "integer"
+                },
+                "missing": {
+                    "type": "integer"
+                },
+                "newest_complete_at": {
+                    "type": "string"
+                },
+                "oldest_complete_at": {
+                    "type": "string"
+                },
+                "partial": {
+                    "type": "integer"
+                },
+                "prior_revision": {
+                    "type": "integer"
+                },
+                "progress": {
+                    "$ref": "#/definitions/internal_modules_assets_sync_runs.RoundProgress"
+                },
+                "running": {
+                    "type": "integer"
                 }
             }
         },

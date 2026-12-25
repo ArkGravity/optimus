@@ -63,6 +63,11 @@ func (r *stubRoundsRepo) Round(context.Context, scope.Grants, uint64) (*RoundDet
 	return r.detail, r.err
 }
 
+func (r *stubRoundsRepo) RoundSummary(context.Context, scope.Grants, string) (*RoundSummary, error) {
+	r.calls++
+	return &RoundSummary{}, r.err
+}
+
 func TestServiceRoundsZeroGrantsUsesClockOnly(t *testing.T) {
 	repo := &stubRoundsRepo{}
 	svc := NewService(nil).WithRounds(repo)

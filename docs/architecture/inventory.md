@@ -362,7 +362,43 @@ nothing. Role grants apply even when that role carries no asset function code.
   `latest` picks per account the highest-id round head, falling back to
   legacy heads; pages are `id DESC`. Without `state` a page of heads is
   derived; with it all selected heads are derived, filtered, counted and
-  paged. The detail is not found alike for anything but a visible head.
+  paged. The detail is not found alike for anything but a visible head:
+  a malformed id is `400` (`40002`), a hidden, missing or child-run id is
+  `40401`. A round's `finished_at` is the head's `finished_at` for skipped
+  and failed (including interrupted) heads, `closed_at` for closed heads
+  (for a reaped head that is the reap time), the stored expiry
+  (`expires_at`) for an open expired head before reaping, else null.
+  `coverage` is succeeded/planned (empty counts as succeeded) for
+  `running` (progress), `complete` and `partial` rounds and null otherwise,
+  so it is 1 only when every planned identity has a success child.
+  `/sync-runs` and `/sync-health` do not return `as_of` yet.
+- **Round summary** (`GET /assets/sync-rounds/summary`, same codes) is one
+  snapshot (one REPEATABLE READ transaction, one bound `as_of`) over every
+  live account the caller reads whole, optionally one `provider`, with no
+  pagination. It reuses the list's head selection and derivation: per
+  account the latest **non-skipped** head by admission order (any round head
+  outranks legacy heads, then the highest `id`; timestamps never decide)
+  puts the account in one bucket, precedence `missing` (no retained
+  non-skipped head) > `legacy` > `prior_revision` (head at an older
+  `scope_revision`) > `failed` (`planning_failed`/`planning_interrupted`) >
+  `partial` > `running` (`planning`/`running`) > `complete`. `accounts` is
+  the denominator; `progress {succeeded, planned}` sums running rounds;
+  `newest_complete_at`/`oldest_complete_at` range over complete accounts
+  (`closed_at`, or the expiry of an open expired head). Synced means
+  `accounts > 0` and `complete = accounts`. Zero whole-account grants give
+  zero counts from one clock read and no data query.
+- **Account `last_round`** (`round_id`, `state`, `coverage`, `started_at`)
+  is the same latest non-skipped head. It is set only when the caller holds
+  both `assets:sync:read` and `assets:resource:read` (resolved once per
+  request by the handler from the permission cache) and reads that account
+  whole; list, detail, create and update responses share the rule, limited
+  rows keep their six fields, and when no row qualifies (or the response is
+  `{id}`) the rounds read is skipped. The read runs on the caller's handle
+  as one statement with its own `clock_timestamp()` CTE, the live-account
+  join and the whole-account predicate in SQL; writes read it inside their
+  transaction, so a failing read rolls the write back like a failing detail
+  read. Unit rows of soft-deleted accounts or removed regions are never
+  treated as live scope. The existing `last_sync_*` fields are unchanged.
 - **Locking.** Creating or retargeting a policy locks its subject `FOR SHARE`
   and its target account(s) `FOR UPDATE` in ascending ID order, so it
   serialises with account deletion; a recreated account with the same name

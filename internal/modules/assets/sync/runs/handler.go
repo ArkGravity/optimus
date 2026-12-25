@@ -20,6 +20,8 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(code stri
 	read.GET("/sync-runs", h.List)
 	read.GET("/sync-health", h.Health)
 	read.GET("/sync-rounds", h.Rounds)
+	// The static summary route is registered before the :id route.
+	read.GET("/sync-rounds/summary", h.RoundSummary)
 	read.GET("/sync-rounds/:id", h.Round)
 }
 
@@ -116,6 +118,33 @@ func (h *Handler) Rounds(c *gin.Context) {
 		return
 	}
 	result, err := h.svc.Rounds(c.Request.Context(), query)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+	response.Success(c, result)
+}
+
+// RoundSummary returns the dashboard freshness summary over sync rounds.
+// @Summary  Sync rounds summary
+// @Description One snapshot over every live account the caller reads whole (no pagination), optionally one provider. Per account the latest non-skipped round head by admission order (round heads before legacy heads, then highest id) puts the account in one bucket, with precedence missing (no retained non-skipped head) > legacy (recorded before rounds) > prior_revision (older scope revision) > failed (planning_failed or planning_interrupted) > partial > running (planning or running) > complete. accounts is the denominator; progress sums succeeded/planned units over running rounds; newest_complete_at and oldest_complete_at range over complete accounts. Synced means accounts > 0 and complete = accounts. Skipped rounds never count. All values are derived at the returned as_of.
+// @Tags     assets
+// @Security BearerAuth
+// @Produce  json
+// @Param    provider query string false "aws|aliyun|gcp"
+// @Success  200 {object} response.Envelope{data=RoundSummary}
+// @Failure  400 {object} response.Envelope
+// @Failure  401 {object} response.Envelope
+// @Failure  403 {object} response.Envelope
+// @Failure  500 {object} response.Envelope
+// @Router   /assets/sync-rounds/summary [get]
+func (h *Handler) RoundSummary(c *gin.Context) {
+	var query RoundSummaryQuery
+	if err := c.ShouldBindQuery(&query); err != nil {
+		response.Error(c, apperr.New(apperr.CodeValidation, "common.validation", "invalid query parameters"))
+		return
+	}
+	result, err := h.svc.RoundSummary(c.Request.Context(), query)
 	if err != nil {
 		response.Error(c, err)
 		return

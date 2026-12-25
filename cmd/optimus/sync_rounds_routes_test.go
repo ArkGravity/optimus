@@ -54,7 +54,10 @@ func TestSyncRoundsRoutePermissions(t *testing.T) {
 	syncOnly := userWithCodes(t, gdb, "rounds-sync-only", "assets:sync:read")
 	resourceOnly := userWithCodes(t, gdb, "rounds-resource-only", "assets:resource:read")
 	partial := userWithCodes(t, gdb, "rounds-partial", "assets:sync:read", "assets:resource:read")
-	for _, uid := range []uint64{both, syncOnly, resourceOnly} {
+	ungranted := userWithCodes(t, gdb, "rounds-ungranted", "assets:sync:read", "assets:resource:read")
+	accountReader := userWithCodes(t, gdb, "rounds-account-reader", "assets:account:read", "assets:sync:read", "assets:resource:read")
+	accountOnly := userWithCodes(t, gdb, "rounds-account-only", "assets:account:read")
+	for _, uid := range []uint64{both, syncOnly, resourceOnly, accountReader, accountOnly} {
 		require.NoError(t, gdb.Create(&models.AssetAccessPolicy{Name: "whole-" + strconv.FormatUint(uid, 10), UserID: &uid, Kind: "resource_read", AccountMode: "one", CloudAccountID: &a.ID,
 			Families: models.StringArray{"database", "firewall", "instance", "network"}, Regions: models.StringArray{}, TagPresent: models.StringArray{}, TagExact: datatypes.JSON(`{}`)}).Error)
 	}
@@ -86,8 +89,9 @@ func TestSyncRoundsRoutePermissions(t *testing.T) {
 	}
 	list := "/api/v1/assets/sync-rounds"
 	detail := "/api/v1/assets/sync-rounds/" + strconv.FormatUint(head.ID, 10)
+	summary := "/api/v1/assets/sync-rounds/summary"
 
-	for _, path := range []string{list, detail} {
+	for _, path := range []string{list, detail, summary} {
 		for name, uid := range map[string]uint64{"sync only": syncOnly, "resource only": resourceOnly} {
 			w, _ := call(uid, path)
 			require.Equal(t, http.StatusForbidden, w.Code, "%s %s: %s", name, path, w.Body.String())
@@ -131,4 +135,48 @@ func TestSyncRoundsRoutePermissions(t *testing.T) {
 
 	w, env = call(partial, detail)
 	require.Equal(t, 40401, env.Code, w.Body.String())
+
+	// Summary: one readable complete account.
+	w, env = call(both, summary)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.NotEmpty(t, env.Data["as_of"])
+	require.EqualValues(t, 1, env.Data["accounts"])
+	require.EqualValues(t, 1, env.Data["complete"])
+	for _, k := range []string{"missing", "legacy", "prior_revision", "failed", "partial", "running"} {
+		require.EqualValues(t, 0, env.Data[k], k)
+	}
+	require.Equal(t, map[string]any{"succeeded": float64(0), "planned": float64(0)}, env.Data["progress"])
+	var closedAt time.Time
+	require.NoError(t, gdb.Raw(`SELECT closed_at FROM assets_sync_runs WHERE id = ?`, head.ID).Scan(&closedAt).Error)
+	for _, k := range []string{"newest_complete_at", "oldest_complete_at"} {
+		got, err := time.Parse(time.RFC3339Nano, env.Data[k].(string))
+		require.NoError(t, err)
+		require.True(t, closedAt.Equal(got), "%s: %v vs %v", k, got, closedAt)
+	}
+
+	// Summary with both codes and zero grants.
+	w, env = call(ungranted, summary)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	asOf, err := time.Parse(time.RFC3339Nano, env.Data["as_of"].(string))
+	require.NoError(t, err)
+	require.False(t, asOf.IsZero())
+	for _, k := range []string{"accounts", "missing", "legacy", "prior_revision", "failed", "partial", "running", "complete"} {
+		require.EqualValues(t, 0, env.Data[k], k)
+	}
+	require.Equal(t, map[string]any{"succeeded": float64(0), "planned": float64(0)}, env.Data["progress"])
+	require.Nil(t, env.Data["newest_complete_at"])
+	require.Nil(t, env.Data["oldest_complete_at"])
+	require.Contains(t, env.Data, "newest_complete_at")
+
+	// The production wiring feeds the account last_round.
+	accountPath := "/api/v1/assets/cloud-accounts/" + strconv.FormatUint(a.ID, 10)
+	w, env = call(accountReader, accountPath)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	lastRound := env.Data["last_round"].(map[string]any)
+	require.EqualValues(t, head.ID, lastRound["round_id"])
+	require.Equal(t, "complete", lastRound["state"])
+	require.EqualValues(t, 1, lastRound["coverage"])
+	w, env = call(accountOnly, accountPath)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.NotContains(t, env.Data, "last_round")
 }

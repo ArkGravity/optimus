@@ -25,6 +25,7 @@ var roundsBetweenReads func()
 type roundsRepository interface {
 	Rounds(context.Context, scope.Grants, RoundsFilter) (*RoundsPage, error)
 	Round(context.Context, scope.Grants, uint64) (*RoundDetail, error)
+	RoundSummary(context.Context, scope.Grants, string) (*RoundSummary, error)
 }
 
 // Now returns the database clock (clock_timestamp()). It is the as_of of
@@ -54,11 +55,27 @@ func (s *sqlBuf) clone() *sqlBuf {
 	return c
 }
 
+// sqlAt is the as_of a statement derives at: a bound value, or the
+// statement's own clock read once in an "as_of" CTE.
+type sqlAt struct {
+	expr string
+	args []any
+	cte  bool
+}
+
+// atValue binds asOf as a parameter.
+func atValue(asOf time.Time) sqlAt { return sqlAt{expr: "?::timestamptz", args: []any{asOf}} }
+
+// atClock reads clock_timestamp() once per statement, in a materialised CTE,
+// so every reference in the statement sees the same instant.
+var atClock = sqlAt{expr: "(SELECT t FROM as_of)", cte: true}
+
 // roundsSource selects the heads a response may derive.
 type roundsSource struct {
 	readable     string
 	readableArgs []any
 	accountID    uint64
+	accountIDs   []uint64 // when non-nil, only these accounts
 	provider     string
 	headID       uint64
 	skipped      bool // include skipped heads
@@ -70,18 +87,25 @@ type roundsSource struct {
 // asked) → the latest head per account by admission order. Every head row
 // carries expired and expiry evaluated at asOf. The result ends after the
 // "src" CTE (heads, or latest heads).
-func (r *Repo) roundsCTE(asOf time.Time, src roundsSource) *sqlBuf {
+func (r *Repo) roundsCTE(at sqlAt, src roundsSource) *sqlBuf {
 	q := &sqlBuf{}
-	q.add(`WITH acc AS (
+	q.add(`WITH `)
+	if at.cte {
+		q.add(`as_of AS MATERIALIZED (SELECT clock_timestamp() AS t), `)
+	}
+	q.add(`acc AS (
   SELECT a.id, a.name, a.provider, a.scope_revision FROM cloud_accounts a
   WHERE a.deleted_at IS NULL AND `+src.readable, src.readableArgs...)
 	if src.accountID != 0 {
 		q.add(` AND a.id = ?`, src.accountID)
 	}
+	if src.accountIDs != nil {
+		q.add(` AND a.id IN ?`, src.accountIDs)
+	}
 	if src.provider != "" {
 		q.add(` AND a.provider = ?`, src.provider)
 	}
-	expired, expiredArgs := r.expiredSQL("h", "?::timestamptz")
+	expired, expiredArgs := r.expiredSQL("h", at.expr)
 	q.add(`
 ), heads AS (
   SELECT h.id, h.cloud_account_id, acc.name AS cloud_account_name, acc.provider, h.scope_revision,
@@ -92,7 +116,7 @@ func (r *Repo) roundsCTE(asOf time.Time, src roundsSource) *sqlBuf {
   FROM assets_sync_runs h JOIN acc ON acc.id = h.cloud_account_id
   WHERE h.resource_type = 'planning' AND h.parent_run_id IS NULL`, r.legacy().Seconds())
 	q.args = append(q.args, expiredArgs...)
-	q.args = append(q.args, asOf)
+	q.args = append(q.args, at.args...)
 	if !src.skipped {
 		q.add(` AND h.status <> 'skipped'`)
 	}
@@ -117,13 +141,14 @@ func (r *Repo) roundsCTE(asOf time.Time, src roundsSource) *sqlBuf {
 // rel (which must have the heads columns): per planned identity a unit state,
 // then per head the counts and the round state, as CTEs "units" and
 // "derived". It is used by the list (both paths) and the detail.
-func (r *Repo) roundsDerive(q *sqlBuf, rel string, asOf time.Time) {
-	childExpired, childArgs := r.expiredSQL("c", "?::timestamptz")
+func (r *Repo) roundsDerive(q *sqlBuf, rel string, at sqlAt) {
+	childExpired, childArgs := r.expiredSQL("c", at.expr)
 	// Placeholders in order: the interrupted code, the child expiry (legacy
 	// bound, as_of), the interrupted code again.
 	q.args = append(q.args, int32(apperr.CodeAssetsInterrupted))
 	q.args = append(q.args, childArgs...)
-	q.args = append(q.args, asOf, int32(apperr.CodeAssetsInterrupted))
+	q.args = append(q.args, at.args...)
+	q.args = append(q.args, int32(apperr.CodeAssetsInterrupted))
 	q.add(`, units AS (
   SELECT h.id AS head_id, p.ord, p.e, c.id AS run_id, c.started_at AS run_started_at, c.finished_at AS run_finished_at,
     c.items_seen AS run_items_seen, c.status AS run_status, c.error_code AS run_error_code,
@@ -281,15 +306,15 @@ func (r *Repo) Rounds(ctx context.Context, g scope.Grants, f RoundsFilter) (*Rou
 		offset := (f.Page - 1) * f.Size
 		var rows []roundHeadRow
 		if f.State == "" {
-			count := r.roundsCTE(asOf, src).add(` SELECT count(*) FROM src`)
+			count := r.roundsCTE(atValue(asOf), src).add(` SELECT count(*) FROM src`)
 			if err := tx.Raw(count.b.String(), count.args...).Scan(&page.Total).Error; err != nil {
 				return err
 			}
 			if roundsBetweenReads != nil {
 				roundsBetweenReads()
 			}
-			q := r.roundsCTE(asOf, src).add(`, pg AS (SELECT * FROM src ORDER BY id DESC LIMIT ? OFFSET ?)`, f.Size, offset)
-			r.roundsDerive(q, "pg", asOf)
+			q := r.roundsCTE(atValue(asOf), src).add(`, pg AS (SELECT * FROM src ORDER BY id DESC LIMIT ? OFFSET ?)`, f.Size, offset)
+			r.roundsDerive(q, "pg", atValue(asOf))
 			q.add(" " + derivedColumns + ` ORDER BY id DESC`)
 			if err := tx.Raw(q.b.String(), q.args...).Scan(&rows).Error; err != nil {
 				return err
@@ -314,8 +339,8 @@ func (r *Repo) Rounds(ctx context.Context, g scope.Grants, f RoundsFilter) (*Rou
 // stateRounds derives every selected head, then filters by state, counts and
 // pages it.
 func (r *Repo) stateRounds(tx *gorm.DB, asOf time.Time, src roundsSource, f RoundsFilter, total *int64, rows *[]roundHeadRow) error {
-	count := r.roundsCTE(asOf, src)
-	r.roundsDerive(count, "src", asOf)
+	count := r.roundsCTE(atValue(asOf), src)
+	r.roundsDerive(count, "src", atValue(asOf))
 	count.add(` SELECT count(*) FROM derived WHERE state = ?`, f.State)
 	if err := tx.Raw(count.b.String(), count.args...).Scan(total).Error; err != nil {
 		return err
@@ -323,8 +348,8 @@ func (r *Repo) stateRounds(tx *gorm.DB, asOf time.Time, src roundsSource, f Roun
 	if roundsBetweenReads != nil {
 		roundsBetweenReads()
 	}
-	q := r.roundsCTE(asOf, src)
-	r.roundsDerive(q, "src", asOf)
+	q := r.roundsCTE(atValue(asOf), src)
+	r.roundsDerive(q, "src", atValue(asOf))
 	q.add(" "+derivedColumns+` WHERE state = ? ORDER BY id DESC LIMIT ? OFFSET ?`, f.State, f.Size, (f.Page-1)*f.Size)
 	return tx.Raw(q.b.String(), q.args...).Scan(rows).Error
 }
@@ -352,8 +377,8 @@ func (r *Repo) Round(ctx context.Context, g scope.Grants, id uint64) (*RoundDeta
 	src := roundsSource{readable: readable, readableArgs: readableArgs, headID: id, skipped: true}
 	var detail *RoundDetail
 	asOf, err := r.readTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
-		q := r.roundsCTE(asOf, src)
-		r.roundsDerive(q, "src", asOf)
+		q := r.roundsCTE(atValue(asOf), src)
+		r.roundsDerive(q, "src", atValue(asOf))
 		head := q.clone().add(" " + derivedColumns)
 		var rows []roundHeadRow
 		if err := tx.Raw(head.b.String(), head.args...).Scan(&rows).Error; err != nil {

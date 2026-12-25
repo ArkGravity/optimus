@@ -34,11 +34,21 @@ type AuditRecorder interface {
 const nameUnavailableMessage = "cloud account name unavailable"
 
 type Service struct {
-	repo     *Repo
-	audit    AuditRecorder
-	consumer CloudKeyConsumer
-	catalogs map[string]RegionCatalog
+	repo      *Repo
+	audit     AuditRecorder
+	consumer  CloudKeyConsumer
+	catalogs  map[string]RegionCatalog
+	lastRound LastRoundReader
 }
+
+// LastRoundReader returns the latest non-skipped round per account through
+// db (the pool or a write transaction), restricted in SQL to live accounts g
+// reads whole. Accounts without a visible round are absent.
+type LastRoundReader func(ctx context.Context, db *gorm.DB, g scope.Grants, accountIDs []uint64) (map[uint64]LastRound, error)
+
+// SetLastRoundReader wires the sync rounds read used for last_round. Without
+// it last_round is never set.
+func (s *Service) SetLastRoundReader(r LastRoundReader) { s.lastRound = r }
 
 func NewService(repo *Repo, recorder AuditRecorder, consumer CloudKeyConsumer) *Service {
 	return &Service{repo: repo, audit: recorder, consumer: consumer}
@@ -74,10 +84,20 @@ func setFlags(s *Summary, g scope.Grants) {
 	s.CanViewSyncHistory = g.WholeAccountRead(s.ID)
 }
 
-// WriteOption tunes the response of a write.
+// WriteOption tunes the response of a write, list or detail read.
 type WriteOption func(*writeOptions)
 
-type writeOptions struct{ idOnly bool }
+type writeOptions struct {
+	idOnly       bool
+	syncRead     bool
+	resourceRead bool
+}
+
+// WithRoundAccess passes the caller's assets:sync:read and
+// assets:resource:read function codes; last_round needs both.
+func WithRoundAccess(syncRead, resourceRead bool) WriteOption {
+	return func(o *writeOptions) { o.syncRead, o.resourceRead = syncRead, resourceRead }
+}
 
 // IDOnlyResponse tells a write that its caller receives only {id}: the
 // detail is not read, so a failing detail read cannot roll the write back.
@@ -99,7 +119,38 @@ func (s *Service) detailFor(ctx context.Context, tx *gorm.DB, o writeOptions, id
 	if o.idOnly || !CanReadDetail(scope.FromContext(ctx), id) {
 		return &Detail{Summary: Summary{ID: id}}, nil
 	}
-	return s.detailTx(ctx, tx, id)
+	return s.detailTx(ctx, tx, id, o)
+}
+
+// attachLastRounds sets last_round on the rows that qualify: both function
+// codes, a full (non-limited) row and a whole-account read grant. When no row
+// qualifies the reader is not called. It reads through db, so inside a write
+// transaction a failing read rolls the write back.
+func (s *Service) attachLastRounds(ctx context.Context, db *gorm.DB, o writeOptions, rows []*Summary) error {
+	if s.lastRound == nil || !o.syncRead || !o.resourceRead {
+		return nil
+	}
+	g := scope.FromContext(ctx)
+	ids := make([]uint64, 0, len(rows))
+	for _, row := range rows {
+		if !row.Limited && g.WholeAccountRead(row.ID) {
+			ids = append(ids, row.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rounds, err := s.lastRound(ctx, db, g, ids)
+	if err != nil {
+		return apperr.Wrap(err, apperr.CodeDBError, "common.database_error", "database operation failed")
+	}
+	for _, row := range rows {
+		if round, ok := rounds[row.ID]; ok && !row.Limited && g.WholeAccountRead(row.ID) {
+			round := round
+			row.LastRound = &round
+		}
+	}
+	return nil
 }
 
 func permissionDeniedError() error {
@@ -172,11 +223,11 @@ func (s *Service) Create(ctx context.Context, actorID uint64, ip, userAgent stri
 
 // Get returns the full detail when the request scope may read it; otherwise
 // the account is reported as not found.
-func (s *Service) Get(ctx context.Context, id uint64) (*Detail, error) {
+func (s *Service) Get(ctx context.Context, id uint64, opts ...WriteOption) (*Detail, error) {
 	if !CanReadDetail(scope.FromContext(ctx), id) {
 		return nil, accountNotFoundError()
 	}
-	return s.detail(ctx, id)
+	return s.detailTx(ctx, s.repo.DB(), id, applyWriteOptions(opts))
 }
 
 // GetForSync loads the account for the manual sync trigger without a scope
@@ -343,7 +394,7 @@ func accountNotFoundError() error {
 	return apperr.New(errs.CodeAssetsCloudAccountNotFound, errs.KeyCloudAccountNotFound, "cloud account not found")
 }
 
-func (s *Service) List(ctx context.Context, query ListQuery) (*ListResponse, error) {
+func (s *Service) List(ctx context.Context, query ListQuery, opts ...WriteOption) (*ListResponse, error) {
 	grants := scope.FromContext(ctx)
 	items, total, err := s.repo.List(ctx, query, grants)
 	if err != nil {
@@ -362,10 +413,15 @@ func (s *Service) List(ctx context.Context, query ListQuery) (*ListResponse, err
 	if err != nil {
 		return nil, err
 	}
+	rows := make([]*Summary, 0, len(items))
 	for i := range items {
 		if !items[i].Limited {
 			items[i].CloudKeyName = names[items[i].CloudKeyID]
 		}
+		rows = append(rows, &items[i])
+	}
+	if err := s.attachLastRounds(ctx, s.repo.DB(), applyWriteOptions(opts), rows); err != nil {
+		return nil, err
 	}
 	return &ListResponse{Items: items, Total: total}, nil
 }
@@ -382,13 +438,9 @@ func (s *Service) RecordSyncTrigger(ctx context.Context, actor *uint64, ip, user
 	})
 }
 
-func (s *Service) detail(ctx context.Context, id uint64) (*Detail, error) {
-	return s.detailTx(ctx, s.repo.DB(), id)
-}
-
 // detailTx reads the account detail through db (a write transaction or the
-// pool).
-func (s *Service) detailTx(ctx context.Context, db *gorm.DB, id uint64) (*Detail, error) {
+// pool), including last_round when o and the grants allow it.
+func (s *Service) detailTx(ctx context.Context, db *gorm.DB, id uint64, o writeOptions) (*Detail, error) {
 	row, err := findByID(ctx, db, id)
 	if err != nil {
 		return nil, err
@@ -404,6 +456,9 @@ func (s *Service) detailTx(ctx context.Context, db *gorm.DB, id uint64) (*Detail
 	sync := latest[id]
 	detail := toDetail(*row, names[row.CloudKeyID], sync.startedAt, sync.status)
 	setFlags(&detail.Summary, scope.FromContext(ctx))
+	if err := s.attachLastRounds(ctx, db, o, []*Summary{&detail.Summary}); err != nil {
+		return nil, err
+	}
 	return &detail, nil
 }
 

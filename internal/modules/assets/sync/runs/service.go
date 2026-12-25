@@ -88,6 +88,34 @@ func (s *Service) Rounds(ctx context.Context, q RoundsQuery) (*RoundsPage, error
 	return page, nil
 }
 
+// RoundSummary summarises the latest non-skipped round of every live account
+// the caller reads whole. Callers who read no account whole get zero counts
+// without any data query; as_of is one database clock read.
+func (s *Service) RoundSummary(ctx context.Context, q RoundSummaryQuery) (*RoundSummary, error) {
+	if !oneOf(q.Provider, "", "aws", "aliyun", "gcp") {
+		return nil, validationError("invalid provider")
+	}
+	if s.rounds == nil {
+		return nil, apperr.New(apperr.CodeInternal, "common.internal", "sync rounds are not available")
+	}
+	g := scope.FromContext(ctx)
+	if readable, _ := g.WholeAccountReadPredicate("a.id"); readable == "FALSE" {
+		if s.now == nil {
+			return nil, apperr.New(apperr.CodeInternal, "common.internal", "sync rounds are not available")
+		}
+		asOf, err := s.now(ctx)
+		if err != nil {
+			return nil, apperr.Wrap(err, apperr.CodeDBError, "common.database_error", "database operation failed")
+		}
+		return &RoundSummary{AsOf: asOf}, nil
+	}
+	summary, err := s.rounds.RoundSummary(ctx, g, q.Provider)
+	if err != nil {
+		return nil, apperr.Wrap(err, apperr.CodeDBError, "common.database_error", "database operation failed")
+	}
+	return summary, nil
+}
+
 // Round returns one sync round. Anything but a visible planning head is
 // not found alike.
 func (s *Service) Round(ctx context.Context, id uint64) (*RoundDetail, error) {

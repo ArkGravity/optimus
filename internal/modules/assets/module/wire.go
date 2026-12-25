@@ -87,6 +87,7 @@ func Wire(rootCtx context.Context, in Input) *Module {
 	accountService.SetRegionCatalogs(regionCatalogs(in, timeout))
 	// The legacy expiry bound equals the health bound of this process.
 	runsRepo := runs.NewRepo(in.DB).WithLegacyBound(accountTimeout + healthRunningGrace)
+	accountService.SetLastRoundReader(lastRoundReader(runsRepo))
 	registry := providerRegistry(in, timeout)
 	engine := assetsync.NewProviderEngine(in.DB, runsRepo, registry, in.CredentialsConsumer, timeout, accountTimeout)
 	engine.SetLogger(in.Logger)
@@ -122,6 +123,23 @@ func Wire(rootCtx context.Context, in Input) *Module {
 		AWSRequestTimeout: normalizeRequestTimeout(in.Config.AWSRequestTimeout),
 	}, engine, in.Logger)
 	return module
+}
+
+// lastRoundReader adapts the rounds repository to the account payload: the
+// read runs on the account service's handle (the pool or its write
+// transaction).
+func lastRoundReader(repo *runs.Repo) account.LastRoundReader {
+	return func(ctx context.Context, db *gorm.DB, g scope.Grants, accountIDs []uint64) (map[uint64]account.LastRound, error) {
+		briefs, err := repo.LatestRoundsTx(ctx, db, g, accountIDs)
+		if err != nil {
+			return nil, err
+		}
+		out := make(map[uint64]account.LastRound, len(briefs))
+		for id, b := range briefs {
+			out[id] = account.LastRound{RoundID: b.RoundID, State: b.State, Coverage: b.Coverage, StartedAt: b.StartedAt}
+		}
+		return out, nil
+	}
 }
 
 func regionCatalogs(in Input, timeout time.Duration) map[string]account.RegionCatalog {

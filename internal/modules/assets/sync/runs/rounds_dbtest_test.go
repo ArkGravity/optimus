@@ -21,7 +21,6 @@ import (
 
 const elemEUWest = "instance/region/eu-west-1/eu-west-1"
 
-
 func (f *expiryFixture) roundsSvc() *Service { return NewService(f.repo).WithRounds(f.repo) }
 
 func (f *expiryFixture) rounds(g scope.Grants, q RoundsQuery) *RoundsPage {
@@ -485,6 +484,7 @@ func TestRoundsExpiryCrossingSameAsOf(t *testing.T) {
 	head := f.openHead(elemUSEast)
 	require.NoError(t, f.gdb.Exec(`UPDATE assets_sync_runs SET expires_at = clock_timestamp() + interval '400 milliseconds' WHERE id = ?`, head.ID).Error)
 	roundsBetweenReads = func() { time.Sleep(600 * time.Millisecond) }
+	t.Cleanup(func() { roundsBetweenReads = nil })
 	page := f.rounds(scope.System(), RoundsQuery{State: RoundStateRunning})
 	roundsBetweenReads = nil
 	require.EqualValues(t, 1, page.Total)
@@ -503,6 +503,7 @@ func TestRoundsExpiryCrossingWithoutState(t *testing.T) {
 	head := f.openHead(elemUSEast)
 	require.NoError(t, f.gdb.Exec(`UPDATE assets_sync_runs SET expires_at = clock_timestamp() + interval '400 milliseconds' WHERE id = ?`, head.ID).Error)
 	roundsBetweenReads = func() { time.Sleep(600 * time.Millisecond) }
+	t.Cleanup(func() { roundsBetweenReads = nil })
 	page := f.rounds(scope.System(), RoundsQuery{})
 	roundsBetweenReads = nil
 	require.Equal(t, RoundStateRunning, page.Items[0].State)
