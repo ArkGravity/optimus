@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -22,9 +23,15 @@ type Handler struct {
 	svc         *Service
 	triggerSync func(c *gin.Context, id uint64)
 	permissions PermissionLookup
+	logger      *slog.Logger
 }
 
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
+
+// SetLogger sets the handler's logger; slog.Default() is used otherwise.
+func (h *Handler) SetLogger(logger *slog.Logger) {
+	h.logger = logger
+}
 
 // SetPermissionLookup wires the shared permission cache used to trim write
 // responses. Without it write responses carry only the account ID.
@@ -215,13 +222,20 @@ func (f callerCodeFacts) roundAccess() WriteOption {
 
 // callerCodes resolves the caller's function codes once per request. Without
 // a lookup, or when it fails, the caller holds none of them, which only
-// trims responses.
+// trims responses; a failure is logged at warn level.
 func (h *Handler) callerCodes(c *gin.Context) callerCodeFacts {
 	if h.permissions == nil {
 		return callerCodeFacts{}
 	}
-	codes, err := h.permissions(c.Request.Context(), c.GetUint64(middleware.CtxKeyUserID))
+	userID := c.GetUint64(middleware.CtxKeyUserID)
+	codes, err := h.permissions(c.Request.Context(), userID)
 	if err != nil {
+		// Fail closed, but not silently; the error text is never logged.
+		logger := h.logger
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Warn("assets.account.permission_lookup_failed", "user_id", userID)
 		return callerCodeFacts{}
 	}
 	return callerCodeFacts{
