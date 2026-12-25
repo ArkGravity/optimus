@@ -1,6 +1,6 @@
 # Assets Phase 1B: sync rounds, fenced settlement, Sync Center, change records
 
-Status: **Accepted (Codex rounds 1–3)** · Date: 2026-12-25 · Revision 4 (resolves Codex review
+Status: **Accepted (Codex rounds 1–3); PR 1 (1B-1, through 00027) implemented, PR 2 pending** · Date: 2026-12-25 · Revision 4 (resolves Codex review
 `tmp/specs/codex-1b-spec-review.md` C1, I1–I12, M1–M4 and re-review
 `tmp/specs/codex-1b-spec-rereview.md` N1–N6, remaining details and rulings,
 and round 3 `tmp/specs/codex-1b-spec-r3.md` R3-1, R3-2 and minors;

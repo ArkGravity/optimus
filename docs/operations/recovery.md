@@ -26,6 +26,23 @@ Every published release upgrades the previous one in place:
    policy (see the [inventory checklist](../testing/inventory.md)); without
    it database units keep syncing, their tags stay "not yet observed" and the
    server logs `assets.sync.unit.tags_unavailable` once per unit.
+7. Upgrading to the first release with sync rounds (migration 00027):
+   - Stop every old binary or container before starting the new one. Compose
+     `up` recreates the container, but a pre-1B writer still running anywhere
+     cannot be fenced and could overwrite newer snapshots.
+   - Sync fences initialise from each unit's existing `last_seen_at`. A host
+     clock ahead of the database clock can delay a unit's first round until
+     database time catches up; the stalled attempt is logged and recorded as
+     `43101`.
+   - Rounds that predate the upgrade read "Unknown (recorded before rounds)"
+     on the dashboard until each account completes its first round.
+   - Cloud Accounts and Sync Runs moved under Sync Center
+     (`/assets/sync/accounts`, `/assets/sync/rounds`, `/assets/sync/runs`);
+     the old URLs redirect. Re-run `seed` so the Sync Center menu row exists.
+   - `assets.sync_run_retention_days` × 24h must exceed 2 × `assets.sync_timeout`
+     or the server refuses to start (see
+     [configuration](configuration.md#inventory-sync)).
+   - Verify with the [round, fence and reaper checks](../testing/inventory.md#sync-center-rounds-fences-and-reaper).
 
 `seed` is idempotent: it adds new built-in menus and permissions and grants them to built-in roles. Custom roles keep their existing grants but must be granted new permissions explicitly (for example `k8s:storage:read`, `docker:environment:read`, `docker:environment:write`, `docker:compose:read`, `docker:compose:write`, `docker:compose:deploy`,
 `credentials:git_repo:read`, `credentials:git_repo:write`,
@@ -37,7 +54,7 @@ Every published release upgrades the previous one in place:
 | v0.1.3 | 00020 |
 | v0.1.4–v0.1.5 | 00021 |
 | v0.1.6 | 00023 |
-| unreleased (after v0.1.6) | 00026 |
+| unreleased (after v0.1.6) | 00027 |
 
 Keep the Compose project name and volumes stable across upgrades. Never use `docker compose down -v` to upgrade, recover or rotate passwords: it deletes the database.
 

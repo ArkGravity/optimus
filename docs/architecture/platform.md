@@ -175,6 +175,12 @@ Feature areas are described in the other [architecture](README.md) documents.
   Credentials (SSH Keys, Kubeconfigs, Cloud Keys) and System (Users, Roles, User
   Groups, Data Policies, Permissions, Menus, Audit Logs). Menu names are locale
   keys, so wording changes need no reseed.
+- The Assets parent and the Sync Center row carry no permission code; the
+  sidebar, the route guard (`meta.sectionGroup`) and the default section
+  decide visibility with one predicate, `anySectionOpen` over each section's
+  permission codes (Sync Center sections: accounts, rounds, runs). The retired
+  Accounts and Sync Runs URLs redirect to `/assets/sync/accounts` and
+  `/assets/sync/runs`.
 - A user whose server menu omits Inventory (no `assets:resource:read`) has no
   dynamic `/assets/inventory` route and gets the 404 catch-all there, while
   `/assets/sync` always has a route and is 403 when no section is readable.

@@ -21,7 +21,7 @@ Each binary archive contains `optimus`, `configs/config.yaml`, `LICENSE` and `IN
 
 ## Delivery sequence
 
-1. Merge the release preparation PR to main. Require full CI on the exact main revision; a prose-only skipped run is insufficient. Confirm schema compatibility, license, documentation and version metadata.
+1. Merge the release preparation PR to main. Require full CI on the exact main revision; a prose-only skipped run is insufficient. Confirm schema compatibility, license, documentation and version metadata. The versioned notes `docs/releases/vX.Y.Z.md` carry the upgrade instructions from [`docs/operations/recovery.md`](../operations/recovery.md) for every unreleased migration.
 2. Create the annotated version tag on that revision. Release automation must verify tag/revision provenance and refuse existing version destinations.
 3. Build each platform's release image once, extract its binary and configuration, and package the release archives. Use native Linux amd64 and arm64 jobs to execute the exact packaged binaries, including version, fresh migrate/seed and authenticated embedded UI/API smoke. Test the actual images and deployment archive, including its secrets contract, then save those tested image outputs for publication. Cross-compilation alone is not execution evidence.
 4. Publish the saved, tested image bytes to GHCR and Docker Hub without rebuilding. Inspect both platform manifests and digests, confirm configuration/digest equality with the tested outputs and between registries, and verify anonymous reads of the published manifests. Record the final references and digests in `IMAGES.txt`. Do not substitute a different image after testing; main CI publishes none.

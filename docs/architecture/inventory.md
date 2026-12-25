@@ -63,6 +63,51 @@ Read-only discovery of AWS, Aliyun and GCP resources under Assets > Inventory
   regional `subnet` and `database`, and one `instance` unit per discovered
   zone. Runs older than `assets.sync_run_retention_days` are pruned. Cron
   writes runs, not audit rows.
+- **Rounds, fencing and expiry (migration 00027).** A planning run is the
+  round head; unit runs are its children (`parent_run_id`), at most one per
+  planned identity, and `planned_units` (sorted `type/location_type/location/
+  region`) fixes the plan. Rows written since 1B carry `round_version = 1`;
+  older rows are legacy by provenance only.
+  - *Fencing.* `assets_sync_units` holds one row per (account, unit),
+    never pruned. A unit run takes `attempt` from a sequence and its
+    `started_at` (database time, microseconds) is its sweep time. The
+    publish transaction locks the scope, then the unit row, and accepts only
+    an attempt and sweep time both newer than the accepted ones (else
+    `43101`, nothing written); it advances the fence in the same
+    transaction (empty successes too) and verifies every live row carries
+    the sweep time. A new fence starts at the unit's newest `last_seen_at`,
+    so a host clock ahead of the database can delay a unit's first round
+    (logged `43101`). Every writer must run 1B code; a pre-1B writer
+    cannot be fenced.
+  - *Expiry.* One formula, `COALESCE(expires_at, started_at + sync_timeout +
+    5 min) <= t`, serves display, reaping, admission, settlement and
+    closure; mutations evaluate it with `clock_timestamp()` after locking
+    the row, reads at the response's `as_of`. Finalising a running run
+    locks it first: terminal rows stay as stored, an expired one takes the
+    interruption transition (`43211`, a head also closes `expired`), else
+    the requested transition. Children copy the head's `expires_at`; a
+    skip is inserted terminal.
+  - *Settlement* happens inside the publish transaction (guarded update of
+    the unit run), so a committed snapshot always has a success run and a
+    success run always has its snapshot; a lost commit acknowledgement is
+    resolved from the run row, never by republishing.
+  - *Admission and closure.* A child insert shares a lock with the head
+    (`FOR SHARE`) and requires an open, unexpired, successful plan that
+    contains the identity at the current scope revision; the execution
+    closure takes it `FOR UPDATE` and closes with `completed` or
+    `stopped_{identity,deadline,canceled,error}`; a disabled account
+    fails planning with `43006`, a busy or hidden one is a skip.
+  - *Reaper and retention.* `ReapExpired` runs at start (async), every five
+    minutes and before each prune: expired running rows are interrupted
+    first, then expired open heads with no running child are closed
+    `expired` (`FOR UPDATE SKIP LOCKED`, 500 per batch). Prune deletes
+    whole closed rounds whose newest run is older than the database-time
+    cutoff, plus legacy rows by `started_at`; fences are never pruned.
+    Startup fails unless `sync_run_retention_days x 24h > 2 x sync_timeout`.
+  - *Known gap.* A unit dropped from a plan without a scope change (for
+    example a zone no longer discovered) is neither swept nor counted in
+    any round's coverage; its rows linger until a scope change or a later
+    plan that contains it again.
 - Each unit fetches fresh key material through the credential Consumer with a
   sync purpose, builds a provider client with explicit credentials and the
   configured request timeout, and wipes the material afterwards. Units are
@@ -498,8 +543,13 @@ warm buffers, `scope.System()`, 30 iterations, nearest-rank p50/p95, client
 time through dockertest's port forward). The project gate runs it with
 `-race`; the numbers below are from the separate instrumentation-free run
 (`go test -tags dbtest -count=1 -timeout 3h ./tests/perf/ -v`), which is also
-the only run that enforces the < 1 ms write budgets. Each seed load is
-vacuumed, analysed and checkpointed before timing.
+the only run that enforces the < 1 ms write-overhead budget, on p50
+(planning insert, child insert, settlement); p95 is reported only, because
+the p95 tails on the local Colima host track the database round-trip time.
+`-race` runs are report-only. Each seed load is vacuumed, analysed and
+checkpointed before timing. The fast `state` read relies on index-only scans
+of the rounds index, so heavy autovacuum lag on `assets_sync_runs` (stale
+visibility map) can slow it; normal autovacuum suffices.
 
 **Rounds and storage model:** 20 accounts × 5 regions × 4 AWS types (20
 units per round), a round every 15 minutes for 90 days: 172,800 heads and
@@ -563,7 +613,7 @@ statement round trip through the port forward is 0.5 ms p50):
 
 Every p50 is within the budget and is two to four transport round trips;
 the p95 tails track the transport floor (`SELECT 1` p95 up to 1.2 ms on the
-same host), so on this host the p95 budget is not met. Settlement now issues
+same host), so p95 is reported, not enforced, on this host. Settlement now issues
 the guarded update right after the row lock and reads expiry again only to
 classify a refusal (expiry first), two statements instead of three (1.07 ms
 → 0.8 ms p50 in the first comparison).

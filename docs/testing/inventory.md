@@ -160,6 +160,107 @@ sync fails with Config before SDK discovery.
     success; a failed planning run shows a "Planning failed at …" banner.
     The Cloud Accounts "last sync" link opens Health filtered by that account
     only for whole-account readers holding both sync codes.
+12. Open Sync Center (`/assets/sync`). The tabs are Cloud Accounts, Sync
+    Rounds and Sync Runs (a user without both sync codes sees only the first).
+    The old `/assets/inventory/accounts`, `/assets/cloud-accounts`,
+    `/assets/inventory/sync-runs` and `/assets/sync-runs` URLs redirect. After a sync, Sync Rounds lists the
+    round with its state tag and `succeeded/planned` coverage; its drawer lists
+    one row per planned unit and links to Sync Runs filtered by `round_id`
+    (Back restores the rounds page, clearing the chip shows every run). The
+    dashboard sync line reads "Unknown (recorded before rounds)" for an
+    account until its first round, then the round freshness; the Cloud
+    Accounts "Round" cell shows the latest round's state and coverage and
+    links to it.
+
+## Sync Center rounds, fences and reaper
+
+Run these against a disposable database after at least two syncs per account
+(include one skipped sync, for example **Sync now** during a running round, and
+one account with pre-1B history if available). Every query is read-only. Storage variant: plans are inline (`cardinality(planned_units)`).
+
+1. **Latest head per account** (the API rule: skips excluded first, highest
+   `id` among `round_version = 1`, else the highest legacy `id`):
+
+   ```sql
+   SELECT DISTINCT ON (h.cloud_account_id)
+          h.cloud_account_id AS account, h.id AS head, h.round_version, h.status,
+          h.close_reason, h.closed_at IS NOT NULL AS closed,
+          COALESCE(h.expires_at <= clock_timestamp(), false) AS expired
+   FROM assets_sync_runs h
+   WHERE h.resource_type = 'planning' AND h.parent_run_id IS NULL
+     AND h.status <> 'skipped'
+   ORDER BY h.cloud_account_id, (h.round_version = 1) DESC NULLS LAST, h.id DESC;
+   ```
+
+   Expect one row per live account, and the `head` values equal the `id`s of
+   `GET /sync-rounds?latest=true&skipped=false`. The row's state is `legacy`
+   (null `round_version`), `planning_failed` (failed), `running` (success, not
+   closed, not expired) or `complete`/`partial` (closed, or open and expired).
+2. **Open heads past expiry with no running child** (expect 0 rows after one
+   reaper pass, five minutes after start or after a prune):
+
+   ```sql
+   SELECT h.id, h.cloud_account_id AS account, h.expires_at
+   FROM assets_sync_runs h
+   WHERE h.resource_type = 'planning' AND h.status = 'success'
+     AND h.planned_units IS NOT NULL AND h.closed_at IS NULL
+     AND h.expires_at <= clock_timestamp()
+     AND NOT EXISTS (SELECT 1 FROM assets_sync_runs c
+                     WHERE c.parent_run_id = h.id AND c.status = 'running');
+   ```
+
+   A head may survive one pass while it or a child is locked or a child is
+   still settling; recheck after the lock is released. A row that persists
+   across several passes is a defect.
+3. **Children against the plan**:
+
+   ```sql
+   SELECT h.id AS head, cardinality(h.planned_units) AS planned,
+          count(c.id) AS children,
+          count(c.id) FILTER (WHERE c.status = 'success') AS succeeded
+   FROM assets_sync_runs h LEFT JOIN assets_sync_runs c ON c.parent_run_id = h.id
+   WHERE h.resource_type = 'planning' AND h.planned_units IS NOT NULL
+   GROUP BY h.id ORDER BY h.id DESC LIMIT 20;
+   ```
+
+   Expect `children <= planned` always; a `complete` round has
+   `succeeded = planned`; a closed round with fewer children shows the missing
+   units as `omitted` in the drawer.
+4. **Fences advance per round**: run the fence query below before and after a
+   sync. `accepted_attempt` and `accepted_sweep_at` of every unit that
+   published must increase and `accepted_run_id` must name that round's child;
+   a unit whose run failed keeps its previous values.
+
+   ```sql
+   SELECT cloud_account_id AS account, resource_type, location,
+          accepted_attempt, accepted_sweep_at, accepted_run_id
+   FROM assets_sync_units ORDER BY 1, 2, 3;
+   ```
+5. **No ordinary failure after expiry** (expect 0 rows; an expired worker must
+   be recorded as `43211`):
+
+   ```sql
+   SELECT id, cloud_account_id AS account, error_code, expires_at, finished_at
+   FROM assets_sync_runs
+   WHERE error_code = 43208 AND expires_at < finished_at;
+   ```
+6. **Interruption and fence smoke**: stop the server in the middle of a sync
+   and start it again; after the first reaper pass the interrupted children read
+   `interrupted` (`43211`) and the head `complete`/`partial`, never `running`.
+   A publish by an older attempt after a newer one was accepted is refused
+   with `43101` and writes nothing (the unit's rows stay as the newer attempt
+   left them).
+
+Fixture evidence (PostgreSQL 17 at head 27; account 1 has a closed round, an
+open expired round 11 and a newer skip 12, account 2 a round 20 with a
+legacy head 30 of higher `id`, account 3 only legacy heads; one planted `43208`
+after expiry; timestamps trimmed). Query 1 returned heads 11 / 20 / 4
+(including skips: 12 / 20 / 4). Query 2 returned head 11 only (account 1, no
+reaper had run). Query 3 returned `10: 2/2/2`, `11: 2/1/1`, `20: 2/2/0`
+(planned/children/succeeded). Query 4 returned the two fences of account 1
+(attempts 3 and 2, runs 111 and 102). Query 5 returned run 202, the planted
+row. These are fixture outputs only; Dev or Production acceptance is recorded
+separately.
 
 ## Data permissions
 
