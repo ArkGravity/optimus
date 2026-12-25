@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 // roundRow inserts a round-provenance row; the caller sets its times.
@@ -96,6 +97,9 @@ func TestPruneRounds(t *testing.T) {
 	f.startedDaysAgo(boundaryKept, 89.9)
 	boundaryGone := f.closedHead()
 	f.startedDaysAgo(boundaryGone, 90.1)
+	// The account's latest non-skipped head is never pruned (see
+	// TestPruneKeepsLatestHead); a recent one makes boundaryGone prunable.
+	latest := f.closedHead()
 
 	legacyOld := f.legacyRun("success", 100*24*time.Hour)
 	legacyOldHead := f.legacyRun("failed", 100*24*time.Hour)
@@ -115,7 +119,7 @@ VALUES (?, 'instance', 'region', 'us-east-1', 'us-east-1', 1, clock_timestamp() 
 		require.False(t, f.exists(id), "pruned %d", id)
 	}
 	for _, id := range []uint64{openOld, straddling, straddlingOldChild, straddlingNewChild, reversed, reversedChild,
-		runningChildRound, runningChild, unclosedV1, boundaryKept, legacyRunning, legacyRecent} {
+		runningChildRound, runningChild, unclosedV1, boundaryKept, latest, legacyRunning, legacyRecent} {
 		require.True(t, f.exists(id), "kept %d", id)
 	}
 	var fenceAfter string
@@ -149,4 +153,99 @@ FROM generate_series(1, 1001), LATERAL (SELECT clock_timestamp() - interval '100
 	require.NoError(t, err)
 	require.EqualValues(t, 1001, deleted)
 	require.Equal(t, []int64{500, 500, 1}, batches)
+}
+
+// Prune never deletes an account's latest non-skipped head by admission
+// order, so retention cannot promote older evidence (Codex I2): A completes
+// after B, admitted later, failed planning; A straddles the cutoff and B is
+// wholly before it.
+func TestPruneKeepsLatestHead(t *testing.T) {
+	ctx := context.Background()
+	f := newExpiryFixture(t)
+	sys := scope.System()
+	const day = 1.0
+	minute := day / 1440
+
+	a := f.account
+	headA := f.closedRound(CloseCompleted, []string{elemUSEast}, elemUSEast)
+	var childA uint64
+	require.NoError(t, f.gdb.Raw(`SELECT id FROM assets_sync_runs WHERE parent_run_id = ?`, headA).Scan(&childA).Error)
+	now := time.Now()
+	reason := ClosePlanningFailed
+	headB := f.roundRow(models.AssetsSyncRun{LocationType: "global", Location: "global", ResourceType: "planning", Status: "failed",
+		ErrorCode: 43208, FinishedAt: &now, ClosedAt: &now, CloseReason: &reason})
+	require.Greater(t, headB, headA)
+	f.startedDaysAgo(headA, 90+4*minute)
+	f.startedDaysAgo(headB, 90+2*minute)
+	f.startedDaysAgo(childA, 90-1*minute)
+
+	// A legacy-only account: its newest legacy head is its latest head.
+	legacyAccount := f.newAccount("prune-legacy")
+	legacyOlder := f.legacyHead("success", 0)
+	legacyLatest := f.legacyHead("failed", 43208)
+	f.startedDaysAgo(legacyOlder, 100)
+	f.startedDaysAgo(legacyLatest, 100)
+	f.account = a
+
+	check := func(pass string) {
+		t.Helper()
+		require.Equal(t, want(map[string]int64{"accounts": 2, "failed": 1, "legacy": 1}), buckets(f.summary(sys, "")), pass)
+		latest := f.latestRounds(sys, a.ID, legacyAccount.ID)
+		require.Equal(t, headB, latest[a.ID].RoundID, pass)
+		require.Equal(t, RoundStatePlanningFailed, latest[a.ID].State, pass)
+		require.Equal(t, legacyLatest, latest[legacyAccount.ID].RoundID, pass)
+	}
+	check("before prune")
+
+	_, err := f.repo.Prune(ctx, 90)
+	require.NoError(t, err)
+	require.True(t, f.exists(headB), "latest head kept")
+	require.True(t, f.exists(headA), "straddling round kept")
+	require.True(t, f.exists(legacyLatest), "latest legacy head kept")
+	require.False(t, f.exists(legacyOlder), "older legacy head pruned")
+	check("first pass")
+
+	// Both rounds leave retention: A goes, B stays as the latest outcome.
+	f.startedDaysAgo(childA, 91)
+	deleted, err := f.repo.Prune(ctx, 90)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted)
+	require.False(t, f.exists(headA))
+	require.False(t, f.exists(childA))
+	require.True(t, f.exists(headB))
+	check("second pass")
+
+	// A newer non-skipped head releases B; a newer skip does not.
+	f.skipHead()
+	f.startedDaysAgo(headB, 100)
+	deleted, err = f.repo.Prune(ctx, 90)
+	require.NoError(t, err)
+	require.Zero(t, deleted, "a skip never supersedes the latest outcome")
+	newer := f.closedRound(CloseCompleted, []string{elemUSEast}, elemUSEast)
+	deleted, err = f.repo.Prune(ctx, 90)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted)
+	require.False(t, f.exists(headB))
+	require.Equal(t, newer, f.latestRounds(sys, a.ID)[a.ID].RoundID)
+}
+
+// The cascade locks a pruned root's children; lock_timeout bounds the wait
+// on a child someone else holds, and the batch rolls back.
+func TestPruneLockTimeout(t *testing.T) {
+	f := newExpiryFixture(t)
+	root := f.closedHead()
+	child := f.childRow(root, "success")
+	f.startedDaysAgo(root, 100)
+	f.startedDaysAgo(child, 100)
+	f.closedHead() // the account's latest head
+	release := holdRowLock(t, f.gdb, child)
+	started := time.Now()
+	_, err := f.repo.Prune(context.Background(), 90)
+	require.Error(t, err)
+	require.Less(t, time.Since(started), 10*time.Second)
+	release()
+	require.True(t, f.exists(root))
+	deleted, err := f.repo.Prune(context.Background(), 90)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted)
 }

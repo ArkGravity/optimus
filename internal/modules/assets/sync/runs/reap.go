@@ -31,7 +31,7 @@ const (
 var reapBatchLocked func(pass int, ids []uint64)
 
 // ReapExpired settles expired rows in two passes, each repeated in batches of
-// ReapBatch until a batch changes nothing:
+// ReapBatch until a batch selects nothing:
 //
 //  1. running rows with expired(r, clock_timestamp()) get the interruption
 //     transition (a planning head is also closed 'expired');
@@ -56,7 +56,7 @@ func (r *Repo) ReapExpired(ctx context.Context) (ReapResult, error) {
 			if err := ctx.Err(); err != nil {
 				return result, err
 			}
-			n, err := r.reapBatch(ctx, pass)
+			n, selected, err := r.reapBatch(ctx, pass)
 			if err != nil {
 				return result, err
 			}
@@ -65,7 +65,11 @@ func (r *Repo) ReapExpired(ctx context.Context) (ReapResult, error) {
 			} else {
 				result.Heads += n
 			}
-			if n == 0 {
+			// Stop on a batch that selected nothing: pass 2's update
+			// re-checks settled and can update none of a non-empty batch.
+			// A head that fails the re-check has a running child, so it
+			// fails the next SELECT too and the loop still ends.
+			if selected == 0 {
 				break
 			}
 		}
@@ -73,7 +77,7 @@ func (r *Repo) ReapExpired(ctx context.Context) (ReapResult, error) {
 	return result, nil
 }
 
-func (r *Repo) reapBatch(ctx context.Context, pass int) (int64, error) {
+func (r *Repo) reapBatch(ctx context.Context, pass int) (updated int64, selected int, err error) {
 	expired, expiredArgs := r.expiredSQL("r", "clock_timestamp()")
 	var selectSQL, updateSQL string
 	var updateArgs []any
@@ -99,10 +103,9 @@ ORDER BY r.id LIMIT ? FOR UPDATE OF r SKIP LOCKED`
 WHERE r.id = f.head_id AND r.id IN ? AND ` + openHead + ` AND (` + expired + `) AND ` + settled
 		updateArgs = []any{CloseExpired}
 	default:
-		return 0, errors.New("unknown reaper pass")
+		return 0, 0, errors.New("unknown reaper pass")
 	}
-	var n int64
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`SET LOCAL lock_timeout = '2s'`).Error; err != nil {
 			return err
 		}
@@ -110,6 +113,7 @@ WHERE r.id = f.head_id AND r.id IN ? AND ` + openHead + ` AND (` + expired + `) 
 		if err := tx.Raw(selectSQL, append(append([]any{}, expiredArgs...), ReapBatch)...).Scan(&ids).Error; err != nil {
 			return err
 		}
+		selected = len(ids)
 		if len(ids) == 0 {
 			return nil
 		}
@@ -128,8 +132,8 @@ WHERE r.id = f.head_id AND r.id IN ? AND ` + openHead + ` AND (` + expired + `) 
 		if result.Error != nil {
 			return result.Error
 		}
-		n = result.RowsAffected
+		updated = result.RowsAffected
 		return nil
 	})
-	return n, err
+	return updated, selected, err
 }

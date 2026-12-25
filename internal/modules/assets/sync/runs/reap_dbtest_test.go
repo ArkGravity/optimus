@@ -290,3 +290,40 @@ func TestReapLockOrderWithPin(t *testing.T) {
 	}
 	requireInterrupted(t, f.row(head.ID))
 }
+
+// Pass 2 ends when a batch selects no head, not when its re-check updates
+// none: a whole batch can lose its heads to children that start between the
+// SELECT snapshot and the update, and later heads must still be visited.
+func TestReapPassTwoContinuesAfterEmptyUpdate(t *testing.T) {
+	f := newExpiryFixture(t)
+	require.NoError(t, f.gdb.Exec(`INSERT INTO assets_sync_runs
+  (cloud_account_id, provider, location_type, location, scope_revision, region, resource_type, status, trigger,
+   started_at, finished_at, planned_units, expires_at, round_version)
+SELECT ?, ?, 'global', 'global', ?, '', 'planning', 'success', 'cron',
+  clock_timestamp() - interval '1 hour', clock_timestamp() - interval '1 hour', ARRAY[?], clock_timestamp() - interval '1 minute', 1
+FROM generate_series(1, ?)`, f.account.ID, f.account.Provider, f.account.ScopeRevision, elemUSEast, ReapBatch+1).Error)
+	require.NoError(t, f.gdb.Exec(`INSERT INTO assets_sync_runs
+  (cloud_account_id, provider, location_type, location, scope_revision, region, resource_type, status, trigger,
+   started_at, finished_at, expires_at, round_version, parent_run_id, attempt)
+SELECT h.cloud_account_id, h.provider, 'region', 'us-east-1', h.scope_revision, 'us-east-1', 'instance', 'success', 'cron',
+  h.started_at, h.started_at, h.expires_at, 1, h.id, 1
+FROM assets_sync_runs h WHERE h.resource_type = 'planning'`).Error)
+
+	var flipped []uint64
+	reapBatchLocked = func(pass int, ids []uint64) {
+		if pass != reapHeads || flipped != nil {
+			return
+		}
+		flipped = ids
+		// Another connection: the children are not locked by the reaper.
+		require.NoError(t, f.gdb.Exec(`UPDATE assets_sync_runs SET status = 'running', finished_at = NULL, expires_at = clock_timestamp() + interval '1 hour' WHERE parent_run_id IN ?`, ids).Error)
+	}
+	t.Cleanup(func() { reapBatchLocked = nil })
+
+	got := f.reap()
+	require.Len(t, flipped, ReapBatch)
+	require.Equal(t, ReapResult{Heads: 1}, got, "the head beyond the first batch is closed in the same call")
+	var open int64
+	require.NoError(t, f.gdb.Model(&models.AssetsSyncRun{}).Where("resource_type = 'planning' AND closed_at IS NULL").Count(&open).Error)
+	require.EqualValues(t, ReapBatch, open)
+}

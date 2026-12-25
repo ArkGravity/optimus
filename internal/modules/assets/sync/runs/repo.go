@@ -355,6 +355,18 @@ const PruneBatch = 500
 // non-empty prune batch with its branch ("rounds" or "legacy").
 var pruneBatchDeleted func(branch string, n int64)
 
+// newerRoundHead finds a non-skipped round head admitted after round head h
+// on the same account (rounds index, index-only).
+const newerRoundHead = `SELECT 1 FROM assets_sync_runs n
+      WHERE n.cloud_account_id = h.cloud_account_id AND n.resource_type = 'planning' AND n.parent_run_id IS NULL
+        AND n.status <> 'skipped' AND n.round_version IS NOT NULL AND n.id > h.id`
+
+// newerLegacyHead finds a non-skipped head that outranks legacy head l by
+// admission order: any round head, or a newer legacy head.
+const newerLegacyHead = `SELECT 1 FROM assets_sync_runs n
+      WHERE n.cloud_account_id = l.cloud_account_id AND n.resource_type = 'planning' AND n.parent_run_id IS NULL
+        AND n.status <> 'skipped' AND (n.round_version IS NOT NULL OR n.id > l.id)`
+
 // Prune deletes whole rounds by their newest run, against a database cutoff
 // (clock_timestamp() - retentionDays). Round branch: closed planning heads
 // with no running child whose GREATEST(head.started_at,
@@ -362,8 +374,12 @@ var pruneBatchDeleted func(branch string, n int64)
 // (ON DELETE CASCADE). Legacy branch: rows without round provenance
 // (round_version IS NULL) started before the cutoff and not running. Open
 // rounds, straddling rounds and round rows outside a closed root are kept;
-// unit fences are never touched. Each batch of PruneBatch roots is its own
-// transaction. The count is roots and legacy rows deleted, not cascaded
+// unit fences are never touched. Neither branch deletes an account's latest
+// non-skipped planning head by admission order (the order LatestRoundsTx and
+// the summary use), whatever its age: otherwise retention could promote an
+// older, more successful head into the latest outcome. A skipped head never
+// supersedes it. Each batch of PruneBatch roots is its own transaction
+// with lock_timeout 2s. The count is roots and legacy rows deleted, not cascaded
 // children.
 func (r *Repo) Prune(ctx context.Context, retentionDays int) (int64, error) {
 	if retentionDays <= 0 {
@@ -381,17 +397,20 @@ func (r *Repo) Prune(ctx context.Context, retentionDays int) (int64, error) {
 	}{
 		{"rounds", `WITH roots AS (
   SELECT h.id FROM assets_sync_runs h
-  WHERE h.resource_type = 'planning' AND h.parent_run_id IS NULL AND h.closed_at IS NOT NULL
+  WHERE h.resource_type = 'planning' AND h.parent_run_id IS NULL AND h.closed_at IS NOT NULL AND h.round_version IS NOT NULL
     AND h.started_at < clock_timestamp() - make_interval(days => ?)
     AND NOT EXISTS (SELECT 1 FROM assets_sync_runs c WHERE c.parent_run_id = h.id AND c.status = 'running')
     AND GREATEST(h.started_at, (SELECT max(c.started_at) FROM assets_sync_runs c WHERE c.parent_run_id = h.id))
         < clock_timestamp() - make_interval(days => ?)
+    AND (h.status = 'skipped' OR EXISTS (` + newerRoundHead + `))
   ORDER BY h.id LIMIT ? FOR UPDATE OF h SKIP LOCKED)
 DELETE FROM assets_sync_runs d USING roots WHERE d.id = roots.id`, []any{retentionDays, retentionDays, PruneBatch}},
 		{"legacy", `WITH old AS (
   SELECT l.id FROM assets_sync_runs l
   WHERE l.round_version IS NULL AND l.status <> 'running'
     AND l.started_at < clock_timestamp() - make_interval(days => ?)
+    AND NOT (l.resource_type = 'planning' AND l.parent_run_id IS NULL AND l.status <> 'skipped'
+      AND NOT EXISTS (` + newerLegacyHead + `))
   ORDER BY l.id LIMIT ? FOR UPDATE OF l SKIP LOCKED)
 DELETE FROM assets_sync_runs d USING old WHERE d.id = old.id`, []any{retentionDays, PruneBatch}},
 	}
@@ -401,16 +420,27 @@ DELETE FROM assets_sync_runs d USING old WHERE d.id = old.id`, []any{retentionDa
 			if err := ctx.Err(); err != nil {
 				return total, err
 			}
-			result := r.db.WithContext(ctx).Exec(branch.sql, branch.args...)
-			if result.Error != nil {
-				return total, result.Error
+			// The roots are taken SKIP LOCKED, but the cascade locks their
+			// children and could wait: lock_timeout bounds that, as in the
+			// reaper.
+			var n int64
+			err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				if err := tx.Exec(`SET LOCAL lock_timeout = '2s'`).Error; err != nil {
+					return err
+				}
+				result := tx.Exec(branch.sql, branch.args...)
+				n = result.RowsAffected
+				return result.Error
+			})
+			if err != nil {
+				return total, err
 			}
-			if result.RowsAffected == 0 {
+			if n == 0 {
 				break
 			}
-			total += result.RowsAffected
+			total += n
 			if pruneBatchDeleted != nil {
-				pruneBatchDeleted(branch.name, result.RowsAffected)
+				pruneBatchDeleted(branch.name, n)
 			}
 		}
 	}

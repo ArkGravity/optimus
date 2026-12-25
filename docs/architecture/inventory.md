@@ -104,10 +104,22 @@ Read-only discovery of AWS, Aliyun and GCP resources under Assets > Inventory
   - *Reaper and retention.* `ReapExpired` runs at start (async), every five
     minutes and before each prune: expired running rows are interrupted
     first, then expired open heads with no running child are closed
-    `expired` (`FOR UPDATE SKIP LOCKED`, 500 per batch). Prune deletes
-    whole closed rounds whose newest run is older than the database-time
-    cutoff, plus legacy rows by `started_at`; fences are never pruned.
+    `expired` (`FOR UPDATE SKIP LOCKED`, 500 per batch; a pass ends on a
+    batch that selects nothing). Prune deletes whole closed rounds whose
+    newest run is older than the database-time cutoff, plus legacy rows by
+    `started_at`; fences are never pruned. Each prune batch is its own
+    transaction with `lock_timeout = '2s'`.
     Startup fails unless `sync_run_retention_days x 24h > 2 x sync_timeout`.
+  - *Retention keeps the latest outcome.* Prune never deletes an account's
+    latest non-skipped planning head by admission order (any round head
+    outranks legacy evidence, then the highest id: the order the summary,
+    the account payload and `latest=true` use), however old it is. A head
+    is prunable only once a newer non-skipped head exists for the account;
+    a skip never supersedes it. Retention therefore cannot turn a failed
+    latest round into "Synced" by deleting it and promoting an older
+    complete round: an account whose last round failed long ago still
+    shows that failure until a new round is admitted. The cost is at most
+    one retained head (with its children) per account beyond the window.
   - *Known gap.* A unit dropped from a plan without a scope change (for
     example a zone no longer discovered) is neither swept nor counted in
     any round's coverage; its rows linger until a scope change or a later
