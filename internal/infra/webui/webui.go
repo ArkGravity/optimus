@@ -124,7 +124,7 @@ func knownAssetsPage(p string) bool {
 	}
 	if len(parts) == 4 && parts[2] == "inventory" {
 		switch parts[3] {
-		case "accounts", "vpcs", "firewalls", "instances", "databases", "sync-runs":
+		case "accounts", "vpcs", "firewalls", "instances", "databases", "sync-runs", "search":
 			return true
 		}
 		return false
