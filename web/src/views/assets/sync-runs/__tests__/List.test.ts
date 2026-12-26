@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Input, InputNumber, Pagination, Select } from 'ant-design-vue'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import List from '../Runs.vue'
-import { choose, listStubs, pending, permission } from '../../components/__tests__/resource-list-contract'
+import { choose, ListTable, listStubs, pending, permission } from '../../components/__tests__/resource-list-contract'
 import enUS from '@/locales/en-US.json'
 import { pageStateKey } from '@/hooks/usePageState'
 import type { PageState } from '@/stores/workspace'
@@ -35,6 +35,11 @@ describe('multi-cloud sync run inventory', () => {
     expect(wrapper.get('[data-column="account"]').text()).toBe('9')
     expect(wrapper.get('.tooltip').attributes('data-title')).toBe(row.error)
     expect(wrapper.text()).not.toContain(row.error)
+  })
+  it('keeps the error column in view on wide tables', async () => {
+    const { wrapper } = setup(); await flushPromises()
+    const columns = wrapper.findComponent(ListTable).props('columns') as Array<{ key: string; fixed?: string }>
+    expect(columns.at(-1)).toMatchObject({ key: 'error', fixed: 'right' })
   })
   it('prefers the localized error-code text in the tooltip and falls back to the stored message', async () => {
     const { wrapper } = setup(vi.fn().mockResolvedValue({ items: [{ ...row, error: 'cloud API returned an unexpected response', error_code: 43210 }, { ...row, id: 43 }], total: 2 }))

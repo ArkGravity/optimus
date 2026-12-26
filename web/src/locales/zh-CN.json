@@ -60,7 +60,8 @@
     "password": "密码",
     "login": "登录",
     "invalid_credentials": "用户名或密码错误",
-    "account_disabled": "账号已被禁用，请联系管理员"
+    "account_disabled": "账号已被禁用，请联系管理员",
+    "rate_limited": "登录尝试过于频繁，请稍后再试"
   },
   "profile": {
     "title": "个人资料",
@@ -807,7 +808,17 @@
       },
       "unit_note": {
         "pending": "等待在本轮次中运行",
-        "omitted": "未运行：{reason}"
+        "omitted": {
+          "completed": "轮次结束时未纳入",
+          "stopped_identity": "云账号身份已变化",
+          "stopped_deadline": "已达到同步时间上限",
+          "stopped_canceled": "同步已被取消",
+          "stopped_error": "先前的错误终止了本轮次",
+          "planning_failed": "范围规划失败",
+          "skipped": "本轮次被跳过",
+          "expired": "轮次在运行前已超时",
+          "unknown": "原因未知"
+        }
       }
     }
   },

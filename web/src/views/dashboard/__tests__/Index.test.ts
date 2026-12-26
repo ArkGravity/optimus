@@ -80,6 +80,22 @@ describe('dashboard sync runs', () => {
     wrapper.unmount()
   })
 
+  it('names each feed run state in text, not by colour alone', async () => {
+    const run = (id: number, state: SyncRunSummary['state']) => ({
+      id, cloud_account_id: 3, cloud_account_name: 'prod', provider: 'aws', resource_type: 'instance', location_type: 'region',
+      location: 'eu-west-1', region: 'eu-west-1', scope_revision: 1, started_at: '2026-12-25T09:00:00Z',
+      status: state === 'interrupted' ? 'running' : 'success', state, parent_run_id: 8, items_seen: 0, items_softdeleted: 0, trigger: 'cron',
+    }) as SyncRunSummary
+    const { wrapper } = mountDashboard(['assets:sync:read', 'assets:resource:read'], [run(1, 'interrupted'), run(2, 'success')])
+    await flushPromises()
+    const [interrupted, success] = wrapper.findAll('.feed-row')
+    expect(interrupted!.get('.status-dot').attributes('aria-hidden')).toBe('true')
+    expect(interrupted!.get('.feed-state').text()).toBe('assets.sync.run_state.interrupted')
+    expect(interrupted!.get('.feed-state').classes()).toContain('feed-state--interrupted')
+    expect(success!.get('.feed-state').text()).toBe('assets.sync.run_state.success')
+    wrapper.unmount()
+  })
+
   it('shows no freshness sentence when the summary request fails', async () => {
     const { wrapper } = mountDashboard(['assets:sync:read', 'assets:resource:read'], [], [], new Error('down'))
     await flushPromises()

@@ -71,7 +71,7 @@
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import type { AssetsSyncApi } from '@/api/assets/sync'
 import { useI18n } from '@/hooks/useI18n'
-import type { RoundUnitState, SyncRoundDetail } from '@/types/assets'
+import type { RoundCloseReason, RoundUnitState, SyncRoundDetail } from '@/types/assets'
 import { providerLabel } from '@/utils/cloud-provider'
 import { formatDateTime } from '@/utils/date-time'
 import { isBizError } from '@/utils/http-error'
@@ -120,12 +120,14 @@ watch(() => props.roundId, () => { void load() }, { immediate: true })
 onBeforeUnmount(() => { alive = false; generation += 1 })
 
 // Units that never ran: pending ones wait in an open round; omitted ones
-// were left out when the round closed, for its close reason.
+// were left out when the round closed. Their note names only the cause, as
+// the state column already says "Not run".
+const omittedReasons = new Set<string>(['completed', 'stopped_identity', 'stopped_deadline', 'stopped_canceled', 'stopped_error', 'planning_failed', 'skipped', 'expired'] satisfies RoundCloseReason[])
 function unitNote(state: RoundUnitState): string {
   if (state === 'pending') return t('assets.sync_rounds.unit_note.pending')
   if (state !== 'omitted') return ''
   const reason = detail.value?.close_reason
-  return t('assets.sync_rounds.unit_note.omitted', { reason: t(`assets.sync_rounds.close_reasons.${reason ?? 'unknown'}`) })
+  return t(`assets.sync_rounds.unit_note.omitted.${reason && omittedReasons.has(reason) ? reason : 'unknown'}`)
 }
 // A unit identity is "<resource_type>/<location_type>/<location>".
 function unitResourceType(identity: string) { return identity.split('/')[0] }

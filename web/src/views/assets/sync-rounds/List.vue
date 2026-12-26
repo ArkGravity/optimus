@@ -35,7 +35,9 @@
       :scroll="{ x: 'max-content' }"
     >
       <template #bodyCell="{ column, record }">
-        <template v-if="column.key === 'round'">#{{ record.round_id }}</template>
+        <template v-if="column.key === 'round'">
+          <a-button type="link" size="small" class="round-link" :data-testid="`round-link-${record.round_id}`" @click="openRound(record.round_id)">#{{ record.round_id }}</a-button>
+        </template>
         <template v-else-if="column.key === 'account'">{{ record.cloud_account_name || record.cloud_account_id }}</template>
         <template v-else-if="column.key === 'provider'">{{ providerLabel(record.provider) }}</template>
         <template v-else-if="column.key === 'state'">
@@ -181,7 +183,8 @@ const columns = computed(() => [
   { key: 'started_at', title: t('assets.sync.started_at') },
   { key: 'finished_at', title: t('assets.sync.finished_at') },
   { key: 'trigger', title: t('assets.sync.trigger') },
-  { key: 'actions', title: t('common.actions') },
+  // Fixed so Details stays in view while the wide table scrolls.
+  { key: 'actions', title: t('common.actions'), fixed: 'right' as const },
 ])
 
 function formatTime(value: string | null | undefined) { return formatDateTime(value ?? '', '—') }
@@ -190,4 +193,5 @@ function formatTime(value: string | null | undefined) { return formatDateTime(va
 <style scoped lang="scss">
 .filter-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .filter-row > :deep(.ant-select), .filter-row > :deep(.ant-input-number) { width: 180px; }
+.round-link { padding-inline: 0; }
 </style>

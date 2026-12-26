@@ -19,7 +19,7 @@ import RoundDrawer from '../RoundDrawer.vue'
 // refusal reads as "sync already in progress". Real locale texts, both locales.
 type Locale = 'en-US' | 'zh-CN'
 const texts: Record<Locale, { history: string; busy: string }> = {
-  'en-US': { history: 'Sync attempt rejected because its ordering was uncertain or stale', busy: 'Sync already in progress for this account' },
+  'en-US': { history: 'Sync attempt rejected because it was stale or its order was unclear', busy: 'Sync already in progress for this account' },
   'zh-CN': { history: '同步顺序无法确定或本次尝试已过时', busy: '该账号已有同步任务进行中' },
 }
 const locales: Locale[] = ['en-US', 'zh-CN']
@@ -119,5 +119,23 @@ describe.each(locales)('stored 43101 reads as superseded history (%s)', locale =
     const { t, te } = i18n.global
     const refusal = new BizError(43101, 'asset sync already running', 'assets.sync.busy')
     expect(bizErrorText(refusal, key => t(key), key => te(key))).toBe(busy)
+  })
+})
+
+// An omitted unit's note sits next to its "Not run" state: it names the cause
+// without repeating the state or the round's "Stopped" wording.
+describe('omitted unit notes', () => {
+  const reasons = ['completed', 'stopped_identity', 'stopped_deadline', 'stopped_canceled', 'stopped_error', 'planning_failed', 'skipped', 'expired', 'unknown']
+  it.each([
+    { locale: 'en-US' as const, deadline: 'Time limit reached', banned: /^(Not run|Stopped)/ },
+    { locale: 'zh-CN' as const, deadline: '已达到同步时间上限', banned: /^(未运行|已停止)/ },
+  ])('names the cause once in $locale', ({ locale, deadline, banned }) => {
+    const { t, te } = makeI18n(locale).global
+    expect(t('assets.sync_rounds.unit_note.omitted.stopped_deadline')).toBe(deadline)
+    for (const reason of reasons) {
+      const key = `assets.sync_rounds.unit_note.omitted.${reason}`
+      expect(te(key, locale), key).toBe(true)
+      expect(t(key)).not.toMatch(banned)
+    }
   })
 })

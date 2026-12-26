@@ -8,7 +8,7 @@ import zhCN from '@/locales/zh-CN.json'
 import { useAuthStore } from '@/stores/auth'
 import { BizError } from '@/utils/http-error'
 import type { SyncRound, SyncRoundDetail, SyncRoundUnit } from '@/types/assets'
-import { choose, listStubs, pending } from '../../components/__tests__/resource-list-contract'
+import { choose, ListTable, listStubs, pending } from '../../components/__tests__/resource-list-contract'
 import List from '../List.vue'
 import RoundDrawer from '../RoundDrawer.vue'
 
@@ -188,6 +188,17 @@ describe('sync rounds list', () => {
     expect(wrapper.find('[data-testid="drawer"]').exists()).toBe(true)
   })
 
+  it('keeps the round reachable: the round number opens the drawer and the actions column stays in view', async () => {
+    const { wrapper, router } = await setup()
+    const columns = wrapper.findComponent(ListTable).props('columns') as Array<{ key: string; fixed?: string }>
+    expect(columns.at(-1)).toMatchObject({ key: 'actions', fixed: 'right' })
+    const link = wrapper.get('[data-testid="round-link-7"]')
+    expect(link.text()).toBe('#7')
+    await link.trigger('click'); await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ round: '7' })
+    expect(wrapper.find('[data-testid="drawer"]').exists()).toBe(true)
+  })
+
   it('drops late list responses of an older generation', async () => {
     const first = pending<{ as_of: string; items: SyncRound[]; total: number }>()
     const second = pending<{ as_of: string; items: SyncRound[]; total: number }>()
@@ -229,11 +240,11 @@ describe('round drawer', () => {
     expect(drawer.get('[data-row="instance/zone/europe-west4-a"] [data-column="state"]').text()).toBe('assets.sync_rounds.unit_state.ok')
     const omitted = drawer.get('[data-row="network/global/"]')
     expect(omitted.get('[data-column="state"]').text()).toBe('assets.sync_rounds.unit_state.omitted')
-    expect(omitted.get('[data-column="note"]').text()).toBe('assets.sync_rounds.unit_note.omitted:{"reason":"assets.sync_rounds.close_reasons.stopped_identity"}')
+    expect(omitted.get('[data-column="note"]').text()).toBe('assets.sync_rounds.unit_note.omitted.stopped_identity')
 
     const expired = await setup({ query: { round: '9' }, getRound: vi.fn().mockResolvedValue(detail({ round_id: 9, close_reason: 'expired' })) })
     drawer = expired.wrapper.getComponent(RoundDrawer)
-    expect(drawer.get('[data-row="network/global/"] [data-column="note"]').text()).toBe('assets.sync_rounds.unit_note.omitted:{"reason":"assets.sync_rounds.close_reasons.expired"}')
+    expect(drawer.get('[data-row="network/global/"] [data-column="note"]').text()).toBe('assets.sync_rounds.unit_note.omitted.expired')
 
     const running = await setup({ query: { round: '10' }, getRound: vi.fn().mockResolvedValue(detail({
       round_id: 10, state: 'running', close_reason: null, finished_at: null,

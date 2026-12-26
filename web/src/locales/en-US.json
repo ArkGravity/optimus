@@ -60,7 +60,8 @@
     "password": "Password",
     "login": "Sign in",
     "invalid_credentials": "Invalid username or password",
-    "account_disabled": "This account is disabled. Contact an administrator."
+    "account_disabled": "This account is disabled. Contact an administrator.",
+    "rate_limited": "Too many sign-in attempts. Wait a moment and try again."
   },
   "profile": {
     "title": "Profile",
@@ -450,7 +451,7 @@
     },
     "sync": {
       "history_errors": {
-        "43101": "Sync attempt rejected because its ordering was uncertain or stale"
+        "43101": "Sync attempt rejected because it was stale or its order was unclear"
       },
       "title": "Sync Runs",
       "started_at": "Started",
@@ -807,7 +808,17 @@
       },
       "unit_note": {
         "pending": "Waiting to run in this round",
-        "omitted": "Not run: {reason}"
+        "omitted": {
+          "completed": "Left out when the round finished",
+          "stopped_identity": "Cloud account identity changed",
+          "stopped_deadline": "Time limit reached",
+          "stopped_canceled": "Sync was canceled",
+          "stopped_error": "An earlier error ended the round",
+          "planning_failed": "Scope planning failed",
+          "skipped": "Round was skipped",
+          "expired": "Round expired before it ran",
+          "unknown": "Unknown reason"
+        }
       }
     }
   },
@@ -1679,7 +1690,7 @@
     "summary": {
       "synced": "Synced {time}",
       "partial": "Partially synced: {n} account incomplete | Partially synced: {n} accounts incomplete",
-      "failed": "Sync failed: {n} account | Sync failed: {n} accounts",
+      "failed": "Sync failed for 1 account | Sync failed for {n} accounts",
       "legacy": "Unknown (recorded before rounds)",
       "prior_revision": "Scope changed, not yet synced",
       "missing": "Never synced in retention",

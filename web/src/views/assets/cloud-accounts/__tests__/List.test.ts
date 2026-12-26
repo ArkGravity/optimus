@@ -202,6 +202,14 @@ describe('CloudAccount List', () => {
       return wrapper
     }
 
+    it('scrolls wide tables and keeps the actions column in view', async () => {
+      const wrapper = await mountRow(row, [])
+      const table = wrapper.findComponent(ATable)
+      const columns = table.props('columns') as { key: string; fixed?: string }[]
+      expect(columns.at(-1)).toMatchObject({ key: 'actions', fixed: 'right' })
+      expect((table.vm.$attrs as { scroll?: unknown }).scroll).toEqual({ x: 'max-content' })
+    })
+
     it('relabels the latest-run columns', async () => {
       const wrapper = await mountRow(row, [])
       const columns = wrapper.findComponent(ATable).props('columns') as { key: string; title: string }[]

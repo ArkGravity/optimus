@@ -73,14 +73,18 @@
         <p v-else-if="runs && !runs.length" class="feed-empty">{{ $t('dashboard.feeds.runs.empty') }}</p>
         <ul v-else-if="runs" class="feed-list">
           <li v-for="run in runs" :key="run.id" class="feed-row">
-            <span class="status-dot" :class="`status-dot--${run.state}`" :title="$t(`assets.sync.run_state.${run.state}`)" />
+            <!-- The dot only repeats the state named in text next to the time. -->
+            <span class="status-dot" :class="`status-dot--${run.state}`" aria-hidden="true" />
             <span class="feed-main">
               <span class="feed-primary">{{ run.cloud_account_name || `#${run.cloud_account_id}` }}</span>
               <span class="feed-secondary">
                 {{ $t(`assets.sync.resource_types.${run.resource_type}`) }}<template v-if="run.location || run.region">, {{ run.location || run.region }}</template>
               </span>
             </span>
-            <time class="feed-time" :datetime="run.started_at" :title="absolute(run.started_at)">{{ ago(run.started_at) }}</time>
+            <span class="feed-end">
+              <span class="feed-state" :class="`feed-state--${run.state}`">{{ $t(`assets.sync.run_state.${run.state}`) }}</span>
+              <time class="feed-time" :datetime="run.started_at" :title="absolute(run.started_at)">{{ ago(run.started_at) }}</time>
+            </span>
           </li>
         </ul>
       </section>
@@ -521,6 +525,19 @@ onMounted(() => {
   font-size: 12px;
   color: var(--ant-color-text-tertiary);
 }
+.feed-end {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  align-items: flex-end;
+  line-height: 1.4;
+}
+.feed-state {
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+  white-space: nowrap;
+}
+.feed-state--failed { color: var(--ant-color-error); }
 .feed-time {
   flex-shrink: 0;
   font-size: 12px;

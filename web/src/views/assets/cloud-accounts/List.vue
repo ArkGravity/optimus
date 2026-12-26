@@ -47,6 +47,7 @@
       :loading="table.loading.value"
       :pagination="false"
       row-key="id"
+      :scroll="{ x: 'max-content' }"
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'provider'">{{ providerLabel(record.provider) }}</template>
@@ -212,7 +213,8 @@ const columns = computed(() => [
   { key: 'last_sync_at', title: t('assets.cloud_accounts.latest_run') },
   { key: 'last_sync_status', title: t('assets.cloud_accounts.latest_status') },
   { key: 'last_round', title: t('assets.sync_rounds.round') },
-  { key: 'actions', title: '', width: 240 },
+  // Fixed so Sync now, Edit and Delete stay in view while the table scrolls.
+  { key: 'actions', title: '', width: 240, fixed: 'right' as const },
 ])
 
 function showError(error: unknown) {

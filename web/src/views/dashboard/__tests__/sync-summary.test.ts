@@ -31,8 +31,8 @@ const texts = {
     legacy: 'Unknown (recorded before rounds)',
     partial1: 'Partially synced: 1 account incomplete',
     partial2: 'Partially synced: 2 accounts incomplete',
-    failed1: 'Sync failed: 1 account',
-    failed2: 'Sync failed: 2 accounts',
+    failed1: 'Sync failed for 1 account',
+    failed2: 'Sync failed for 2 accounts',
     synced: `Synced at ${COMPLETE_AT}`,
     idle: 'No visible sync runs',
     running: 'Running (3 / 8 units)',
@@ -115,7 +115,7 @@ describe('dashboard with real locales', () => {
   it('labels a reaped run in the feed by its derived state', async () => {
     const wrapper = mountDashboard([run({ status: 'running', state: 'interrupted' })], summary({ accounts: 1, partial: 1 }))
     await flushPromises()
-    expect(wrapper.get('.feed-row .status-dot').attributes('title')).toBe('Interrupted')
+    expect(wrapper.get('.feed-row .feed-state').text()).toBe('Interrupted')
     expect(wrapper.get('.overview-sub').text()).toBe('Partially synced: 1 account incomplete')
     wrapper.unmount()
   })

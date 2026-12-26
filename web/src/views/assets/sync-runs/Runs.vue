@@ -145,7 +145,8 @@ const columns = computed(() => [
   { key: 'items_seen', title: t('assets.sync.items_seen'), dataIndex: 'items_seen' },
   { key: 'items_softdeleted', title: t('assets.sync.items_softdeleted'), dataIndex: 'items_softdeleted' },
   { key: 'trigger', title: t('assets.sync.trigger') },
-  { key: 'error', title: t('assets.sync.error') },
+  // Fixed so the error code stays reachable while the wide table scrolls.
+  { key: 'error', title: t('assets.sync.error'), fixed: 'right' as const },
 ])
 function updateFilters(patch: Partial<SyncFilters>) {
   const next = { ...filters.value, ...patch }
