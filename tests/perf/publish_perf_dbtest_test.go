@@ -16,6 +16,7 @@ import (
 
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/account"
+	"github.com/ArkGravity/optimus/internal/modules/assets/assetstest"
 	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
 	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/unitspec"
@@ -42,19 +43,12 @@ func newPublishEnv(t *testing.T) *publishEnv {
 // admit opens a round planning only this unit and admits its run, as the
 // engine does, outside any timing.
 func (e *publishEnv) admit(resourceType string) (assetsync.Unit, assetsync.Settlement) {
-	t := e.t
-	ctx := context.Background()
 	spec := unitspec.Unit{Provider: "aws", ResourceType: resourceType, LocationType: "region", Location: publishRegion, Region: publishRegion}
-	head, err := e.repo.InsertPlanning(ctx, runs.PlanningRequest{CloudAccountID: e.acc.ID, Provider: "aws", ScopeRevision: e.acc.ScopeRevision, Trigger: "manual", Timeout: 15 * time.Minute})
-	require.NoError(t, err)
-	require.NoError(t, e.gdb.Transaction(func(tx *gorm.DB) error {
-		return e.repo.FinishPlanningSuccessTx(ctx, tx, head.ID, []string{unitspec.Element(spec)})
-	}))
-	run, err := e.repo.InsertUnit(ctx, runs.UnitRequest{ParentRunID: head.ID, CloudAccountID: e.acc.ID, Provider: "aws", ScopeRevision: e.acc.ScopeRevision, ResourceType: resourceType, LocationType: "region", Location: publishRegion, Region: publishRegion, Trigger: "manual"})
-	require.NoError(t, err)
+	env := &assetstest.Env{DB: e.gdb, Account: &e.acc, Runs: e.repo}
+	a := env.Admit(e.t, spec, "manual", nil)
 	unit := assetsync.Unit{Key: resourceType + "/" + publishRegion, ResourceType: resourceType, LocationType: "region", Location: publishRegion, Region: publishRegion,
-		Scope: account.CaptureScope(e.acc), Attempt: run.Attempt, SweepAt: run.StartedAt}
-	return unit, assetsync.Settlement{RunID: run.ID, Attempt: run.Attempt, SweepAt: run.StartedAt}
+		Scope: account.CaptureScope(e.acc), Attempt: a.Attempt, SweepAt: a.SweepAt}
+	return unit, assetsync.Settlement{RunID: a.RunID, Attempt: a.Attempt, SweepAt: a.SweepAt}
 }
 
 type publishSample struct {

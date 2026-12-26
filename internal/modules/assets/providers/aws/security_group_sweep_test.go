@@ -1,39 +1,29 @@
 //go:build dbtest
 
-package aws
+package aws_test
 
 import (
-	"context"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/account"
+	"github.com/ArkGravity/optimus/internal/modules/assets/providers/aws/awstest"
 	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
-type securityGroupTestFetcher struct {
-	fakeFetcher
-	groups []models.AWSSecurityGroup
-	err    error
-}
-
-func (f *securityGroupTestFetcher) FetchSecurityGroups(context.Context, *Clients) ([]models.AWSSecurityGroup, error) {
-	return f.groups, f.err
-}
-
 func TestSecurityGroupSyncFailureProtectionAndRestoration(t *testing.T) {
-	fetcher := &securityGroupTestFetcher{groups: []models.AWSSecurityGroup{{GroupID: "sg-keep"}, {GroupID: "sg-remove"}}}
+	fetcher := awstest.NewFetcher()
+	fetcher.Round("security_group", fixtureRegion, []models.AWSSecurityGroup{{GroupID: "sg-keep"}, {GroupID: "sg-remove"}})
 	db, acc, engine, _, _ := setupEngine(t, fetcher)
 	require.NoError(t, engine.RunAccount(t.Context(), acc.ID, "cron", nil))
 	var row models.AWSSecurityGroup
 	require.NoError(t, db.Where("group_id = ?", "sg-remove").First(&row).Error)
 	firstID := row.ID
-	fetcher.err = errors.New("upstream secret failure")
-	fetcher.groups = nil
+	fetcher.Fail("security_group", fixtureRegion, errors.New("upstream secret failure"))
 	require.Error(t, engine.RunAccount(t.Context(), acc.ID, "manual", nil))
 	var alive int64
 	require.NoError(t, db.Model(&models.AWSSecurityGroup{}).Count(&alive).Error)
@@ -42,25 +32,24 @@ func TestSecurityGroupSyncFailureProtectionAndRestoration(t *testing.T) {
 	require.NoError(t, db.Where("resource_type = ?", "security_group").Order("id DESC").First(&run).Error)
 	require.Equal(t, "failed", run.Status)
 	require.NotContains(t, run.Error, "secret")
-	fetcher.err = nil
-	fetcher.groups = []models.AWSSecurityGroup{{GroupID: "sg-keep", GroupName: "updated"}}
+	fetcher.Round("security_group", fixtureRegion, []models.AWSSecurityGroup{{GroupID: "sg-keep", GroupName: "updated"}})
 	require.NoError(t, engine.RunAccount(t.Context(), acc.ID, "cron", nil))
 	var deleted models.AWSSecurityGroup
 	require.NoError(t, db.Unscoped().First(&deleted, firstID).Error)
 	require.True(t, deleted.DeletedAt.Valid)
-	fetcher.groups = []models.AWSSecurityGroup{{GroupID: "sg-remove"}}
+	fetcher.Round("security_group", fixtureRegion, []models.AWSSecurityGroup{{GroupID: "sg-remove"}})
 	require.NoError(t, engine.RunAccount(t.Context(), acc.ID, "cron", nil))
 	var restored models.AWSSecurityGroup
 	require.NoError(t, db.First(&restored, firstID).Error)
 	require.Equal(t, firstID, restored.ID)
-	fetcher.groups = nil
+	fetcher.Round("security_group", fixtureRegion, nil)
 	require.NoError(t, engine.RunAccount(t.Context(), acc.ID, "cron", nil))
 	require.NoError(t, db.Model(&models.AWSSecurityGroup{}).Count(&alive).Error)
 	require.Zero(t, alive)
 }
 
 func TestSecurityGroupScopeAndAccountCleanup(t *testing.T) {
-	db, acc, _, _, _ := setupEngine(t, &fakeFetcher{})
+	db, acc, _, _, _ := setupEngine(t, awstest.NewFetcher())
 	require.NoError(t, db.Model(acc).Update("enabled_regions", models.StringArray{"us-east-1", "eu-west-1"}).Error)
 	for _, region := range []string{"us-east-1", "eu-west-1"} {
 		_, err := assetsync.UpsertSecurityGroups(t.Context(), db, acc.ID, region, time.Now(), []models.AWSSecurityGroup{{GroupID: "sg-same"}})
