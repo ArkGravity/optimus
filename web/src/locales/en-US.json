@@ -1695,6 +1695,7 @@
       "prior_revision": "Scope changed, not yet synced",
       "missing": "Never synced in retention",
       "running": "Running ({x} / {y} units)",
+      "planning": "Planning",
       "no_visible_runs": "No visible sync runs"
     },
     "map": {

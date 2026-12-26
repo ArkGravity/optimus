@@ -150,6 +150,8 @@ const store = useAssetsStore()
 const { has } = usePermission()
 const scope = inject(assetsScopeKey, ref(null) as Ref<null>)
 // Creating needs manage on all accounts; an unknown scope never offers it.
+// The pinned actions column is omitted when the caller holds no action permission.
+const showActions = computed(() => has('assets:account:write') || has('assets:account:delete'))
 const canCreate = computed(() => scope.value?.can_create_account === true)
 // Limited rows carry only id, name, provider and the capability flags, so
 // every other column (including future ones) renders a dash.
@@ -214,7 +216,7 @@ const columns = computed(() => [
   { key: 'last_sync_status', title: t('assets.cloud_accounts.latest_status') },
   { key: 'last_round', title: t('assets.sync_rounds.round') },
   // Fixed so Sync now, Edit and Delete stay in view while the table scrolls.
-  { key: 'actions', title: '', width: 240, fixed: 'right' as const },
+  ...(showActions.value ? [{ key: 'actions', title: '', width: 240, fixed: 'right' as const }] : []),
 ])
 
 function showError(error: unknown) {

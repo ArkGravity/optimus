@@ -203,11 +203,23 @@ describe('CloudAccount List', () => {
     }
 
     it('scrolls wide tables and keeps the actions column in view', async () => {
-      const wrapper = await mountRow(row, [])
+      const wrapper = await mountRow(row, ['assets:account:write'])
       const table = wrapper.findComponent(ATable)
       const columns = table.props('columns') as { key: string; fixed?: string }[]
       expect(columns.at(-1)).toMatchObject({ key: 'actions', fixed: 'right' })
       expect((table.vm.$attrs as { scroll?: unknown }).scroll).toEqual({ x: 'max-content' })
+    })
+
+    it('omits the actions column for a read-only caller', async () => {
+      const wrapper = await mountRow(row, [])
+      const columns = wrapper.findComponent(ATable).props('columns') as { key: string }[]
+      expect(columns.some(c => c.key === 'actions')).toBe(false)
+    })
+
+    it('keeps the actions column when the caller can delete only', async () => {
+      const wrapper = await mountRow(row, ['assets:account:delete'])
+      const columns = wrapper.findComponent(ATable).props('columns') as { key: string }[]
+      expect(columns.some(c => c.key === 'actions')).toBe(true)
     })
 
     it('relabels the latest-run columns', async () => {

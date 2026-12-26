@@ -131,7 +131,7 @@ import {
   columnLive, loadCounts, nodes, nodeState, visibleLanes,
   type Counts, type EstateApis, type LaneKey, type NodeKey,
 } from './estate'
-import { runningParams, summaryTone } from './sync-summary'
+import { runningKey, runningParams, summaryTone } from './sync-summary'
 import { formatDateTime } from '@/utils/date-time'
 import { canOpenSection } from '@/utils/section-access'
 import { syncRunsSection } from '@/views/assets/sections'
@@ -203,7 +203,7 @@ const syncSummary = computed(() => {
   const summary = roundSummary.value
   const { tone, key, params, count } = summaryTone(summary, ago)
   const progress = tone !== 'running' && summary.running > 0
-    ? t('dashboard.summary.running', runningParams(summary))
+    ? t(runningKey(summary), runningParams(summary))
     : ''
   const text = count === undefined ? t(key, params ?? {}) : t(key, params ?? {}, count)
   return { tone, text, progress }

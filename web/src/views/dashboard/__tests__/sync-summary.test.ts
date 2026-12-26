@@ -36,6 +36,7 @@ const texts = {
     synced: `Synced at ${COMPLETE_AT}`,
     idle: 'No visible sync runs',
     running: 'Running (3 / 8 units)',
+    planning: 'Planning',
   },
   'zh-CN': {
     missing: '保留期内从未同步',
@@ -48,6 +49,7 @@ const texts = {
     synced: `同步于 at ${COMPLETE_AT}`,
     idle: '暂无可见同步记录',
     running: '同步中（3 / 8 个单元）',
+    planning: '规划中',
   },
 } as const
 
@@ -70,6 +72,7 @@ const cases: { name: string; s: SyncRoundSummary; tone: string; text: Expected }
   { name: 'zero readable accounts', s: summary(), tone: 'idle', text: 'idle' },
   { name: '201 accounts with one failed', s: summary({ accounts: 201, complete: 200, failed: 1, newest_complete_at: COMPLETE_AT }), tone: 'failed', text: 'failed1' },
   { name: 'only running', s: summary({ accounts: 1, running: 1, progress: { succeeded: 3, planned: 8 } }), tone: 'running', text: 'running' },
+  { name: 'running accounts still planning (no planned units)', s: summary({ accounts: 1, running: 1 }), tone: 'running', text: 'planning' },
 ]
 
 describe.each(['en-US', 'zh-CN'] as const)('summaryTone in %s', locale => {
