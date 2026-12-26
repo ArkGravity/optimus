@@ -185,3 +185,34 @@ type AssetsSyncUnit struct {
 }
 
 func (AssetsSyncUnit) TableName() string { return "assets_sync_units" }
+
+// AssetsChange is one change record (00028): an asset entry, a governed-field
+// update or an exit. Nil Before/After store SQL NULL; RecordedAt is the column
+// default and never written by Go.
+type AssetsChange struct {
+	ID                 uint64 `gorm:"primaryKey"`
+	CloudAccountID     uint64
+	Provider           string
+	Family             string
+	AssetRowID         uint64
+	NativeID           string
+	Region             string
+	Kind               string
+	Evidence           string
+	ChangedFields      StringArray    `gorm:"type:text[];not null;default:'{}'"`
+	Before             datatypes.JSON `gorm:"type:jsonb"`
+	After              datatypes.JSON `gorm:"type:jsonb"`
+	ProjectionVersion  int16
+	PreviousObservedAt *time.Time
+	ObservedAt         time.Time
+	AssetDeletedAt     *time.Time
+	RecordedAt         time.Time `gorm:"->"`
+	Source             string
+	ScopeRevision      int64
+	RunID              *uint64
+	RoundID            *uint64
+	Trigger            *string `gorm:"column:trigger"`
+	TriggeredByUserID  *uint64
+}
+
+func (AssetsChange) TableName() string { return "assets_changes" }

@@ -98,6 +98,10 @@ type AssetsConfig struct {
 	AWSRequestTimeout    time.Duration `mapstructure:"aws_request_timeout"`
 	RequestTimeout       time.Duration `mapstructure:"request_timeout"`
 	SyncTimeout          time.Duration `mapstructure:"sync_timeout"`
+	// ChangeRetentionDays bounds change records by recorded_at; 0 disables pruning.
+	ChangeRetentionDays int `mapstructure:"change_retention_days"`
+	// ChangeRecordsEnabled is the change-capture kill switch.
+	ChangeRecordsEnabled bool `mapstructure:"change_records_enabled"`
 }
 
 func Load(path string) (*Config, error) {
@@ -114,6 +118,8 @@ func Load(path string) (*Config, error) {
 	v.SetDefault("assets.aws_request_timeout", 30*time.Second)
 	v.SetDefault("assets.request_timeout", 30*time.Second)
 	v.SetDefault("assets.sync_timeout", 15*time.Minute)
+	v.SetDefault("assets.change_retention_days", 180)
+	v.SetDefault("assets.change_records_enabled", true)
 	if err := v.ReadInConfig(); err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
 	}
@@ -164,6 +170,9 @@ func (c *Config) ValidateStrict() error {
 	}
 	if c.Assets.AWSRequestTimeout <= 0 {
 		return errors.New("assets.aws_request_timeout must be > 0")
+	}
+	if c.Assets.ChangeRetentionDays < 0 || c.Assets.ChangeRetentionDays > 36500 {
+		return errors.New("assets.change_retention_days must be between 0 and 36500")
 	}
 	// Pruning deletes whole closed rounds by their newest run; retention must
 	// outlast two round timeouts (days x 24h > 2 x timeout, compared as
