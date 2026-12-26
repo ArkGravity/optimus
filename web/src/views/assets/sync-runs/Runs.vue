@@ -80,7 +80,7 @@ import type { LocationType, Provider, SyncRunResourceType, SyncRunState, SyncRun
 import { useListData, locationLabel } from '../components/use-asset-list'
 import { providerLabel, providerOptions } from '@/utils/cloud-provider'
 import { formatDateTime } from '@/utils/date-time'
-import { positiveId, storedErrorKey } from '../sync-rounds/rounds'
+import { storedErrorKey } from '../sync-rounds/rounds'
 
 const { t, te } = useI18n()
 
@@ -100,7 +100,14 @@ usePageState({ filters }, 'sync-filters')
 // filters and the first page so restored filters cannot hide its runs.
 const route = useRoute()
 const router = useRouter()
-const roundId = computed(() => positiveId(route.query.round_id))
+// Unlike positiveId, an explicit numeric 0 is kept and sent to the API, which
+// answers with no rows instead of silently dropping the filter.
+function parseRoundId(value: unknown): number | undefined {
+  const raw = (Array.isArray(value) ? value[0] : value)
+  const text = typeof raw === 'string' ? raw.trim() : ''
+  return /^(0|[1-9]\d{0,15})$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : undefined
+}
+const roundId = computed(() => parseRoundId(route.query.round_id))
 function resetForRound() { controller.resetFilters(); filters.value = {} }
 if (roundId.value !== undefined) resetForRound()
 const startedAfterInput = computed(() => filters.value.started_after ? dayjs(filters.value.started_after) : null)

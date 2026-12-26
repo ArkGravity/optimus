@@ -19,8 +19,8 @@ import RoundDrawer from '../RoundDrawer.vue'
 // refusal reads as "sync already in progress". Real locale texts, both locales.
 type Locale = 'en-US' | 'zh-CN'
 const texts: Record<Locale, { history: string; busy: string }> = {
-  'en-US': { history: 'Superseded by a newer sync attempt', busy: 'Sync already in progress for this account' },
-  'zh-CN': { history: '已被更新的同步尝试取代', busy: '该账号已有同步任务进行中' },
+  'en-US': { history: 'Sync attempt rejected because its ordering was uncertain or stale', busy: 'Sync already in progress for this account' },
+  'zh-CN': { history: '同步顺序无法确定或本次尝试已过时', busy: '该账号已有同步任务进行中' },
 }
 const locales: Locale[] = ['en-US', 'zh-CN']
 
