@@ -113,6 +113,12 @@ func TestDiffUnknownToKnown(t *testing.T) {
 		Diff(Projection{"publicly_accessible": true}, Projection{"publicly_accessible": nil}))
 }
 
+// A missing key never equals an explicit null: both directions count as changed.
+func TestDiffMissingKeyVersusNull(t *testing.T) {
+	require.Equal(t, []string{"publicly_accessible"}, Diff(Projection{}, Projection{"publicly_accessible": nil}))
+	require.Equal(t, []string{"publicly_accessible"}, Diff(Projection{"publicly_accessible": nil}, Projection{}))
+}
+
 func TestDiffStatusAndEngine(t *testing.T) {
 	db := Diff(
 		Project("database", Raw{Status: "available", EngineVersion: "8.0.35", PubliclyAccessible: boolPtr(false)}),

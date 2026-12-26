@@ -55,26 +55,43 @@ func TestDatabaseAddresses(t *testing.T) {
 	}
 }
 
-// TestCanonicalAddressesPostgresEdges pins inputs where net/netip and
-// PostgreSQL inet disagree by default; the expected values are PostgreSQL's.
+// postgresInetEdges are inputs where net/netip and PostgreSQL inet disagree
+// by default. want is PostgreSQL's canonicalHost result; "" means PostgreSQL
+// rejects the input. query/address_parity_dbtest_test.go runs every entry
+// through the real search SQL.
+var postgresInetEdges = []struct{ in, want string }{
+	{"010.0.0.1", "10.0.0.1"},
+	{"10.0.0.1/024", "10.0.0.1"},
+	{"255.255.255.0255", "255.255.255.255"},
+	{"::1.2.3.4", "::1.2.3.4"},
+	{"::0.1.0.0", "::0.1.0.0"},
+	{"::ffff:0:0/64", "::ffff:0.0.0.0"},
+	{"::ffff:1.2.3.4/96", "1.2.3.4"},
+	{"::ffff:c000:0201", "192.0.2.1"},
+	{"::1", "::1"},
+	{"::", "::"},
+	{"1:2:3:4:5:6:1.2.3.4", "1:2:3:4:5:6:102:304"},
+	{" 10.0.0.1", ""},
+	{"10.0.0.1 ", ""},
+	{"10.1", ""},
+	{"10", ""},
+	{"1", ""},
+	{"1.2.3.4/33", ""},
+	{"1.2.3.4/", ""},
+	{"::ffff:010.0.0.1", ""},
+	{"2001:db8::1/064", ""},
+	{"02001:db8::1", ""},
+	{"fe80::1%eth0", ""},
+	{"::ffff:1.2.3.4%eth0", ""},
+}
+
+// TestCanonicalAddressesPostgresEdges pins the Go side of postgresInetEdges.
 func TestCanonicalAddressesPostgresEdges(t *testing.T) {
-	cases := map[string]string{
-		"010.0.0.1":           "10.0.0.1",
-		"10.0.0.1/024":        "10.0.0.1",
-		"255.255.255.0255":    "255.255.255.255",
-		"::1.2.3.4":           "::1.2.3.4",
-		"::0.1.0.0":           "::0.1.0.0",
-		"::ffff:0:0/64":       "::ffff:0.0.0.0",
-		"::ffff:1.2.3.4/96":   "1.2.3.4",
-		"::ffff:c000:0201":    "192.0.2.1",
-		"::1":                 "::1",
-		"::":                  "::",
-		"1:2:3:4:5:6:1.2.3.4": "1:2:3:4:5:6:102:304",
-	}
-	for in, want := range cases {
-		require.Equal(t, []string{want}, CanonicalAddresses([]string{in}), in)
-	}
-	for _, in := range []string{" 10.0.0.1", "10.0.0.1 ", "10.1", "10", "1", "1.2.3.4/33", "1.2.3.4/", "::ffff:010.0.0.1", "2001:db8::1/064", "02001:db8::1"} {
-		require.Empty(t, CanonicalAddresses([]string{in}), in)
+	for _, tc := range postgresInetEdges {
+		want := []string{}
+		if tc.want != "" {
+			want = []string{tc.want}
+		}
+		require.Equal(t, want, CanonicalAddresses([]string{tc.in}), "%q", tc.in)
 	}
 }

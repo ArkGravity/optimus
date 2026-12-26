@@ -43,7 +43,7 @@ var instanceDocFixtures = []parityFixture{
 	{name: "masked-inet", doc: `[{"private_ipv4":["10.0.0.9/24"]}]`, want: []string{"10.0.0.9"}},
 	{name: "string-field", doc: `[{"private_ipv4":"10.0.0.9"}]`, want: []string{}},
 	{name: "numbers", doc: `[{"private_ipv4":[1,10,"10.0.0.3"]}]`, want: []string{"10.0.0.3"}},
-	{name: "inet-edges", doc: `[{"private_ipv4":["010.0.0.1","10.0.0.1/024"," 10.0.0.4"],"private_ipv6":["::1.2.3.4","::ffff:0:0/64","fe80::1%eth0","::ffff:1.2.3.4/96"]}]`, want: []string{"1.2.3.4", "10.0.0.1", "::1.2.3.4", "::ffff:0.0.0.0"}},
+	{name: "inet-edges", doc: `[{"private_ipv4":["010.0.0.1","10.0.0.1/024"," 10.0.0.4"],"private_ipv6":["::1.2.3.4","::ffff:0:0/64","fe80::1%eth0","::ffff:1.2.3.4%eth0","::ffff:1.2.3.4/96"]}]`, want: []string{"1.2.3.4", "10.0.0.1", "::1.2.3.4", "::ffff:0.0.0.0"}},
 }
 
 var awsInstanceFixtures = []parityFixture{
@@ -64,7 +64,7 @@ var databaseDocFixtures = []parityFixture{
 	{name: "ipv6", doc: `[{"address":"2001:DB8::4"}]`, want: []string{"2001:db8::4"}},
 	{name: "masked-inet", doc: `[{"address":"10.1.0.5/24"}]`, want: []string{"10.1.0.5"}},
 	{name: "non-string-address", doc: `[{"address":10},{"address":true},{"address":["10.1.0.2"]},{"port":1}]`, want: []string{}},
-	{name: "inet-edges", doc: `[{"address":"010.1.0.1"},{"address":"::1.2.3.4"},{"address":"fe80::1%eth0"}]`, want: []string{"10.1.0.1", "::1.2.3.4"}},
+	{name: "inet-edges", doc: `[{"address":"010.1.0.1"},{"address":"::1.2.3.4"},{"address":"fe80::1%eth0"},{"address":"::ffff:10.1.0.3%eth0"}]`, want: []string{"10.1.0.1", "::1.2.3.4"}},
 }
 
 var awsDatabaseFixtures = []parityFixture{
@@ -175,4 +175,83 @@ func TestAddressNormaliserMatchesSearchSQL(t *testing.T) {
 		sqlAddressSets(t, gdb, databaseSources, "aws", databaseAddresses),
 		goSets(`SELECT db_instance_id AS name, endpoint FROM aws_databases`,
 			func(r stored) []string { return changes.DatabaseAddresses(nil, r.Endpoint) }))
+}
+
+// inetEdges are inputs where net/netip and PostgreSQL inet disagree by
+// default. want is the explicit canonical value; "" means invalid inet.
+var inetEdges = []struct{ in, want string }{
+	{"010.0.0.1", "10.0.0.1"},
+	{"10.0.0.001", "10.0.0.1"},
+	{"10.0.0.1/024", "10.0.0.1"},
+	{"10.0.0.1/0024", "10.0.0.1"},
+	{"255.255.255.0255", "255.255.255.255"},
+	{"1.2.3.4/0", "1.2.3.4"},
+	{"::1.2.3.4", "::1.2.3.4"},
+	{"::1.2.3.4/96", "::1.2.3.4"},
+	{"0:0:0:0:0:0:1.2.3.4", "::1.2.3.4"},
+	{"::0.1.0.0", "::0.1.0.0"},
+	{"::ffff:0:0/64", "::ffff:0.0.0.0"},
+	{"::ffff:10.0.0.1/64", "::ffff:10.0.0.1"},
+	{"::ffff:1.2.3.4/95", "::ffff:1.2.3.4"},
+	{"::ffff:1.2.3.4/96", "1.2.3.4"},
+	{"::ffff:192.0.2.1", "192.0.2.1"},
+	{"::FFFF:10.0.0.1", "10.0.0.1"},
+	{"::ffff:c000:0201", "192.0.2.1"},
+	{"0:0:0:0:0:ffff:1.2.3.4", "1.2.3.4"},
+	{"::1", "::1"},
+	{"::", "::"},
+	{"0.0.0.0", "0.0.0.0"},
+	{"2001:DB8::1", "2001:db8::1"},
+	{"2001:db8:0:0:0:0:0:1", "2001:db8::1"},
+	{"2001:db8::0001", "2001:db8::1"},
+	{"2001:db8::1/64", "2001:db8::1"},
+	{"1:2:3:4:5:6:1.2.3.4", "1:2:3:4:5:6:102:304"},
+	{"10.0.0.1/32", "10.0.0.1"},
+	{"", ""},
+	{" 10.0.0.1", ""},
+	{"10.0.0.1 ", ""},
+	{"10.1", ""},
+	{"1.2.3", ""},
+	{"10", ""},
+	{"1", ""},
+	{"999.1.1.1", ""},
+	{"1.2.3.4/33", ""},
+	{"1.2.3.4/", ""},
+	{"::ffff:010.0.0.1", ""},
+	{"2001:db8::1/064", ""},
+	{"02001:db8::1", ""},
+	{"fe80::1%eth0", ""},
+	{"::ffff:1.2.3.4%eth0", ""},
+	{"fe80::1%eth0/64", ""},
+	{"db.example.com", ""},
+	{"true", ""},
+	{"{}", ""},
+}
+
+// TestCanonicalHostEdgesMatchSearchSQL: for every edge input,
+// pg_input_is_valid plus the real search canonicalHost SQL, the Go
+// normaliser and the explicit expected value agree.
+func TestCanonicalHostEdgesMatchSearchSQL(t *testing.T) {
+	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "..", "..", "migrations"))
+	t.Cleanup(teardown)
+	for _, tc := range inetEdges {
+		var got struct {
+			Valid bool
+			Host  *string
+		}
+		require.NoError(t, gdb.Raw(`SELECT pg_input_is_valid(v, 'inet') AS valid,
+			CASE WHEN pg_input_is_valid(v, 'inet') THEN `+canonicalHost("v")+` END AS host
+			FROM (SELECT ?::text AS v) s`, tc.in).Scan(&got).Error)
+		sqlSet := []string{}
+		if got.Host != nil {
+			sqlSet = []string{*got.Host}
+		}
+		want := []string{}
+		if tc.want != "" {
+			want = []string{tc.want}
+		}
+		require.Equal(t, tc.want != "", got.Valid, "%q: pg_input_is_valid", tc.in)
+		require.Equal(t, want, sqlSet, "%q: search SQL", tc.in)
+		require.Equal(t, want, changes.CanonicalAddresses([]string{tc.in}), "%q: Go normaliser", tc.in)
+	}
 }

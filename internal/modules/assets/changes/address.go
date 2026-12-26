@@ -21,6 +21,11 @@ func canonical(v string) (string, bool) {
 	v = trimIPv4Zeros(v)
 	var addr netip.Addr
 	if a, err := netip.ParseAddr(v); err == nil {
+		// PostgreSQL inet rejects every zone; check before Unmap, which
+		// drops the zone of an IPv4-mapped address.
+		if a.Zone() != "" {
+			return "", false
+		}
 		addr = a.Unmap()
 	} else {
 		prefix, err := netip.ParsePrefix(v)
@@ -34,15 +39,14 @@ func canonical(v string) (string, bool) {
 			addr = addr.Unmap()
 		}
 	}
-	if addr.Zone() != "" {
-		return "", false
-	}
 	return render(addr), true
 }
 
 // trimIPv4Zeros drops leading zeros from the octets and mask of a pure IPv4
 // text ("010.0.0.1/024" -> "10.0.0.1/24"), which PostgreSQL inet accepts as
-// decimal and net/netip rejects. Other text is returned unchanged.
+// decimal and net/netip rejects. Other text is returned unchanged. This only
+// rewrites the text: the result must still pass net/netip parsing in
+// canonical, so it never makes an invalid address valid on its own.
 func trimIPv4Zeros(v string) string {
 	if strings.Contains(v, ":") || !strings.Contains(v, ".") {
 		return v
