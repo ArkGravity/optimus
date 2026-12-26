@@ -97,7 +97,11 @@ Paths are relative to `internal/modules/assets/` unless rooted.
   transaction; legacy rows (`round_version IS NULL`) by
   `started_at < cutoff AND status <> 'running'`; cutoff
   `clock_timestamp() - make_interval(days => $retention)`. Config:
-  `sync_run_retention_days × 24h > 2 × sync_timeout` (strict).
+  `sync_run_retention_days × 24h > 2 × sync_timeout` (strict). Exception
+  (see `docs/architecture/inventory.md`): an account's latest non-skipped
+  planning head is never pruned; it is one extra outcome incremental to any
+  straddling rounds, and a retained latest success may be older than the
+  window. PR 2 must carry this forward.
 - Reads: `/sync-rounds*` and `/sync-runs` behind `assets:sync:read` then
   `assets:resource:read`, `WholeAccountReadPredicate`, live accounts,
   read-only `REPEATABLE READ`, `size ≤ 200`. Latest head = after the skip

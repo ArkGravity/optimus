@@ -191,48 +191,95 @@ func (m *manualDeadline) Err() error {
 
 func (m *manualDeadline) expire() { m.once.Do(func() { close(m.done) }) }
 
-// A deadline that fires while a unit's admission waits on the head lock
-// closes the round stopped_deadline, not stopped_error (T5 m1).
-func TestRoundsEngineDeadlineDuringAdmission(t *testing.T) {
-	deadline := newManualDeadline()
-	var gdb *gorm.DB
-	waiters := func() int64 {
+// A deadline or cancellation that fires while a unit's admission waits on the
+// head lock closes the round with that reason, not stopped_error (T5 m1).
+func TestRoundsEngineStopDuringAdmission(t *testing.T) {
+	// admissionWaiters counts only the blocked admission statement (the head
+	// FOR SHARE guard), not the closure's FOR UPDATE that follows the stop.
+	admissionWaiters := func(gdb *gorm.DB) (int64, error) {
 		var n int64
-		require.NoError(t, gdb.Raw(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n).Error)
-		return n
+		err := gdb.Raw(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR SHARE%' AND query NOT LIKE '%pg_stat_activity%'`).Scan(&n).Error
+		return n, err
 	}
-	p := &fixtureProvider{name: "aws", plan: planOf(threeUnits()), fetch: func(ctx context.Context, unit Unit, key *credentials.CloudKey) (Snapshot, error) {
-		if unit.ResourceType == "instance" {
-			var head models.AssetsSyncRun
-			require.NoError(t, gdb.Where("resource_type = 'planning'").First(&head).Error)
-			// Another connection holds the head, so the next admission
-			// (FOR SHARE on the head) waits; the deadline fires meanwhile.
-			holder := gdb.Begin()
-			require.NoError(t, holder.Error)
-			require.NoError(t, holder.Exec(`SELECT id FROM assets_sync_runs WHERE id = ? FOR UPDATE`, head.ID).Error)
-			go func() {
-				defer holder.Rollback()
-				for waiters() == 0 {
-					time.Sleep(5 * time.Millisecond)
-				}
-				deadline.expire()
-				for waiters() != 0 {
-					time.Sleep(5 * time.Millisecond)
-				}
-			}()
+	// poll waits up to a bound for cond; it never loops forever.
+	poll := func(cond func() (bool, error)) error {
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			ok, err := cond()
+			if err != nil || ok {
+				return err
+			}
+			time.Sleep(5 * time.Millisecond)
 		}
-		return emptySnapshot(ctx, unit, key)
-	}}
-	var row *models.CloudAccount
-	var engine *Engine
-	gdb, row, engine, _ = setupScopedEngine(t, p)
-	require.Error(t, engine.RunAccount(deadline, row.ID, "cron", nil))
-	head := unitRun(t, gdb, "planning")
-	require.NotNil(t, head.ClosedAt)
-	require.Equal(t, runs.CloseStoppedDeadline, *head.CloseReason)
-	children := roundChildren(t, gdb, head.ID)
-	require.Len(t, children, 1)
-	require.Equal(t, "success", children["instance"].Status)
+		return errors.New("timed out waiting for the admission lock state")
+	}
+	cases := []struct {
+		name   string
+		reason string
+		ctx    func() (context.Context, func())
+	}{
+		{"deadline", runs.CloseStoppedDeadline, func() (context.Context, func()) {
+			d := newManualDeadline()
+			return d, d.expire
+		}},
+		{"cancel", runs.CloseStoppedCanceled, func() (context.Context, func()) {
+			return context.WithCancel(context.Background())
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, stop := tc.ctx()
+			var gdb *gorm.DB
+			errCh := make(chan error, 1)
+			started := false
+			p := &fixtureProvider{name: "aws", plan: planOf(threeUnits()), fetch: func(fctx context.Context, unit Unit, key *credentials.CloudKey) (Snapshot, error) {
+				if unit.ResourceType == "instance" {
+					var head models.AssetsSyncRun
+					require.NoError(t, gdb.Where("resource_type = 'planning'").First(&head).Error)
+					// Another connection holds the head, so the next admission
+					// (FOR SHARE on the head) waits; the stop fires meanwhile.
+					holder := gdb.Begin()
+					require.NoError(t, holder.Error)
+					if err := holder.Exec(`SELECT id FROM assets_sync_runs WHERE id = ? FOR UPDATE`, head.ID).Error; err != nil {
+						holder.Rollback()
+						require.NoError(t, err)
+					}
+					started = true
+					go func() {
+						// The holder is always released, success or not.
+						defer holder.Rollback()
+						err := poll(func() (bool, error) {
+							n, err := admissionWaiters(gdb)
+							return n > 0, err
+						})
+						stop()
+						if err == nil {
+							// Release only once the canceled admission is gone,
+							// so the closure cannot be the waiter being counted.
+							err = poll(func() (bool, error) {
+								n, err := admissionWaiters(gdb)
+								return n == 0, err
+							})
+						}
+						errCh <- err
+					}()
+				}
+				return emptySnapshot(fctx, unit, key)
+			}}
+			var row *models.CloudAccount
+			var engine *Engine
+			gdb, row, engine, _ = setupScopedEngine(t, p)
+			require.Error(t, engine.RunAccount(ctx, row.ID, "cron", nil))
+			require.True(t, started)
+			require.NoError(t, <-errCh)
+			head := unitRun(t, gdb, "planning")
+			require.NotNil(t, head.ClosedAt)
+			require.Equal(t, tc.reason, *head.CloseReason)
+			children := roundChildren(t, gdb, head.ID)
+			require.Len(t, children, 1)
+			require.Equal(t, "success", children["instance"].Status)
+		})
+	}
 }
 
 func TestRoundsEngineIndeterminateChild(t *testing.T) {

@@ -260,7 +260,12 @@ creates no round. Every query is read-only. Storage variant: plans are inline (`
    FROM assets_sync_runs
    WHERE error_code = 43208 AND expires_at < finished_at;
    ```
-6. **Interruption and fence smoke**: stop the server abruptly in the middle of
+6. **Interruption and fence smoke**: stop the server only once planning has
+   finished and a child unit is `running`; a stop during planning yields a
+   `planning_interrupted` head, a different outcome. For the graceful case
+   also ensure at least one further unit is still pending, because on the
+   last unit the loop can finish without another context check and the head
+   then closes normally. Stop the server abruptly in the middle of
    a sync (`docker kill`, or `kill -9` for the binary, so nothing finalises),
    start it again and note the head's stored `expires_at`. The reaper pass at
    startup can run before that instant and change nothing; after a pass that

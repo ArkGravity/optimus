@@ -522,6 +522,11 @@ stays exactly as stored and the engine logs only.
   run leaves the window, so a successful child inside the window is never
   removed and health's "no success within retention" keeps its meaning
   (documented extension of at most one round). Active rounds are never pruned.
+  **Implemented exception (PR 1, see `docs/architecture/inventory.md`
+  retention):** prune also never deletes an account's latest non-skipped
+  planning head. This is one extra retained outcome, incremental to any
+  straddling rounds kept by the rule above, and a retained latest success may
+  be older than the configured window. PR 2 change retention must account for it.
 - Config validation adds `sync_run_retention_days × 24 h > 2 × sync_timeout`.
 - **Unit fences** are never pruned (they are the ordering state).
 
