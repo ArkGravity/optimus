@@ -247,6 +247,36 @@ func countByCloudKeyID(ctx context.Context, db *gorm.DB, cloudKeyID uint64) (int
 	return count, err
 }
 
+type cascadeTarget struct {
+	// newModel returns a fresh destination per deletion: GORM's soft-delete
+	// callback writes DeletedAt into the destination, so a shared pointer
+	// would be a data race between concurrent cascades of different accounts.
+	newModel func() any
+	global   bool
+}
+
+func model[T any]() any { return new(T) }
+
+// cascadeTargets is the fixed cascade allowlist; a test asserts it equals
+// unitspec.Tables() with global set exactly for the GCP global families.
+var cascadeTargets = []cascadeTarget{
+	{model[models.AWSSecurityGroup], false},
+	{model[models.AWSInstance], false},
+	{model[models.AWSVPC], false},
+	{model[models.AWSSubnet], false},
+	{model[models.AWSDatabase], false},
+	{model[models.AliyunInstance], false},
+	{model[models.AliyunVPC], false},
+	{model[models.AliyunVSwitch], false},
+	{model[models.AliyunDatabase], false},
+	{model[models.AliyunSecurityGroup], false},
+	{model[models.GCPInstance], false},
+	{model[models.GCPNetwork], true},
+	{model[models.GCPSubnet], false},
+	{model[models.GCPDatabase], false},
+	{model[models.GCPFirewall], true},
+}
+
 // CascadeSoftDeleteResources uses a fixed model allowlist. Region removal skips
 // global GCP families; deleting an account covers every provider family.
 func (r *Repo) CascadeSoftDeleteResources(ctx context.Context, tx *gorm.DB, accountID uint64, regions []string) (int64, error) {
@@ -262,28 +292,8 @@ func (r *Repo) CascadeSoftDeleteResources(ctx context.Context, tx *gorm.DB, acco
 	// Context makes Session clone the statement before clearing inherited Unscoped.
 	tx = tx.Session(&gorm.Session{NewDB: true, Context: ctx})
 	tx.Statement.Unscoped = false
-	targets := []struct {
-		model  any
-		global bool
-	}{
-		{&models.AWSSecurityGroup{}, false},
-		{&models.AWSInstance{}, false},
-		{&models.AWSVPC{}, false},
-		{&models.AWSSubnet{}, false},
-		{&models.AWSDatabase{}, false},
-		{&models.AliyunInstance{}, false},
-		{&models.AliyunVPC{}, false},
-		{&models.AliyunVSwitch{}, false},
-		{&models.AliyunDatabase{}, false},
-		{&models.AliyunSecurityGroup{}, false},
-		{&models.GCPInstance{}, false},
-		{&models.GCPNetwork{}, true},
-		{&models.GCPSubnet{}, false},
-		{&models.GCPDatabase{}, false},
-		{&models.GCPFirewall{}, true},
-	}
 	var total int64
-	for _, target := range targets {
+	for _, target := range cascadeTargets {
 		if len(regions) > 0 && target.global {
 			continue
 		}
@@ -291,7 +301,7 @@ func (r *Repo) CascadeSoftDeleteResources(ctx context.Context, tx *gorm.DB, acco
 		if len(regions) > 0 {
 			query = query.Where("region IN ?", regions)
 		}
-		result := query.Delete(target.model)
+		result := query.Delete(target.newModel())
 		if result.Error != nil {
 			return total, result.Error
 		}

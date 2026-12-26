@@ -1,7 +1,7 @@
 import type { Component } from 'vue'
 import type { RouteRecordRaw, Router } from 'vue-router'
 import type { MeMenuNode } from '@/types/api'
-import { inventoryPermissions } from '@/views/assets/sections'
+import { menuSectionGroups } from '@/hooks/useSectionNav'
 import { dockerPermissions, kubernetesPermissions } from '@/views/containers/sections'
 
 type Loader = () => Promise<unknown>
@@ -27,7 +27,8 @@ export function flattenMenusToRoutes(
               permission: n.permission_code ?? undefined,
               ...(n.code === 'containers.kubernetes' ? { permissionsAny: kubernetesPermissions } : {}),
               ...(n.code === 'containers.docker' ? { permissionsAny: dockerPermissions } : {}),
-              ...(n.code === 'assets.inventory' ? { permissionsAny: inventoryPermissions } : {}),
+              // Asset workspaces open when any of their sections does (guards.ts).
+              ...(menuSectionGroups[n.code] ? { sectionGroup: menuSectionGroups[n.code] } : {}),
               icon: n.icon,
               menuName: n.name
             }

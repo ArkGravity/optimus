@@ -84,6 +84,7 @@ import type { HealthItem, HealthResourceType, HealthState, PlanningItem, Provide
 import { providerLabel, providerOptions } from '@/utils/cloud-provider'
 import { formatDateTime } from '@/utils/date-time'
 import { locationLabel } from '../components/use-asset-list'
+import { storedErrorKey } from '../sync-rounds/rounds'
 
 // URL-owned health state; only well-formed values are read.
 interface HealthUrlState {
@@ -244,7 +245,7 @@ function formatTime(value: string | null | undefined) { return formatDateTime(va
 // A known collection code reads through the shared error locale; any other
 // code is still labelled as a code.
 function errorText(code: number) {
-  const key = `error.${code}`
+  const key = storedErrorKey(code)
   return te(key) ? t(key) : t('assets.sync_health.error_code', { code })
 }
 function bannerText(entry: PlanningItem) {

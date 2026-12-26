@@ -18,7 +18,7 @@ vi.mock('@/hooks/useI18n', () => ({
   }),
 }))
 
-const syncPath = '/assets/inventory/sync-runs'
+const syncPath = '/assets/sync/runs'
 
 function unit(extra: Partial<HealthItem> = {}): HealthItem {
   return {

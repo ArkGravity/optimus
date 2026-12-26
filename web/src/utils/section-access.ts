@@ -12,6 +12,12 @@ export function canOpenSection(section: SectionAccess, granted: readonly string[
   return section.requireAll ? section.permissions.every(has) : section.permissions.some(has)
 }
 
+// Whether a workspace made of these sections opens at all: the sidebar entry,
+// the workspace base route and its default section use this one predicate.
+export function anySectionOpen(sections: readonly SectionAccess[], granted: readonly string[] | ((code: string) => boolean)): boolean {
+  return sections.some(section => canOpenSection(section, granted))
+}
+
 // Route meta enforcing the same rule in the router guard.
 export function sectionRouteMeta(section: SectionAccess): { permissionsAny: string[] } | { permissionsAll: string[] } {
   return section.requireAll ? { permissionsAll: [...section.permissions] } : { permissionsAny: [...section.permissions] }

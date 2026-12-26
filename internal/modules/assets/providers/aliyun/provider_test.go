@@ -14,10 +14,14 @@ import (
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 )
 
+// fixtureUnit carries an admitted token and sweep time, as the engine passes
+// them, so direct publisher calls have a prune boundary.
 func fixtureUnit(kind string) assetsync.Unit {
-	return assetsync.Unit{Key: kind + "/cn-hangzhou", ResourceType: kind, LocationType: "region", Location: "cn-hangzhou", Region: "cn-hangzhou", Scope: account.Scope{AccountID: 1, CloudKeyID: 1, Provider: "aliyun", ExternalAccountID: "1234567890123456", Enabled: true, Revision: 1}}
+	return assetsync.Unit{Attempt: 1, SweepAt: time.Now().UTC().Truncate(time.Microsecond), Key: kind + "/cn-hangzhou", ResourceType: kind, LocationType: "region", Location: "cn-hangzhou", Region: "cn-hangzhou", Scope: account.Scope{AccountID: 1, CloudKeyID: 1, Provider: "aliyun", ExternalAccountID: "1234567890123456", Enabled: true, Revision: 1}}
 }
 
 func TestFetchCompletesOnlySupportedSuccessfulUnits(t *testing.T) {
@@ -161,6 +165,96 @@ func TestDatabaseAndFirewallFreshIdentityGuardPrecedesProductCalls(t *testing.T)
 			require.Equal(t, errs.CodeAssetsIdentityMismatch, biz.Code)
 			require.False(t, snapshot.Complete)
 			require.Nil(t, snapshot.Publish)
+		})
+	}
+}
+
+// dryRunTx makes a dry-run session look like a transaction to scope locks.
+type dryRunTx struct{ gorm.ConnPool }
+
+func (dryRunTx) Commit() error   { return nil }
+func (dryRunTx) Rollback() error { return nil }
+
+// dryRunTimes runs publish against a dry-run gorm session, which builds every
+// statement without a database, and returns each time value it binds except
+// gorm's own soft-delete timestamp. The scope lock reads a matching account.
+func dryRunTimes(t *testing.T, unit assetsync.Unit, publish func(context.Context, *gorm.DB) (assetsync.Stats, error)) []time.Time {
+	t.Helper()
+	db, err := gorm.Open(postgres.New(postgres.Config{DSN: "host=127.0.0.1 port=1 dbname=dry-run"}), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
+	require.NoError(t, err)
+	var times []time.Time
+	capture := func(tx *gorm.DB) {
+		vars := tx.Statement.Vars
+		if strings.Contains(tx.Statement.SQL.String(), `SET "deleted_at"=$1`) {
+			vars = vars[1:]
+		}
+		for _, v := range vars {
+			switch value := v.(type) {
+			case time.Time:
+				times = append(times, value)
+			case *time.Time:
+				if value != nil {
+					times = append(times, *value)
+				}
+			}
+		}
+	}
+	scope := unit.Scope
+	lockAccount := func(tx *gorm.DB) {
+		capture(tx)
+		if row, ok := tx.Statement.Dest.(*models.CloudAccount); ok {
+			*row = models.CloudAccount{ID: scope.AccountID, Provider: scope.Provider, ProjectID: scope.ProjectID, CloudKeyID: scope.CloudKeyID, ExternalAccountID: scope.ExternalAccountID, ScopeRevision: scope.Revision, Enabled: true, EnabledRegions: models.StringArray{unit.Region}}
+		}
+	}
+	callbacks := db.Callback()
+	require.NoError(t, callbacks.Create().After("gorm:create").Register("test:capture_create", capture))
+	require.NoError(t, callbacks.Query().After("gorm:query").Register("test:capture_query", lockAccount))
+	require.NoError(t, callbacks.Update().After("gorm:update").Register("test:capture_update", capture))
+	require.NoError(t, callbacks.Delete().After("gorm:delete").Register("test:capture_delete", capture))
+	require.NoError(t, callbacks.Raw().After("gorm:raw").Register("test:capture_raw", capture))
+	require.NoError(t, callbacks.Row().After("gorm:row").Register("test:capture_row", capture))
+	tx := db.Session(&gorm.Session{})
+	tx.Statement.ConnPool = dryRunTx{db.ConnPool}
+	_, err = publish(context.Background(), tx)
+	require.NoError(t, err)
+	return times
+}
+
+// requireFencedSweep asserts Fetch copied the admitted token and sweep time
+// and that its publisher binds no time other than that sweep time.
+func requireFencedSweep(t *testing.T, unit assetsync.Unit, snapshot assetsync.Snapshot) {
+	t.Helper()
+	require.Equal(t, unit.Attempt, snapshot.Attempt)
+	require.True(t, unit.SweepAt.Equal(snapshot.SweepAt))
+	times := dryRunTimes(t, unit, snapshot.Publish)
+	require.NotEmpty(t, times, "the publisher prunes by its sweep start")
+	for _, bound := range times {
+		require.True(t, bound.Equal(unit.SweepAt), "publisher bound %s, want the fenced sweep %s", bound, unit.SweepAt)
+	}
+}
+
+// fencedSweepAt is far from the host clock, so any time.Now() is detected.
+var fencedSweepAt = time.Date(2001, 2, 3, 4, 5, 6, 789012000, time.UTC)
+
+func TestFetchUsesFencedSweep(t *testing.T) {
+	for _, kind := range []string{"instance", "network", "database", "security_group"} {
+		t.Run(kind, func(t *testing.T) {
+			var transport http.RoundTripper
+			switch kind {
+			case "instance":
+				transport = instanceFixture(t, nil)
+			case "network":
+				transport = networkFixture(t, nil)
+			case "database":
+				transport = databaseFixture(t, nil)
+			default:
+				transport = firewallFixture(t, nil)
+			}
+			unit := fixtureUnit(kind)
+			unit.Attempt, unit.SweepAt = 41, fencedSweepAt
+			snapshot, err := New(Options{Transport: transport}).Fetch(context.Background(), unit, fixtureKey())
+			require.NoError(t, err)
+			requireFencedSweep(t, unit, snapshot)
 		})
 	}
 }

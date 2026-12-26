@@ -60,7 +60,8 @@
     "password": "Password",
     "login": "Sign in",
     "invalid_credentials": "Invalid username or password",
-    "account_disabled": "This account is disabled. Contact an administrator."
+    "account_disabled": "This account is disabled. Contact an administrator.",
+    "rate_limited": "Too many sign-in attempts. Wait a moment and try again."
   },
   "profile": {
     "title": "Profile",
@@ -124,6 +125,7 @@
     "43208": "Asset collection failed",
     "43209": "Verified provider identity does not match this cloud account",
     "43210": "Cloud API returned an unexpected response",
+    "43211": "Sync run interrupted",
     "46001": "A user group with this code already exists",
     "46101": "Data policy target cloud account not found",
     "46102": "Data policy subject not found"
@@ -165,6 +167,8 @@
     "assets_group": "Assets",
     "assets": {
       "inventory": "Inventory",
+      "sync_center": "Sync Center",
+      "sync_rounds": "Sync Rounds",
       "cloud_accounts": "Cloud Accounts",
       "instances": "Instances",
       "vpcs": "VPCs",
@@ -342,8 +346,6 @@
       "regions": "Regions",
       "enabled": "Enabled",
       "description": "Description",
-      "last_sync_at": "Last sync",
-      "last_sync_status": "Last status",
       "actions": {
         "create": "New cloud account",
         "edit": "Edit",
@@ -359,6 +361,10 @@
       "load_regions": "Load regions",
       "external_account_id": "External identity",
       "scope_revision": "Scope revision"
+    },
+    "cloud_accounts": {
+      "latest_run": "Latest run",
+      "latest_status": "Latest status"
     },
     "resource": {
       "instance": {
@@ -444,6 +450,9 @@
       }
     },
     "sync": {
+      "history_errors": {
+        "43101": "Sync attempt rejected because it was stale or its order was unclear"
+      },
       "title": "Sync Runs",
       "started_at": "Started",
       "finished_at": "Finished",
@@ -463,6 +472,13 @@
       },
       "run_status": {
         "running": "Running",
+        "success": "Success",
+        "failed": "Failed",
+        "skipped": "Skipped"
+      },
+      "run_state": {
+        "running": "Running",
+        "interrupted": "Interrupted",
         "success": "Success",
         "failed": "Failed",
         "skipped": "Skipped"
@@ -491,7 +507,8 @@
       "partial": "Asset snapshot is incomplete",
       "api_disabled": "Cloud API is not enabled",
       "other": "Asset collection failed",
-      "identity_mismatch": "Verified provider identity does not match this cloud account"
+      "identity_mismatch": "Verified provider identity does not match this cloud account",
+      "interrupted": "Sync run interrupted"
     },
     "filters": {
       "provider": "Provider",
@@ -738,6 +755,71 @@
       "planning_banner": "{account}: {message}",
       "planning_banner_code": "{account}: {message} ({code})",
       "error_code": "code {code}"
+    },
+    "sync_rounds": {
+      "not_found": "This round does not exist or is no longer visible",
+      "round": "Round",
+      "round_title": "Round #{id}",
+      "round_chip": "Round #{id}",
+      "round_chip_clear": "Show all runs",
+      "details": "Details",
+      "view_runs": "View runs",
+      "state_label": "State",
+      "coverage": "Coverage",
+      "close_reason": "Close reason",
+      "planning": "Scope planning",
+      "scope_revision": "Scope revision",
+      "revision_changed": "{round} (current {current})",
+      "note": "Note",
+      "run_id": "Run",
+      "filter": {
+        "state": "State",
+        "latest": "Latest per account"
+      },
+      "state": {
+        "legacy": "Recorded before rounds",
+        "skipped": "Skipped",
+        "planning": "Planning",
+        "planning_interrupted": "Planning interrupted",
+        "planning_failed": "Planning failed",
+        "running": "Running",
+        "complete": "Complete",
+        "partial": "Partial"
+      },
+      "close_reasons": {
+        "completed": "All planned units ran",
+        "stopped_identity": "Stopped: the cloud account identity changed",
+        "stopped_deadline": "Stopped: the sync time limit was reached",
+        "stopped_canceled": "Stopped: the sync was canceled",
+        "stopped_error": "Stopped after an error",
+        "planning_failed": "Scope planning failed",
+        "skipped": "Skipped",
+        "expired": "Expired without finishing",
+        "unknown": "Unknown reason"
+      },
+      "unit_state": {
+        "ok": "OK",
+        "empty": "Empty",
+        "failed": "Failed",
+        "running": "Running",
+        "interrupted": "Interrupted",
+        "pending": "Pending",
+        "omitted": "Not run"
+      },
+      "unit_note": {
+        "pending": "Waiting to run in this round",
+        "omitted": {
+          "completed": "Left out when the round finished",
+          "stopped_identity": "Cloud account identity changed",
+          "stopped_deadline": "Time limit reached",
+          "stopped_canceled": "Sync was canceled",
+          "stopped_error": "An earlier error ended the round",
+          "planning_failed": "Scope planning failed",
+          "skipped": "Round was skipped",
+          "expired": "Round expired before it ran",
+          "unknown": "Unknown reason"
+        }
+      }
     }
   },
   "form": {
@@ -1606,9 +1688,14 @@
     },
     "unavailable": "Unavailable",
     "summary": {
-      "synced": "Inventory last synced {time}",
-      "failed": "The latest inventory sync failed {time}",
-      "running": "An inventory sync is running",
+      "synced": "Synced {time}",
+      "partial": "Partially synced: {n} account incomplete | Partially synced: {n} accounts incomplete",
+      "failed": "Sync failed for 1 account | Sync failed for {n} accounts",
+      "legacy": "Unknown (recorded before rounds)",
+      "prior_revision": "Scope changed, not yet synced",
+      "missing": "Never synced in retention",
+      "running": "Running ({x} / {y} units)",
+      "planning": "Planning",
       "no_visible_runs": "No visible sync runs"
     },
     "map": {

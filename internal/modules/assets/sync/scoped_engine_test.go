@@ -102,7 +102,7 @@ func TestScopedIdentityFirstPinRefreshesUnitsThenMismatchStopsFetch(t *testing.T
 		require.Equal(t, identity, unit.Scope.ExternalAccountID)
 		require.Equal(t, "aliyun", key.Provider)
 		return Snapshot{Complete: true, Publish: func(ctx context.Context, tx *gorm.DB) (Stats, error) {
-			err := tx.WithContext(ctx).Create(&models.AliyunInstance{CloudAccountID: unit.Scope.AccountID, Region: unit.Region, InstanceID: "new", LastSeenAt: time.Now()}).Error
+			err := tx.WithContext(ctx).Create(&models.AliyunInstance{CloudAccountID: unit.Scope.AccountID, Region: unit.Region, InstanceID: "new", LastSeenAt: unit.SweepAt}).Error
 			return Stats{Seen: 1}, err
 		}}, nil
 	}}
@@ -350,11 +350,12 @@ func TestPublishSnapshotReturnsZeroStatsAfterRollback(t *testing.T) {
 	gdb, row := setupScopedAccount(t)
 	unit := regionUnit("instance", "us-east-1")
 	unit.Scope = account.CaptureScope(*row)
-	stats, err := PublishSnapshot(context.Background(), gdb, unit, Snapshot{Complete: true, Publish: func(ctx context.Context, tx *gorm.DB) (Stats, error) {
-		err := tx.WithContext(ctx).Create(&models.AWSInstance{CloudAccountID: row.ID, Region: unit.Region, InstanceID: "rollback", LastSeenAt: time.Now()}).Error
+	unit, settlement := admitTestUnit(t, gdb, unit)
+	stats, err := PublishSnapshot(context.Background(), gdb, PublishDeps{Runs: runs.NewRepo(gdb)}, unit, Snapshot{Complete: true, Attempt: unit.Attempt, SweepAt: unit.SweepAt, Publish: func(ctx context.Context, tx *gorm.DB) (Stats, error) {
+		err := tx.WithContext(ctx).Create(&models.AWSInstance{CloudAccountID: row.ID, Region: unit.Region, InstanceID: "rollback", LastSeenAt: unit.SweepAt}).Error
 		require.NoError(t, err)
 		return Stats{Seen: 99, SoftDeleted: 8}, errors.New("rollback")
-	}})
+	}}, settlement)
 	require.Error(t, err)
 	require.Equal(t, Stats{}, stats)
 	var count int64

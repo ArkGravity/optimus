@@ -26,16 +26,18 @@ func TestRepoInsertFinishAndPrune(t *testing.T) {
 	account := dbtest.SeedCloudAccount(t, gdb, key.ID, "runs-account", "us-east-1")
 	repo := NewRepo(gdb)
 
-	id, err := repo.Insert(context.Background(), InsertRequest{
+	head, err := repo.InsertPlanning(context.Background(), PlanningRequest{
 		CloudAccountID: account.ID,
-		Region:         "us-east-1",
-		ResourceType:   "instance",
+		Provider:       "aws",
+		ScopeRevision:  1,
 		Trigger:        "test",
+		Timeout:        15 * time.Minute,
 	})
 	require.NoError(t, err)
+	id := head.ID
 	require.NotZero(t, id)
 
-	require.NoError(t, repo.Finish(context.Background(), id, FinishRequest{
+	require.NoError(t, finishForTest(t, gdb, id, FinishRequest{
 		Status:           "success",
 		ItemsSeen:        2,
 		ItemsSoftDeleted: 1,
@@ -45,16 +47,26 @@ func TestRepoInsertFinishAndPrune(t *testing.T) {
 	require.NotNil(t, row.FinishedAt)
 	require.Equal(t, "success", row.Status)
 	require.Equal(t, "aws", row.Provider)
-	require.Equal(t, "region", row.LocationType)
-	require.Equal(t, "us-east-1", row.Location)
+	require.Equal(t, "global", row.LocationType)
+	require.Equal(t, "global", row.Location)
 	require.EqualValues(t, 1, row.ScopeRevision)
 	require.EqualValues(t, 2, row.ItemsSeen)
 	require.EqualValues(t, 1, row.ItemsSoftDeleted)
-	require.Error(t, repo.Finish(context.Background(), id, FinishRequest{Status: "failed"}))
-	require.Error(t, repo.Finish(context.Background(), id+999, FinishRequest{Status: "failed"}))
+	require.Error(t, finishForTest(t, gdb, id, FinishRequest{Status: "failed"}))
+	require.Error(t, finishForTest(t, gdb, id+999, FinishRequest{Status: "failed"}))
 
-	require.NoError(t, gdb.Model(&row).Update("started_at", time.Now().AddDate(0, 0, -31)).Error)
+	// Only closed rounds are pruned, by DB time.
+	require.NoError(t, gdb.Exec(`UPDATE assets_sync_runs SET started_at = clock_timestamp() - interval '31 days' WHERE id = ?`, id).Error)
 	pruned, err := repo.Prune(context.Background(), 30)
+	require.NoError(t, err)
+	require.Zero(t, pruned, "an open round is never pruned")
+	require.NoError(t, gdb.Exec(`UPDATE assets_sync_runs SET closed_at = clock_timestamp(), close_reason = 'completed' WHERE id = ?`, id).Error)
+	pruned, err = repo.Prune(context.Background(), 30)
+	require.NoError(t, err)
+	require.Zero(t, pruned, "the account's latest head is never pruned")
+	_, err = repo.InsertPlanning(context.Background(), PlanningRequest{CloudAccountID: account.ID, Provider: "aws", ScopeRevision: 1, Trigger: "test", Timeout: 15 * time.Minute})
+	require.NoError(t, err)
+	pruned, err = repo.Prune(context.Background(), 30)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, pruned)
 }
@@ -66,33 +78,36 @@ func TestRepoScopeDefaultsUseAuthoritativeDeletedAccountAndFilters(t *testing.T)
 	account := dbtest.SeedCloudAccount(t, gdb, key.ID, "scope-default-account", "us-east-1")
 	require.NoError(t, gdb.Model(account).Updates(map[string]any{"provider": "aliyun", "scope_revision": 7}).Error)
 	repo := NewRepo(gdb)
-	id, err := repo.Insert(context.Background(), InsertRequest{CloudAccountID: account.ID, Region: "us-east-1", ResourceType: "instance", Trigger: "test"})
+	head, err := repo.InsertPlanning(context.Background(), PlanningRequest{CloudAccountID: account.ID, Provider: "aliyun", ScopeRevision: 7, Trigger: "test", Timeout: 15 * time.Minute})
 	require.NoError(t, err)
-	require.NoError(t, repo.Finish(context.Background(), id, FinishRequest{Status: "skipped"}))
-	items, total, err := repo.List(context.Background(), scope.System(), ListFilter{Provider: "aliyun", LocationType: "region", Location: "us-east-1", Page: 1, Size: 20})
+	require.NoError(t, finishForTest(t, gdb, head.ID, FinishRequest{Status: "skipped"}))
+	page, err := repo.List(context.Background(), scope.System(), ListFilter{Provider: "aliyun", LocationType: "global", Location: "global", Page: 1, Size: 20})
 	require.NoError(t, err)
+	items, total := page.Items, page.Total
 	require.EqualValues(t, 1, total)
 	require.Len(t, items, 1)
 	require.Equal(t, "aliyun", items[0].Provider)
 	require.EqualValues(t, 7, items[0].ScopeRevision)
-	// Insert still reads authoritative metadata from a deleted account, but
-	// reads hide the deleted account's runs.
+	// A head can still be written for a deleted account, but reads hide the
+	// deleted account's runs. Provider and scope revision are the request's
+	// own: their authority is account.CaptureScope in the engine, taken from
+	// the row the worker loaded, so the repo no longer reads them back.
 	require.NoError(t, gdb.Delete(account).Error)
-	late, err := repo.Insert(context.Background(), InsertRequest{CloudAccountID: account.ID, Region: "us-east-1", ResourceType: "network", Trigger: "test"})
+	late, err := repo.InsertPlanning(context.Background(), PlanningRequest{CloudAccountID: account.ID, Provider: "aliyun", ScopeRevision: 7, Trigger: "test", Timeout: 15 * time.Minute})
 	require.NoError(t, err)
 	var lateRow models.AssetsSyncRun
-	require.NoError(t, gdb.First(&lateRow, late).Error)
-	require.Equal(t, "aliyun", lateRow.Provider)
-	require.EqualValues(t, 7, lateRow.ScopeRevision)
-	items, total, err = repo.List(context.Background(), scope.System(), ListFilter{Page: 1, Size: 20})
+	require.NoError(t, gdb.First(&lateRow, late.ID).Error)
+	page, err = repo.List(context.Background(), scope.System(), ListFilter{Page: 1, Size: 20})
 	require.NoError(t, err)
+	items, total = page.Items, page.Total
 	require.Zero(t, total)
 	require.Empty(t, items)
 	require.NoError(t, gdb.Unscoped().Model(account).Update("deleted_at", nil).Error)
-	for _, filter := range []ListFilter{{Provider: "aws"}, {LocationType: "global"}, {Location: "other"}} {
+	for _, filter := range []ListFilter{{Provider: "aws"}, {LocationType: "region"}, {Location: "other"}} {
 		filter.Page, filter.Size = 1, 20
-		items, total, err := repo.List(context.Background(), scope.System(), filter)
+		page, err := repo.List(context.Background(), scope.System(), filter)
 		require.NoError(t, err)
+		items, total := page.Items, page.Total
 		require.Zero(t, total)
 		require.Empty(t, items)
 	}
@@ -120,10 +135,11 @@ func TestRepoListFiltersOrdersPaginatesAndJoinsAccountName(t *testing.T) {
 
 	repo := NewRepo(gdb)
 	startedAfter := base.Add(time.Minute)
-	items, total, err := repo.List(context.Background(), scope.System(), ListFilter{
+	page, err := repo.List(context.Background(), scope.System(), ListFilter{
 		AccountID: first.ID, ResourceType: "instance", Status: "success", StartedAfter: &startedAfter, Page: 1, Size: 1,
 	})
 	require.NoError(t, err)
+	items, total := page.Items, page.Total
 	require.EqualValues(t, 2, total)
 	require.Len(t, items, 1)
 	require.Equal(t, tied.ID, items[0].ID)
@@ -141,16 +157,18 @@ func TestRepoListFiltersOrdersPaginatesAndJoinsAccountName(t *testing.T) {
 	}
 	for _, test := range filterCases {
 		t.Run(test.name, func(t *testing.T) {
-			filtered, filteredTotal, listErr := repo.List(context.Background(), scope.System(), test.filter)
+			page, listErr := repo.List(context.Background(), scope.System(), test.filter)
 			require.NoError(t, listErr)
+			filtered, filteredTotal := page.Items, page.Total
 			require.EqualValues(t, 1, filteredTotal)
 			require.Len(t, filtered, 1)
 			require.Equal(t, test.wantID, filtered[0].ID)
 		})
 	}
 
-	items, total, err = repo.List(context.Background(), scope.System(), ListFilter{AccountID: first.ID, Page: 1, Size: 20})
+	page, err = repo.List(context.Background(), scope.System(), ListFilter{AccountID: first.ID, Page: 1, Size: 20})
 	require.NoError(t, err)
+	items, total = page.Items, page.Total
 	require.EqualValues(t, 4, total)
 	require.Len(t, items, 4)
 	require.Equal(t, []uint64{rows[2].ID, tied.ID, rows[1].ID, rows[0].ID}, []uint64{
@@ -165,11 +183,13 @@ func TestRepoListHidesSoftDeletedAccountRuns(t *testing.T) {
 	key := dbtest.SeedCloudKey(t, gdb, "deleted-key")
 	account := dbtest.SeedCloudAccount(t, gdb, key.ID, "deleted-account", "us-east-1")
 	repo := NewRepo(gdb)
-	id, err := repo.Insert(context.Background(), InsertRequest{CloudAccountID: account.ID, Region: "us-east-1", ResourceType: "instance", Trigger: "test"})
+	head, err := repo.InsertPlanning(context.Background(), PlanningRequest{CloudAccountID: account.ID, Provider: "aws", ScopeRevision: 1, Trigger: "test", Timeout: 15 * time.Minute})
 	require.NoError(t, err)
+	id := head.ID
 	require.NoError(t, gdb.Delete(account).Error)
-	items, total, err := repo.List(context.Background(), scope.System(), ListFilter{Page: 1, Size: 20})
+	page, err := repo.List(context.Background(), scope.System(), ListFilter{Page: 1, Size: 20})
 	require.NoError(t, err)
+	items, total := page.Items, page.Total
 	require.Zero(t, total)
 	require.Empty(t, items)
 	var count int64
@@ -188,14 +208,15 @@ func TestRepoListCountAndPageShareSnapshot(t *testing.T) {
 	var fired atomic.Bool
 	require.NoError(t, gdb.Callback().Query().After("gorm:query").Register("test:after_first_count", func(tx *gorm.DB) {
 		if strings.Contains(strings.ToLower(tx.Statement.SQL.String()), "count(") && fired.CompareAndSwap(false, true) {
-			_, err := repo.Insert(context.Background(), InsertRequest{
-				CloudAccountID: account.ID, Region: "us-east-1", ResourceType: "instance", Trigger: "test",
+			_, err := repo.InsertPlanning(context.Background(), PlanningRequest{
+				CloudAccountID: account.ID, Provider: "aws", ScopeRevision: 1, Trigger: "test", Timeout: 15 * time.Minute,
 			})
 			require.NoError(t, err)
 		}
 	}))
-	items, total, err := repo.List(context.Background(), scope.System(), ListFilter{Page: 1, Size: 20})
+	page, err := repo.List(context.Background(), scope.System(), ListFilter{Page: 1, Size: 20})
 	require.NoError(t, err)
+	items, total := page.Items, page.Total
 	require.True(t, fired.Load())
 	require.Equal(t, int64(len(items)), total, "total and page disagree")
 	require.Zero(t, total)

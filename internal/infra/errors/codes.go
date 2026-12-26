@@ -85,6 +85,9 @@ const (
 	CodeAssetsIdentityMismatch Code = 43209
 	// The cloud API answered, but its response failed local validation.
 	CodeAssetsUnexpectedResponse Code = 43210
+	// A sync run expired before it was finalised. Stored on runs only, never
+	// returned as an API error.
+	CodeAssetsInterrupted Code = 43211
 
 	// 43001-43099 cloud account / domain
 	CodeAssetsCloudAccountInUse        Code = 43001 // cloudkey delete blocked: referenced by CloudAccount

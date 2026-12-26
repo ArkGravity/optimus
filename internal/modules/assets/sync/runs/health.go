@@ -2,7 +2,6 @@ package runs
 
 import (
 	"context"
-	"database/sql"
 	"math"
 	"strings"
 	"time"
@@ -18,14 +17,13 @@ import (
 var healthBetweenReads func()
 
 type healthRepository interface {
-	Health(context.Context, scope.Grants, HealthFilter, time.Duration) ([]HealthItem, int64, []PlanningItem, error)
+	Health(context.Context, scope.Grants, HealthFilter) (*HealthPage, error)
 }
 
-// WithHealth enables the sync health read. runningBound is the age after
-// which a still-running run is reported as interrupted.
-func (s *Service) WithHealth(repo healthRepository, runningBound time.Duration) *Service {
+// WithHealth enables the sync health read. States follow the repository's
+// expiry rule (expires_at, or its legacy bound for rows without one).
+func (s *Service) WithHealth(repo healthRepository) *Service {
 	s.health = repo
-	s.runningBound = runningBound
 	return s
 }
 
@@ -37,17 +35,18 @@ func (s *Service) Health(ctx context.Context, q HealthQuery) (*HealthResponse, e
 	if s.health == nil {
 		return nil, apperr.New(apperr.CodeInternal, "common.internal", "sync health is not available")
 	}
-	items, total, planning, err := s.health.Health(ctx, scope.FromContext(ctx), filter, s.runningBound)
+	page, err := s.health.Health(ctx, scope.FromContext(ctx), filter)
 	if err != nil {
 		return nil, apperr.Wrap(err, apperr.CodeDBError, "common.database_error", "database operation failed")
 	}
-	if items == nil {
-		items = []HealthItem{}
+	resp := &HealthResponse{Items: page.Items, Total: page.Total, Planning: page.Planning, AsOf: page.AsOf}
+	if resp.Items == nil {
+		resp.Items = []HealthItem{}
 	}
-	if planning == nil {
-		planning = []PlanningItem{}
+	if resp.Planning == nil {
+		resp.Planning = []PlanningItem{}
 	}
-	return &HealthResponse{Items: items, Total: total, Planning: planning}, nil
+	return resp, nil
 }
 
 func validateHealthQuery(q HealthQuery) (HealthFilter, error) {
@@ -85,11 +84,17 @@ func validateHealthQuery(q HealthQuery) (HealthFilter, error) {
 // whole. A unit is (account, resource_type, location_type, location) at the
 // account's current scope_revision; skipped and planning runs never form one.
 // Units, their count and the planning array are read in one read-only
-// REPEATABLE READ transaction, with transaction_timestamp() as the time base.
-func (r *Repo) Health(ctx context.Context, g scope.Grants, f HealthFilter, runningBound time.Duration) ([]HealthItem, int64, []PlanningItem, error) {
+// REPEATABLE READ transaction and derived at one bound as_of. A caller who
+// reads no account whole gets an empty page whose as_of is the database
+// clock, without any data query.
+func (r *Repo) Health(ctx context.Context, g scope.Grants, f HealthFilter) (*HealthPage, error) {
 	readable, readableArgs := g.WholeAccountReadPredicate("a.id")
 	if readable == "FALSE" {
-		return []HealthItem{}, 0, []PlanningItem{}, nil
+		now, err := r.Now(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return &HealthPage{Items: []HealthItem{}, Planning: []PlanningItem{}, AsOf: now}, nil
 	}
 	accountWhere := []string{"a.deleted_at IS NULL", readable}
 	accountArgs := append([]any{}, readableArgs...)
@@ -102,34 +107,26 @@ func (r *Repo) Health(ctx context.Context, g scope.Grants, f HealthFilter, runni
 		accountArgs = append(accountArgs, f.Provider)
 	}
 	accountSQL := strings.Join(accountWhere, " AND ")
-	boundSecs := runningBound.Seconds()
 
-	var (
-		items    []HealthItem
-		total    int64
-		planning []PlanningItem
-	)
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	page := &HealthPage{}
+	asOf, err := r.readTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
 		var err error
-		items, total, err = healthUnits(tx, accountSQL, accountArgs, f, boundSecs)
+		page.Items, page.Total, err = r.healthUnits(tx, accountSQL, accountArgs, f, atValue(asOf))
 		if err != nil {
 			return err
 		}
 		if healthBetweenReads != nil {
 			healthBetweenReads()
 		}
-		planning, err = healthPlanning(tx, accountSQL, accountArgs, boundSecs)
+		page.Planning, err = r.healthPlanning(tx, accountSQL, accountArgs, atValue(asOf))
 		return err
-	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	})
 	if err != nil {
-		return nil, 0, nil, err
+		return nil, err
 	}
-	return items, total, planning, nil
+	page.AsOf = asOf
+	return page, nil
 }
-
-// runningStateSQL maps a run's status to running or interrupted by age; callers
-// handle success and failed first.
-const runningStateSQL = "CASE WHEN %s.started_at > transaction_timestamp() - make_interval(secs => ?) THEN 'running' ELSE 'interrupted' END"
 
 type healthUnitRow struct {
 	CloudAccountID          uint64
@@ -152,14 +149,15 @@ type healthUnitRow struct {
 	SuccessItemsSoftDeleted *int64
 }
 
-func healthUnits(tx *gorm.DB, accountSQL string, accountArgs []any, f HealthFilter, boundSecs float64) ([]HealthItem, int64, error) {
+func (r *Repo) healthUnits(tx *gorm.DB, accountSQL string, accountArgs []any, f HealthFilter, at sqlAt) ([]HealthItem, int64, error) {
 	runWhere := "r.status <> 'skipped' AND r.resource_type <> 'planning'"
 	args := append([]any{}, accountArgs...)
 	if f.ResourceType != "" {
 		runWhere += " AND r.resource_type = ?"
 		args = append(args, f.ResourceType)
 	}
-	args = append(args, boundSecs)
+	interrupted, interruptedArgs := r.interruptedSQL("t", at)
+	args = append(args, interruptedArgs...)
 	unitsCTE := `
 WITH cur AS (
   SELECT r.*, a.name AS cloud_account_name, a.provider AS account_provider
@@ -185,8 +183,9 @@ WITH cur AS (
     s.items_seen AS success_items_seen, s.items_softdeleted AS success_items_soft_deleted,
     CASE WHEN t.status = 'success' AND t.items_seen > 0 THEN 'ok'
          WHEN t.status = 'success' THEN 'empty'
+         WHEN ` + interrupted + ` THEN 'interrupted'
          WHEN t.status = 'failed' THEN 'failed'
-         ELSE ` + strings.Replace(runningStateSQL, "%s", "t", 1) + ` END AS state
+         ELSE 'running' END AS state
   FROM attempt t
   LEFT JOIN success s USING (cloud_account_id, resource_type, location_type, location)
 )`
@@ -236,8 +235,9 @@ LIMIT ? OFFSET ?`, pageArgs...).Scan(&rows).Error
 	return items, total, nil
 }
 
-func healthPlanning(tx *gorm.DB, accountSQL string, accountArgs []any, boundSecs float64) ([]PlanningItem, error) {
-	args := append([]any{boundSecs}, accountArgs...)
+func (r *Repo) healthPlanning(tx *gorm.DB, accountSQL string, accountArgs []any, at sqlAt) ([]PlanningItem, error) {
+	interrupted, args := r.interruptedSQL("r", at)
+	args = append(args, accountArgs...)
 	var rows []PlanningItem
 	err := tx.Raw(`
 SELECT * FROM (
@@ -245,8 +245,9 @@ SELECT * FROM (
     r.cloud_account_id, a.name AS cloud_account_name, a.provider, r.scope_revision,
     r.id AS run_id, r.started_at, r.finished_at, r.status,
     CASE WHEN r.status = 'success' THEN 'planned'
+         WHEN `+interrupted+` THEN 'interrupted'
          WHEN r.status = 'failed' THEN 'failed'
-         ELSE `+strings.Replace(runningStateSQL, "%s", "r", 1)+` END AS state,
+         ELSE 'running' END AS state,
     CASE WHEN r.status = 'failed' THEN r.error_code END AS error_code
   FROM assets_sync_runs r
   JOIN cloud_accounts a ON a.id = r.cloud_account_id AND r.scope_revision = a.scope_revision

@@ -5,6 +5,7 @@
       <p v-if="syncSummary" class="overview-sub" :class="`overview-sub--${syncSummary.tone}`">
         <span class="status-dot" aria-hidden="true" />
         {{ syncSummary.text }}
+        <span v-if="syncSummary.progress" class="overview-progress">{{ syncSummary.progress }}</span>
       </p>
     </header>
 
@@ -66,20 +67,24 @@
       <section v-if="showRuns" class="feed" aria-labelledby="runs-title">
         <header class="feed-head">
           <h2 id="runs-title" class="section-title">{{ $t('dashboard.feeds.runs.title') }}</h2>
-          <router-link class="feed-more" to="/assets/inventory/sync-runs">{{ $t('dashboard.feeds.view_all') }}</router-link>
+          <router-link class="feed-more" to="/assets/sync/runs">{{ $t('dashboard.feeds.view_all') }}</router-link>
         </header>
         <p v-if="runs === null" class="feed-empty">{{ $t('dashboard.unavailable') }}</p>
         <p v-else-if="runs && !runs.length" class="feed-empty">{{ $t('dashboard.feeds.runs.empty') }}</p>
         <ul v-else-if="runs" class="feed-list">
           <li v-for="run in runs" :key="run.id" class="feed-row">
-            <span class="status-dot" :class="`status-dot--${run.status}`" :title="$t(`assets.sync.run_status.${run.status}`)" />
+            <!-- The dot only repeats the state named in text next to the time. -->
+            <span class="status-dot" :class="`status-dot--${run.state}`" aria-hidden="true" />
             <span class="feed-main">
               <span class="feed-primary">{{ run.cloud_account_name || `#${run.cloud_account_id}` }}</span>
               <span class="feed-secondary">
                 {{ $t(`assets.sync.resource_types.${run.resource_type}`) }}<template v-if="run.location || run.region">, {{ run.location || run.region }}</template>
               </span>
             </span>
-            <time class="feed-time" :datetime="run.started_at" :title="absolute(run.started_at)">{{ ago(run.started_at) }}</time>
+            <span class="feed-end">
+              <span class="feed-state" :class="`feed-state--${run.state}`">{{ $t(`assets.sync.run_state.${run.state}`) }}</span>
+              <time class="feed-time" :datetime="run.started_at" :title="absolute(run.started_at)">{{ ago(run.started_at) }}</time>
+            </span>
           </li>
         </ul>
       </section>
@@ -121,11 +126,12 @@ import type { AssetsScopeApi } from '@/api/assets/scope'
 import type { AssetsSyncApi } from '@/api/assets/sync'
 import type { AuditApi } from '@/api/audit'
 import type { AuditLogEntry } from '@/types/api'
-import type { SyncRunSummary } from '@/types/assets'
+import type { SyncRoundSummary, SyncRunSummary } from '@/types/assets'
 import {
   columnLive, loadCounts, nodes, nodeState, visibleLanes,
   type Counts, type EstateApis, type LaneKey, type NodeKey,
 } from './estate'
+import { runningKey, runningParams, summaryTone } from './sync-summary'
 import { formatDateTime } from '@/utils/date-time'
 import { canOpenSection } from '@/utils/section-access'
 import { syncRunsSection } from '@/views/assets/sections'
@@ -170,6 +176,7 @@ const nodeIcons: Record<NodeKey, Component> = {
 const counts = ref<Counts>({})
 // undefined = loading; null = the request failed.
 const runs = ref<SyncRunSummary[] | null>()
+const roundSummary = ref<SyncRoundSummary | null>()
 const activity = ref<AuditLogEntry[] | null>()
 // The caller's asset data-scope families; null while unknown (not needed,
 // loading or failed), which keeps the default hints.
@@ -188,17 +195,18 @@ const mapLanes = computed(() => visibleLanes(auth.permissions))
 const showRuns = computed(() => canOpenSection(syncRunsSection, auth.permissions))
 const showActivity = computed(() => auth.permissions.includes('system:audit:read'))
 
-// One sentence about inventory freshness, from the newest sync run.
+// One sentence about inventory freshness from the scoped round summary; the
+// raw feed never decides it. Running progress is shown next to, never
+// instead of, a terminal tone that outranks it.
 const syncSummary = computed(() => {
-  if (!showRuns.value || !runs.value) return null
-  const latest = runs.value[0]
-  // Only runs the caller may see are listed, so an empty list says nothing
-  // about whether the inventory was ever synced.
-  if (!latest) return { tone: 'idle', text: t('dashboard.summary.no_visible_runs') }
-  if (latest.status === 'running') return { tone: 'running', text: t('dashboard.summary.running') }
-  const time = ago(latest.finished_at || latest.started_at)
-  if (latest.status === 'failed') return { tone: 'failed', text: t('dashboard.summary.failed', { time }) }
-  return { tone: 'success', text: t('dashboard.summary.synced', { time }) }
+  if (!showRuns.value || !roundSummary.value) return null
+  const summary = roundSummary.value
+  const { tone, key, params, count } = summaryTone(summary, ago)
+  const progress = tone !== 'running' && summary.running > 0
+    ? t(runningKey(summary), runningParams(summary))
+    : ''
+  const text = count === undefined ? t(key, params ?? {}) : t(key, params ?? {}, count)
+  return { tone, text, progress }
 })
 
 function formatCount(value: number | null | undefined): string {
@@ -216,6 +224,13 @@ async function loadRuns() {
     runs.value = (await syncApi.listRuns({ page: 1, size: FEED_SIZE })).items
   } catch {
     runs.value = null
+  }
+}
+async function loadRoundSummary() {
+  try {
+    roundSummary.value = await syncApi.getRoundSummary()
+  } catch {
+    roundSummary.value = null
   }
 }
 async function loadScope() {
@@ -237,7 +252,10 @@ onMounted(() => {
   const keys = mapLanes.value.flatMap(lane => lane.columns.flat())
   void loadCounts(keys, apis).then(result => { counts.value = result })
   if (keys.some(key => nodes[key].family)) void loadScope()
-  if (showRuns.value) void loadRuns()
+  if (showRuns.value) {
+    void loadRuns()
+    void loadRoundSummary()
+  }
   if (showActivity.value) void loadActivity()
 })
 </script>
@@ -275,6 +293,8 @@ onMounted(() => {
 .overview-sub--success .status-dot { background: var(--ant-color-success); }
 .overview-sub--failed .status-dot { background: var(--ant-color-error); }
 .overview-sub--running .status-dot { background: var(--ant-color-primary); }
+.overview-sub--partial .status-dot { background: var(--ant-color-warning); }
+.overview-sub--unknown .status-dot { background: var(--ant-color-text-quaternary); }
 .overview-sub--idle .status-dot { background: var(--ant-color-text-disabled); }
 
 .status-dot {
@@ -287,6 +307,11 @@ onMounted(() => {
 .status-dot--success { background: var(--ant-color-success); }
 .status-dot--failed { background: var(--ant-color-error); }
 .status-dot--running { background: var(--ant-color-primary); }
+.status-dot--interrupted { background: var(--ant-color-warning); }
+.overview-progress {
+  color: var(--ant-color-text-tertiary);
+  font-size: 13px;
+}
 
 .section-title {
   margin: 0;
@@ -500,6 +525,19 @@ onMounted(() => {
   font-size: 12px;
   color: var(--ant-color-text-tertiary);
 }
+.feed-end {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  align-items: flex-end;
+  line-height: 1.4;
+}
+.feed-state {
+  font-size: 12px;
+  color: var(--ant-color-text-secondary);
+  white-space: nowrap;
+}
+.feed-state--failed { color: var(--ant-color-error); }
 .feed-time {
   flex-shrink: 0;
   font-size: 12px;

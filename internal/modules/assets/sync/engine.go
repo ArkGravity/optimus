@@ -51,6 +51,13 @@ type Engine struct {
 	registry       *Registry
 	accountTimeout time.Duration
 	logger         *slog.Logger
+	// resolveOutcome resolves an unknown publish commit from the attempt's
+	// run row; it defaults to runs.Repo.ResolveUnitOutcome.
+	resolveOutcome func(ctx context.Context, runID uint64, attempt int64) (runs.Resolution, runs.Terminal, error)
+	// reapFn and pruneFn default to the runs repository; unit tests replace
+	// them.
+	reapFn  func(context.Context) (runs.ReapResult, error)
+	pruneFn func(context.Context, int) (int64, error)
 }
 
 // SetLogger enables operator diagnostics for failed sync units. A nil logger
@@ -89,7 +96,7 @@ func (e *Engine) RunAll(ctx context.Context, trigger string) error {
 
 func (e *Engine) RunAccount(ctx context.Context, accountID uint64, trigger string, triggeredBy *uint64) error {
 	if !e.TryLock(accountID) {
-		return e.recordLockedSkip(ctx, accountID, trigger, triggeredBy)
+		return e.recordLockedSkip(ctx, accountID, trigger)
 	}
 	defer e.Unlock(accountID)
 	return e.RunAccountLocked(ctx, accountID, trigger, triggeredBy)
@@ -114,28 +121,47 @@ func (e *Engine) RunAccountLocked(ctx context.Context, accountID uint64, trigger
 	return e.runScopedAccount(ctx, account, trigger, triggeredBy)
 }
 
-func (e *Engine) insertRun(ctx context.Context, accountID uint64, region, resourceType, trigger string, triggeredBy *uint64) (uint64, error) {
-	id, err := e.runs.Insert(ctx, runs.InsertRequest{CloudAccountID: accountID, Region: region, ResourceType: resourceType, Trigger: trigger, TriggeredByUserID: triggeredBy})
-	if err != nil {
-		return 0, safeDatabaseError()
-	}
-	return id, nil
-}
-
-func (e *Engine) finishRun(ctx context.Context, runID uint64, request runs.FinishRequest) error {
-	// The request/fetch context commonly carries the cancellation that caused
-	// the sweep to fail. Finalization gets a small independent budget so a run
-	// does not remain "running" forever after cancellation or timeout.
+// finishContext gives finalisation a small budget independent of the
+// request/fetch context, which commonly carries the cancellation that caused
+// the sweep to fail, so a run does not remain "running" after cancellation.
+func finishContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	base := context.Background()
 	if ctx != nil {
 		base = context.WithoutCancel(ctx)
 	}
-	finishCtx, cancel := context.WithTimeout(base, syncRunFinishTimeout)
-	defer cancel()
-	if err := e.runs.Finish(finishCtx, runID, request); err != nil {
-		return safeDatabaseError()
+	return context.WithTimeout(base, syncRunFinishTimeout)
+}
+
+// beforeFinalise is a test seam, nil in production, called before every
+// failure finalisation of a run (counting finaliser calls).
+var beforeFinalise func(runID uint64)
+
+// finalise runs a guarded finalisation and interprets its outcome. A run
+// that is already final, or belongs to another attempt, is left as stored and
+// only logged; other errors become the safe database error.
+func (e *Engine) finalise(ctx context.Context, runID uint64, finish func(context.Context) (runs.Outcome, error)) (runs.Outcome, error) {
+	if beforeFinalise != nil {
+		beforeFinalise(runID)
 	}
-	return nil
+	finishCtx, cancel := finishContext(ctx)
+	defer cancel()
+	outcome, err := finish(finishCtx)
+	switch {
+	case errors.Is(err, runs.ErrAttemptMismatch):
+		e.logFinalisation(runID, "attempt_mismatch")
+		return runs.OutcomeAlreadyFinal, nil
+	case err != nil:
+		return outcome, safeDatabaseError()
+	case outcome == runs.OutcomeAlreadyFinal:
+		e.logFinalisation(runID, "already_final")
+	}
+	return outcome, nil
+}
+
+func (e *Engine) logFinalisation(runID uint64, reason string) {
+	if e.logger != nil {
+		e.logger.Info("assets.sync.run.finalisation_skipped", "run_id", runID, "reason", reason)
+	}
 }
 
 func safeSyncRunError(cause error) (apperr.Code, string) {
@@ -165,7 +191,9 @@ func safeSyncRunError(cause error) (apperr.Code, string) {
 	return code, message
 }
 
-func (e *Engine) recordLockedSkip(ctx context.Context, accountID uint64, trigger string, triggeredBy *uint64) error {
+// recordLockedSkip records scheduled contention as one terminal skipped
+// round. A missing (or deleted) account records nothing.
+func (e *Engine) recordLockedSkip(ctx context.Context, accountID uint64, trigger string) error {
 	var account models.CloudAccount
 	if err := e.db.WithContext(ctx).First(&account, accountID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -173,19 +201,24 @@ func (e *Engine) recordLockedSkip(ctx context.Context, accountID uint64, trigger
 		}
 		return safeDatabaseError()
 	}
-	region := ""
-	if len(account.EnabledRegions) > 0 {
-		region = account.EnabledRegions[0]
+	if _, err := e.runs.InsertSkippedHead(ctx, runs.SkipRequest{CloudAccountID: account.ID, Provider: account.Provider, ScopeRevision: account.ScopeRevision, Trigger: trigger}); err != nil {
+		return safeDatabaseError()
 	}
-	runID, err := e.insertRun(ctx, accountID, region, "instance", trigger, triggeredBy)
-	if err != nil {
-		return err
-	}
-	return e.finishRun(ctx, runID, runs.FinishRequest{Status: "skipped"})
+	return nil
 }
 
+// PruneSyncRuns reaps expired runs first, so rounds that only expired are
+// closed and become prunable, then prunes whole rounds. A failed reaper pass
+// prunes nothing.
 func (e *Engine) PruneSyncRuns(ctx context.Context, days int) (int64, error) {
-	count, err := e.runs.Prune(ctx, days)
+	if _, err := e.ReapExpiredRuns(ctx); err != nil {
+		return 0, err
+	}
+	prune := e.pruneFn
+	if prune == nil {
+		prune = e.runs.Prune
+	}
+	count, err := prune(ctx, days)
 	if err != nil {
 		return 0, safeDatabaseError()
 	}

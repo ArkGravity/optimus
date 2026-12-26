@@ -60,7 +60,8 @@
     "password": "密码",
     "login": "登录",
     "invalid_credentials": "用户名或密码错误",
-    "account_disabled": "账号已被禁用，请联系管理员"
+    "account_disabled": "账号已被禁用，请联系管理员",
+    "rate_limited": "登录尝试过于频繁，请稍后再试"
   },
   "profile": {
     "title": "个人资料",
@@ -124,6 +125,7 @@
     "43208": "资产采集失败",
     "43209": "已验证的云身份与此云账号不匹配",
     "43210": "云 API 返回了非预期的响应",
+    "43211": "同步运行已中断",
     "46001": "该编码的用户组已存在",
     "46101": "数据策略的目标云账号不存在",
     "46102": "数据策略的授权对象不存在"
@@ -165,6 +167,8 @@
     "assets_group": "资产管理",
     "assets": {
       "inventory": "资产清单",
+      "sync_center": "同步中心",
+      "sync_rounds": "同步轮次",
       "cloud_accounts": "云账号",
       "instances": "实例",
       "vpcs": "VPC",
@@ -342,8 +346,6 @@
       "regions": "区域",
       "enabled": "启用",
       "description": "描述",
-      "last_sync_at": "上次同步",
-      "last_sync_status": "上次状态",
       "actions": {
         "create": "新增云账号",
         "edit": "编辑",
@@ -359,6 +361,10 @@
       "load_regions": "加载地域",
       "external_account_id": "外部身份",
       "scope_revision": "范围版本"
+    },
+    "cloud_accounts": {
+      "latest_run": "最近一次运行",
+      "latest_status": "最近状态"
     },
     "resource": {
       "instance": {
@@ -444,6 +450,9 @@
       }
     },
     "sync": {
+      "history_errors": {
+        "43101": "同步顺序无法确定或本次尝试已过时"
+      },
       "title": "同步运行记录",
       "started_at": "开始时间",
       "finished_at": "结束时间",
@@ -463,6 +472,13 @@
       },
       "run_status": {
         "running": "运行中",
+        "success": "成功",
+        "failed": "失败",
+        "skipped": "跳过"
+      },
+      "run_state": {
+        "running": "运行中",
+        "interrupted": "已中断",
         "success": "成功",
         "failed": "失败",
         "skipped": "跳过"
@@ -491,7 +507,8 @@
       "partial": "资产快照不完整",
       "api_disabled": "云 API 未启用",
       "other": "资产采集失败",
-      "identity_mismatch": "已验证的云身份与此云账号不匹配"
+      "identity_mismatch": "已验证的云身份与此云账号不匹配",
+      "interrupted": "同步运行已中断"
     },
     "filters": {
       "provider": "云服务商",
@@ -738,6 +755,71 @@
       "planning_banner": "{account}：{message}",
       "planning_banner_code": "{account}：{message}（{code}）",
       "error_code": "错误码 {code}"
+    },
+    "sync_rounds": {
+      "not_found": "该同步轮次不存在或已不可见",
+      "round": "轮次",
+      "round_title": "轮次 #{id}",
+      "round_chip": "轮次 #{id}",
+      "round_chip_clear": "显示全部运行记录",
+      "details": "详情",
+      "view_runs": "查看运行记录",
+      "state_label": "状态",
+      "coverage": "覆盖率",
+      "close_reason": "结束原因",
+      "planning": "范围规划",
+      "scope_revision": "范围版本",
+      "revision_changed": "{round}（当前 {current}）",
+      "note": "说明",
+      "run_id": "运行",
+      "filter": {
+        "state": "状态",
+        "latest": "每个账号仅最新"
+      },
+      "state": {
+        "legacy": "轮次功能上线前记录",
+        "skipped": "跳过",
+        "planning": "规划中",
+        "planning_interrupted": "规划已中断",
+        "planning_failed": "规划失败",
+        "running": "运行中",
+        "complete": "完整",
+        "partial": "部分完成"
+      },
+      "close_reasons": {
+        "completed": "所有计划单元均已运行",
+        "stopped_identity": "已停止：云账号身份发生变化",
+        "stopped_deadline": "已停止：达到同步时间上限",
+        "stopped_canceled": "已停止：同步被取消",
+        "stopped_error": "因错误停止",
+        "planning_failed": "范围规划失败",
+        "skipped": "跳过",
+        "expired": "超时未完成",
+        "unknown": "原因未知"
+      },
+      "unit_state": {
+        "ok": "正常",
+        "empty": "为空",
+        "failed": "失败",
+        "running": "运行中",
+        "interrupted": "已中断",
+        "pending": "等待中",
+        "omitted": "未运行"
+      },
+      "unit_note": {
+        "pending": "等待在本轮次中运行",
+        "omitted": {
+          "completed": "轮次结束时未纳入",
+          "stopped_identity": "云账号身份已变化",
+          "stopped_deadline": "已达到同步时间上限",
+          "stopped_canceled": "同步已被取消",
+          "stopped_error": "先前的错误终止了本轮次",
+          "planning_failed": "范围规划失败",
+          "skipped": "本轮次被跳过",
+          "expired": "轮次在运行前已超时",
+          "unknown": "原因未知"
+        }
+      }
     }
   },
   "form": {
@@ -1606,9 +1688,14 @@
     },
     "unavailable": "无法获取",
     "summary": {
-      "synced": "资产清单最近同步于{time}",
-      "failed": "最近一次资产同步失败（{time}）",
-      "running": "资产同步正在进行",
+      "synced": "同步于 {time}",
+      "partial": "部分同步：{n} 个账号未完成",
+      "failed": "同步失败：{n} 个账号",
+      "legacy": "未知（轮次功能启用前的记录）",
+      "prior_revision": "范围已变更，尚未同步",
+      "missing": "保留期内从未同步",
+      "running": "同步中（{x} / {y} 个单元）",
+      "planning": "规划中",
       "no_visible_runs": "暂无可见同步记录"
     },
     "map": {

@@ -80,7 +80,7 @@ func TestMulticloudFreshBaselineAndSeedAcceptance(t *testing.T) {
 				require.NoError(t, err)
 				version, err := goose.GetDBVersion(database)
 				require.NoError(t, err)
-				require.EqualValues(t, 26, version)
+				require.EqualValues(t, 27, version)
 				for table, want := range snapshots {
 					var actual string
 					require.NoError(t, database.QueryRow(fmt.Sprintf(`SELECT row_to_json(r)::text FROM %s r WHERE id=7001`, table)).Scan(&actual))
@@ -146,7 +146,7 @@ func TestMulticloudValidServiceAccountBaselineAcceptance(t *testing.T) {
 	require.NoError(t, runGoose(database, "up"))
 	version, err := goose.GetDBVersion(database)
 	require.NoError(t, err)
-	require.EqualValues(t, 26, version)
+	require.EqualValues(t, 27, version)
 	var stored []byte
 	require.NoError(t, database.QueryRow(`SELECT service_account_json_enc FROM credentials_cloud_keys WHERE id=$1`, id).Scan(&stored))
 	require.Equal(t, sealed, stored)
@@ -194,6 +194,11 @@ func TestFreshBaselinePopulatedDownAndReinitialize(t *testing.T) {
 		`INSERT INTO aws_databases(cloud_account_id,region,db_instance_id,last_seen_at) VALUES ($1,'region-a','db',now())`,
 		`INSERT INTO aws_security_groups(cloud_account_id,region,group_id,last_seen_at) VALUES ($1,'region-a','sg',now())`,
 		`INSERT INTO assets_sync_runs(cloud_account_id,region,resource_type,started_at,status,trigger,provider,location_type,location,scope_revision) VALUES ($1,'region-a','instance',now(),'success','cron','aws','region','region-a',1)`,
+		// A valid 1B round: planning head, two linked unit children, a terminal skipped head.
+		`INSERT INTO assets_sync_runs(cloud_account_id,region,resource_type,started_at,status,trigger,provider,location_type,location,scope_revision,planned_units,round_version,expires_at,closed_at,close_reason) VALUES ($1,'','planning',now(),'success','cron','aws','global','global',1,ARRAY['instance/region/region-a/region-a','network/region/region-a/region-a'],1,now()+interval '1 hour',now(),'completed')`,
+		`INSERT INTO assets_sync_runs(cloud_account_id,region,resource_type,started_at,status,trigger,provider,location_type,location,scope_revision,parent_run_id,attempt,round_version,expires_at) SELECT $1,'region-a',u.rt,now(),'success','cron','aws','region','region-a',1,h.id,nextval('assets_sync_attempt_seq'),1,now()+interval '1 hour' FROM (SELECT max(id) AS id FROM assets_sync_runs WHERE resource_type='planning') h CROSS JOIN (VALUES ('instance'),('network')) u(rt)`,
+		`INSERT INTO assets_sync_runs(cloud_account_id,region,resource_type,started_at,finished_at,status,trigger,provider,location_type,location,scope_revision,round_version,closed_at,close_reason) VALUES ($1,'','planning',now(),now(),'skipped','cron','aws','global','global',1,1,now(),'skipped')`,
+		`INSERT INTO assets_sync_units(cloud_account_id,resource_type,location_type,location,region,accepted_attempt,accepted_sweep_at,accepted_run_id,accepted_scope_revision) SELECT $1,'network','region','region-a','region-a',max(attempt),now(),max(id),1 FROM assets_sync_runs WHERE resource_type='network' AND parent_run_id IS NOT NULL`,
 		`INSERT INTO user_groups(code,name) VALUES ('baseline-group','Baseline group')`,
 		`INSERT INTO user_group_members(group_id,user_id) SELECT g.id,u.id FROM user_groups g CROSS JOIN users u LIMIT 1`,
 		`INSERT INTO asset_access_policies(name,user_id,kind,account_mode,cloud_account_id,families) SELECT 'baseline-policy',id,'resource_read','one',$1,ARRAY['instance'] FROM users LIMIT 1`,
@@ -224,7 +229,7 @@ func TestFreshBaselinePopulatedDownAndReinitialize(t *testing.T) {
 	}
 	require.NoError(t, rows.Err())
 	require.NoError(t, rows.Close())
-	require.Len(t, tables, 38)
+	require.Len(t, tables, 39)
 	for _, table := range tables {
 		var count int
 		require.NoError(t, database.QueryRow(fmt.Sprintf(`SELECT count(*) FROM %s`, table)).Scan(&count))
@@ -246,7 +251,7 @@ func TestFreshBaselinePopulatedDownAndReinitialize(t *testing.T) {
 	}
 	version, err = goose.GetDBVersion(database)
 	require.NoError(t, err)
-	require.EqualValues(t, 26, version)
+	require.EqualValues(t, 27, version)
 	var menus int64
 	require.NoError(t, gdb.Model(&models.Menu{}).Where("code = ?", "assets.inventory").Count(&menus).Error)
 	require.EqualValues(t, 1, menus)

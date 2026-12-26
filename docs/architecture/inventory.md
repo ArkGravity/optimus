@@ -1,8 +1,8 @@
 # Inventory
 
-Read-only discovery of AWS, Aliyun and GCP resources under Assets > Inventory,
-with sections Cloud Accounts, VPCs, Firewalls, Instances, Databases, Search
-and Sync Runs. Optimus never creates, changes or deletes cloud resources.
+Read-only discovery of AWS, Aliyun and GCP resources under Assets > Inventory
+(VPCs, Firewalls, Instances, Databases, Search) and Assets > Sync Center
+(Cloud Accounts, Sync Rounds, Sync Runs). Optimus never creates, changes or deletes cloud resources.
 
 | Family | AWS | Aliyun | GCP |
 | --- | --- | --- | --- |
@@ -63,6 +63,67 @@ and Sync Runs. Optimus never creates, changes or deletes cloud resources.
   regional `subnet` and `database`, and one `instance` unit per discovered
   zone. Runs older than `assets.sync_run_retention_days` are pruned. Cron
   writes runs, not audit rows.
+- **Rounds, fencing and expiry (migration 00027).** A planning run is the
+  round head; unit runs are its children (`parent_run_id`), at most one per
+  planned identity, and `planned_units` (sorted `type/location_type/location/
+  region`) fixes the plan. Rows written since 1B carry `round_version = 1`;
+  older rows are legacy by provenance only.
+  - *Fencing.* `assets_sync_units` holds one row per (account, unit),
+    never pruned. A unit run takes `attempt` from a sequence and its
+    `started_at` (database time, microseconds) is its sweep time. The
+    publish transaction locks the scope, then the unit row, and accepts only
+    an attempt and sweep time both newer than the accepted ones (else
+    `43101`, nothing written); it advances the fence in the same
+    transaction (empty successes too) and verifies every live row carries
+    the sweep time. A new fence starts at the unit's newest `last_seen_at`,
+    so a host clock ahead of the database can delay a unit's first round
+    (logged `43101`). Every writer must run 1B code; a pre-1B writer
+    cannot be fenced.
+  - *Expiry.* One formula, `COALESCE(expires_at, started_at + sync_timeout +
+    5 min) <= t`, serves display, reaping, admission, settlement and
+    closure; mutations evaluate it with `clock_timestamp()` after locking
+    the row, reads at the response's `as_of`. Finalising a running run
+    locks it first: terminal rows stay as stored, an expired one takes the
+    interruption transition (`43211`, a head also closes `expired`), else
+    the requested transition. A new head gets `expires_at` = its database start time + the writer's
+    account timeout + 60 s margin (legacy rows use the formula's fallback);
+    children copy the head's `expires_at`; a skip is inserted terminal with
+    none.
+  - *Settlement* happens inside the publish transaction (guarded update of
+    the unit run), so a committed snapshot always has a success run and a
+    success run always has its snapshot; a lost commit acknowledgement is
+    resolved from the run row, never by republishing.
+  - *Admission and closure.* A child insert shares a lock with the head
+    (`FOR SHARE`) and requires an open, unexpired, successful plan that
+    contains the identity at the current scope revision; the execution
+    closure takes it `FOR UPDATE` and closes with `completed` or
+    `stopped_{identity,deadline,canceled,error}` and stores the final
+    counts on the head in the same statement (NULL when a planned child is
+    still running); a disabled account
+    fails planning with `43006`, a busy or hidden one is a skip.
+  - *Reaper and retention.* `ReapExpired` runs at start (async), every five
+    minutes and before each prune: expired running rows are interrupted
+    first, then expired open heads with no running child are closed
+    `expired` (`FOR UPDATE SKIP LOCKED`, 500 per batch; a pass ends on a
+    batch that selects nothing). Prune deletes whole closed rounds whose
+    newest run is older than the database-time cutoff, plus legacy rows by
+    `started_at`; fences are never pruned. Each prune batch is its own
+    transaction with `lock_timeout = '2s'`.
+    Startup fails unless `sync_run_retention_days x 24h > 2 x sync_timeout`.
+  - *Retention keeps the latest outcome.* Prune never deletes an account's
+    latest non-skipped planning head by admission order (any round head
+    outranks legacy evidence, then the highest id: the order the summary,
+    the account payload and `latest=true` use), however old it is. A head
+    is prunable only once a newer non-skipped head exists for the account;
+    a skip never supersedes it. Retention therefore cannot turn a failed
+    latest round into "Synced" by deleting it and promoting an older
+    complete round: an account whose last round failed long ago still
+    shows that failure until a new round is admitted. The cost is at most
+    one retained head (with its children) per account beyond the window.
+  - *Known gap.* A unit dropped from a plan without a scope change (for
+    example a zone no longer discovered) is neither swept nor counted in
+    any round's coverage; its rows linger until a scope change or a later
+    plan that contains it again.
 - Each unit fetches fresh key material through the credential Consumer with a
   sync purpose, builds a provider client with explicit credentials and the
   configured request timeout, and wipes the material afterwards. Units are
@@ -295,8 +356,10 @@ nothing. Role grants apply even when that role carries no asset function code.
   An empty dashboard Instances or Databases node outside the summary's
   families reads "Outside your data scope" instead of suggesting a sync; an
   unknown summary keeps the default hint.
-  The Sync Runs section, its legacy URL and the dashboard sync feed require
-  both `assets:sync:read` and `assets:resource:read`.
+  The Sync Rounds (`/assets/sync/rounds`) and Sync Runs
+  (`/assets/sync/runs`) sections, the Sync Runs legacy URLs and the
+  dashboard sync feed require both `assets:sync:read` and
+  `assets:resource:read`.
 - **Accounts.** The list shows accounts with any grant. Rows without detail
   access (a `resource_read` grant on all four families with no conditions,
   "whole-account read", or `manage`) are limited summaries carrying only
@@ -324,7 +387,14 @@ nothing. Role grants apply even when that role carries no asset function code.
 - **Sync runs** (`assets:sync:read` + `assets:resource:read`) list only runs
   of accounts the caller reads whole; the account last-sync status is part of
   the full detail only. Manual sync checks the grant when queuing; the worker
-  then scans the account's full configured scope.
+  then scans the account's full configured scope. Count and page share one
+  read-only REPEATABLE READ transaction and one bound `as_of`, returned with
+  the page (callers reading no account whole get an empty page from one clock
+  read). Items carry `parent_run_id` and, next to the stored `status`, a
+  derived `state` (`running|interrupted|success|failed|skipped`;
+  `interrupted` = running past the expiry boundary at `as_of`, or failed with
+  `43211`). `round_id` must name a visible planning head (otherwise an empty
+  page) and keeps the head and its children.
 - **Sync health** (`GET /assets/sync-health`, same codes and whole-account
   predicate as sync runs) is computed on read from `assets_sync_runs`; there
   is no health table. A unit is (account, resource type, location type,
@@ -332,11 +402,13 @@ nothing. Role grants apply even when that role carries no asset function code.
   `planning` runs never form a unit. The last attempt and last success are
   picked independently (`DISTINCT ON … ORDER BY started_at DESC, id DESC`).
   States: `ok` (success, items seen), `empty` (success, nothing seen),
-  `failed`, `running` (started within `assets.sync_timeout` + 5 min of
-  `transaction_timestamp()`) and `interrupted` (older `running`). Units,
-  `total` and the separate `planning` array (newest current-revision planning
-  run per account: `planned|failed|running|interrupted`; filtered only by
-  account and provider) come from one read-only REPEATABLE READ transaction.
+  `failed`, `running` (not expired at `as_of`) and `interrupted` (running
+  past the shared expiry boundary — `expires_at`, or `started_at` +
+  `assets.sync_timeout` + 5 min for legacy rows — or failed with `43211`).
+  Units, `total` and the separate `planning` array (newest current-revision
+  planning run per account: `planned|failed|running|interrupted`; filtered
+  only by account and provider) come from one read-only REPEATABLE READ
+  transaction derived at one bound `as_of`, which the response returns.
   Units appear only after their first run at the current revision, so a
   region edit restarts the list; `last_success: null` means none within
   `assets.sync_run_retention_days`; accounts never planned at the current
@@ -348,6 +420,71 @@ nothing. Role grants apply even when that role carries no asset function code.
   account banners ("Planning failed at …"). The table empty state reads "No
   visible sync records" only when both `items` and `planning` are empty,
   otherwise "No matching resource units".
+- **Sync rounds** (`GET /assets/sync-rounds`, `GET /assets/sync-rounds/:id`,
+  same codes and whole-account predicate) read planning heads and their unit
+  children in one read-only REPEATABLE READ transaction. `as_of =
+  clock_timestamp()` is captured first, bound into every query (the shared
+  expiry formula) and returned; callers reading no account whole get an
+  empty page from one clock read and no data query. Round state:
+  `legacy` (no `round_version`), `skipped`, `planning`,
+  `planning_interrupted` (running expired or `43211`), `planning_failed`,
+  `running` (successful, open, unexpired), else `complete`/`partial`; unit
+  states `ok|empty|failed|running|interrupted|pending|omitted` (an open
+  expired head shows `pending` as `omitted` and `close_reason` `expired`).
+  `latest` picks per account the highest-id round head, falling back to
+  legacy heads; pages are `id DESC`. Counts have one derivation with two
+  sources: the statement that closes a planning head (execution closure,
+  the reaper's `expired` closure, planning failure or interruption, skip
+  insert) stores its final counts in `final_*` (immutable: a closed head
+  admits no child and terminal children never change; NULL when a planned
+  child was still running), and open, legacy and such heads aggregate their
+  children live; both feed the same state CASE, with expiry still evaluated
+  at `as_of`. Without `state` a page of heads is derived; with it one
+  statement returns the page's ids and the filtered total from the columns
+  the state needs, then those heads are derived by id. The detail is not found alike for anything but a visible head:
+  a malformed id is `400` (`40002`), a hidden, missing or child-run id is
+  `40401`. A round's `finished_at` is the head's `finished_at` for skipped
+  and failed (including interrupted) heads, `closed_at` for closed heads
+  (for a reaped head that is the reap time), the stored expiry
+  (`expires_at`) for an open expired head before reaping, else null.
+  `coverage` is succeeded/planned (empty counts as succeeded) for
+  `running` (progress), `complete` and `partial` rounds and null otherwise,
+  so it is 1 only when every planned identity has a success child.
+  `/sync-runs` and `/sync-health` derive their states the same way and
+  return `as_of` too. In the UI the Sync Rounds section lists rounds with
+  their state tag and coverage (`succeeded/planned`) and opens a per-round
+  drawer of units with a link to Sync Runs filtered by `round_id`
+  ([URL state](../workspace-tabs.md)); the Runs table shows the derived
+  `state`.
+- **Round summary** (`GET /assets/sync-rounds/summary`, same codes) is one
+  snapshot (one REPEATABLE READ transaction, one bound `as_of`) over every
+  live account the caller reads whole, optionally one `provider`, with no
+  pagination. It reuses the list's head selection and derivation: per
+  account the latest **non-skipped** head by admission order (any round head
+  outranks legacy heads, then the highest `id`; timestamps never decide)
+  puts the account in one bucket, precedence `missing` (no retained
+  non-skipped head) > `legacy` > `prior_revision` (head at an older
+  `scope_revision`) > `failed` (`planning_failed`/`planning_interrupted`) >
+  `partial` > `running` (`planning`/`running`) > `complete`. `accounts` is
+  the denominator; `progress {succeeded, planned}` sums running rounds;
+  `newest_complete_at`/`oldest_complete_at` range over complete accounts
+  (`closed_at`, or the expiry of an open expired head). Synced means
+  `accounts > 0` and `complete = accounts`. Zero whole-account grants give
+  zero counts from one clock read and no data query.
+- **Account `last_round`** (`round_id`, `state`, `coverage`, `started_at`)
+  is the same latest non-skipped head. It is set only when the caller holds
+  both `assets:sync:read` and `assets:resource:read` (resolved once per
+  request by the handler from the permission cache) and reads that account
+  whole; list, detail, create and update responses share the rule, limited
+  rows keep their six fields, and when no row qualifies (or the response is
+  `{id}`) the rounds read is skipped. The read runs on the caller's handle
+  (inside a savepoint, or a transaction of its own on the pool, so that
+  `SET LOCAL jit = off` covers only this statement) as one statement with
+  its own `clock_timestamp()` CTE, the live-account join and the
+  whole-account predicate in SQL; writes read it inside their
+  transaction, so a failing read rolls the write back like a failing detail
+  read. Unit rows of soft-deleted accounts or removed regions are never
+  treated as live scope. The existing `last_sync_*` fields are unchanged.
 - **Locking.** Creating or retargeting a policy locks its subject `FOR SHARE`
   and its target account(s) `FOR UPDATE` in ascending ID order, so it
   serialises with account deletion; a recreated account with the same name
@@ -405,11 +542,163 @@ index migration):
   `assets_sync_runs(cloud_account_id, scope_revision, resource_type,
   location_type, location, started_at DESC)`, which would let `DISTINCT ON`
   read each unit's newest rows instead of sorting every current-revision run.
+  Measured in Phase 1B and rejected (below).
 - IP search still derives every row's addresses to evaluate the predicate;
   an address index (or a stored, indexed address array) is the next step
   once inventories reach tens of thousands of rows per family.
 - Text search scans every row of the family; a narrower relation for the
   predicate (or trigram indexes) would be the next step at the same scale.
+
+### Phase 1B PR 1 measurements
+
+Recorded on 2026-12-25 with the opt-in harness `tests/perf` (`-tags
+dbtest`, runs only with `OPTIMUS_PERF=1`; Markdown results and full
+`EXPLAIN (ANALYZE, BUFFERS)` plans go to `OPTIMUS_PERF_OUT`), same
+environment as above (PostgreSQL `17-alpine` defaults, 4 CPU / 6 GiB Colima,
+warm buffers, `scope.System()`, 30 iterations, nearest-rank p50/p95, client
+time through dockertest's port forward). The project gate runs it with
+`-race`; the numbers below are from the separate instrumentation-free run
+(`go test -tags dbtest -count=1 -timeout 3h ./tests/perf/ -v`), which is also
+the only run that enforces the < 1 ms write-overhead budget, on p50
+(planning insert, child insert, settlement); p95 is reported only, because
+the p95 tails on the local Colima host track the database round-trip time.
+`-race` runs are report-only. Each seed load is vacuumed, analysed and
+checkpointed before timing. The fast `state` read relies on index-only scans
+of the rounds index, so heavy autovacuum lag on `assets_sync_runs` (stale
+visibility map) can slow it; normal autovacuum suffices.
+
+**Rounds and storage model:** 20 accounts × 5 regions × 4 AWS types (20
+units per round), a round every 15 minutes for 90 days: 172,800 heads and
+3,390,735 children (planning failures have no children; ids interleave a head
+with its children as admission does). About 2 rounds in 5 are partial.
+
+- `assets_sync_runs`: heap 855 MiB, TOAST 0, indexes 690 MiB (with the
+  final counts and the covering rounds index; 847 / 675 MiB before).
+  `planned_units` (`sum(pg_column_size)`) is 150 MiB (157 MB, 910 B per
+  planned head), under the 200 MB threshold: **`planned_units` stays**; no
+  deduplicated plan table.
+
+| Read (total, page) | p50 / p95 | Budget |
+| --- | --- | --- |
+| `GET /sync-rounds` (172,800, 20) | 29 / 33 ms | ≤ 100 ms |
+| `GET /sync-rounds?latest=true` (20, 20) | 3 / 7 ms | ≤ 100 ms |
+| `GET /sync-rounds?state=partial` (65,195, 20) | 71 / 77 ms | ≤ 100 ms |
+| `GET /sync-rounds?latest=true&state=complete` (10, 10) | 3 / 7 ms | ≤ 100 ms |
+| `GET /sync-rounds/summary` (20 accounts) | 3 / 5 ms | ≤ 100 ms |
+
+Re-measured after the latest head became an explicit `COALESCE(newest round
+head, newest legacy head)` lookup (two index probes and one primary-key read
+per account) instead of `UNION ALL … LIMIT 1`; the latest reads did not
+change measurably.
+
+The first recording (heads selected by `DISTINCT ON` over every head, a
+count needing heap visits, JIT on) gave 1.5 s / 0.73 s / 18 s / 1.0 s / 0.55 s.
+Changes kept: `latest` probes the rounds index per account (newest round
+head, else newest legacy head; same admission order); the rounds index is
+`(cloud_account_id, id DESC) INCLUDE (…) WHERE resource_type =
+'planning' AND parent_run_id IS NULL` (first with `status` only), so the
+count is an index-only scan; rounds reads run with `SET LOCAL jit =
+off` (the latest probe's estimated cost passed the JIT thresholds and
+compilation took about 40 ms per statement). The state filter over the
+whole retained history derived every head (3.4 M child lookups) and took
+15.1 / 19.9 s; it now meets the budget through **final counts stored at
+closure** (`final_*` on the head, see the rounds read above): 3.1 s with the
+stored counts alone (a misestimated merge join still scanned every child),
+0.42 s once the child aggregation became a per-head LATERAL gated off for
+stored heads with the plan re-read by id, 0.13 s with the rounds index
+covering the state's columns (`INCLUDE (status, error_code, round_version,
+started_at, expires_at, closed_at, final_planned, final_succeeded)`, index
+only, 25 MiB instead of 12 MiB) and stored and live heads split into two
+branches of one relation, and 70 / 78 ms after three further changes: the
+state scan restricts heads by `cloud_account_id = ANY (ARRAY(SELECT id FROM
+acc))` instead of a join (the state predicate's tiny estimate planned a
+nested loop rescanning 700 k rows), the live branch reads the new partial
+`idx_assets_sync_runs_live_heads ON (cloud_account_id, id DESC) WHERE
+resource_type = 'planning' AND parent_run_id IS NULL AND final_planned IS
+NULL` (heads without stored counts; 12 ms of filtering otherwise), and the
+page's ids and total come from one statement (window count). The fixture
+stores the counts a closure would and checks them against the children; a
+dbtest asserts stored-path = live-path reads for every head shape and state
+filter.
+
+**Write path** on the rounds dataset (final 00027; client time, one
+statement round trip through the port forward is 0.33 ms p50):
+
+| Step | p50 / p95 | Budget |
+| --- | --- | --- |
+| planning insert | 0.73 / 0.89 ms | p50 < 1 ms (p95 recorded) |
+| child insert (admission guard) | 0.62 / 0.93 ms | p50 < 1 ms (p95 recorded) |
+| settlement (guarded unit success, in the transaction) | 0.76 / 1.14 ms | p50 < 1 ms (p95 recorded) |
+| closure (plan target, not a spec budget; stores the final counts) | 2.04 / 3.04 ms | < 1 ms target |
+| fenced empty publish (lock, fence, verify, advance, settle, commit) | 3.69 / 4.77 ms | reference |
+
+The acceptance metric (spec budget, amended 2026-12-25) is write overhead
+p50 < 1 ms, enforced in instrumentation-free runs; p95 is recorded, not
+enforced, because local Colima p95 tracks the database round-trip time
+(`SELECT 1` p95 up to 1.2 ms on the same host). **Re-measure p95 on a
+representative host before release.** Every p50 is within the budget and is
+two to four transport round trips. Settlement now issues
+the guarded update right after the row lock and reads expiry again only to
+classify a refusal (expiry first), two statements instead of three (1.07 ms
+→ 0.8 ms p50 in the first comparison).
+
+**Reaper and prune** (rounds dataset):
+
+- Reaper probe with nothing to reap: 3 / 6 ms (was 1.4 s / 2.2 s: pass 2
+  scanned every row in id order). Kept: `idx_assets_sync_runs_open_heads
+  ON assets_sync_runs(id) WHERE resource_type = 'planning' AND planned_units
+  IS NOT NULL AND closed_at IS NULL`. Pass 1 uses the running index.
+- One 500-row batch, pass 1: about 14 ms; pass 2: about 39 ms, which
+  includes storing the final counts of the 500 heads it closes (batch
+  duration net of the probe, which is the batch transaction's lock hold).
+- Prune with 500 eligible roots (10,220 rows), including the latest-head
+  guard (a newer non-skipped round head must exist; an index-only probe of
+  the rounds index per candidate): 1.8 / 2.2 s per call; the rounds batch
+  statement alone (its lock hold) 0.49 s; a call with nothing eligible
+  0.78 / 0.83 s (first recording without the guard: 2.0 / 2.2 s, 0.64 s and
+  1.45 / 1.58 s, with the rounds branch about 0.56 s of heap visits over the
+  heads and the legacy branch a 0.55 s sequential scan). The rounds branch repeats
+  the cutoff on `h.started_at` (implied by the `GREATEST` condition), which
+  stops the per-head child subquery for recent heads (4.7 s → 0.56 s). Prune
+  runs once a day; no prune index.
+
+**Health index decision** (the 1A model above at 5,000 / 50,000 rows;
+"Health, all accounts", count and page statements): (a) current query
+28 / 31 ms and 418 / 430 ms (temp spill at 50,000); (b) the candidate index
+`(cloud_account_id, scope_revision, resource_type, location_type, location,
+started_at DESC, id DESC) WHERE status <> 'skipped' AND resource_type <>
+'planning'` with `cur AS NOT MATERIALIZED`: 23 / 25 ms and 251 / 276 ms
+(−36 % p95 at 50,000) but the success branch still sorts to temp (external
+merge, 3.6 MB) because `DISTINCT ON` cannot skip within an index; settlement
+with the index was 1.08 ms p95. The gate (≥ 30 % and no spill and inserts
+< 1 ms) fails: **no health index, no query rewrite**.
+
+**Publish baseline** for PR 2 (fenced, nil observer; one AWS unit with N
+live rows plus N tombstones, restored outside the timing; contender `UPDATE
+cloud_accounts` started from inside the publisher, i.e. after the account
+lock; heap high-water sampled every 1 ms; WAL from the insert LSN, because
+`pg_stat_wal` is flushed late by backends):
+
+| Scenario | N | tx p50 / p95 | lock wait p95 | heap high-water | allocations | WAL |
+| --- | --- | --- | --- | --- | --- | --- |
+| instance zero-change | 1,000 | 43 / 47 ms | 45 ms | 5.4 MiB | 7.7 MiB | 1.0 MiB |
+| instance mass-change | 1,000 | 48 / 74 ms | 72 ms | 6.3 MiB | 7.9 MiB | 1.2 MiB |
+| network zero-change | 1,000 | 40 / 43 ms | 41 ms | 3.9 MiB | 5.3 MiB | 0.7 MiB |
+| network churn | 1,000 | 42 / 57 ms | 54 ms | 3.9 MiB | 5.3 MiB | 0.7 MiB |
+| instance zero-change | 5,000 | 193 / 228 ms | 226 ms | 11.2 MiB | 38.5 MiB | 5.0 MiB |
+| instance mass-change | 5,000 | 202 / 242 ms | 238 ms | 12.2 MiB | 40.4 MiB | 5.8 MiB |
+| network zero-change | 5,000 | 155 / 189 ms | 187 ms | 10.0 MiB | 28.3 MiB | 3.3 MiB |
+| network churn | 5,000 | 160 / 190 ms | 186 ms | 9.7 MiB | 28.3 MiB | 3.6 MiB |
+| instance zero-change | 50,000 | 1.77 / 1.85 s | 1.85 s | 60.1 MiB | 387 MiB | 50.5 MiB |
+| instance mass-change | 50,000 | 1.99 / 2.16 s | 2.16 s | 66.1 MiB | 406 MiB | 58.8 MiB |
+| network zero-change | 50,000 | 1.51 / 1.59 s | 1.59 s | 48.6 MiB | 284 MiB | 33.4 MiB |
+| network churn | 50,000 | 1.53 / 1.93 s | 1.93 s | 48.6 MiB | 284 MiB | 35.8 MiB |
+
+Mass change: every live row flips status, 10 % change address, 10 % are
+missing, 10 % are new and 5 % of tombstones reactivate; network churn: 10 %
+missing and 10 % new (VPC:subnet 1:4). The contender waits for the rest of
+the transaction, always within transaction p95 + 100 ms and under 2 s at
+5,000. With `-race` the 50,000-row transactions take about twice as long.
 
 ## Decisions
 
@@ -426,9 +715,20 @@ index migration):
   `empty`/`missing` always require evidence; `exists`, `equals` and the
   legacy absent-operator path match historic facts.
 - **Sync health is derived on read** from `assets_sync_runs`, with planning
-  reported apart from units (never as `empty`) and no health table; any index
-  is a later migration decided on the measurements in
-  [Query measurements](#query-measurements).
+  reported apart from units (never as `empty`) and no health table and no
+  health index: the Phase 1B candidate failed its gate
+  ([Query measurements](#phase-1b-pr-1-measurements)).
+- **Round plans stay inline** in `planned_units` (150 MiB at 90 days of 20
+  accounts × 20 units every 15 minutes, under the 200 MB threshold); no
+  deduplicated plan table. Migration 00027 carries three measured indexes:
+  the rounds index covers every column a stored head's round state reads
+  (index-only count and state filter), a live-heads partial index serves
+  heads without stored counts, and an open-heads partial index serves the
+  reaper's closing pass.
+- **Final round counts are stored at closure** (`final_*`, six nullable
+  columns, all or none, only on closed planning heads): the state filter
+  over 90 days otherwise derives 3.4 M children per request. Reads keep one
+  derivation and aggregate children live only for heads without them.
 - **Search** auto-detects only full asset keys, IPs, canonical CIDRs and
   `k=v`; bare numbers are text; one primary criterion; CIDR means "within".
   It compiles its own predicate and scan struct but shares `scopedWhere`,

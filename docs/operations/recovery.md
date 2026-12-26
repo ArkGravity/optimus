@@ -7,10 +7,16 @@ A usable recovery set is the PostgreSQL backup **plus** its matching vault key, 
 Every published release upgrades the previous one in place:
 
 1. Back up the database and keep the matching vault key and configuration.
-2. Switch to the new version: set `OPTIMUS_VERSION` and run `docker compose pull`, or replace the binary.
-3. Run `migrate`, then `seed`. Compose does both on `docker compose up -d --no-build`; for the binary run `optimus migrate -config <file> -dir up` and `optimus seed -config <file>`.
-4. Start the server and check sign-in and `GET /api/v1/health`.
-5. Upgrading to the first release with asset data permissions: seed never adds
+2. Before migrating, when the target release adds sync rounds (migration
+   00027, see item 8): stop every old binary or container (with Compose
+   `docker compose stop optimus`, never `down -v`) and check that
+   `assets.sync_run_retention_days` × 24h exceeds 2 × `assets.sync_timeout`
+   (see [configuration](configuration.md#inventory-sync)). Nothing old may
+   keep writing while the new version migrates and starts.
+3. Switch to the new version: set `OPTIMUS_VERSION` and run `docker compose pull`, or replace the binary.
+4. Run `migrate`, then `seed`. Compose does both on `docker compose up -d --no-build`; for the binary run `optimus migrate -config <file> -dir up` and `optimus seed -config <file>`.
+5. Start the server and check sign-in and `GET /api/v1/health`.
+6. Upgrading to the first release with asset data permissions: seed never adds
    data policies to an existing installation, so the admin sees no asset data
    until they exist. Before upgrading, verify the admin user still holds the
    `admin` role (seed does not repair the binding). After upgrading, create two
@@ -19,13 +25,31 @@ Every published release upgrades the previous one in place:
    firewall, database), and `account_action` for all accounts with action
    `manage`. Follow the
    [production upgrade checklist](../testing/inventory.md#production-upgrade-to-data-permissions).
-6. Upgrading to the first release with asset tag evidence (migration 00026):
+7. Upgrading to the first release with asset tag evidence (migration 00026):
    existing data policies whose tag conditions cover databases start matching
    Aliyun RDS rows only after the first successful sync that reads their tags.
    Add the read-only RAM action `rds:ListTagResources` to each Aliyun key's
    policy (see the [inventory checklist](../testing/inventory.md)); without
    it database units keep syncing, their tags stay "not yet observed" and the
    server logs `assets.sync.unit.tags_unavailable` once per unit.
+8. Upgrading to the first release with sync rounds (migration 00027):
+   - Item 2 applies: every old writer is stopped and the retention check
+     passes before migration. A pre-1B writer still running anywhere cannot
+     be fenced and could overwrite newer snapshots; with the retention check
+     failing the new server refuses to start after migrating.
+   - Sync fences initialise from each unit's existing `last_seen_at`. A host
+     clock ahead of the database clock can delay a unit's first round until
+     database time catches up; the stalled attempt is recorded as a failed run
+     with `43101`.
+   - Rounds that predate the upgrade read "Unknown (recorded before rounds)"
+     on the dashboard until each account completes its first round.
+   - Cloud Accounts and Sync Runs moved under Sync Center
+     (`/assets/sync/accounts`, `/assets/sync/rounds`, `/assets/sync/runs`);
+     the old URLs redirect. Re-run `seed` so the Sync Center menu row exists.
+   - Retention keeps each account's latest round outcome however old it
+     is, so an account whose last round failed keeps showing that failure
+     until a new round is admitted.
+   - Verify with the [round, fence and reaper checks](../testing/inventory.md#sync-center-rounds-fences-and-reaper).
 
 `seed` is idempotent: it adds new built-in menus and permissions and grants them to built-in roles. Custom roles keep their existing grants but must be granted new permissions explicitly (for example `k8s:storage:read`, `docker:environment:read`, `docker:environment:write`, `docker:compose:read`, `docker:compose:write`, `docker:compose:deploy`,
 `credentials:git_repo:read`, `credentials:git_repo:write`,
@@ -37,7 +61,7 @@ Every published release upgrades the previous one in place:
 | v0.1.3 | 00020 |
 | v0.1.4–v0.1.5 | 00021 |
 | v0.1.6 | 00023 |
-| unreleased (after v0.1.6) | 00026 |
+| unreleased (after v0.1.6) | 00027 |
 
 Keep the Compose project name and volumes stable across upgrades. Never use `docker compose down -v` to upgrade, recover or rotate passwords: it deletes the database.
 

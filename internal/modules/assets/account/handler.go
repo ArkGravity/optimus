@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -22,9 +23,15 @@ type Handler struct {
 	svc         *Service
 	triggerSync func(c *gin.Context, id uint64)
 	permissions PermissionLookup
+	logger      *slog.Logger
 }
 
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
+
+// SetLogger sets the handler's logger; slog.Default() is used otherwise.
+func (h *Handler) SetLogger(logger *slog.Logger) {
+	h.logger = logger
+}
 
 // SetPermissionLookup wires the shared permission cache used to trim write
 // responses. Without it write responses carry only the account ID.
@@ -98,7 +105,7 @@ func (h *Handler) parseID(c *gin.Context) (uint64, bool) {
 
 // List returns a page of cloud accounts.
 // @Summary  List cloud accounts
-// @Description Lists accounts the caller has any grant on; soft-deleted accounts are never listed. Rows without detail access are limited summaries carrying only id, name, provider, limited, can_sync and can_manage.
+// @Description Lists accounts the caller has any grant on; soft-deleted accounts are never listed. Rows without detail access are limited summaries carrying only id, name, provider, limited, can_sync and can_manage. last_round (the latest non-skipped sync round by admission order: round_id, state, coverage, started_at) is present only when the caller holds assets:sync:read and assets:resource:read and reads the account whole (can_view_sync_history).
 // @Tags     assets
 // @Security BearerAuth
 // @Produce  json
@@ -119,7 +126,8 @@ func (h *Handler) List(c *gin.Context) {
 		response.Error(c, apperr.New(apperr.CodeValidation, "common.validation", err.Error()))
 		return
 	}
-	result, err := h.svc.List(c.Request.Context(), query)
+	codes := h.callerCodes(c)
+	result, err := h.svc.List(c.Request.Context(), query, codes.roundAccess())
 	if err != nil {
 		response.Error(c, err)
 		return
@@ -129,6 +137,7 @@ func (h *Handler) List(c *gin.Context) {
 
 // Get returns one cloud account.
 // @Summary  Get cloud account
+// @Description last_round is present only when the caller holds assets:sync:read and assets:resource:read and reads the account whole; the same rule applies to create and update responses.
 // @Tags     assets
 // @Security BearerAuth
 // @Produce  json
@@ -145,7 +154,8 @@ func (h *Handler) Get(c *gin.Context) {
 	if !ok {
 		return
 	}
-	detail, err := h.svc.Get(c.Request.Context(), id)
+	codes := h.callerCodes(c)
+	detail, err := h.svc.Get(c.Request.Context(), id, codes.roundAccess())
 	if err != nil {
 		response.Error(c, err)
 		return
@@ -174,20 +184,20 @@ func (h *Handler) Create(c *gin.Context) {
 		response.Error(c, apperr.New(apperr.CodeValidation, "common.validation", err.Error()))
 		return
 	}
-	read := h.holdsReadCode(c)
+	codes := h.callerCodes(c)
 	detail, err := h.svc.Create(
 		c.Request.Context(),
 		c.GetUint64(middleware.CtxKeyUserID),
 		c.ClientIP(),
 		c.Request.UserAgent(),
 		request,
-		h.responseOptions(read)...,
+		h.responseOptions(codes)...,
 	)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
-	h.writeDetail(c, detail, read)
+	h.writeDetail(c, detail, codes.accountRead)
 }
 
 // writeDetail returns the full detail only when the caller holds
@@ -201,23 +211,49 @@ func (h *Handler) writeDetail(c *gin.Context, detail *Detail, read bool) {
 	response.Success(c, detail)
 }
 
-func (h *Handler) holdsReadCode(c *gin.Context) bool {
+// callerCodeFacts are the function codes that shape account responses.
+type callerCodeFacts struct {
+	accountRead, syncRead, resourceRead bool
+}
+
+func (f callerCodeFacts) roundAccess() WriteOption {
+	return WithRoundAccess(f.syncRead, f.resourceRead)
+}
+
+// callerCodes resolves the caller's function codes once per request. Without
+// a lookup, or when it fails, the caller holds none of them, which only
+// trims responses; a failure is logged at warn level.
+func (h *Handler) callerCodes(c *gin.Context) callerCodeFacts {
 	if h.permissions == nil {
-		return false
+		return callerCodeFacts{}
 	}
-	codes, err := h.permissions(c.Request.Context(), c.GetUint64(middleware.CtxKeyUserID))
-	return err == nil && slices.Contains(codes, "assets:account:read")
+	userID := c.GetUint64(middleware.CtxKeyUserID)
+	codes, err := h.permissions(c.Request.Context(), userID)
+	if err != nil {
+		// Fail closed, but not silently; the error text is never logged.
+		logger := h.logger
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Warn("assets.account.permission_lookup_failed", "user_id", userID)
+		return callerCodeFacts{}
+	}
+	return callerCodeFacts{
+		accountRead:  slices.Contains(codes, "assets:account:read"),
+		syncRead:     slices.Contains(codes, "assets:sync:read"),
+		resourceRead: slices.Contains(codes, "assets:resource:read"),
+	}
 }
 
 // responseOptions decides the response shape before the write: a caller
 // without assets:account:read receives {id}, so the service skips the
 // detail read (the service also skips it without a detail grant). The
-// code is resolved once per request and reused by writeDetail.
-func (h *Handler) responseOptions(read bool) []WriteOption {
-	if !read {
+// codes are resolved once per request and reused by writeDetail.
+func (h *Handler) responseOptions(codes callerCodeFacts) []WriteOption {
+	if !codes.accountRead {
 		return []WriteOption{IDOnlyResponse()}
 	}
-	return nil
+	return []WriteOption{codes.roundAccess()}
 }
 
 // IDResponse is the trimmed write response.
@@ -252,7 +288,7 @@ func (h *Handler) Update(c *gin.Context) {
 		response.Error(c, apperr.New(apperr.CodeValidation, "common.validation", err.Error()))
 		return
 	}
-	read := h.holdsReadCode(c)
+	codes := h.callerCodes(c)
 	detail, err := h.svc.Update(
 		c.Request.Context(),
 		c.GetUint64(middleware.CtxKeyUserID),
@@ -260,13 +296,13 @@ func (h *Handler) Update(c *gin.Context) {
 		c.Request.UserAgent(),
 		id,
 		request,
-		h.responseOptions(read)...,
+		h.responseOptions(codes)...,
 	)
 	if err != nil {
 		response.Error(c, err)
 		return
 	}
-	h.writeDetail(c, detail, read)
+	h.writeDetail(c, detail, codes.accountRead)
 }
 
 // Delete soft-deletes a cloud account and its discovered resources.

@@ -170,11 +170,20 @@ Feature areas are described in the other [architecture](README.md) documents.
   read on every family of all accounts, and manage on all accounts. Upgrades,
   reruns, restored backups and repaired roles never get them; the operator
   creates them by hand (see the [inventory checklist](../testing/inventory.md)).
-- Top-level menus: Dashboard, Assets (Inventory), Containers (Kubernetes,
+- Top-level menus: Dashboard, Assets (Inventory, Sync Center), Containers (Kubernetes,
   Docker), Applications (Apps, Chart Repos), Observability (Coming Soon page),
   Credentials (SSH Keys, Kubeconfigs, Cloud Keys) and System (Users, Roles, User
   Groups, Data Policies, Permissions, Menus, Audit Logs). Menu names are locale
   keys, so wording changes need no reseed.
+- The Assets parent and the Sync Center row carry no permission code; the
+  sidebar, the route guard (`meta.sectionGroup`) and the default section
+  decide visibility with one predicate, `anySectionOpen` over each section's
+  permission codes (Sync Center sections: accounts, rounds, runs). The retired
+  Accounts and Sync Runs URLs redirect to `/assets/sync/accounts` and
+  `/assets/sync/runs`.
+- A user whose server menu omits Inventory (no `assets:resource:read`) has no
+  dynamic `/assets/inventory` route and gets the 404 catch-all there, while
+  `/assets/sync` always has a route and is 403 when no section is readable.
 - `web/src/test/fixtures/menu-contract.json` is the reviewed snapshot of the
   seed menus used by frontend route tests.
 
@@ -200,7 +209,9 @@ Feature areas are described in the other [architecture](README.md) documents.
 - Hashed `/assets/*` files are immutable, `index.html` is `no-store`, other
   files revalidate. Only GET and HEAD are served. Client routes fall back to
   `index.html`; missing hashed or dotted resources return 404. Under
-  `/assets/`, only known Inventory pages and valid detail URLs fall back to the
+  `/assets/`, only known Inventory and Sync Center pages (`/assets/sync`,
+  `/assets/sync/accounts`, `/assets/sync/runs`), legacy list URLs and valid
+  detail URLs fall back to the
   shell; other paths there return 404.
 - `SecurityHeaders` sets `nosniff`, `X-Frame-Options: SAMEORIGIN` and a
   referrer policy on every response. The embedded UI is same-origin and needs
@@ -225,8 +236,10 @@ Feature areas are described in the other [architecture](README.md) documents.
   menu. The jade palette lives in `web/src/theme/brand.ts`; custom surfaces use
   Ant Design tokens. Absolute timestamps use a 24-hour clock
   (`web/src/utils/date-time.ts`).
-- Section areas (Inventory, Kubernetes, Docker) show their sections as header
-  tabs (`useSectionNav`); the header also shows the version, Docs and Submit
+- Section areas (Inventory, Sync Center, Kubernetes, Docker) show their
+  sections as header tabs (`useSectionNav`). The asset areas (Inventory, Sync
+  Center) hide the tabs and show the page name when only one section is
+  readable; Kubernetes and Docker keep a single tab. The header also shows the version, Docs and Submit
   issue. Users with `assets:resource:read` (via `v-permission`) get an asset
   search box before the version: Enter opens
   `/assets/inventory/search?q=<trimmed>`, an empty box does nothing, and below

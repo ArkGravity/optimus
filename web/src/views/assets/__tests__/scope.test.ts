@@ -9,7 +9,8 @@ import { useAuthStore } from '@/stores/auth'
 import { BizError } from '@/utils/http-error'
 import type { AssetsScopeSummary } from '@/types/assets'
 import Inventory from '../Inventory.vue'
-import { inventorySections } from '../sections'
+import SyncCenter from '../SyncCenter.vue'
+import { inventorySections, syncSections } from '../sections'
 import { assetsScopeKey } from '../scope'
 import List from '../cloud-accounts/List.vue'
 import AssetDetail from '../components/AssetDetail.vue'
@@ -39,12 +40,15 @@ describe('inventory without an asset scope', () => {
     const router = createRouter({ history: createMemoryHistory(), routes: [
       { path: '/assets/inventory', component: Inventory },
       ...inventorySections.map(item => ({ path: `/assets/inventory/${item.key}`, component: Inventory, meta: { assetsSection: item.key } })),
+      ...syncSections.map(item => ({ path: `/assets/sync/${item.key}`, component: SyncCenter, meta: { syncSection: item.key } })),
       { path: '/system/data-policies', component: { template: '<div/>' } },
     ] })
-    await router.push(`/assets/inventory/${section}`)
+    // Accounts moved to the Sync Center; the other sections stay in Inventory.
+    const sync = syncSections.some(item => item.key === section)
+    await router.push(sync ? `/assets/sync/${section}` : `/assets/inventory/${section}`)
     await router.isReady()
     const scopeApi = { get: vi.fn().mockResolvedValue(summary) }
-    const wrapper = mount(Inventory, { global: {
+    const wrapper = mount(sync ? SyncCenter : Inventory, { global: {
       plugins: [pinia, router], mocks: { $t: (key: string) => key },
       provide: { assetsScopeApi: scopeApi },
       directives: { permission: permissionDirective },
@@ -317,7 +321,14 @@ describe('dashboard for a database-only user with assets but no visible runs', (
         cloudKeyApi: { list: page(0) }, kubeconfigApi: { list: page(0) }, sshKeyApi: { list: page(0) },
         assetsAccountApi: { list: page(0) }, assetsResourceApi: { listInstances: page(0), listDatabases: page(3) },
         clusterApi: { list: page(0) }, dockerHostApi: { list: page(0) }, appsApplicationApi: { list: page(0) },
-        assetsSyncApi: { listRuns: page(0) }, auditApi: { list: page(0) },
+        assetsSyncApi: {
+          listRuns: page(0),
+          getRoundSummary: vi.fn().mockResolvedValue({
+            as_of: '2026-12-25T10:00:00Z', accounts: 0, missing: 0, legacy: 0, prior_revision: 0, failed: 0, partial: 0,
+            running: 0, complete: 0, progress: { succeeded: 0, planned: 0 }, newest_complete_at: null, oldest_complete_at: null,
+          }),
+        },
+        auditApi: { list: page(0) },
       },
     } })
     await flushPromises()

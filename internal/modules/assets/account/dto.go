@@ -28,6 +28,20 @@ type Summary struct {
 	// CanViewSyncHistory is serialised only on the full summary: a
 	// whole-account read grant, independent of CanManage.
 	CanViewSyncHistory bool `json:"can_view_sync_history"`
+	// LastRound is the latest non-skipped sync round, present only for a
+	// caller holding assets:sync:read and assets:resource:read with a
+	// whole-account read grant on the row.
+	LastRound *LastRound `json:"last_round,omitempty"`
+}
+
+// LastRound is an account's latest non-skipped sync round head (admission
+// order) with its derived state and coverage (null unless running, complete
+// or partial).
+type LastRound struct {
+	RoundID   uint64    `json:"round_id"`
+	State     string    `json:"state"`
+	Coverage  *float64  `json:"coverage"`
+	StartedAt time.Time `json:"started_at"`
 }
 
 // limit zeroes every field reserved for full detail readers.
@@ -45,6 +59,7 @@ func (s *Summary) limit() {
 	s.CreatedAt = time.Time{}
 	s.UpdatedAt = time.Time{}
 	s.CanViewSyncHistory = false
+	s.LastRound = nil
 }
 
 // limitedSummary is the only shape a limited row serialises to.

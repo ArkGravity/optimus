@@ -2,17 +2,23 @@ package runs
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
+	"github.com/ArkGravity/optimus/internal/modules/assets/unitspec"
 )
 
-type Repo struct{ db *gorm.DB }
+type Repo struct {
+	db          *gorm.DB
+	legacyBound time.Duration
+	// clock, when set, replaces the database clock in Now (tests).
+	clock func(context.Context) (time.Time, error)
+}
 
 var ErrRunNotRunning = errors.New("sync run is missing or no longer running")
 
@@ -20,27 +26,33 @@ func NewRepo(db *gorm.DB) *Repo { return &Repo{db: db} }
 
 // List returns runs of live accounts that g reads in whole. Runs reveal an
 // account's sync activity across all families, so partial-grant holders and
-// action-only holders see none. The count and the page are read in one
-// read-only REPEATABLE READ transaction, so the total matches the page.
-func (r *Repo) List(ctx context.Context, g scope.Grants, filter ListFilter) ([]Summary, int64, error) {
+// action-only holders see none; their empty page carries the database clock
+// as as_of without any data query. Otherwise the count and the page are read
+// in one read-only REPEATABLE READ transaction with one bound as_of, so the
+// total matches the page and every derived state uses the same instant.
+func (r *Repo) List(ctx context.Context, g scope.Grants, filter ListFilter) (*ListPage, error) {
 	readable, readableArgs := g.WholeAccountReadPredicate("r.cloud_account_id")
 	if readable == "FALSE" {
-		return []Summary{}, 0, nil
+		now, err := r.Now(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return &ListPage{Items: []Summary{}, AsOf: now}, nil
 	}
-	var items []Summary
-	var total int64
-	err := r.db.WithContext(ctx).Transaction(func(db *gorm.DB) error {
+	page := &ListPage{Items: []Summary{}}
+	asOf, err := r.readTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
 		var err error
-		items, total, err = list(db, readable, readableArgs, filter)
+		page.Items, page.Total, err = r.list(tx, readable, readableArgs, filter, atValue(asOf))
 		return err
-	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	})
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	return items, total, nil
+	page.AsOf = asOf
+	return page, nil
 }
 
-func list(db *gorm.DB, readable string, readableArgs []any, filter ListFilter) ([]Summary, int64, error) {
+func (r *Repo) list(db *gorm.DB, readable string, readableArgs []any, filter ListFilter, at sqlAt) ([]Summary, int64, error) {
 	query := db.Table("assets_sync_runs AS r").
 		Joins("JOIN cloud_accounts ON cloud_accounts.id = r.cloud_account_id AND cloud_accounts.deleted_at IS NULL").
 		Where(readable, readableArgs...)
@@ -65,18 +77,23 @@ func list(db *gorm.DB, readable string, readableArgs []any, filter ListFilter) (
 	if filter.StartedAfter != nil {
 		query = query.Where("r.started_at >= ?", *filter.StartedAfter)
 	}
+	if filter.HasRoundID {
+		// The id must name a planning head (zero never does); it shares the account of r, so it
+		// is visible exactly when r is.
+		query = query.Where(`(r.id = ? OR r.parent_run_id = ?) AND EXISTS (
+  SELECT 1 FROM assets_sync_runs h WHERE h.id = ? AND h.resource_type = 'planning'
+    AND h.parent_run_id IS NULL AND h.cloud_account_id = r.cloud_account_id)`, filter.RoundID, filter.RoundID, filter.RoundID)
+	}
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 
-	var rows []struct {
-		models.AssetsSyncRun
-		CloudAccountName string `gorm:"column:cloud_account_name"`
-	}
+	state, stateArgs := r.runStateSQL("r", at)
+	var rows []runRow
 	err := query.
-		Select("r.*, cloud_accounts.name AS cloud_account_name").
+		Select("r.*, cloud_accounts.name AS cloud_account_name, "+state+" AS state", stateArgs...).
 		Order("r.started_at DESC, r.id DESC").
 		Offset((filter.Page - 1) * filter.Size).
 		Limit(filter.Size).
@@ -87,66 +104,188 @@ func list(db *gorm.DB, readable string, readableArgs []any, filter ListFilter) (
 
 	items := make([]Summary, len(rows))
 	for i := range rows {
-		row := rows[i]
-		items[i] = Summary{
-			ID: row.ID, CloudAccountID: row.CloudAccountID, CloudAccountName: row.CloudAccountName,
-			Provider: row.Provider, LocationType: row.LocationType, Location: row.Location, ScopeRevision: row.ScopeRevision,
-			Region: row.Region, ResourceType: row.ResourceType, StartedAt: row.StartedAt,
-			FinishedAt: row.FinishedAt, Status: row.Status, ItemsSeen: row.ItemsSeen,
-			ItemsSoftDeleted: row.ItemsSoftDeleted, Error: row.Error, ErrorCode: row.ErrorCode,
-			Trigger: row.Trigger, TriggeredByUserID: row.TriggeredByUserID,
-		}
+		items[i] = rows[i].summary()
 	}
 	return items, total, nil
 }
 
-type InsertRequest struct {
-	CloudAccountID    uint64
-	Provider          string
-	LocationType      string
-	Location          string
-	ScopeRevision     int64
-	Region            string
-	ResourceType      string
-	Trigger           string
-	TriggeredByUserID *uint64
+// runRow is a run as scanned with its account name and derived state.
+type runRow struct {
+	models.AssetsSyncRun
+	CloudAccountName string `gorm:"column:cloud_account_name"`
+	State            string `gorm:"column:state"`
 }
 
-func (r *Repo) Insert(ctx context.Context, req InsertRequest) (uint64, error) {
-	// Older callers specify only account and region. Read authoritative account
-	// metadata, including deleted history, rather than assuming the AWS provider.
-	if req.Provider == "" || req.ScopeRevision == 0 {
-		var account models.CloudAccount
-		if err := r.db.WithContext(ctx).Unscoped().Select("id", "provider", "scope_revision").First(&account, req.CloudAccountID).Error; err != nil {
-			return 0, err
+func (row runRow) summary() Summary {
+	return Summary{
+		ID: row.ID, ParentRunID: row.ParentRunID, CloudAccountID: row.CloudAccountID, CloudAccountName: row.CloudAccountName,
+		Provider: row.Provider, LocationType: row.LocationType, Location: row.Location, ScopeRevision: row.ScopeRevision,
+		Region: row.Region, ResourceType: row.ResourceType, StartedAt: row.StartedAt,
+		FinishedAt: row.FinishedAt, Status: row.Status, State: row.State, ItemsSeen: row.ItemsSeen,
+		ItemsSoftDeleted: row.ItemsSoftDeleted, Error: row.Error, ErrorCode: row.ErrorCode,
+		Trigger: row.Trigger, TriggeredByUserID: row.TriggeredByUserID,
+	}
+}
+
+// UnitRequest admits one unit attempt under a planning head.
+type UnitRequest struct {
+	ParentRunID, CloudAccountID                                 uint64
+	Provider                                                    string
+	ScopeRevision                                               int64
+	ResourceType, LocationType, Location, Region, Zone, Trigger string
+	TriggeredByUserID                                           *uint64
+}
+
+// UnitRun is the admitted attempt. StartedAt is DB time at microsecond
+// precision and is the unit's sweep time.
+type UnitRun struct {
+	ID        uint64
+	Attempt   int64
+	StartedAt time.Time
+	ExpiresAt *time.Time
+}
+
+var ErrAdmissionRefused = errors.New("round head refused the unit")
+
+// InsertUnit admits a unit run in one statement: the attempt token comes from
+// the sequence, the sweep time from the DB clock and the expiry from the head.
+// The head is locked FOR SHARE first (conflicting with the closure's FOR
+// UPDATE), and no row is written unless, evaluated after that lock, the head
+// is a successful, open, unexpired planning head of the same account,
+// provider and scope revision whose plan names this unit. A second child for
+// the same identity is refused by the partial unique index.
+func (r *Repo) InsertUnit(ctx context.Context, req UnitRequest) (UnitRun, error) {
+	element := unitspec.Element(unitspec.Unit{Provider: req.Provider, ResourceType: req.ResourceType, LocationType: req.LocationType, Location: req.Location, Region: req.Region, Zone: req.Zone})
+	expired, expiredArgs := r.expiredSQL("h", "clock_timestamp()")
+	args := []any{req.ParentRunID,
+		req.CloudAccountID, req.Provider, req.LocationType, req.Location, req.ScopeRevision, req.Region, req.ResourceType,
+		req.Trigger, req.TriggeredByUserID,
+		req.CloudAccountID, req.Provider, req.ScopeRevision, element}
+	args = append(args, expiredArgs...)
+	var rows []UnitRun
+	err := r.db.WithContext(ctx).Raw(`WITH h AS MATERIALIZED (
+  SELECT id, resource_type, status, closed_at, expires_at, started_at, cloud_account_id, provider, scope_revision, planned_units
+  FROM assets_sync_runs WHERE id = ? FOR SHARE)
+INSERT INTO assets_sync_runs
+  (cloud_account_id, provider, location_type, location, scope_revision, region, resource_type,
+   status, trigger, triggered_by_user_id, parent_run_id, attempt, started_at, expires_at, round_version)
+SELECT ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, h.id,
+       nextval('assets_sync_attempt_seq'), date_trunc('microseconds', clock_timestamp()), h.expires_at, 1
+FROM h
+WHERE h.resource_type = 'planning' AND h.status = 'success' AND h.closed_at IS NULL
+  AND h.cloud_account_id = ? AND h.provider = ? AND h.scope_revision = ?
+  AND ?::text = ANY(h.planned_units)
+  AND NOT (`+expired+`)
+RETURNING id, attempt, started_at, expires_at`, args...).Scan(&rows).Error
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return UnitRun{}, ErrAdmissionRefused
 		}
-		if req.Provider == "" {
-			req.Provider = account.Provider
-		}
-		if req.ScopeRevision == 0 {
-			req.ScopeRevision = account.ScopeRevision
-		}
+		return UnitRun{}, err
 	}
-	if req.LocationType == "" {
-		req.LocationType = "region"
+	if len(rows) != 1 {
+		return UnitRun{}, ErrAdmissionRefused
 	}
-	if req.Location == "" && req.LocationType == "region" {
-		req.Location = req.Region
+	return rows[0], nil
+}
+
+// PlanningRequest opens a round. Timeout is the writer's own account timeout.
+type PlanningRequest struct {
+	CloudAccountID    uint64
+	Provider          string
+	ScopeRevision     int64
+	Trigger           string
+	TriggeredByUserID *uint64
+	Timeout           time.Duration
+}
+
+// Head is a round head as written: both times are DB values.
+type Head struct {
+	ID                   uint64
+	StartedAt, ExpiresAt time.Time
+}
+
+// InsertPlanning inserts a running planning head. started_at and expires_at
+// come from one DB instant: expires_at = started_at + Timeout + ExpiryMargin.
+func (r *Repo) InsertPlanning(ctx context.Context, req PlanningRequest) (Head, error) {
+	if req.Timeout <= 0 {
+		return Head{}, errors.New("planning timeout must be positive")
 	}
-	row := &models.AssetsSyncRun{
-		CloudAccountID: req.CloudAccountID,
-		Provider:       req.Provider, LocationType: req.LocationType, Location: req.Location, ScopeRevision: req.ScopeRevision,
-		Region:            req.Region,
-		ResourceType:      req.ResourceType,
-		StartedAt:         time.Now(),
-		Status:            "running",
-		Trigger:           req.Trigger,
-		TriggeredByUserID: req.TriggeredByUserID,
+	var rows []Head
+	err := r.db.WithContext(ctx).Raw(`WITH now AS (SELECT clock_timestamp() AS t)
+INSERT INTO assets_sync_runs
+  (cloud_account_id, provider, location_type, location, scope_revision, region, resource_type,
+   status, trigger, triggered_by_user_id, started_at, expires_at, round_version)
+SELECT ?, ?, 'global', 'global', ?, '', 'planning', 'running', ?, ?, now.t, now.t + make_interval(secs => ?), 1
+FROM now
+RETURNING id, started_at, expires_at`,
+		req.CloudAccountID, req.Provider, req.ScopeRevision, req.Trigger, req.TriggeredByUserID, (req.Timeout + ExpiryMargin).Seconds()).Scan(&rows).Error
+	if err != nil {
+		return Head{}, err
 	}
-	if err := r.db.WithContext(ctx).Create(row).Error; err != nil {
-		return 0, err
+	if len(rows) != 1 {
+		return Head{}, errors.New("planning head not returned")
 	}
-	return row.ID, nil
+	return rows[0], nil
+}
+
+// FinishUnitFailed finalises a unit run as failed under the expiry
+// precedence; the attempt is verified under the row lock.
+func (r *Repo) FinishUnitFailed(ctx context.Context, runID uint64, attempt int64, req FinishRequest) (Outcome, error) {
+	var outcome Outcome
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		outcome, err = r.finishFailedTx(tx, runID, &attempt, false, req)
+		return err
+	})
+	return outcome, err
+}
+
+// FinishPlanningFailed finalises a planning head as failed and closes it
+// 'planning_failed' in the same statement, or interrupts it and closes it
+// 'expired' when it has expired.
+func (r *Repo) FinishPlanningFailed(ctx context.Context, headID uint64, req FinishRequest) (Outcome, error) {
+	var outcome Outcome
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		outcome, err = r.finishFailedTx(tx, headID, nil, true, req)
+		return err
+	})
+	return outcome, err
+}
+
+// FinishPlanningSuccessTx records planning success and the sorted plan inside
+// the caller's transaction (the identity pin's). An expired head returns
+// ErrRunInterrupted and a missing or terminal one ErrRunNotRunning; neither
+// writes anything, and the caller's failure path records the outcome.
+func (r *Repo) FinishPlanningSuccessTx(ctx context.Context, tx *gorm.DB, headID uint64, planned []string) error {
+	if len(planned) == 0 {
+		return errors.New("planning success needs a non-empty plan")
+	}
+	db := tx.WithContext(ctx)
+	locked, ok, err := lockRunTx(db, headID)
+	if err != nil {
+		return err
+	}
+	if !ok || locked.ResourceType != "planning" || locked.Status != "running" {
+		return ErrRunNotRunning
+	}
+	expired, args := r.expiredSQL("r", "clock_timestamp()")
+	result := db.Exec(`UPDATE assets_sync_runs r
+SET status = 'success', finished_at = clock_timestamp(), planned_units = ?::text[]
+WHERE r.id = ? AND r.status = 'running' AND NOT (`+expired+`)`,
+		append([]any{models.StringArray(planned), headID}, args...)...)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrRunInterrupted
+	}
+	if afterGuardedUpdate != nil {
+		afterGuardedUpdate(headID)
+	}
+	return nil
 }
 
 type FinishRequest struct {
@@ -157,32 +296,153 @@ type FinishRequest struct {
 	ErrorCode        int32
 }
 
-func (r *Repo) Finish(ctx context.Context, id uint64, req FinishRequest) error {
-	now := time.Now()
-	result := r.db.WithContext(ctx).Model(&models.AssetsSyncRun{}).
-		Where("id = ? AND status = ?", id, "running").
-		Updates(map[string]any{
-			"finished_at":       &now,
-			"status":            req.Status,
-			"items_seen":        req.ItemsSeen,
-			"items_softdeleted": req.ItemsSoftDeleted,
-			"error":             req.Error,
-			"error_code":        req.ErrorCode,
-		})
+// FinishUnitSuccessTx records unit success inside the caller's publish
+// transaction, after the snapshot and the fence advance. It locks the run row
+// and then decides: missing or terminal → ErrRunNotRunning; expired at
+// clock_timestamp() after the lock → ErrRunInterrupted (expiry outranks the
+// attempt check, spec N2); another attempt → ErrAttemptMismatch; otherwise
+// success with the counts, exactly one row. No error path writes anything, so
+// the caller's rollback discards the snapshot and its failure path records
+// the outcome. The success is durable only when the caller commits.
+//
+// The guarded update runs right after the lock and carries both guards
+// (attempt, not expired at its own clock_timestamp()), so the common path is
+// two statements; only a refused update reads expiry again to classify the
+// refusal, expiry first. Measured in tests/perf (settlement < 1 ms). Because
+// expiry is read after the refused update, an attempt mismatch whose expiry
+// passes between the update and that read reports ErrRunInterrupted rather
+// than ErrAttemptMismatch; expiry outranks the attempt check either way (N2)
+// and neither outcome writes anything.
+func (r *Repo) FinishUnitSuccessTx(ctx context.Context, tx *gorm.DB, runID uint64, attempt int64, seen, softDeleted int32) error {
+	db := tx.WithContext(ctx)
+	locked, ok, err := lockRunTx(db, runID)
+	if err != nil {
+		return err
+	}
+	if !ok || locked.ResourceType == "planning" || locked.Status != "running" {
+		return ErrRunNotRunning
+	}
+	expired, args := r.expiredSQL("r", "clock_timestamp()")
+	result := db.Exec(`UPDATE assets_sync_runs r
+SET status = 'success', finished_at = clock_timestamp(), items_seen = ?, items_softdeleted = ?
+WHERE r.id = ? AND r.status = 'running' AND r.attempt = ? AND NOT (`+expired+`)`,
+		append([]any{seen, softDeleted, runID, attempt}, args...)...)
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected != 1 {
-		return ErrRunNotRunning
+		// Locked and running: only expiry or another attempt refuses the
+		// update. Expiry outranks the attempt check.
+		var isExpired []bool
+		if err := db.Raw(`SELECT `+expired+` FROM assets_sync_runs r WHERE r.id = ?`, append(args, runID)...).Scan(&isExpired).Error; err != nil {
+			return err
+		}
+		if len(isExpired) == 1 && !isExpired[0] && (locked.Attempt == nil || *locked.Attempt != attempt) {
+			return ErrAttemptMismatch
+		}
+		return ErrRunInterrupted
+	}
+	if afterGuardedUpdate != nil {
+		afterGuardedUpdate(runID)
 	}
 	return nil
 }
 
-func (r *Repo) Prune(ctx context.Context, olderThanDays int) (int64, error) {
-	if olderThanDays <= 0 {
+// PruneBatch is the most roots one prune transaction deletes.
+const PruneBatch = 500
+
+// pruneBatchDeleted is a test seam, nil in production, called after each
+// non-empty prune batch with its branch ("rounds" or "legacy").
+var pruneBatchDeleted func(branch string, n int64)
+
+// newerRoundHead finds a non-skipped round head admitted after round head h
+// on the same account (rounds index, index-only).
+const newerRoundHead = `SELECT 1 FROM assets_sync_runs n
+      WHERE n.cloud_account_id = h.cloud_account_id AND n.resource_type = 'planning' AND n.parent_run_id IS NULL
+        AND n.status <> 'skipped' AND n.round_version IS NOT NULL AND n.id > h.id`
+
+// newerLegacyHead finds a non-skipped head that outranks legacy head l by
+// admission order: any round head, or a newer legacy head.
+const newerLegacyHead = `SELECT 1 FROM assets_sync_runs n
+      WHERE n.cloud_account_id = l.cloud_account_id AND n.resource_type = 'planning' AND n.parent_run_id IS NULL
+        AND n.status <> 'skipped' AND (n.round_version IS NOT NULL OR n.id > l.id)`
+
+// Prune deletes whole rounds by their newest run, against a database cutoff
+// (clock_timestamp() - retentionDays). Round branch: closed planning heads
+// with no running child whose GREATEST(head.started_at,
+// max(child.started_at)) is before the cutoff; their children go with them
+// (ON DELETE CASCADE). Legacy branch: rows without round provenance
+// (round_version IS NULL) started before the cutoff and not running. Open
+// rounds, straddling rounds and round rows outside a closed root are kept;
+// unit fences are never touched. Neither branch deletes an account's latest
+// non-skipped planning head by admission order (the order LatestRoundsTx and
+// the summary use), whatever its age: otherwise retention could promote an
+// older, more successful head into the latest outcome. A skipped head never
+// supersedes it. Each batch of PruneBatch roots is its own transaction
+// with lock_timeout 2s. The count is roots and legacy rows deleted, not cascaded
+// children.
+func (r *Repo) Prune(ctx context.Context, retentionDays int) (int64, error) {
+	if retentionDays <= 0 {
 		return 0, nil
 	}
-	cutoff := time.Now().AddDate(0, 0, -olderThanDays)
-	result := r.db.WithContext(ctx).Where("started_at < ?", cutoff).Delete(&models.AssetsSyncRun{})
-	return result.RowsAffected, result.Error
+	if r.db == nil {
+		return 0, errors.New("sync run repository has no database")
+	}
+	// The rounds branch repeats the cutoff on h.started_at (implied by the
+	// GREATEST condition) so the per-head child subquery runs only for heads
+	// that started before the cutoff (measured in tests/perf).
+	branches := []struct {
+		name, sql string
+		args      []any
+	}{
+		{"rounds", `WITH roots AS (
+  SELECT h.id FROM assets_sync_runs h
+  WHERE h.resource_type = 'planning' AND h.parent_run_id IS NULL AND h.closed_at IS NOT NULL AND h.round_version IS NOT NULL
+    AND h.started_at < clock_timestamp() - make_interval(days => ?)
+    AND NOT EXISTS (SELECT 1 FROM assets_sync_runs c WHERE c.parent_run_id = h.id AND c.status = 'running')
+    AND GREATEST(h.started_at, (SELECT max(c.started_at) FROM assets_sync_runs c WHERE c.parent_run_id = h.id))
+        < clock_timestamp() - make_interval(days => ?)
+    AND (h.status = 'skipped' OR EXISTS (` + newerRoundHead + `))
+  ORDER BY h.id LIMIT ? FOR UPDATE OF h SKIP LOCKED)
+DELETE FROM assets_sync_runs d USING roots WHERE d.id = roots.id`, []any{retentionDays, retentionDays, PruneBatch}},
+		{"legacy", `WITH old AS (
+  SELECT l.id FROM assets_sync_runs l
+  WHERE l.round_version IS NULL AND l.status <> 'running'
+    AND l.started_at < clock_timestamp() - make_interval(days => ?)
+    AND NOT (l.resource_type = 'planning' AND l.parent_run_id IS NULL AND l.status <> 'skipped'
+      AND NOT EXISTS (` + newerLegacyHead + `))
+  ORDER BY l.id LIMIT ? FOR UPDATE OF l SKIP LOCKED)
+DELETE FROM assets_sync_runs d USING old WHERE d.id = old.id`, []any{retentionDays, PruneBatch}},
+	}
+	var total int64
+	for _, branch := range branches {
+		for {
+			if err := ctx.Err(); err != nil {
+				return total, err
+			}
+			// The roots are taken SKIP LOCKED, but the cascade locks their
+			// children and could wait: lock_timeout bounds that, as in the
+			// reaper.
+			var n int64
+			err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				if err := tx.Exec(`SET LOCAL lock_timeout = '2s'`).Error; err != nil {
+					return err
+				}
+				result := tx.Exec(branch.sql, branch.args...)
+				n = result.RowsAffected
+				return result.Error
+			})
+			if err != nil {
+				return total, err
+			}
+			if n == 0 {
+				break
+			}
+			total += n
+			if pruneBatchDeleted != nil {
+				pruneBatchDeleted(branch.name, n)
+			}
+		}
+	}
+	return total, nil
 }

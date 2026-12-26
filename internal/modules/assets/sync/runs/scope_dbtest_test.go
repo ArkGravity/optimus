@@ -52,8 +52,10 @@ func TestSyncRuns_WholeAccountReadOnly(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			items, total, err := repo.List(context.Background(), tc.grants, filter)
+			page, err := repo.List(context.Background(), tc.grants, filter)
 			require.NoError(t, err)
+			require.False(t, page.AsOf.IsZero(), "every page carries as_of")
+			items, total := page.Items, page.Total
 			require.EqualValues(t, len(tc.want), total)
 			ids := make([]uint64, 0, len(items))
 			for _, it := range items {

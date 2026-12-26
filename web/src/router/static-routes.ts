@@ -1,6 +1,6 @@
 import type { RouteLocationNormalized, RouteRecordRaw } from 'vue-router'
 import WorkspaceView from '@/components/layout/WorkspaceView.vue'
-import { inventorySections } from '@/views/assets/sections'
+import { inventorySections, syncSections } from '@/views/assets/sections'
 import { sectionRouteMeta } from '@/utils/section-access'
 import { dockerSections, kubernetesSections } from '@/views/containers/sections'
 
@@ -108,13 +108,17 @@ export const staticRoutes: RouteRecordRaw[] = [
         component: () => import('@/views/assets/Inventory.vue'),
         meta: { ...sectionRouteMeta(section), assetsSection: section.key },
       })),
+      ...syncSections.map(section => ({
+        path: `assets/sync/${section.key}`,
+        name: `assets.sync.${section.key}`,
+        component: () => import('@/views/assets/SyncCenter.vue'),
+        meta: { ...sectionRouteMeta(section), syncSection: section.key },
+      })),
       ...([
-        ['cloud-accounts', 'accounts'],
         ['vpcs', 'vpcs'],
         ['firewalls', 'firewalls'],
         ['instances', 'instances'],
         ['databases', 'databases'],
-        ['sync-runs', 'sync-runs'],
         ['security-groups', 'firewalls'],
       ] as const).map(([legacy, section]) => ({
         path: `assets/${legacy}`,
@@ -125,6 +129,20 @@ export const staticRoutes: RouteRecordRaw[] = [
         // A navigation guard runs after the global permission check. A route
         // redirect would skip that check on this compatibility record.
         beforeEnter: (to: RouteLocationNormalized) => ({ path: `/assets/inventory/${section}`, query: to.query, hash: to.hash, replace: true }),
+      })),
+      // Accounts and sync runs moved from Inventory to the Sync Center. Old
+      // URLs are gated like the section they open, then forwarded.
+      ...([
+        ['inventory/accounts', 'assets.inventory.accounts.compatibility', 'accounts'],
+        ['cloud-accounts', 'assets.cloud-accounts.compatibility', 'accounts'],
+        ['inventory/sync-runs', 'assets.inventory.sync-runs.compatibility', 'runs'],
+        ['sync-runs', 'assets.sync-runs.compatibility', 'runs'],
+      ] as const).map(([legacy, name, section]) => ({
+        path: `assets/${legacy}`,
+        name,
+        component: () => import('@/views/assets/SyncCenter.vue'),
+        meta: sectionRouteMeta(syncSections.find(item => item.key === section)!),
+        beforeEnter: (to: RouteLocationNormalized) => ({ path: `/assets/sync/${section}`, query: to.query, hash: to.hash, replace: true }),
       })),
       {
         path: 'assets/vpcs/:id',

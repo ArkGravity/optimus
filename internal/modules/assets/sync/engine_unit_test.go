@@ -113,6 +113,17 @@ func TestSafeProviderErrorUsesFixedMessagesAndKeys(t *testing.T) {
 	}
 }
 
+func TestSafeProviderErrorDisabled(t *testing.T) {
+	safe := safeProviderError(accountDisabledError())
+	require.Equal(t, errs.CodeAssetsCloudAccountDisabled, safe.Code)
+	require.EqualValues(t, 43006, safe.Code)
+	require.Equal(t, "assets.cloud_account.disabled", safe.MessageKey)
+	require.Equal(t, "cloud account is disabled", safe.Message)
+	wrapped := safeProviderError(apperr.Wrap(errors.New("secret detail"), errs.CodeAssetsCloudAccountDisabled, "x", "secret"))
+	require.Equal(t, errs.CodeAssetsCloudAccountDisabled, wrapped.Code)
+	require.NotContains(t, wrapped.Error(), "secret")
+}
+
 func TestNeutralProviderErrorsRetainCodesWithFixedSafeRunMessages(t *testing.T) {
 	for _, code := range []apperr.Code{43201, 43202, 43203, 43204, 43207, 43210} {
 		original := apperr.Wrap(errors.New("signed URL"), code, "untrusted", "synthetic-secret token")
@@ -149,4 +160,12 @@ func TestUnitFailureLogCarriesOnlyFixedDiagnosis(t *testing.T) {
 
 	// A nil logger must stay silent and safe.
 	(&Engine{}).logUnitFailure(44, safeProviderError(native), native)
+}
+
+func TestSafeProviderErrorStale(t *testing.T) {
+	safe := safeProviderError(errors.Join(ErrStaleAttempt, errors.New("raw detail")))
+	require.Equal(t, apperr.Code(43101), safe.Code)
+	require.Equal(t, errs.CodeAssetsSyncBusy, safe.Code)
+	require.Equal(t, "assets.sync.busy", safe.MessageKey)
+	require.Equal(t, "a newer sync of this unit already committed", safe.Message)
 }

@@ -178,3 +178,25 @@ func TestLoad_RejectsMalformedAndOverflowingAssetTimeouts(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigRetentionVsTimeout(t *testing.T) {
+	cases := []struct {
+		timeout time.Duration
+		ok      bool
+	}{
+		{12 * time.Hour, false}, // equality is not "greater"
+		{11*time.Hour + 59*time.Minute, true},
+		{13 * time.Hour, false},
+	}
+	for _, tc := range cases {
+		cfg := validStrictConfig()
+		cfg.Assets.SyncRunRetentionDays = 1
+		cfg.Assets.SyncTimeout = tc.timeout
+		err := cfg.ValidateStrict()
+		if tc.ok {
+			require.NoError(t, err, tc.timeout)
+			continue
+		}
+		require.EqualError(t, err, "assets.sync_run_retention_days must exceed twice assets.sync_timeout", tc.timeout)
+	}
+}

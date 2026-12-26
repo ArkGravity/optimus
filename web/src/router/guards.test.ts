@@ -10,6 +10,7 @@ import { staticRoutes } from './static-routes'
 
 vi.mock('@/views/containers/Kubernetes.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/views/assets/Inventory.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('@/views/assets/SyncCenter.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/views/containers/Docker.vue', () => ({ default: { template: '<div />' } }))
 
 const user = { id: 1, username: 'admin' } as MeUser
@@ -44,7 +45,7 @@ describe('router guards', () => {
     ['/containers/kubernetes/storage', 'k8s:storage:read'],
     ['/containers/kubernetes/configs', 'k8s:secret:read'],
     ['/containers/kubernetes/configs', 'k8s:config:read'],
-    ['/assets/inventory/accounts', 'assets:account:read'],
+    ['/assets/sync/accounts', 'assets:account:read'],
     ['/assets/inventory/vpcs', 'assets:resource:read'],
     ['/assets/inventory/firewalls', 'assets:resource:read'],
     ['/assets/inventory/instances', 'assets:resource:read'],
@@ -134,9 +135,9 @@ describe('router guards', () => {
     const { router, meApi, auth } = setup()
     auth.setActiveTokens('access', 'refresh')
     vi.mocked(meApi.permissions).mockResolvedValue(codes)
-    await router.push('/assets/inventory/sync-runs')
+    await router.push('/assets/sync/runs')
     await router.isReady()
-    expect(router.currentRoute.value.path).toBe(allowed ? '/assets/inventory/sync-runs' : '/403')
+    expect(router.currentRoute.value.path).toBe(allowed ? '/assets/sync/runs' : '/403')
   })
   it.each(syncCombos)('gates the legacy sync runs URL on every code ($codes)', async ({ codes, allowed }) => {
     const { router, meApi, auth } = setup()
@@ -144,7 +145,7 @@ describe('router guards', () => {
     vi.mocked(meApi.permissions).mockResolvedValue(codes)
     await router.push('/assets/sync-runs?status=failed')
     await router.isReady()
-    expect(router.currentRoute.value.fullPath).toBe(allowed ? '/assets/inventory/sync-runs?status=failed' : '/403')
+    expect(router.currentRoute.value.fullPath).toBe(allowed ? '/assets/sync/runs?status=failed' : '/403')
   })
   it.each([false, true])('checks the old cloud account URL before compatibility navigation (allowed=%s)', async allowed => {
     const { router, meApi, auth } = setup()
@@ -152,7 +153,33 @@ describe('router guards', () => {
     vi.mocked(meApi.permissions).mockResolvedValue(allowed ? ['assets:account:read'] : [])
     await router.push('/assets/cloud-accounts?provider=gcp#accounts')
     await router.isReady()
-    expect(router.currentRoute.value.fullPath).toBe(allowed ? '/assets/inventory/accounts?provider=gcp#accounts' : '/403')
+    expect(router.currentRoute.value.fullPath).toBe(allowed ? '/assets/sync/accounts?provider=gcp#accounts' : '/403')
+  })
+  // Workspace bases come from /me/menus. Sync Center has no menu code, so
+  // the guard opens a base only when one of its sections is readable.
+  const assetsMenu: MeMenuNode = {
+    id: 20, code: 'assets', name: 'menu.assets_group', path: '/assets', component: '', icon: 'cloud-server', sort_order: 1, hidden: false,
+    children: [
+      { id: 21, code: 'assets.inventory', name: 'menu.assets.inventory', path: '/assets/inventory', component: 'assets/Inventory', permission_code: 'assets:resource:read', icon: '', sort_order: 1, hidden: false },
+      { id: 22, code: 'assets.sync', name: 'menu.assets.sync_center', path: '/assets/sync', component: 'assets/SyncCenter', icon: '', sort_order: 2, hidden: false },
+    ],
+  }
+  it.each([
+    { codes: [], sync: false, inventory: false },
+    { codes: ['assets:sync:read'], sync: false, inventory: false },
+    { codes: ['assets:resource:read'], sync: false, inventory: true },
+    { codes: ['assets:account:read'], sync: true, inventory: false },
+    { codes: ['assets:sync:read', 'assets:resource:read'], sync: true, inventory: true },
+  ])('opens a workspace base only with a readable section ($codes)', async ({ codes, sync, inventory }) => {
+    for (const [path, allowed] of [['/assets/sync', sync], ['/assets/inventory', inventory]] as const) {
+      const { router, meApi, auth } = setup()
+      auth.setActiveTokens('access', 'refresh')
+      vi.mocked(meApi.permissions).mockResolvedValue(codes)
+      vi.mocked(meApi.menus).mockResolvedValue([dashboardMenu, assetsMenu])
+      await router.push(path)
+      await router.isReady()
+      expect(router.currentRoute.value.path, path).toBe(allowed ? path : '/403')
+    }
   })
   it('sends an unauthenticated root visit to login', async () => {
     const { router, meApi } = setup()

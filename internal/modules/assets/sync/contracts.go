@@ -19,6 +19,10 @@ type Unit struct {
 	Key, ResourceType, LocationType, Location, Region, Zone string
 	Scope                                                   Scope
 	Budget                                                  time.Duration
+	// Attempt and SweepAt are the DB token and DB sweep time returned when the
+	// unit's run was admitted; publishers use SweepAt as their sweep start.
+	Attempt int64
+	SweepAt time.Time
 }
 
 type Plan struct {
@@ -44,6 +48,10 @@ type Snapshot struct {
 	Complete bool
 	Publish  func(context.Context, *gorm.DB) (Stats, error)
 	Warnings []SafeWarning
+	// Attempt and SweepAt are copied from the fetched Unit; the publish fence
+	// rejects a snapshot whose values differ from its run row.
+	Attempt int64
+	SweepAt time.Time
 }
 
 type Provider interface {

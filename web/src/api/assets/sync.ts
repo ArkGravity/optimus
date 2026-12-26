@@ -1,7 +1,7 @@
 import type { AxiosInstance } from 'axios'
 
 import type { Envelope } from '@/types/api'
-import type { HealthResourceType, HealthResponse, HealthState, ListResponse, LocationType, Provider, SyncRunResourceType, SyncRunStatus, SyncRunSummary } from '@/types/assets'
+import type { HealthResourceType, HealthResponse, HealthState, ListResponse, LocationType, Provider, RoundState, SyncRound, SyncRoundDetail, SyncRoundSummary, SyncRunResourceType, SyncRunStatus, SyncRunSummary } from '@/types/assets'
 
 export interface SyncRunListParams {
   provider?: Provider
@@ -11,6 +11,8 @@ export interface SyncRunListParams {
   resource_type?: SyncRunResourceType
   status?: SyncRunStatus
   started_after?: string
+  // A visible planning head: the head and its child runs.
+  round_id?: number
   page?: number
   size?: number
 }
@@ -24,10 +26,36 @@ export interface SyncHealthParams {
   size?: number
 }
 
+export interface SyncRoundListParams {
+  account_id?: number
+  provider?: Provider
+  state?: RoundState
+  latest?: boolean
+  skipped?: boolean
+  page?: number
+  size?: number
+}
+
+// List responses carry the as_of every derived state was computed at.
+export type SyncRunsPage = ListResponse<SyncRunSummary> & { as_of: string }
+export type SyncRoundsPage = ListResponse<SyncRound> & { as_of: string }
+
 export function makeAssetsSyncApi(client: AxiosInstance) {
   return {
     listRuns: async (params: SyncRunListParams = {}) => {
-      const response = await client.get<Envelope<ListResponse<SyncRunSummary>>>('/assets/sync-runs', { params })
+      const response = await client.get<Envelope<SyncRunsPage>>('/assets/sync-runs', { params })
+      return response.data.data
+    },
+    listRounds: async (params: SyncRoundListParams = {}) => {
+      const response = await client.get<Envelope<SyncRoundsPage>>('/assets/sync-rounds', { params })
+      return response.data.data
+    },
+    getRound: async (id: number) => {
+      const response = await client.get<Envelope<SyncRoundDetail>>(`/assets/sync-rounds/${id}`)
+      return response.data.data
+    },
+    getRoundSummary: async (params: { provider?: Provider } = {}) => {
+      const response = await client.get<Envelope<SyncRoundSummary>>('/assets/sync-rounds/summary', { params })
       return response.data.data
     },
     getSyncHealth: async (params: SyncHealthParams = {}) => {

@@ -24,13 +24,19 @@ const tree: MeMenuNode[] = [
 ]
 
 describe('flattenMenusToRoutes', () => {
-  it('resolves the inventory workspace and gates it by any assets read permission', () => {
+  it('resolves the asset workspaces and tags each with its section group', () => {
     const assets = menuContract.menus.filter(menu => menu.path.startsWith('/assets/'))
-    expect(assets.map(menu => menu.path)).toEqual(['/assets/inventory'])
-    const routes = flattenMenusToRoutes(assets.map((menu, i) => ({ id: i + 1, code: 'assets.inventory', name: menu.path, ...menu, icon: '', sort_order: i, hidden: false, permission_code: menu.permission || undefined })), buildViewResolver())
-    expect(routes.map(route => route.path)).toEqual(['/assets/inventory'])
-    expect(routes[0]?.meta?.permission).toBeUndefined()
-    expect(routes[0]?.meta?.permissionsAny).toEqual(['assets:account:read', 'assets:resource:read'])
+    expect(assets.map(menu => menu.path)).toEqual(['/assets/inventory', '/assets/sync'])
+    const codes: Record<string, string> = { '/assets/inventory': 'assets.inventory', '/assets/sync': 'assets.sync' }
+    const routes = flattenMenusToRoutes(assets.map((menu, i) => ({ id: i + 1, code: codes[menu.path]!, name: menu.path, ...menu, icon: '', sort_order: i, hidden: false, permission_code: menu.permission || undefined })), buildViewResolver())
+    expect(routes.map(route => route.path)).toEqual(['/assets/inventory', '/assets/sync'])
+    expect(routes[0]?.meta?.permission).toBe('assets:resource:read')
+    expect(routes[0]?.meta?.sectionGroup).toBe('inventory')
+    expect(routes[0]?.meta?.permissionsAny).toBeUndefined()
+    // The Sync Center carries no code; the guard opens it by its sections.
+    expect(routes[1]?.meta?.permission).toBeUndefined()
+    expect(routes[1]?.meta?.sectionGroup).toBe('sync')
+    expect(routes[1]?.meta?.permissionsAny).toBeUndefined()
   })
   it('resolves the Docker workspace and gates it by the Docker read permission', () => {
     const docker = menuContract.menus.filter(menu => menu.path === '/containers/docker')

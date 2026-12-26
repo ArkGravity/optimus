@@ -2,6 +2,8 @@ import type { Router } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useMenuStore } from '@/stores/menu'
 import { usePermission } from '@/hooks/usePermission'
+import { sectionGroups, type SectionGroup } from '@/hooks/useSectionNav'
+import { anySectionOpen } from '@/utils/section-access'
 import { registerDynamicRoutes } from './dynamic-routes'
 import type { MeApi } from '@/api/me'
 
@@ -51,6 +53,10 @@ export function installGuards(router: Router, meApi: MeApi) {
     }
     const permissionsAll = to.meta?.permissionsAll as string[] | undefined
     if (permissionsAll && !permissionsAll.every(permission => usePermission().has(permission))) {
+      return { name: 'forbidden' }
+    }
+    const sectionGroup = to.meta?.sectionGroup as SectionGroup['key'] | undefined
+    if (sectionGroup && !anySectionOpen(sectionGroups[sectionGroup].sections, usePermission().has)) {
       return { name: 'forbidden' }
     }
     return true

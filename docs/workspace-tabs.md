@@ -51,18 +51,28 @@ Legacy `/k8s/...` page URLs check their existing permission before forwarding to
 the corresponding new page; Kubernetes HTTP APIs remain under `/api/v1/k8s`.
 Docker HTTP APIs are under `/api/v1/docker`.
 
-Assets / 资产管理 has one built-in sidebar child:
+Assets / 资产管理 has two built-in sidebar children:
 
 - Inventory / 资产清单: `/assets/inventory`, with permission-filtered header tabs for
-  Cloud Accounts, VPCs, Firewalls, Instances, Databases, Search and Sync Runs. Each
-  section has a direct URL under `/assets/inventory/<section>`. Lists stay
-  cross-account and keep the existing provider and account filters. Sync Runs
-  needs both `assets:sync:read` and `assets:resource:read`, as its API does;
-  one rule (`canOpenSection`) gates the tab, the default section, the section
-  and legacy routes and the dashboard sync feed, so a user holding only one
-  of the two codes sees no Sync Runs entry and sends no sync-run request. The
-  menu row is visible when the user has `assets:account:read` or
-  `assets:resource:read` (every section needs one of them).
+  VPCs, Firewalls, Instances, Databases and Search, each needing
+  `assets:resource:read` (also the seeded menu code). Each section has a
+  direct URL under `/assets/inventory/<section>`. Lists stay cross-account and
+  keep the existing provider and account filters.
+- Sync Center / 同步中心: `/assets/sync`, with sections Cloud Accounts
+  (`accounts`, `assets:account:read`), Sync Rounds (`rounds`) and Sync Runs
+  (`runs`), the last two each needing both `assets:sync:read` and
+  `assets:resource:read`, as their APIs require. Each
+  section has a direct URL under `/assets/sync/<section>`. The menu row and the
+  Assets parent carry no permission code, so the raw `/me/menus` keeps them
+  for every user; the sidebar entry, the base route guard (`meta.sectionGroup`)
+  and the default section all use one predicate, `anySectionOpen` over
+  `canOpenSection`. A user holding only one of the two sync-run codes sees no
+  Sync Runs entry and sends no sync-run request; a user with only
+  `assets:sync:read` sees no Assets entry at all. The account-only "no asset
+  scope" notice and its data-policy link sit above the accounts list.
+- In the asset workspaces (Inventory, Sync Center) the header hides the
+  section switcher when only one section is readable and shows the page name
+  instead; Kubernetes and Docker keep the switcher with a single tab.
 - Search (`/assets/inventory/search`, `assets:resource:read`) is appended
   after Databases, so `/assets/inventory` keeps its default landing. All of
   its state (`q`, `q_mode`, provider, account, region, tag key/operator/value
@@ -86,24 +96,42 @@ Assets / 资产管理 has one built-in sidebar child:
   (only an internal `/assets/inventory/search` location is honoured; a
   detail opened any other way returns to its family list). Subnets show
   their network reference without a link. The header search box opens this section.
+- Sync Rounds (`/assets/sync/rounds`) keeps all of its state in the URL:
+  `account_id`, `provider`, `state`, `latest=true`, non-default `page` and
+  `size`, and `round=<id>` for the open round drawer. Filter changes return to
+  page one and close the drawer; closing the drawer removes `round`; Back and
+  reload restore filters, page, size and the drawer. Late list and drawer
+  responses are dropped (one generation token each). The drawer lists the
+  round's units in plan order; `pending` units read as waiting to run and
+  `omitted` units name the round's `close_reason`. Its "View runs" link opens
+  `/assets/sync/runs?round_id=<id>`.
 - Sync Runs has a `Runs | Health` switch above the toolbar. Runs keeps its
-  in-memory filters; Health (`?view=health`) keeps its account, provider,
+  in-memory filters, except that a `round_id` in the URL resets the restored
+  filters and page to their defaults and shows a removable "Round #id" chip;
+  the round combines with later filters, and clearing the chip removes
+  `round_id` from the URL (Back and reload restore it). The status column
+  shows the derived `state`, so an expired or reaped run reads "Interrupted";
+  the status filter still matches the stored status. Health (`?view=health`) keeps its account, provider,
   resource type, state and paging filters in the URL, so the Cloud Accounts
   "last sync" link (`?view=health&account_id=<id>`) and Back restore it.
   Switching views drops the other view's URL filters.
 
 Detail URLs stay at `/assets/vpcs/:id`, `/assets/instances/:id`,
 `/assets/databases/:id` and `/assets/firewalls/:id`. Opening one keeps the
-Inventory menu selected. Legacy list URLs `/assets/cloud-accounts`,
-`/assets/vpcs`, `/assets/firewalls`, `/assets/instances`, `/assets/databases`,
-`/assets/sync-runs` and `/assets/security-groups` check the same
-permissions as the section they open, then replace the address with the matching inventory section and
-keep the query and hash.
+Inventory menu selected. Legacy list URLs `/assets/vpcs`, `/assets/firewalls`,
+`/assets/instances`, `/assets/databases` and `/assets/security-groups` check the
+same permissions as the section they open, then replace the address with the
+matching inventory section and keep the query and hash. The moved sections
+redirect the same way: `/assets/inventory/accounts` and `/assets/cloud-accounts`
+to `/assets/sync/accounts`, `/assets/inventory/sync-runs` and `/assets/sync-runs`
+to `/assets/sync/runs`.
 
 For existing installations, run `optimus seed` with the updated binary. Seed
 renames `assets.cloud_accounts` to `assets.inventory` in place, moves custom
 children off the retired VPC, firewall, instance, database and sync-run rows,
-then deletes those rows. A reserved-code collision rolls the seed transaction
+then deletes those rows. It also clears the Assets parent's permission code
+in place, sets `assets:resource:read` on Inventory and adds the Sync Center
+row (`assets.sync`). A reserved-code collision rolls the seed transaction
 back. Custom roles keep their existing assets grants. Published migrations are
 unchanged.
 

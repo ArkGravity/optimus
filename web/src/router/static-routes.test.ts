@@ -1,9 +1,16 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
+import type { MeApi } from '@/api/me'
+import { useAuthStore } from '@/stores/auth'
+import { installGuards } from './guards'
 import { staticRoutes } from './static-routes'
 import { registerDynamicRoutes } from './dynamic-routes'
 import menuContract from '@/test/fixtures/menu-contract.json'
+
+vi.mock('@/views/assets/Inventory.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('@/views/assets/SyncCenter.vue', () => ({ default: { template: '<div />' } }))
 
 describe('static asset routes', () => {
   it('keeps legacy list compatibility as a guarded navigation instead of an early redirect', () => {
@@ -16,6 +23,33 @@ describe('static asset routes', () => {
     // The legacy sync runs URL needs both codes, like its section.
     expect(router.resolve('/assets/sync-runs').meta.permissionsAll).toEqual(['assets:sync:read', 'assets:resource:read'])
     expect(router.resolve('/assets/inventory/sync-runs').meta.permissionsAll).toEqual(['assets:sync:read', 'assets:resource:read'])
+    expect(router.resolve('/assets/sync/runs').meta.permissionsAll).toEqual(['assets:sync:read', 'assets:resource:read'])
+    expect(router.resolve('/assets/sync/runs').meta.syncSection).toBe('runs')
+    expect(router.resolve('/assets/sync/accounts').meta.permissionsAny).toEqual(['assets:account:read'])
+  })
+  // Accounts and sync runs moved from Inventory to the Sync Center; every old
+  // URL checks the target section's codes first, then keeps query and hash.
+  it.each([
+    ['/assets/inventory/accounts', '/assets/sync/accounts', ['assets:account:read']],
+    ['/assets/cloud-accounts', '/assets/sync/accounts', ['assets:account:read']],
+    ['/assets/inventory/sync-runs', '/assets/sync/runs', ['assets:sync:read', 'assets:resource:read']],
+    ['/assets/sync-runs', '/assets/sync/runs', ['assets:sync:read', 'assets:resource:read']],
+  ])('redirects %s to %s with query and hash, only when permitted', async (from, to, codes) => {
+    for (const granted of [codes, codes.slice(1), ['assets:resource:read']]) {
+      setActivePinia(createPinia())
+      const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })
+      const meApi = {
+        get: vi.fn().mockResolvedValue({ id: 1, username: 'u' }),
+        menus: vi.fn().mockResolvedValue([]),
+        permissions: vi.fn().mockResolvedValue(granted),
+      } as unknown as MeApi
+      installGuards(router, meApi)
+      useAuthStore().setActiveTokens('access', 'refresh')
+      await router.push(`${from}?account_id=3&view=health#x`)
+      await router.isReady()
+      const allowed = codes.every(code => granted.includes(code))
+      expect(router.currentRoute.value.fullPath, `${from} with ${granted.join(',')}`).toBe(allowed ? `${to}?account_id=3&view=health#x` : '/403')
+    }
   })
   it('gates the inventory search section with resource read', () => {
     const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })

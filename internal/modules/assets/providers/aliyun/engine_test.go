@@ -333,6 +333,8 @@ func TestDatabaseAndFirewallSnapshotsPruneOnlyOwnUnitAndReviveStableIDs(t *testi
 				}
 				return false
 			})})
+			// Each sweep is a new attempt with a later sweep time.
+			unit.SweepAt = time.Now().UTC().Truncate(time.Microsecond)
 			snapshot, err := empty.Fetch(context.Background(), unit, fixtureKey())
 			require.NoError(t, err)
 			stats := publish(snapshot)
@@ -357,6 +359,7 @@ func TestDatabaseAndFirewallSnapshotsPruneOnlyOwnUnitAndReviveStableIDs(t *testi
 				require.NoError(t, gdb.Table(check.table).Where("deleted_at IS NULL").Count(&count).Error)
 				require.Equal(t, expected, count, check.table)
 			}
+			unit.SweepAt = time.Now().UTC().Truncate(time.Microsecond)
 			snapshot, err = populated.Fetch(context.Background(), unit, fixtureKey())
 			require.NoError(t, err)
 			publish(snapshot)

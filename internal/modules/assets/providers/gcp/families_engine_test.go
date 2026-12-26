@@ -153,10 +153,11 @@ func TestEngineAllGCPFamiliesSDKToNativeTables(t *testing.T) {
 	require.Equal(t, firewall.ID, revivedFirewall.ID)
 	// Deferred closures recheck captured scope independently of successful I/O.
 	unit := assetsync.Unit{ResourceType: "database", LocationType: "region", Location: "us-central1", Region: "us-central1", Scope: account.CaptureScope(row)}
-	snapshot, err := p.Fetch(context.Background(), unit, key)
+	admitted, settlement := admitUnit(t, gdb, unit)
+	snapshot, err := p.Fetch(context.Background(), admitted, key)
 	require.NoError(t, err)
 	require.NoError(t, gdb.Model(&row).Updates(map[string]any{"enabled_regions": models.StringArray{"europe-west1"}, "scope_revision": row.ScopeRevision + 1}).Error)
-	_, err = assetsync.PublishSnapshot(context.Background(), gdb, unit, snapshot)
+	_, err = assetsync.PublishSnapshot(context.Background(), gdb, assetsync.PublishDeps{Runs: runs.NewRepo(gdb)}, admitted, snapshot, settlement)
 	require.ErrorIs(t, err, account.ErrScopeIneligible)
 	require.NoError(t, gdb.First(&revivedFirewall).Error)
 	require.NoError(t, gdb.Find(&recorded).Error)

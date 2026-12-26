@@ -120,9 +120,12 @@ func (p multicloudNativeProvider) Fetch(_ context.Context, u assetsync.Unit, key
 	if err := checkMulticloudKey(key); err != nil {
 		return assetsync.Snapshot{}, err
 	}
-	started := time.Now()
+	// Like the real providers, the fake publishes at the unit's fenced sweep
+	// time and stamps the snapshot with the unit's attempt; the publish fence
+	// rejects anything else as a stale attempt (43101).
+	started := u.SweepAt
 	loc := resource.Location{Type: u.LocationType, Name: u.Location, Region: u.Region, Zone: u.Zone}
-	return assetsync.Snapshot{Complete: true, Publish: func(ctx context.Context, tx *gorm.DB) (assetsync.Stats, error) {
+	return assetsync.Snapshot{Complete: true, Attempt: u.Attempt, SweepAt: u.SweepAt, Publish: func(ctx context.Context, tx *gorm.DB) (assetsync.Stats, error) {
 		var seen, deleted int64
 		var err error
 		if p.provider == "aliyun" {

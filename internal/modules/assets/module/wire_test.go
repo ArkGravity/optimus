@@ -3,6 +3,7 @@ package module
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/robfig/cron/v3"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/goleak"
 
 	"github.com/ArkGravity/optimus/internal/infra/crypto"
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
@@ -347,5 +349,42 @@ func TestManualSync_NeutralOutcomeWithoutDetailAccess(t *testing.T) {
 			require.Zero(t, svc.auditCalls)
 			require.Empty(t, engine.runStarted)
 		})
+	}
+}
+
+func TestModuleShutdownStopsReaper(t *testing.T) {
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	started := make(chan time.Duration, 1)
+	returned := make(chan struct{})
+	runReaper = func(ctx context.Context, engine *assetsync.Engine, _ *slog.Logger, interval time.Duration) {
+		require.NotNil(t, engine)
+		started <- interval
+		// A first pass that blocks until shutdown.
+		<-ctx.Done()
+		close(returned)
+	}
+	t.Cleanup(func() { runReaper = assetsync.RunReaper })
+
+	wired := make(chan *Module, 1)
+	go func() { wired <- Wire(context.Background(), Input{}) }()
+	var m *Module
+	select {
+	case m = <-wired:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Wire blocked on the reaper's first pass")
+	}
+	select {
+	case interval := <-started:
+		require.Equal(t, assetsync.ReapInterval, interval)
+	case <-time.After(5 * time.Second):
+		t.Fatal("reaper was not started")
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, m.Shutdown(shutdownCtx), "the worker group wait returns")
+	select {
+	case <-returned:
+	default:
+		t.Fatal("shutdown returned before the reaper")
 	}
 }

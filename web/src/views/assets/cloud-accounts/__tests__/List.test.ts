@@ -188,7 +188,94 @@ describe('CloudAccount List', () => {
     it('links a whole-account read with both codes to the health view filtered by account', async () => {
       const link = await lastSyncLink({ ...row, can_manage: false, can_view_sync_history: true }, syncCodes)
       expect(link.exists()).toBe(true)
-      expect(JSON.parse(link.attributes('data-to')!)).toEqual({ path: '/assets/inventory/sync-runs', query: { view: 'health', account_id: '3' } })
+      expect(JSON.parse(link.attributes('data-to')!)).toEqual({ path: '/assets/sync/runs', query: { view: 'health', account_id: '3' } })
+    })
+  })
+  describe('round cell', () => {
+    const syncCodes = ['assets:sync:read', 'assets:resource:read']
+    const lastRound = { round_id: 41, state: 'partial', coverage: 0.5, started_at: '2026-12-25T09:00:00Z' }
+    async function mountRow(account: Record<string, unknown>, permissions: string[]) {
+      const api = makeApi()
+      api.list.mockResolvedValue({ items: [account], total: 1 })
+      const wrapper = mountList(api, permissions)
+      await vi.waitFor(() => expect(wrapper.find('.table-row').exists()).toBe(true))
+      return wrapper
+    }
+
+    it('scrolls wide tables and keeps the actions column in view', async () => {
+      const wrapper = await mountRow(row, ['assets:account:write'])
+      const table = wrapper.findComponent(ATable)
+      const columns = table.props('columns') as { key: string; fixed?: string }[]
+      expect(columns.at(-1)).toMatchObject({ key: 'actions', fixed: 'right' })
+      expect((table.vm.$attrs as { scroll?: unknown }).scroll).toEqual({ x: 'max-content' })
+    })
+
+    it('omits the actions column for a read-only caller', async () => {
+      const wrapper = await mountRow(row, [])
+      const columns = wrapper.findComponent(ATable).props('columns') as { key: string }[]
+      expect(columns.some(c => c.key === 'actions')).toBe(false)
+    })
+
+    it('keeps the actions column when the caller can delete only', async () => {
+      const wrapper = await mountRow(row, ['assets:account:delete'])
+      const columns = wrapper.findComponent(ATable).props('columns') as { key: string }[]
+      expect(columns.some(c => c.key === 'actions')).toBe(true)
+    })
+
+    it('relabels the latest-run columns', async () => {
+      const wrapper = await mountRow(row, [])
+      const columns = wrapper.findComponent(ATable).props('columns') as { key: string; title: string }[]
+      expect(columns.find(column => column.key === 'last_sync_at')?.title).toBe('assets.cloud_accounts.latest_run')
+      expect(columns.find(column => column.key === 'last_sync_status')?.title).toBe('assets.cloud_accounts.latest_status')
+    })
+
+    // The server omits last_round unless the caller holds both sync codes and
+    // reads the account whole; the component trusts that absence.
+    it('trusts the API: no round cell when the payload omits last_round', async () => {
+      const wrapper = await mountRow({ ...row, can_view_sync_history: true }, syncCodes)
+      expect(wrapper.find('[data-testid="last-round-3"]').exists()).toBe(false)
+      expect(wrapper.find('.table-row').text()).not.toContain('assets.sync_rounds.state.')
+    })
+
+    // A stale or leaked payload may still carry last_round: the link also
+    // requires the history flag and both sync codes, like the health link.
+    it('renders no round link for a full row carrying last_round when any prerequisite is missing', async () => {
+      const cases: [Record<string, unknown>, string[]][] = [
+        [{ ...row, can_view_sync_history: false, last_round: lastRound }, syncCodes],
+        [{ ...row, last_round: lastRound }, syncCodes],
+        [{ ...row, can_view_sync_history: true, last_round: lastRound }, ['assets:resource:read']],
+        [{ ...row, can_view_sync_history: true, last_round: lastRound }, ['assets:sync:read']],
+        [{ ...row, can_view_sync_history: true, last_round: lastRound }, []],
+      ]
+      for (const [account, permissions] of cases) {
+        const wrapper = await mountRow(account, permissions)
+        expect(wrapper.find('[data-testid="last-round-3"]').exists()).toBe(false)
+        expect(wrapper.find('.table-row').text()).not.toContain('assets.sync_rounds.state.')
+        wrapper.unmount()
+      }
+    })
+
+    it('renders a dash, not the round link, for a limited row carrying a leaked last_round', async () => {
+      const wrapper = await mountRow({ id: 3, name: 'prod', provider: 'aws', limited: true, can_sync: false, can_manage: false, last_round: lastRound }, syncCodes)
+      expect(wrapper.find('[data-testid="last-round-3"]').exists()).toBe(false)
+      expect(wrapper.find('.table-row').text()).not.toContain('assets.sync_rounds.state.')
+    })
+
+    it('shows state and coverage linking to the round drawer next to the health link', async () => {
+      const wrapper = await mountRow({ ...row, can_manage: false, can_view_sync_history: true, last_round: lastRound }, syncCodes)
+      const round = wrapper.get('[data-testid="last-round-3"]')
+      expect(JSON.parse(round.attributes('data-to')!)).toEqual({ path: '/assets/sync/rounds', query: { round: '41' } })
+      expect(round.text()).toContain('assets.sync_rounds.state.partial')
+      expect(round.text()).toContain('50%')
+      const health = wrapper.get('[data-testid="last-sync-3"]')
+      expect(JSON.parse(health.attributes('data-to')!)).toEqual({ path: '/assets/sync/runs', query: { view: 'health', account_id: '3' } })
+    })
+
+    it('shows a dash for coverage when the round has none', async () => {
+      const wrapper = await mountRow({ ...row, can_view_sync_history: true, last_round: { ...lastRound, state: 'planning_failed', coverage: null } }, syncCodes)
+      const round = wrapper.get('[data-testid="last-round-3"]')
+      expect(round.text()).toContain('assets.sync_rounds.state.planning_failed')
+      expect(round.text()).toContain('—')
     })
   })
 })

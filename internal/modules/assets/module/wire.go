@@ -69,9 +69,13 @@ type Module struct {
 	workers              workerGroup
 }
 
-// healthRunningGrace extends the sync timeout before a still-running run is
-// reported as interrupted by the sync health read.
+// healthRunningGrace extends the sync timeout into the legacy expiry bound:
+// a run without expires_at reads interrupted (runs, health, rounds) and is
+// reaped once started_at + timeout + grace has passed.
 const healthRunningGrace = 5 * time.Minute
+
+// runReaper is replaced by tests; production uses the blocking reaper loop.
+var runReaper = assetsync.RunReaper
 
 func Wire(rootCtx context.Context, in Input) *Module {
 	moduleCtx, cancel := context.WithCancel(rootCtx)
@@ -82,7 +86,9 @@ func Wire(rootCtx context.Context, in Input) *Module {
 		accountTimeout = assetsync.DefaultAccountTimeout
 	}
 	accountService.SetRegionCatalogs(regionCatalogs(in, timeout))
-	runsRepo := runs.NewRepo(in.DB)
+	// The legacy expiry bound equals the health bound of this process.
+	runsRepo := runs.NewRepo(in.DB).WithLegacyBound(accountTimeout + healthRunningGrace)
+	accountService.SetLastRoundReader(lastRoundReader(runsRepo))
 	registry := providerRegistry(in, timeout)
 	engine := assetsync.NewProviderEngine(in.DB, runsRepo, registry, in.CredentialsConsumer, timeout, accountTimeout)
 	engine.SetLogger(in.Logger)
@@ -96,13 +102,21 @@ func Wire(rootCtx context.Context, in Input) *Module {
 		vpcHandler:           vpc.NewHandler(vpc.NewService(vpc.NewRepo(in.DB))),
 		securityGroupHandler: securitygroup.NewHandler(securitygroup.NewService(securitygroup.NewRepo(in.DB))),
 		databaseHandler:      assetdatabase.NewHandler(assetdatabase.NewService(assetdatabase.NewRepo(in.DB))),
-		runsHandler:          runs.NewHandler(runs.NewService(runsRepo).WithHealth(runsRepo, accountTimeout+healthRunningGrace)),
+		runsHandler:          runs.NewHandler(runs.NewService(runsRepo).WithHealth(runsRepo).WithRounds(runsRepo)),
 		searchHandler:        search.NewHandler(search.NewService(query.NewRepo(in.DB))),
 		scopeResolver:        scope.NewResolver(in.DB),
 		cancel:               cancel,
 	}
 	module.accountHandler = account.NewHandler(accountService)
 	module.accountHandler.SetTriggerSync(newManualSyncTrigger(moduleCtx, accountService, engine, in.Logger, &module.workers, accountTimeout))
+	// The reaper runs at start (asynchronously, never blocking startup) and
+	// every ReapInterval; shutdown waits for it with the other workers.
+	if module.workers.add() {
+		go func() {
+			defer module.workers.done()
+			runReaper(moduleCtx, engine, in.Logger, assetsync.ReapInterval)
+		}()
+	}
 	module.CronScheduler = assetsync.StartScheduler(moduleCtx, assetsync.Config{
 		SyncCron:          in.Config.SyncCron,
 		StartupDelay:      in.Config.SyncStartupDelay,
@@ -110,6 +124,23 @@ func Wire(rootCtx context.Context, in Input) *Module {
 		AWSRequestTimeout: normalizeRequestTimeout(in.Config.AWSRequestTimeout),
 	}, engine, in.Logger)
 	return module
+}
+
+// lastRoundReader adapts the rounds repository to the account payload: the
+// read runs on the account service's handle (the pool or its write
+// transaction).
+func lastRoundReader(repo *runs.Repo) account.LastRoundReader {
+	return func(ctx context.Context, db *gorm.DB, g scope.Grants, accountIDs []uint64) (map[uint64]account.LastRound, error) {
+		briefs, err := repo.LatestRoundsTx(ctx, db, g, accountIDs)
+		if err != nil {
+			return nil, err
+		}
+		out := make(map[uint64]account.LastRound, len(briefs))
+		for id, b := range briefs {
+			out[id] = account.LastRound{RoundID: b.RoundID, State: b.State, Coverage: b.Coverage, StartedAt: b.StartedAt}
+		}
+		return out, nil
+	}
 }
 
 func regionCatalogs(in Input, timeout time.Duration) map[string]account.RegionCatalog {
@@ -137,8 +168,8 @@ func providerRegistry(in Input, timeout time.Duration) *assetsync.Registry {
 	return registry
 }
 
-// Shutdown cancels scheduled and manual sync work, then waits for both to
-// release their locks before the composition root closes the database.
+// Shutdown cancels scheduled and manual sync work and the reaper, then waits
+// for them to release their locks before the composition root closes the database.
 func (m *Module) Shutdown(ctx context.Context) error {
 	m.workers.close()
 	m.cancel()

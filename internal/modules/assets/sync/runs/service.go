@@ -2,6 +2,7 @@ package runs
 
 import (
 	"context"
+	"errors"
 	"math"
 	"time"
 
@@ -16,13 +17,14 @@ const (
 )
 
 type listRepository interface {
-	List(context.Context, scope.Grants, ListFilter) ([]Summary, int64, error)
+	List(context.Context, scope.Grants, ListFilter) (*ListPage, error)
 }
 
 type Service struct {
-	repo         listRepository
-	health       healthRepository
-	runningBound time.Duration
+	repo   listRepository
+	health healthRepository
+	rounds roundsRepository
+	now    func(context.Context) (time.Time, error)
 }
 
 func NewService(repo listRepository) *Service { return &Service{repo: repo} }
@@ -32,14 +34,144 @@ func (s *Service) List(ctx context.Context, query ListQuery) (*ListResponse, err
 	if err != nil {
 		return nil, err
 	}
-	items, total, err := s.repo.List(ctx, scope.FromContext(ctx), filter)
+	page, err := s.repo.List(ctx, scope.FromContext(ctx), filter)
 	if err != nil {
 		return nil, apperr.Wrap(err, apperr.CodeDBError, "common.database_error", "database operation failed")
 	}
-	if items == nil {
-		items = []Summary{}
+	resp := &ListResponse{Items: page.Items, Total: page.Total, AsOf: page.AsOf}
+	if resp.Items == nil {
+		resp.Items = []Summary{}
 	}
-	return &ListResponse{Items: items, Total: total}, nil
+	return resp, nil
+}
+
+// WithRounds enables the sync rounds read. When repo also reads the database
+// clock (runs.Repo.Now), that clock is the as_of of responses without data.
+func (s *Service) WithRounds(repo roundsRepository) *Service {
+	s.rounds = repo
+	if clock, ok := repo.(interface {
+		Now(context.Context) (time.Time, error)
+	}); ok {
+		s.now = clock.Now
+	}
+	return s
+}
+
+// Rounds lists sync rounds. Callers who read no account whole get an empty
+// page without any data query; its as_of is one database clock read.
+func (s *Service) Rounds(ctx context.Context, q RoundsQuery) (*RoundsPage, error) {
+	filter, err := validateRoundsQuery(q)
+	if err != nil {
+		return nil, err
+	}
+	if s.rounds == nil {
+		return nil, apperr.New(apperr.CodeInternal, "common.internal", "sync rounds are not available")
+	}
+	g := scope.FromContext(ctx)
+	if readable, _ := g.WholeAccountReadPredicate("a.id"); readable == "FALSE" {
+		if s.now == nil {
+			return nil, apperr.New(apperr.CodeInternal, "common.internal", "sync rounds are not available")
+		}
+		asOf, err := s.now(ctx)
+		if err != nil {
+			return nil, apperr.Wrap(err, apperr.CodeDBError, "common.database_error", "database operation failed")
+		}
+		return &RoundsPage{AsOf: asOf, Items: []RoundItem{}}, nil
+	}
+	page, err := s.rounds.Rounds(ctx, g, filter)
+	if err != nil {
+		return nil, apperr.Wrap(err, apperr.CodeDBError, "common.database_error", "database operation failed")
+	}
+	if page.Items == nil {
+		page.Items = []RoundItem{}
+	}
+	return page, nil
+}
+
+// RoundSummary summarises the latest non-skipped round of every live account
+// the caller reads whole. Callers who read no account whole get zero counts
+// without any data query; as_of is one database clock read.
+func (s *Service) RoundSummary(ctx context.Context, q RoundSummaryQuery) (*RoundSummary, error) {
+	if !oneOf(q.Provider, "", "aws", "aliyun", "gcp") {
+		return nil, validationError("invalid provider")
+	}
+	if s.rounds == nil {
+		return nil, apperr.New(apperr.CodeInternal, "common.internal", "sync rounds are not available")
+	}
+	g := scope.FromContext(ctx)
+	if readable, _ := g.WholeAccountReadPredicate("a.id"); readable == "FALSE" {
+		if s.now == nil {
+			return nil, apperr.New(apperr.CodeInternal, "common.internal", "sync rounds are not available")
+		}
+		asOf, err := s.now(ctx)
+		if err != nil {
+			return nil, apperr.Wrap(err, apperr.CodeDBError, "common.database_error", "database operation failed")
+		}
+		return &RoundSummary{AsOf: asOf}, nil
+	}
+	summary, err := s.rounds.RoundSummary(ctx, g, q.Provider)
+	if err != nil {
+		return nil, apperr.Wrap(err, apperr.CodeDBError, "common.database_error", "database operation failed")
+	}
+	return summary, nil
+}
+
+// Round returns one sync round. Anything but a visible planning head is
+// not found alike.
+func (s *Service) Round(ctx context.Context, id uint64) (*RoundDetail, error) {
+	if s.rounds == nil {
+		return nil, apperr.New(apperr.CodeInternal, "common.internal", "sync rounds are not available")
+	}
+	g := scope.FromContext(ctx)
+	readable, _ := g.WholeAccountReadPredicate("a.id")
+	if id == 0 || id > math.MaxInt64 || readable == "FALSE" {
+		return nil, roundNotFound()
+	}
+	detail, err := s.rounds.Round(ctx, g, id)
+	if errors.Is(err, ErrRoundNotFound) {
+		return nil, roundNotFound()
+	}
+	if err != nil {
+		return nil, apperr.Wrap(err, apperr.CodeDBError, "common.database_error", "database operation failed")
+	}
+	return detail, nil
+}
+
+func roundNotFound() error {
+	return apperr.New(apperr.CodeNotFound, "common.not_found", "sync round not found")
+}
+
+func validateRoundsQuery(q RoundsQuery) (RoundsFilter, error) {
+	if q.Page == 0 {
+		q.Page = defaultPage
+	}
+	if q.Size == 0 {
+		q.Size = defaultSize
+	}
+	if q.AccountID > math.MaxInt64 {
+		return RoundsFilter{}, validationError("account_id exceeds database range")
+	}
+	if !oneOf(q.Provider, "", "aws", "aliyun", "gcp") {
+		return RoundsFilter{}, validationError("invalid provider")
+	}
+	if !oneOf(q.State, "", RoundStateLegacy, RoundStateSkipped, RoundStatePlanning, RoundStatePlanningInterrupted,
+		RoundStatePlanningFailed, RoundStateRunning, RoundStateComplete, RoundStatePartial) {
+		return RoundsFilter{}, validationError("invalid state")
+	}
+	if q.Page < 1 {
+		return RoundsFilter{}, validationError("page must be at least 1")
+	}
+	if q.Size < 1 || q.Size > maxSize {
+		return RoundsFilter{}, validationError("size must be between 1 and 200")
+	}
+	if q.Page-1 > math.MaxInt/q.Size {
+		return RoundsFilter{}, validationError("pagination offset exceeds supported range")
+	}
+	skipped := true
+	if q.Skipped != nil {
+		skipped = *q.Skipped
+	}
+	return RoundsFilter{AccountID: q.AccountID, Provider: q.Provider, State: q.State, Latest: q.Latest, Skipped: skipped, Page: q.Page, Size: q.Size}, nil
 }
 
 func validateListQuery(query ListQuery) (ListFilter, error) {
@@ -51,6 +183,9 @@ func validateListQuery(query ListQuery) (ListFilter, error) {
 	}
 	if query.AccountID > math.MaxInt64 {
 		return ListFilter{}, validationError("account_id exceeds database range")
+	}
+	if query.RoundID != nil && *query.RoundID > math.MaxInt64 {
+		return ListFilter{}, validationError("round_id exceeds database range")
 	}
 	if !oneOf(query.Provider, "", "aws", "aliyun", "gcp") {
 		return ListFilter{}, validationError("invalid provider")
@@ -78,6 +213,9 @@ func validateListQuery(query ListQuery) (ListFilter, error) {
 		Provider: query.Provider, LocationType: query.LocationType, Location: query.Location,
 		AccountID: query.AccountID, ResourceType: query.ResourceType, Status: query.Status,
 		Page: query.Page, Size: query.Size,
+	}
+	if query.RoundID != nil {
+		filter.RoundID, filter.HasRoundID = *query.RoundID, true
 	}
 	if query.StartedAfter != "" {
 		startedAfter, err := time.Parse(time.RFC3339, query.StartedAfter)

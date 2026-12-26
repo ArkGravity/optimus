@@ -2,31 +2,44 @@ import { defineComponent, h } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Input, InputNumber, Pagination, Select } from 'ant-design-vue'
+import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import List from '../Runs.vue'
-import { choose, listStubs, pending, permission } from '../../components/__tests__/resource-list-contract'
+import { choose, ListTable, listStubs, pending, permission } from '../../components/__tests__/resource-list-contract'
+import enUS from '@/locales/en-US.json'
+import { pageStateKey } from '@/hooks/usePageState'
+import type { PageState } from '@/stores/workspace'
 import type { SyncRunSummary } from '@/types/assets'
-vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key, te: (key: string) => key === 'error.43210' }) }))
+vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string, args?: Record<string, unknown>) => args ? `${key}:${JSON.stringify(args)}` : key, te: (key: string) => key === 'error.43210' }) }))
 vi.mock('@/hooks/usePermission', () => ({ usePermission: () => ({ has: () => permission.allowed }) }))
 const datePicker = defineComponent({ emits: ['change'], setup(_, { emit }) { return () => h('button', { class: 'started-after', onClick: () => emit('change', { toDate: () => new Date('2026-07-15T12:34:56.000Z') }) }) } })
-const row: SyncRunSummary = { id: 42, provider: 'gcp', cloud_account_id: 9, location_type: 'global', location: '', scope_revision: 3, region: '', resource_type: 'planning', started_at: '2026-07-15T12:00:00Z', finished_at: '2026-07-15T12:00:01.500Z', status: 'failed', items_seen: 0, items_softdeleted: 0, error: 'Asset collection failed', error_code: 50001, trigger: 'cron' }
+const row: SyncRunSummary = { id: 42, provider: 'gcp', cloud_account_id: 9, location_type: 'global', location: '', scope_revision: 3, region: '', resource_type: 'planning', started_at: '2026-07-15T12:00:00Z', finished_at: '2026-07-15T12:00:01.500Z', status: 'failed', state: 'failed', parent_run_id: null, items_seen: 0, items_softdeleted: 0, error: 'Asset collection failed', error_code: 50001, trigger: 'cron' }
 describe('multi-cloud sync run inventory', () => {
   const mounted: VueWrapper[] = []
   beforeEach(() => { permission.allowed = true; vi.stubGlobal('matchMedia', vi.fn((media: string) => ({ matches: false, media, addListener: vi.fn(), removeListener: vi.fn() }))) })
   afterEach(() => { mounted.splice(0).forEach(wrapper => wrapper.unmount()); document.body.innerHTML = ''; vi.unstubAllGlobals() })
-  function setup(load = vi.fn().mockResolvedValue({ items: [row], total: 200 })) {
+  function makeRouter(): Router {
+    return createRouter({ history: createMemoryHistory(), routes: [{ path: '/assets/sync/runs', component: { template: '<div />' } }] })
+  }
+  function setup(load = vi.fn().mockResolvedValue({ items: [row], total: 200 }), options: { router?: Router; state?: PageState } = {}) {
     const accountApi = { list: vi.fn().mockResolvedValue({ items: [{ id: 9, name: 'account-nine' }], total: 1 }) }
-    const wrapper = mount(List, { attachTo: document.body, global: { provide: { assetsSyncApi: { listRuns: load }, assetsAccountApi: accountApi }, components: { AInput: Input, AInputNumber: InputNumber, ASelect: Select, APagination: Pagination }, stubs: { ...listStubs, 'a-date-picker': datePicker, 'a-tooltip': { props: ['title'], template: '<span class="tooltip" :data-title="title"><slot/></span>' } } } })
-    mounted.push(wrapper); return { wrapper, load, accountApi }
+    const router = options.router ?? makeRouter()
+    const wrapper = mount(List, { attachTo: document.body, global: { plugins: [router], provide: { assetsSyncApi: { listRuns: load }, assetsAccountApi: accountApi, ...(options.state ? { [pageStateKey as symbol]: options.state } : {}) }, components: { AInput: Input, AInputNumber: InputNumber, ASelect: Select, APagination: Pagination }, stubs: { ...listStubs, 'a-date-picker': datePicker, 'a-tooltip': { props: ['title'], template: '<span class="tooltip" :data-title="title"><slot/></span>' } } } })
+    mounted.push(wrapper); return { wrapper, load, accountApi, router }
   }
   it('renders provider, truthful global scope, deleted-account numeric fallback, statuses and fixed error codes', async () => {
-    const { wrapper } = setup(vi.fn().mockResolvedValue({ items: ['running', 'success', 'failed', 'skipped'].map((status, index) => ({ ...row, id: 42 + index, status })), total: 4 }))
+    const { wrapper } = setup(vi.fn().mockResolvedValue({ items: (['running', 'success', 'failed', 'skipped'] as const).map((status, index) => ({ ...row, id: 42 + index, status, state: status })), total: 4 }))
     await flushPromises()
     expect(wrapper.findAll('[data-row]').map(node => node.attributes('data-row'))).toEqual(['42', '43', '44', '45'])
     expect(wrapper.get('[data-column="provider"]').text()).toBe('GCP')
-    for (const value of ['assets.filters.location.global', 'assets.sync.resource_types.planning', 'assets.sync.run_status.running', 'assets.sync.run_status.success', 'assets.sync.run_status.failed', 'assets.sync.run_status.skipped', '50001', '1.5s']) expect(wrapper.text()).toContain(value)
+    for (const value of ['assets.filters.location.global', 'assets.sync.resource_types.planning', 'assets.sync.run_state.running', 'assets.sync.run_state.success', 'assets.sync.run_state.failed', 'assets.sync.run_state.skipped', '50001', '1.5s']) expect(wrapper.text()).toContain(value)
     expect(wrapper.get('[data-column="account"]').text()).toBe('9')
     expect(wrapper.get('.tooltip').attributes('data-title')).toBe(row.error)
     expect(wrapper.text()).not.toContain(row.error)
+  })
+  it('keeps the error column in view on wide tables', async () => {
+    const { wrapper } = setup(); await flushPromises()
+    const columns = wrapper.findComponent(ListTable).props('columns') as Array<{ key: string; fixed?: string }>
+    expect(columns.at(-1)).toMatchObject({ key: 'error', fixed: 'right' })
   })
   it('prefers the localized error-code text in the tooltip and falls back to the stored message', async () => {
     const { wrapper } = setup(vi.fn().mockResolvedValue({ items: [{ ...row, error: 'cloud API returned an unexpected response', error_code: 43210 }, { ...row, id: 43 }], total: 2 }))
@@ -77,5 +90,65 @@ describe('multi-cloud sync run inventory', () => {
     expect(wrapper.get('[role="alert"]').text()).toBe('network.error')
     expect(wrapper.text()).not.toContain('secret')
     const last = pending<{ items: SyncRunSummary[]; total: number }>(); const other = setup(vi.fn().mockReturnValue(last.promise)); other.wrapper.unmount(); mounted.pop(); last.reject(new Error('unmounted')); await flushPromises()
+  })
+  it('shows the derived state: an expired running run and a reaped run both read Interrupted', async () => {
+    const beforeReaping = { ...row, id: 50, status: 'running' as const, state: 'interrupted' as const, finished_at: undefined, error: undefined, error_code: undefined }
+    const afterReaping = { ...row, id: 51, status: 'failed' as const, state: 'interrupted' as const, error: 'Sync run interrupted', error_code: 43211 }
+    const { wrapper } = setup(vi.fn().mockResolvedValue({ items: [beforeReaping, afterReaping], total: 2 }))
+    await flushPromises()
+    for (const id of ['50', '51']) expect(wrapper.get(`[data-row="${id}"] [data-column="status"]`).text()).toBe('assets.sync.run_state.interrupted')
+    expect(wrapper.text()).not.toContain('assets.sync.run_status.')
+    expect(enUS.assets.sync.run_state.interrupted).toBe('Interrupted')
+  })
+  describe('round_id from the URL', () => {
+    function restored(): PageState { return { values: { 'sync-filters.filters': { status: 'failed' }, 'asset-filters.page': 3 }, scrollTop: 0, scrollLeft: 0 } }
+    it('resets restored filters and page, shows a removable chip, and clearing it reloads without round_id', async () => {
+      const router = makeRouter()
+      await router.push('/assets/sync/runs?round_id=5'); await router.isReady()
+      const { wrapper, load } = setup(undefined, { router, state: restored() })
+      await flushPromises()
+      expect(load).toHaveBeenCalledTimes(1)
+      expect(load).toHaveBeenLastCalledWith({ page: 1, size: 20, round_id: 5 })
+      expect(wrapper.get('[data-testid="round-chip"]').text()).toContain('assets.sync_rounds.round_chip:{"id":5}')
+      expect(enUS.assets.sync_rounds.round_chip.replace('{id}', '5')).toBe('Round #5')
+      await wrapper.get('[data-testid="round-chip-clear"]').trigger('click'); await flushPromises()
+      expect(router.currentRoute.value.fullPath).toBe('/assets/sync/runs')
+      expect(load).toHaveBeenLastCalledWith({ page: 1, size: 20 })
+      expect(wrapper.find('[data-testid="round-chip"]').exists()).toBe(false)
+      router.back(); await flushPromises(); await new Promise(resolve => setTimeout(resolve, 0)); await flushPromises()
+      expect(router.currentRoute.value.query).toEqual({ round_id: '5' })
+      expect(wrapper.find('[data-testid="round-chip"]').exists()).toBe(true)
+      expect(load).toHaveBeenLastCalledWith({ page: 1, size: 20, round_id: 5 })
+    })
+    it('keeps the chip on reload and combines it with later filters', async () => {
+      const router = makeRouter()
+      await router.push('/assets/sync/runs?round_id=5'); await router.isReady()
+      const { wrapper, load } = setup(undefined, { router })
+      await flushPromises()
+      expect(wrapper.find('[data-testid="round-chip"]').exists()).toBe(true)
+      await choose(wrapper, 'status', 'assets.sync.run_status.failed')
+      expect(load).toHaveBeenLastCalledWith({ page: 1, size: 20, status: 'failed', round_id: 5 })
+    })
+    it('passes an explicit round_id=0 through on load, reload and clear', async () => {
+      const router = makeRouter()
+      await router.push('/assets/sync/runs?round_id=0'); await router.isReady()
+      const { wrapper, load } = setup(undefined, { router, state: restored() })
+      await flushPromises()
+      expect(load).toHaveBeenLastCalledWith({ page: 1, size: 20, round_id: 0 })
+      expect(wrapper.get('[data-testid="round-chip"]').text()).toContain('assets.sync_rounds.round_chip:{"id":0}')
+      await choose(wrapper, 'status', 'assets.sync.run_status.failed')
+      expect(load).toHaveBeenLastCalledWith({ page: 1, size: 20, status: 'failed', round_id: 0 })
+      await wrapper.get('[data-testid="round-chip-clear"]').trigger('click'); await flushPromises()
+      expect(router.currentRoute.value.fullPath).toBe('/assets/sync/runs')
+      expect(load).toHaveBeenLastCalledWith({ page: 1, size: 20, status: 'failed' })
+    })
+    it('ignores a malformed round_id and keeps restored filters', async () => {
+      const router = makeRouter()
+      await router.push('/assets/sync/runs?round_id=abc'); await router.isReady()
+      const { wrapper, load } = setup(undefined, { router, state: restored() })
+      await flushPromises()
+      expect(wrapper.find('[data-testid="round-chip"]').exists()).toBe(false)
+      expect(load).toHaveBeenLastCalledWith({ page: 3, size: 20, status: 'failed' })
+    })
   })
 })

@@ -119,3 +119,54 @@ func TestSyncHealthRoutePermissions(t *testing.T) {
 	require.NotNil(t, env.Data.Planning)
 	require.Empty(t, env.Data.Planning)
 }
+
+// TestEmptyResponsesCarryAsOf: a caller with both function codes and zero
+// grants gets 200 and a database as_of from every sync read without data.
+func TestEmptyResponsesCarryAsOf(t *testing.T) {
+	goose.SetBaseFS(nil)
+	gdb, td := db.StartTestPostgres(t, filepath.Join("..", "..", "migrations"))
+	t.Cleanup(td)
+	_, err := permissions.Register(context.Background(), gdb, permissions.All)
+	require.NoError(t, err)
+	key := dbtest.SeedCloudKey(t, gdb, "as-of-key")
+	a := dbtest.SeedCloudAccount(t, gdb, key.ID, "as-of-a", "us-east-1")
+	now := time.Now()
+	require.NoError(t, gdb.Create(&models.AssetsSyncRun{CloudAccountID: a.ID, Provider: "aws", LocationType: "region", Location: "us-east-1", Region: "us-east-1",
+		ScopeRevision: 1, ResourceType: "instance", StartedAt: now, FinishedAt: &now, Status: "success", ItemsSeen: 1, Trigger: "cron"}).Error)
+	ungranted := userWithCodes(t, gdb, "as-of-ungranted", "assets:sync:read", "assets:resource:read")
+
+	m := assetsmodule.Wire(context.Background(), assetsmodule.Input{DB: gdb})
+	t.Cleanup(func() { require.NoError(t, m.Shutdown(context.Background())) })
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	protected := r.Group("/api/v1", func(c *gin.Context) {
+		uid, _ := strconv.ParseUint(c.GetHeader("X-Test-User"), 10, 64)
+		c.Set(middleware.CtxKeyUserID, uid)
+	})
+	m.MountRoutes(protected, rbac.NewPermissionCache(gdb, time.Minute))
+
+	for _, path := range []string{"/api/v1/assets/sync-runs", "/api/v1/assets/sync-health", "/api/v1/assets/sync-rounds", "/api/v1/assets/sync-rounds/summary"} {
+		var before, after time.Time
+		require.NoError(t, gdb.Raw(`SELECT clock_timestamp()`).Scan(&before).Error)
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("X-Test-User", strconv.FormatUint(ungranted, 10))
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		require.NoError(t, gdb.Raw(`SELECT clock_timestamp()`).Scan(&after).Error)
+		require.Equal(t, http.StatusOK, w.Code, "%s: %s", path, w.Body.String())
+		var env struct {
+			Data map[string]any `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
+		raw, ok := env.Data["as_of"].(string)
+		require.True(t, ok, "%s: as_of missing: %s", path, w.Body.String())
+		asOf, err := time.Parse(time.RFC3339Nano, raw)
+		require.NoError(t, err)
+		require.False(t, asOf.IsZero(), path)
+		require.False(t, asOf.Before(before), "%s: as_of %v before %v", path, asOf, before)
+		require.False(t, asOf.After(after), "%s: as_of %v after %v", path, asOf, after)
+		if items, ok := env.Data["items"]; ok {
+			require.Equal(t, []any{}, items, path)
+		}
+	}
+}

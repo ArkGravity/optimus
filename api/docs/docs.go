@@ -791,7 +791,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Lists accounts the caller has any grant on; soft-deleted accounts are never listed. Rows without detail access are limited summaries carrying only id, name, provider, limited, can_sync and can_manage.",
+                "description": "Lists accounts the caller has any grant on; soft-deleted accounts are never listed. Rows without detail access are limited summaries carrying only id, name, provider, limited, can_sync and can_manage. last_round (the latest non-skipped sync round by admission order: round_id, state, coverage, started_at) is present only when the caller holds assets:sync:read and assets:resource:read and reads the account whole (can_view_sync_history).",
                 "produces": [
                     "application/json"
                 ],
@@ -1073,6 +1073,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
+                "description": "last_round is present only when the caller holds assets:sync:read and assets:resource:read and reads the account whole; the same rule applies to create and update responses.",
                 "produces": [
                     "application/json"
                 ],
@@ -2515,7 +2516,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Per collection unit (account, current scope revision, resource type, location) the last attempt and last success, with state ok|empty|failed|running|interrupted; planning runs are reported separately and never counted. Only accounts the caller reads whole are included; soft-deleted accounts never appear. No error text or trigger user is returned. last_success is null when no success exists within run retention.",
+                "description": "Per collection unit (account, current scope revision, resource type, location) the last attempt and last success, with state ok|empty|failed|running|interrupted derived at the returned as_of (interrupted = running past its expiry, or failed with 43211); planning runs are reported separately and never counted. Only accounts the caller reads whole are included; soft-deleted accounts never appear. No error text or trigger user is returned. last_success is null when no success exists within run retention.",
                 "produces": [
                     "application/json"
                 ],
@@ -2610,6 +2611,261 @@ const docTemplate = `{
                 }
             }
         },
+        "/assets/sync-rounds": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Rounds of live accounts the caller reads whole, newest admitted first (id DESC). State and unit counts are derived at one database as_of returned with the page: legacy|skipped|planning|planning_interrupted|planning_failed|running|complete|partial. latest keeps the latest head per account by admission order (round heads before legacy heads). Coverage is succeeded/planned for running, complete and partial rounds, otherwise null.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "List sync rounds",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "filter by cloud account",
+                        "name": "account_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "aws|aliyun|gcp",
+                        "name": "provider",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "legacy|skipped|planning|planning_interrupted|planning_failed|running|complete|partial",
+                        "name": "state",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "only the latest head per account, applied before state",
+                        "name": "latest",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "default": true,
+                        "description": "include skipped rounds, applied before latest",
+                        "name": "skipped",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "page",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "type": "integer",
+                        "default": 20,
+                        "description": "page size",
+                        "name": "size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_sync_runs.RoundsPage"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/assets/sync-rounds/summary": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One snapshot over every live account the caller reads whole (no pagination), optionally one provider. Per account the latest non-skipped round head by admission order (round heads before legacy heads, then highest id) puts the account in one bucket, with precedence missing (no retained non-skipped head) \u003e legacy (recorded before rounds) \u003e prior_revision (older scope revision) \u003e failed (planning_failed or planning_interrupted) \u003e partial \u003e running (planning or running) \u003e complete. accounts is the denominator; progress sums succeeded/planned units over running rounds; newest_complete_at and oldest_complete_at range over complete accounts. Synced means accounts \u003e 0 and complete = accounts. Skipped rounds never count. All values are derived at the returned as_of.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "Sync rounds summary",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "aws|aliyun|gcp",
+                        "name": "provider",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_sync_runs.RoundSummary"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/assets/sync-rounds/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One round (a planning head of a live account the caller reads whole) with units in plan order (identity, region, zone, state ok|empty|failed|running|interrupted|pending|omitted, run_id, times, items, error_code) and unplanned_runs (expected empty), derived at the returned as_of. Any other id is not found alike.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "Get sync round",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "round id (planning head run id)",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_sync_runs.RoundDetail"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
         "/assets/sync-runs": {
             "get": {
                 "security": [
@@ -2617,7 +2873,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Lists only runs of accounts the caller reads whole (every family, region, name and tag); runs of soft-deleted accounts are never listed.",
+                "description": "Lists only runs of accounts the caller reads whole (every family, region, name and tag); runs of soft-deleted accounts are never listed. Each item carries the stored status and a state derived at the returned as_of: running|interrupted|success|failed|skipped (interrupted = running past its expiry, or failed with 43211). round_id keeps a visible planning head and its children; any other id, 0 included, yields an empty page.",
                 "produces": [
                     "application/json"
                 ],
@@ -2666,6 +2922,12 @@ const docTemplate = `{
                         "type": "string",
                         "description": "inclusive RFC3339 lower bound",
                         "name": "started_after",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "planning head id: the head and its children",
+                        "name": "round_id",
                         "in": "query"
                     },
                     {
@@ -9105,6 +9367,14 @@ const docTemplate = `{
                 "id": {
                     "type": "integer"
                 },
+                "last_round": {
+                    "description": "LastRound is the latest non-skipped sync round, present only for a\ncaller holding assets:sync:read and assets:resource:read with a\nwhole-account read grant on the row.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_modules_assets_account.LastRound"
+                        }
+                    ]
+                },
                 "last_sync_at": {
                     "type": "string"
                 },
@@ -9140,6 +9410,23 @@ const docTemplate = `{
             "properties": {
                 "id": {
                     "type": "integer"
+                }
+            }
+        },
+        "internal_modules_assets_account.LastRound": {
+            "type": "object",
+            "properties": {
+                "coverage": {
+                    "type": "number"
+                },
+                "round_id": {
+                    "type": "integer"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string"
                 }
             }
         },
@@ -9209,6 +9496,14 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "integer"
+                },
+                "last_round": {
+                    "description": "LastRound is the latest non-skipped sync round, present only for a\ncaller holding assets:sync:read and assets:resource:read with a\nwhole-account read grant on the row.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_modules_assets_account.LastRound"
+                        }
+                    ]
                 },
                 "last_sync_at": {
                     "type": "string"
@@ -10055,6 +10350,9 @@ const docTemplate = `{
         "internal_modules_assets_sync_runs.HealthResponse": {
             "type": "object",
             "properties": {
+                "as_of": {
+                    "type": "string"
+                },
                 "items": {
                     "type": "array",
                     "items": {
@@ -10092,6 +10390,9 @@ const docTemplate = `{
         "internal_modules_assets_sync_runs.ListResponse": {
             "type": "object",
             "properties": {
+                "as_of": {
+                    "type": "string"
+                },
                 "items": {
                     "type": "array",
                     "items": {
@@ -10138,6 +10439,272 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_modules_assets_sync_runs.RoundDetail": {
+            "type": "object",
+            "properties": {
+                "as_of": {
+                    "type": "string"
+                },
+                "close_reason": {
+                    "type": "string"
+                },
+                "cloud_account_id": {
+                    "type": "integer"
+                },
+                "cloud_account_name": {
+                    "type": "string"
+                },
+                "coverage": {
+                    "type": "number"
+                },
+                "current_revision": {
+                    "type": "integer"
+                },
+                "empty": {
+                    "type": "integer"
+                },
+                "failed": {
+                    "type": "integer"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "interrupted": {
+                    "type": "integer"
+                },
+                "omitted": {
+                    "type": "integer"
+                },
+                "pending": {
+                    "type": "integer"
+                },
+                "planned": {
+                    "type": "integer"
+                },
+                "planning": {
+                    "$ref": "#/definitions/internal_modules_assets_sync_runs.RoundPlanning"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "round_id": {
+                    "type": "integer"
+                },
+                "running": {
+                    "type": "integer"
+                },
+                "scope_revision": {
+                    "type": "integer"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "succeeded": {
+                    "type": "integer"
+                },
+                "trigger": {
+                    "type": "string"
+                },
+                "units": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_modules_assets_sync_runs.RoundUnit"
+                    }
+                },
+                "unplanned_runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_modules_assets_sync_runs.Summary"
+                    }
+                }
+            }
+        },
+        "internal_modules_assets_sync_runs.RoundItem": {
+            "type": "object",
+            "properties": {
+                "close_reason": {
+                    "type": "string"
+                },
+                "cloud_account_id": {
+                    "type": "integer"
+                },
+                "cloud_account_name": {
+                    "type": "string"
+                },
+                "coverage": {
+                    "type": "number"
+                },
+                "current_revision": {
+                    "type": "integer"
+                },
+                "empty": {
+                    "type": "integer"
+                },
+                "failed": {
+                    "type": "integer"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "interrupted": {
+                    "type": "integer"
+                },
+                "omitted": {
+                    "type": "integer"
+                },
+                "pending": {
+                    "type": "integer"
+                },
+                "planned": {
+                    "type": "integer"
+                },
+                "planning": {
+                    "$ref": "#/definitions/internal_modules_assets_sync_runs.RoundPlanning"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "round_id": {
+                    "type": "integer"
+                },
+                "running": {
+                    "type": "integer"
+                },
+                "scope_revision": {
+                    "type": "integer"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "succeeded": {
+                    "type": "integer"
+                },
+                "trigger": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_modules_assets_sync_runs.RoundPlanning": {
+            "type": "object",
+            "properties": {
+                "error_code": {
+                    "type": "integer"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_modules_assets_sync_runs.RoundProgress": {
+            "type": "object",
+            "properties": {
+                "planned": {
+                    "type": "integer"
+                },
+                "succeeded": {
+                    "type": "integer"
+                }
+            }
+        },
+        "internal_modules_assets_sync_runs.RoundSummary": {
+            "type": "object",
+            "properties": {
+                "accounts": {
+                    "type": "integer"
+                },
+                "as_of": {
+                    "type": "string"
+                },
+                "complete": {
+                    "type": "integer"
+                },
+                "failed": {
+                    "type": "integer"
+                },
+                "legacy": {
+                    "type": "integer"
+                },
+                "missing": {
+                    "type": "integer"
+                },
+                "newest_complete_at": {
+                    "type": "string"
+                },
+                "oldest_complete_at": {
+                    "type": "string"
+                },
+                "partial": {
+                    "type": "integer"
+                },
+                "prior_revision": {
+                    "type": "integer"
+                },
+                "progress": {
+                    "$ref": "#/definitions/internal_modules_assets_sync_runs.RoundProgress"
+                },
+                "running": {
+                    "type": "integer"
+                }
+            }
+        },
+        "internal_modules_assets_sync_runs.RoundUnit": {
+            "type": "object",
+            "properties": {
+                "error_code": {
+                    "type": "integer"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "identity": {
+                    "type": "string"
+                },
+                "items_seen": {
+                    "type": "integer"
+                },
+                "region": {
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "integer"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "zone": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_modules_assets_sync_runs.RoundsPage": {
+            "type": "object",
+            "properties": {
+                "as_of": {
+                    "type": "string"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_modules_assets_sync_runs.RoundItem"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
         "internal_modules_assets_sync_runs.Summary": {
             "type": "object",
             "properties": {
@@ -10171,6 +10738,9 @@ const docTemplate = `{
                 "location_type": {
                     "type": "string"
                 },
+                "parent_run_id": {
+                    "type": "integer"
+                },
                 "provider": {
                     "type": "string"
                 },
@@ -10184,6 +10754,9 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "started_at": {
+                    "type": "string"
+                },
+                "state": {
                     "type": "string"
                 },
                 "status": {

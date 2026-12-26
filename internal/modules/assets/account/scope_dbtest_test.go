@@ -114,6 +114,16 @@ func TestAccountList_LimitedSummary(t *testing.T) {
 	require.False(t, limited.Enabled)
 	require.True(t, limited.CreatedAt.IsZero())
 	require.True(t, limited.UpdatedAt.IsZero())
+	require.Nil(t, limited.LastRound)
+	// A limited row never serialises last_round, even if one were set.
+	withRound := limited
+	withRound.LastRound = &LastRound{RoundID: 1, State: "complete"}
+	rawRound, err := json.Marshal(withRound)
+	require.NoError(t, err)
+	require.NotContains(t, string(rawRound), "last_round")
+	full := Summary{ID: 1, LastRound: &LastRound{RoundID: 1}}
+	full.limit()
+	require.Nil(t, full.LastRound, "limit clears last_round")
 	raw, err := json.Marshal(limited)
 	require.NoError(t, err)
 	require.JSONEq(t, fmt.Sprintf(`{"id":%d,"name":"limited-a","provider":"aws","limited":true,"can_sync":false,"can_manage":false}`, a.ID), string(raw))
