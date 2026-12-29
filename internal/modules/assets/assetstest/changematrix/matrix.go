@@ -8,9 +8,12 @@
 // that provider and the mapping of generic Items to its round items. AWS uses
 // awstest in front of the real aws.Provider Fetch (real fetcher seam). Aliyun
 // and GCP have no injectable fetcher, so their fixture Provider
-// (aliyuntest/gcptest) stands in for Fetch and publishes through the real
-// Publish* functions; engine, fence, PublishSnapshot and the observer are
-// real for all three.
+// (aliyuntest/gcptest) replaces Plan and Fetch and publishes through the
+// real Publish* functions; engine, fence, PublishSnapshot and the observer
+// are real for all three. Their production SDK-backed Fetch is covered with
+// recording on by TestChangesSDKRecording in each provider package (HTTP
+// transport fixtures; lifecycle kinds, projections, run ids and counts),
+// while the interval, gap, cascade and fault gates run only here.
 package changematrix
 
 import (

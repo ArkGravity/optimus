@@ -12,13 +12,14 @@ import (
 	"github.com/ArkGravity/optimus/internal/modules/assets/unitspec"
 )
 
-// TestChangesEngineAliyun runs the change-record gate matrix over every
-// Aliyun unit. The Aliyun provider has no injectable fetcher (it reaches the
-// SDK through an HTTP transport), so "real Fetch" here is the aliyuntest
-// fixture Provider standing in for Fetch and publishing through the REAL
-// aliyun.Publish* functions (including the combined network counts of
-// PublishNetwork), followed by the real engine, fence, PublishSnapshot and
-// change observer.
+// TestChangesEngineAliyun runs the scripted change-record gate matrix over
+// every Aliyun unit. Fetch here is NOT the production SDK-backed Fetch: the
+// aliyuntest fixture Provider replaces Plan and Fetch and publishes through
+// the real aliyun.Publish* functions (including the combined network counts
+// of PublishNetwork), followed by the real engine, fence, PublishSnapshot and
+// change observer. The production Fetch over the HTTP transport seam is
+// covered with recording on by TestChangesSDKRecording; the interval, gap,
+// cascade and fault cases live only here.
 func TestChangesEngineAliyun(t *testing.T) {
 	const region = "cn-hangzhou"
 	unit := func(rt string) changematrix.Unit {

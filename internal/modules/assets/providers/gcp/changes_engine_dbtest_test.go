@@ -12,12 +12,13 @@ import (
 	"github.com/ArkGravity/optimus/internal/modules/assets/unitspec"
 )
 
-// TestChangesEngineGCP runs the change-record gate matrix over every GCP
-// unit. The GCP provider has no injectable fetcher (it reaches the SDK
-// through an HTTP transport), so "real Fetch" here is the gcptest fixture
-// Provider standing in for Fetch and publishing through the REAL
+// TestChangesEngineGCP runs the scripted change-record gate matrix over every
+// GCP unit. Fetch here is NOT the production SDK-backed Fetch: the gcptest
+// fixture Provider replaces Plan and Fetch and publishes through the real
 // gcp.Publish* functions, followed by the real engine, fence,
-// PublishSnapshot and change observer.
+// PublishSnapshot and change observer. The production Fetch over the HTTP
+// transport seam is covered with recording on by TestChangesSDKRecording;
+// the interval, gap, cascade and fault cases live only here.
 func TestChangesEngineGCP(t *testing.T) {
 	const region, zone = "us-central1", "us-central1-a"
 	global := func(rt string) changematrix.Unit {
