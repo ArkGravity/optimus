@@ -19,3 +19,11 @@ func SetInsertBatchDone(f func(n int)) (restore func()) {
 	insertBatchDone = f
 	return func() { insertBatchDone = prev }
 }
+
+// SetPruneBatchDone installs the prune-batch seam; the returned function
+// restores the previous one.
+func SetPruneBatchDone(f func(deleted int64)) (restore func()) {
+	prev := pruneBatchDone
+	pruneBatchDone = f
+	return func() { pruneBatchDone = prev }
+}

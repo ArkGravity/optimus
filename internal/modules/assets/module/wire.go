@@ -127,6 +127,11 @@ func Wire(rootCtx context.Context, in Input) *Module {
 		StartupDelay:      in.Config.SyncStartupDelay,
 		RetentionDays:     in.Config.SyncRunRetentionDays,
 		AWSRequestTimeout: normalizeRequestTimeout(in.Config.AWSRequestTimeout),
+		// Change retention is independent of run retention.
+		ChangeRetentionDays: in.Config.ChangeRetentionDays,
+		PruneChanges: func(ctx context.Context, retentionDays int) (int64, error) {
+			return changes.Prune(ctx, in.DB, retentionDays)
+		},
 	}, engine, in.Logger)
 	return module
 }
