@@ -1035,12 +1035,15 @@ all `--- PASS`): race and plain timings disagree at 50k instances, so the
 plain run decides and both are recorded. Under the race detector instance
 zero-change 50k is 3.94 / 4.47 s off and 6.36 / 6.94 s on (+2.47 s p95,
 over its 1.34 s limit) and instance mass change 50k is 12.6 / 13.2 s on
-(over 10 s), both reported only; network zero-change is +0.73 s (+21 %),
-cascades 50k on (before that change) are 5.29 s (region removal) and 4.98 s (account deletion)
-p95, and lock waits stay within tx p95 + 100 ms. Heap deltas match the plain
-run (instance +48.4 / +45.2 MiB, network +18–19 MiB, cascades +15–16 MiB, measured before the disabled
-cascade stopped building rows);
-the volume result is identical.
+(over 10 s), both reported only; network zero-change is +0.73 s (+21 %)
+and lock waits stay within tx p95 + 100 ms. Publish heap deltas match the
+plain run (instance +48.4 / +45.2 MiB, network +18–19 MiB); the volume
+result is identical. The cascades were re-run under `-race` after the
+disabled path stopped building rows (`-run 'TestPerfChangesCascade'`,
+`--- PASS`, heap enforced): 50k on is 4.96 / 5.08 s (region removal) and
+4.63 / 4.78 s (account deletion) against 0.90 / 0.96 s and 0.88 / 0.95 s
+off, lock waits within tx p95 + 100 ms, heap high-water +41.0 / +49.5 MiB
+above off (limit 64 MiB).
 
 The instance heap margin is the smallest (4–8 MiB under the limit at 50k):
 the pre-read holds every live row's projection until the compare. The
