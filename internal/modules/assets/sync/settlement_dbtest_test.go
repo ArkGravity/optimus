@@ -368,6 +368,47 @@ func TestSettlementGuardExpiredAfterChangesStaged(t *testing.T) {
 	}
 }
 
+// A disabled recorder stages a new gap start inside the publish; when the
+// settlement guard then expires, the gap rolls back with everything else,
+// so an unsettled publish never leaves a recording gap behind.
+func TestSettlementGuardExpiredAfterDisabledGapStaged(t *testing.T) {
+	env := newSettleEnv(t)
+	env.record(true)
+	env.seed("a", "b")
+	first := unitRun(t, env.gdb, "instance")
+	env.record(false)
+	env.ids = []string{"a"}
+	before := env.state()
+	require.NotNil(t, before.Unit[0]["change_baseline_at"])
+	require.Nil(t, before.Unit[0]["change_gap_started_at"], "no gap before the disabled publish")
+	var staged atomic.Bool
+	env.engine.wrapObserver = func(inner PublishObserver) PublishObserver {
+		return &wrappedObserver{inner: inner, after: func(tx *gorm.DB) {
+			var gap []*time.Time
+			require.NoError(t, tx.Raw(`SELECT change_gap_started_at FROM assets_sync_units
+WHERE cloud_account_id = ? AND resource_type = 'instance'`, env.row.ID).Scan(&gap).Error)
+			require.Len(t, gap, 1)
+			staged.Store(gap[0] != nil)
+		}}
+	}
+	setPublishFailpoint(t, func(stage string, runID uint64) error {
+		if stage != "at_guarded_update" {
+			return nil
+		}
+		require.True(t, staged.Load(), "the disabled recorder staged a gap start in the publish tx")
+		require.NoError(t, env.gdb.Exec(`UPDATE assets_sync_runs SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?`, runID).Error)
+		return nil
+	})
+	err := env.run()
+	requireCode(t, err, errs.CodeAssetsInterrupted)
+	run := unitRun(t, env.gdb, "instance")
+	requireStored(t, run, errs.CodeAssetsInterrupted, "sync run interrupted")
+	require.True(t, staged.Load())
+	require.Equal(t, before, env.state(), "assets, fence, baseline and gaps are byte-identical")
+	require.Nil(t, env.unitField("change_gap_started_at"), "the staged gap is absent after rollback")
+	require.Equal(t, first.ID, env.fenceRunID())
+}
+
 // A reaper (FOR UPDATE SKIP LOCKED) running after the guarded success cannot
 // touch the locked row, so a committed snapshot and advanced fence never sit
 // next to a run stored as 43211.
