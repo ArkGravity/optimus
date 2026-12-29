@@ -93,15 +93,23 @@ type wired struct {
 }
 
 // build loads a config file holding only the given assets overrides (the
-// rest are config.Load defaults) and wires the module from it. The scheduler
-// never starts on its own: the startup delay is an hour.
+// rest are config.Load defaults, never shell OPTIMUS_* overrides) and wires
+// the module from it. The scheduler never starts on its own: the startup
+// delay is an hour.
 func (fx *wireFixture) build(t *testing.T, assetsYAML string) *wired {
 	t.Helper()
+	assetstest.IsolateConfigEnv(t)
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	body := "server:\n  port: 8080\nassets:\n  sync_startup_delay: 1h\n" + assetsYAML
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
+	require.Equal(t, time.Hour, cfg.Assets.SyncStartupDelay, "effective startup delay")
+	if assetsYAML == "" {
+		require.True(t, cfg.Assets.ChangeRecordsEnabled, "effective default: change records enabled")
+		require.Equal(t, 180, cfg.Assets.ChangeRetentionDays, "effective default change retention")
+		require.Equal(t, "*/15 * * * *", cfg.Assets.SyncCron, "effective default sync cron")
+	}
 	m := module.Wire(context.Background(), module.Input{
 		DB:                  fx.env.DB,
 		Config:              cfg.Assets,

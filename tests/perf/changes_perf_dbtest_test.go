@@ -447,9 +447,11 @@ func TestPerfChangesCascade(t *testing.T) {
 }
 
 // configuredRetention is the shipped positive change-retention default: the
-// built-in default and configs/config.yaml must agree.
+// built-in default and configs/config.yaml must agree. Shell OPTIMUS_*
+// overrides are cleared first, so neither load can be resized by them.
 func configuredRetention(t *testing.T) int {
 	t.Helper()
+	assetstest.IsolateConfigEnv(t)
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(path, []byte("server:\n  port: 8080\n"), 0o600))
 	defaults, err := config.Load(path)
@@ -458,6 +460,8 @@ func configuredRetention(t *testing.T) int {
 	require.NoError(t, err)
 	require.Equal(t, defaults.Assets.ChangeRetentionDays, shipped.Assets.ChangeRetentionDays, "built-in default and configs/config.yaml agree")
 	require.Positive(t, shipped.Assets.ChangeRetentionDays, "change retention default must be positive")
+	require.True(t, shipped.Assets.ChangeRecordsEnabled, "effective default: change records enabled")
+	require.Equal(t, 180, shipped.Assets.ChangeRetentionDays, "effective default change retention")
 	return shipped.Assets.ChangeRetentionDays
 }
 
