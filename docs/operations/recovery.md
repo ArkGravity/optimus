@@ -56,17 +56,31 @@ Every published release upgrades the previous one in place:
      included: a pre-00028 writer still running anywhere records neither
      change records nor gaps, so its publishes and cascades leave silent
      holes in history.
-   - History starts per unit at its first successful sync after the
-     upgrade (`assets_sync_units.change_baseline_at`). Existing units start
-     in baseline mode, so there is no `first_seen` flood, while real
-     updates and disappearances since the last pre-upgrade sync are
-     recorded.
+   - Change history of a unit is covered from its first successful sync
+     with recording enabled after the upgrade
+     (`assets_sync_units.change_baseline_at`, the coverage start; a region
+     removal or a disabled cascade resets it and the next such sync sets it
+     again). Existing units start in baseline mode, so there is no
+     `first_seen` flood, while real updates and disappearances since the
+     last pre-upgrade sync are recorded. Coverage is not a promise of
+     uninterrupted entries; see
+     [history coverage](../architecture/inventory.md#change-records).
    - Record the deployment date per environment in the release record;
-     per-unit coverage and gaps are read from `assets_sync_units`.
-   - Setting `assets.change_records_enabled: false` leaves a recorded gap
-     per unit that stays open until that unit's next successful sync with
-     recording enabled. Pruning follows `assets.change_retention_days`
-     (default 180).
+     the coverage start and the gap fields are read from
+     `assets_sync_units`. The gap fields are independent:
+     `change_gap_started_at` is the start of the currently open gap and
+     `change_gap_ended_at` the end of the last completed one, so when both
+     are set they belong to different gaps, and a completed gap's start is
+     not kept.
+   - Setting `assets.change_records_enabled: false` opens a gap on each
+     unit at its first sync or cascade while disabled
+     (`change_gap_started_at`), which stays open until that unit's next
+     successful sync with recording enabled; that sync sets
+     `change_gap_ended_at` and clears the start. Pruning follows
+     `assets.change_retention_days` (default 180): a positive value is a
+     nominal horizon on `recorded_at`, enforced by the daily job, not a
+     statement of how much history exists; `0` disables pruning (no
+     cutoff).
    - There is no read UI until Phase 2. Verify with the
      [change-record checks](../testing/inventory.md#change-records).
 

@@ -651,31 +651,71 @@ context only and never imports `account`, `sync`, `query` or `scope`
   under Synchronization) while change retention may already have deleted
   that round's rows. A tombstone whose exit was pruned reactivates as
   `reappeared` with a NULL bound, never `first_seen`.
+- **Verification split.** The scripted gate matrix
+  (`assetstest/changematrix`: lifecycle, zero diff, empty and failed first
+  publish, reactivation IDs, gap recovery, after-gap-end pairing,
+  falsified counts, pre-live key removal, network ID collision) runs every
+  unit of all three providers through the real engine, fence,
+  `PublishSnapshot`, observer and `Publish*` functions. AWS reaches it
+  through the production `Provider.Fetch` over a scripted client-side
+  fetcher; Aliyun and GCP have no injectable fetcher, so a fixture
+  Provider (`aliyuntest`, `gcptest`) replaces their Plan and Fetch there.
+  Their production SDK-backed Fetch is covered by `TestChangesSDKRecording`
+  in each provider package, through the HTTP transport fixtures with
+  recording on, for every unit: empty baseline, populated, changed (updated
+  plus a replaced resource per table), empty and populated rounds, asserting
+  each run's kinds, `before`/`after` projections, changed fields,
+  `previous_observed_at`, run and round IDs, and `items_seen` and
+  `items_softdeleted` against the unit's rows. Interval, gap, clock,
+  cascade and fault-injection cases (gap recovery and pairing bounds,
+  falsified counts, insert failures, settlement expiry, cascades) live only
+  in the scripted matrix and the `changes`, `sync` and `account` dbtests;
+  they are not repeated at the SDK level.
 - **Phase 2 read rule** (documented now, implemented in Phase 2): a change
   row is readable exactly when its asset row is readable through the
   family detail with `include_deleted`. That means a live account join,
   `Grants.Predicate(family)` on the current asset row (`network` covers
   `vpc`/`subnet`), and soft-deleted assets only for whole-account readers.
   The zero value denies, and `System()` is for background work only.
-- **History coverage** is three separate facts, never one "history since"
-  date:
+- **History coverage** is reported as separate facts, never as one
+  "history since" date, and none of them promises uninterrupted entries:
   1. *Deployment date*: the release containing 00028; its release record
      states the date per environment. Nothing before it exists.
-  2. *Per-unit coverage start*: each unit's `change_baseline_at`, its first
-     successful enabled sweep, which may itself emit no rows; a cascade may
-     record exits before it. A region removal or disabled cascade resets
-     it, so it marks the start of the current baseline and older rows of
-     the same unit can exist.
-  3. *Gaps*: `[change_gap_started_at, change_gap_ended_at]` per unit. An
-     open gap (start set, end unset) persists after re-enablement until
-     that unit's next successful enabled sweep, and indefinitely for a unit
-     of a deleted account. Only the latest gap is kept on the unit row.
+  2. *Per-unit coverage start*: `change_baseline_at` (with
+     `change_baseline_run_id`), set only by a successful enabled sweep:
+     the unit's first, or the first after a reset to NULL (an enabled
+     region removal resets the removed regions' units, a disabled cascade
+     every affected unit; a recovery publish sets it only while it is
+     NULL). That sweep may itself emit no rows. Older rows of
+     the same unit can exist: rows from before a reset, and cascade exits
+     written while the baseline was NULL.
+  3. *Gap fields*, which are independent: `change_gap_started_at` is the
+     start of the currently open gap (first disabled publish or disabled
+     cascade; it stays set after re-enablement until that unit's next
+     successful enabled sweep, and indefinitely for a unit of a deleted
+     account); `change_gap_ended_at` is the end of the last completed gap
+     (the recovery's `SweepAt` or a later retained exit, see the clock
+     rule). Recovery clears the start, so the start of a completed gap is
+     not kept; when both are set, the end belongs to an earlier gap than
+     the open start. No closed gap interval can be reconstructed from the
+     unit row, and only the latest end is kept.
+  4. *Retention*: for `change_retention_days` R > 0 the nominal horizon is
+     `clock_timestamp() − R days` on `recorded_at`, applied by the daily
+     job only, so rows a little older than the horizon remain until the
+     next completed prune. The horizon is not the actual retained history:
+     that starts at the oldest retained row and can be much later
+     (deployment, resets, gaps, units without changes). R = 0 disables
+     pruning: there is no cutoff and rows are kept indefinitely.
 
-  The earliest available history date for a unit is the later of its
-  environment's deployment date and the retention cutoff
-  (`clock_timestamp() − change_retention_days`); entries (`first_seen`)
-  are complete only from its current coverage start, and nothing is
-  recorded inside a gap.
+  Disabled publishes record nothing, but a gap window is not empty: an
+  enabled cascade may record exits while the unit's gap is still open,
+  and the recovery publish records `updated`, `missing_sweep`
+  and `reappeared` (NULL bound) at its own `SweepAt`. `first_seen` is
+  written only by enabled publishes after the coverage start that are
+  neither baseline nor recovery publishes, so entries are at most complete
+  between the later of the coverage start and the last completed gap end
+  and the open gap start, if any. Earlier resets and gaps are not visible
+  on the unit row at all.
 
 ## Query measurements
 
@@ -732,7 +772,8 @@ Recorded on 2026-12-25 with the opt-in harness `tests/perf` (`-tags
 dbtest`, runs only with `OPTIMUS_PERF=1`; Markdown results and full
 `EXPLAIN (ANALYZE, BUFFERS)` plans go to `OPTIMUS_PERF_OUT`), same
 environment as above (PostgreSQL `17-alpine` defaults, 4 CPU / 6 GiB Colima,
-warm buffers, `scope.System()`, 30 iterations, nearest-rank p50/p95, client
+warm buffers, `scope.System()`, 30 iterations, p50 the upper median (the
+16th of 30 sorted samples) and p95 the nearest rank (the 29th), client
 time through dockertest's port forward). The project gate runs it with
 `-race`; the numbers below are from the separate instrumentation-free run
 (`go test -tags dbtest -count=1 -timeout 3h ./tests/perf/ -v`), which is also
@@ -882,8 +923,9 @@ the transaction, always within transaction p95 + 100 ms and under 2 s at
 Recorded on 2026-12-29 with `tests/perf` (`TestPerfChangesPublish`,
 `TestPerfChangesCascade`, `TestPerfChangesVolume`), same host and settings
 as PR 1 (PostgreSQL `17-alpine` defaults, 4 CPU / 6 GiB Colima on an
-otherwise idle VM, warm buffers, 30 iterations per variant, nearest-rank
-p50/p95, client time through dockertest's port forward). The numbers below
+otherwise idle VM, warm buffers, 30 iterations per variant, p50 the upper
+median (the 16th of 30 sorted samples) and p95 the nearest rank (the 29th),
+client time through dockertest's port forward). The numbers below
 are from the **instrumentation-free run** (`OPTIMUS_PERF=1 go test -tags
 dbtest -count=1 -timeout 3h ./tests/perf/ -run 'TestPerfChanges' -v`, all
 three `--- PASS`), which decides every timing budget; the `-race` project
@@ -925,8 +967,8 @@ to `assets_changes` are p50.
 | network baseline | 50,000 | 1.28 / 1.57 s | 1.31 / 1.57 s | −9 ms | 1.56 s | 55.1 → 55.6 MiB | 283 → 301 MiB | 26.9 → 26.9 MiB | 0 |
 
 The off column reproduces the PR 1 baseline within run-to-run variation
-(instance zero-change 50k p95 1.85 s then, 2.10 s now). Starting the
-contender at the post-lock hook changes only the lock-wait figure, not the
+(instance zero-change 50k p95 1.85 s then, 2.10 s now); the two runs do
+not isolate what moving the contender to the post-lock hook does to
 transaction time. TOAST stays empty in every scenario.
 
 **Cascades** (one region; N live rows: 40 % instances, 10 % VPCs, 40 %
@@ -1039,8 +1081,9 @@ table above).
   re-measure breaches a budget) and `change_retention_days` keeps its
   180-day default ([measurements](#phase-1b-pr-2-measurements)).
 - **Exit and reappearance pair by stored tombstone `deleted_at`**, strictly
-  after the effective gap end, on a unique match or not at all; a NULL
-  bound is preferred to a wrong one. `evidence` separates cloud sweeps from
+  between the gap end and the current sweep, on a unique match or not at
+  all, and never on a recovery publish; a NULL bound is preferred to a
+  wrong one. `evidence` separates cloud sweeps from
   local scope actions, and region removal resets only its own units'
   baselines.
 - **Projection v1 is deliberately small** (instance status and addresses,
@@ -1050,7 +1093,8 @@ table above).
 - **Write-only history in 1B**: capture ships before any reader, and the
   Phase 2 read rule (family detail with `include_deleted`) is fixed now so
   history never widens what a caller can see. History coverage is reported
-  as deployment date, per-unit coverage start and gaps, never as one date.
+  as deployment date, per-unit coverage start, the independent gap fields
+  and the retention horizon, never as one date.
 - **IP search index deferred to Phase 2** (owner: the Phase 2
   relationships / `assets.Consumer` design): a stored address array would
   need a column on the six instance/database tables, every publisher and a

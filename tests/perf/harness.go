@@ -71,7 +71,8 @@ func timeIt(t *testing.T, n int, fn func()) (p50, p95 time.Duration) {
 	return quantiles(ds)
 }
 
-// quantiles returns the p50 and p95 of ds (nearest rank).
+// quantiles returns the p50 and p95 of ds: p50 is the upper median
+// (s[n/2], the 16th of 30 samples), p95 the nearest rank.
 func quantiles(ds []time.Duration) (p50, p95 time.Duration) {
 	if len(ds) == 0 {
 		return 0, 0
