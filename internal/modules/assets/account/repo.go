@@ -14,8 +14,10 @@ import (
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/changes"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
+	"github.com/ArkGravity/optimus/internal/modules/assets/unitspec"
 	"github.com/ArkGravity/optimus/internal/modules/datapolicy/policyrows"
 )
 
@@ -248,12 +250,11 @@ func countByCloudKeyID(ctx context.Context, db *gorm.DB, cloudKeyID uint64) (int
 }
 
 type cascadeTarget struct {
-	// newModel returns a fresh destination per deletion: GORM's soft-delete
-	// callback writes DeletedAt into the destination, so a shared pointer
-	// would be a data race between concurrent cascades of different accounts.
+	// newModel returns a fresh model of the target, used to bind the target
+	// to its schema table.
 	newModel func() any
-	// table is the schema table of newModel's model, used to bind the
-	// target to its unitspec descriptor.
+	// table is the schema table of newModel's model; it names the target's
+	// unitspec descriptor (native-ID column) and the cascade statement.
 	table  string
 	global bool
 }
@@ -281,37 +282,87 @@ var cascadeTargets = []cascadeTarget{
 	{model[models.GCPFirewall], models.GCPFirewall{}.TableName(), true},
 }
 
-// CascadeSoftDeleteResources uses a fixed model allowlist. Region removal skips
-// global GCP families; deleting an account covers every provider family.
+// CascadeResult is what one cascade soft-deleted: the database time it
+// wrote as deleted_at, every row it tombstoned and their count.
+type CascadeResult struct {
+	Now   time.Time
+	Rows  []changes.ExitRow
+	Total int64
+}
+
+// CascadeSoftDeleteResources soft-deletes the account's live resources and
+// returns how many rows it tombstoned; see CascadeSoftDeleteResourcesReturning.
 func (r *Repo) CascadeSoftDeleteResources(ctx context.Context, tx *gorm.DB, accountID uint64, regions []string) (int64, error) {
+	res, err := r.CascadeSoftDeleteResourcesReturning(ctx, tx, accountID, regions)
+	return res.Total, err
+}
+
+// CascadeSoftDeleteResourcesReturning uses a fixed table allowlist. Region
+// removal skips global GCP families; deleting an account covers every
+// provider family. One database time is read first and written as
+// deleted_at by every table's UPDATE … RETURNING; rows already deleted are
+// never touched again. Each table's cursor is drained and closed before the
+// next statement, so the caller may write on tx afterwards.
+func (r *Repo) CascadeSoftDeleteResourcesReturning(ctx context.Context, tx *gorm.DB, accountID uint64, regions []string) (CascadeResult, error) {
 	if tx == nil {
-		var total int64
+		var res CascadeResult
 		err := r.Transaction(ctx, func(tx *gorm.DB) error {
 			var err error
-			total, err = r.CascadeSoftDeleteResources(ctx, tx, accountID, regions)
+			res, err = r.CascadeSoftDeleteResourcesReturning(ctx, tx, accountID, regions)
 			return err
 		})
-		return total, err
+		return res, err
 	}
-	// Context makes Session clone the statement before clearing inherited Unscoped.
 	tx = tx.Session(&gorm.Session{NewDB: true, Context: ctx})
-	tx.Statement.Unscoped = false
-	var total int64
+	var res CascadeResult
+	if err := tx.Raw("SELECT clock_timestamp()").Scan(&res.Now).Error; err != nil {
+		return CascadeResult{}, err
+	}
 	for _, target := range cascadeTargets {
 		if len(regions) > 0 && target.global {
 			continue
 		}
-		query := tx.Where("cloud_account_id = ?", accountID)
+		_, d, ok := unitspec.DescriptorByTable(target.table)
+		if !ok {
+			return CascadeResult{}, errors.New("account: cascade table outside unitspec")
+		}
+		query := "UPDATE " + target.table + " SET deleted_at = ?::timestamptz WHERE cloud_account_id = ? AND deleted_at IS NULL"
+		args := []any{res.Now, accountID}
 		if len(regions) > 0 {
-			query = query.Where("region IN ?", regions)
+			query += " AND region = ANY(?::text[])"
+			args = append(args, models.StringArray(regions))
 		}
-		result := query.Delete(target.newModel())
-		if result.Error != nil {
-			return total, result.Error
+		query += " RETURNING id, " + d.NativeIDColumn + ", region, last_seen_at"
+		if err := cascadeTableTx(tx, target.table, query, args, &res.Rows); err != nil {
+			return CascadeResult{}, err
 		}
-		total += result.RowsAffected
 	}
-	return total, nil
+	res.Total = int64(len(res.Rows))
+	return res, nil
+}
+
+// cascadeTableTx runs one cascade statement and appends its returned rows,
+// closing the cursor before it returns.
+func cascadeTableTx(tx *gorm.DB, table, query string, args []any, out *[]changes.ExitRow) (err error) {
+	rows, err := tx.Raw(query, args...).Rows()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := rows.Close(); err == nil {
+			err = cerr
+		}
+	}()
+	for rows.Next() {
+		row := changes.ExitRow{Table: table}
+		var id int64
+		if err := rows.Scan(&id, &row.NativeID, &row.Region, &row.LastSeenAt); err != nil {
+			return err
+		}
+		row.AssetRowID = uint64(id)
+		*out = append(*out, row)
+	}
+	return rows.Err()
 }
 
 func (r *Repo) CloudKeyNames(ctx context.Context, ids []uint64) (map[uint64]string, error) {

@@ -96,6 +96,7 @@ func Wire(rootCtx context.Context, in Input) *Module {
 	// One recorder (the kill switch) is shared by every change writer.
 	changeRecorder := changes.NewRecorder(in.Config.ChangeRecordsEnabled)
 	engine.SetChangeRecorder(changeRecorder)
+	accountService.SetChangeRecorder(changeRecorder)
 
 	module := &Module{
 		Consumer:             assets.NewConsumer(in.DB),
