@@ -46,7 +46,7 @@ type UnitSettler interface {
 
 // PublishDeps carries the run finisher and the optional observer. Runs is
 // required: the guarded unit success is the last statement of the publish
-// transaction. Observer is nil until change recording exists.
+// transaction. Observer is nil when no change recorder is wired (tests).
 type PublishDeps struct {
 	Runs     UnitSettler
 	Observer PublishObserver

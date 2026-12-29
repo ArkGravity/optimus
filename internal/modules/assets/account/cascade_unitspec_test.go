@@ -17,6 +17,10 @@ func TestCascadeAllowlistMatchesUnitspec(t *testing.T) {
 	for _, target := range cascadeTargets {
 		s, err := schema.Parse(target.newModel(), cache, schema.NamingStrategy{})
 		require.NoError(t, err)
+		require.Equal(t, s.Table, target.table, "cascade target table")
+		_, d, ok := unitspec.DescriptorByTable(target.table)
+		require.True(t, ok, target.table)
+		require.Equal(t, d.Global, target.global, target.table)
 		tables = append(tables, s.Table)
 		if target.global {
 			global = append(global, s.Table)

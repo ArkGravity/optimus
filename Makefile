@@ -56,7 +56,7 @@ test: ## Run Go unit tests with race detection
 	$(GO) test ./... -race -cover
 
 test-int: ## Run Go database integration tests (dbtest tag)
-	$(GO) test ./... -tags=dbtest -race -count=1
+	$(GO) test ./... -tags=dbtest -race -count=1 -timeout 30m
 
 lint: ## Run golangci-lint
 	golangci-lint run

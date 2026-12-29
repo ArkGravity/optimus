@@ -120,6 +120,28 @@ func TestService_Create_NameConflict(t *testing.T) {
 	requireBizCode(t, err, errs.CodeAssetsCloudAccountNameConflict)
 }
 
+// An explicit enabled=false is persisted and reported; omitting it keeps
+// the default true.
+func TestService_Create_PersistsEnabled(t *testing.T) {
+	svc, repo, _, cloudKey := setupSvc(t)
+	disabled := false
+	for name, tc := range map[string]struct {
+		enabled *bool
+		want    bool
+	}{"explicit false": {&disabled, false}, "omitted": {nil, true}} {
+		t.Run(name, func(t *testing.T) {
+			detail, err := svc.Create(sysCtx(), 7, "", "", CreateRequest{
+				Name: "acct-" + strings.ReplaceAll(name, " ", "-"), Provider: "aws", CloudKeyID: cloudKey.ID, EnabledRegions: []string{"us-east-1"}, Enabled: tc.enabled,
+			})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, detail.Enabled, "response")
+			var stored bool
+			require.NoError(t, repo.DB().Raw("SELECT enabled FROM cloud_accounts WHERE id = ?", detail.ID).Scan(&stored).Error)
+			require.Equal(t, tc.want, stored, "persisted")
+		})
+	}
+}
+
 func TestService_Create_WritesAudit(t *testing.T) {
 	svc, _, recorder, cloudKey := setupSvc(t)
 	detail, err := svc.Create(sysCtx(), 7, "10.0.0.1", "test-agent", CreateRequest{

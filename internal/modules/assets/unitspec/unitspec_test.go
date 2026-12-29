@@ -223,3 +223,23 @@ func TestParseElementRejectsPairsOutsideEveryMatrix(t *testing.T) {
 		require.NoError(t, err, e)
 	}
 }
+
+func TestDescriptorByTable(t *testing.T) {
+	provider, d, ok := DescriptorByTable("aws_subnets")
+	require.True(t, ok)
+	require.Equal(t, "aws", provider)
+	require.Equal(t, Descriptor{Table: "aws_subnets", Family: "subnet", NativeIDColumn: "subnet_id"}, d)
+
+	provider, d, ok = DescriptorByTable("gcp_networks")
+	require.True(t, ok)
+	require.Equal(t, "gcp", provider)
+	require.Equal(t, Descriptor{Table: "gcp_networks", Family: "vpc", NativeIDColumn: "network_id", Global: true}, d)
+
+	_, _, ok = DescriptorByTable("nope")
+	require.False(t, ok)
+	for _, table := range Tables() {
+		_, d, ok := DescriptorByTable(table)
+		require.True(t, ok, table)
+		require.Equal(t, table, d.Table)
+	}
+}

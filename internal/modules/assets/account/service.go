@@ -12,6 +12,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/infra/advisorylock"
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/changes"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/internal/modules/audit"
@@ -39,6 +40,33 @@ type Service struct {
 	consumer  CloudKeyConsumer
 	catalogs  map[string]RegionCatalog
 	lastRound LastRoundReader
+	changes   CascadeRecorder
+}
+
+// CascadeRecorder records the exits of an account cascade inside the
+// account transaction (changes.Recorder).
+type CascadeRecorder interface {
+	RecordCascadeTx(ctx context.Context, tx *gorm.DB, cc changes.CascadeContext, rows []changes.ExitRow) error
+}
+
+// SetChangeRecorder wires the change recorder shared with the sync engine.
+// Without it cascades record nothing (unit tests only).
+func (s *Service) SetChangeRecorder(r CascadeRecorder) { s.changes = r }
+
+// cascadeTx soft-deletes the account's resources (regions nil = all) and
+// records their exits with cc; a recorder failure rolls the caller back.
+func (s *Service) cascadeTx(ctx context.Context, tx *gorm.DB, cc changes.CascadeContext) (int64, error) {
+	res, err := s.repo.CascadeSoftDeleteResourcesReturning(ctx, tx, cc.AccountID, cc.Regions)
+	if err != nil {
+		return 0, err
+	}
+	if s.changes != nil {
+		cc.Now = res.Now
+		if err := s.changes.RecordCascadeTx(ctx, tx, cc, res.Rows); err != nil {
+			return 0, err
+		}
+	}
+	return res.Total, nil
 }
 
 // LastRoundReader returns the latest non-skipped round per account through
@@ -323,7 +351,11 @@ func (s *Service) Update(ctx context.Context, actorID uint64, ip, userAgent stri
 				return accountNotFoundError()
 			}
 			if len(removedRegions) > 0 {
-				if _, err := s.repo.CascadeSoftDeleteResources(ctx, tx, id, removedRegions); err != nil {
+				// Exits carry the new revision and the editor.
+				if _, err := s.cascadeTx(ctx, tx, changes.CascadeContext{
+					AccountID: id, Source: changes.SourceScopeChange, ScopeRevision: row.ScopeRevision + 1,
+					ActorID: actorIDOrNil(actorID), Regions: removedRegions,
+				}); err != nil {
 					return err
 				}
 			}
@@ -362,7 +394,10 @@ func (s *Service) Delete(ctx context.Context, actorID uint64, ip, userAgent stri
 		if err != nil {
 			return err
 		}
-		count, err := s.repo.CascadeSoftDeleteResources(ctx, tx, id, nil)
+		// Exits carry the locked account's revision and the deleter.
+		count, err := s.cascadeTx(ctx, tx, changes.CascadeContext{
+			AccountID: id, Source: changes.SourceAccountDelete, ScopeRevision: row.ScopeRevision, ActorID: actorIDOrNil(actorID),
+		})
 		if err != nil {
 			return err
 		}

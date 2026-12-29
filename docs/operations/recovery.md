@@ -7,9 +7,10 @@ A usable recovery set is the PostgreSQL backup **plus** its matching vault key, 
 Every published release upgrades the previous one in place:
 
 1. Back up the database and keep the matching vault key and configuration.
-2. Before migrating, when the target release adds sync rounds (migration
-   00027, see item 8): stop every old binary or container (with Compose
-   `docker compose stop optimus`, never `down -v`) and check that
+2. Before migrating, when the target release adds sync rounds or change
+   records (migrations 00027 and 00028, see items 8 and 9): stop every old
+   binary or container (with Compose `docker compose stop optimus`, never
+   `down -v`) and check that
    `assets.sync_run_retention_days` × 24h exceeds 2 × `assets.sync_timeout`
    (see [configuration](configuration.md#inventory-sync)). Nothing old may
    keep writing while the new version migrates and starts.
@@ -50,6 +51,38 @@ Every published release upgrades the previous one in place:
      is, so an account whose last round failed keeps showing that failure
      until a new round is admitted.
    - Verify with the [round, fence and reaper checks](../testing/inventory.md#sync-center-rounds-fences-and-reaper).
+9. Upgrading to the first release with change records (migration 00028):
+   - Item 2 applies to every writer older than 00028, PR 1 (00027) builds
+     included: a pre-00028 writer still running anywhere records neither
+     change records nor gaps, so its publishes and cascades leave silent
+     holes in history.
+   - Change history of a unit is covered from its first successful sync
+     with recording enabled after the upgrade
+     (`assets_sync_units.change_baseline_at`, the coverage start; a region
+     removal or a disabled cascade resets it and the next such sync sets it
+     again). Existing units start in baseline mode, so there is no
+     `first_seen` flood, while real updates and disappearances since the
+     last pre-upgrade sync are recorded. Coverage is not a promise of
+     uninterrupted entries; see
+     [history coverage](../architecture/inventory.md#change-records).
+   - Record the deployment date per environment in the release record;
+     the coverage start and the gap fields are read from
+     `assets_sync_units`. The gap fields are independent:
+     `change_gap_started_at` is the start of the currently open gap and
+     `change_gap_ended_at` the end of the last completed one, so when both
+     are set they belong to different gaps, and a completed gap's start is
+     not kept.
+   - Setting `assets.change_records_enabled: false` opens a gap on each
+     unit at its first sync or cascade while disabled
+     (`change_gap_started_at`), which stays open until that unit's next
+     successful sync with recording enabled; that sync sets
+     `change_gap_ended_at` and clears the start. Pruning follows
+     `assets.change_retention_days` (default 180): a positive value is a
+     nominal horizon on `recorded_at`, enforced by the daily job, not a
+     statement of how much history exists; `0` disables pruning (no
+     cutoff).
+   - There is no read UI until Phase 2. Verify with the
+     [change-record checks](../testing/inventory.md#change-records).
 
 `seed` is idempotent: it adds new built-in menus and permissions and grants them to built-in roles. Custom roles keep their existing grants but must be granted new permissions explicitly (for example `k8s:storage:read`, `docker:environment:read`, `docker:environment:write`, `docker:compose:read`, `docker:compose:write`, `docker:compose:deploy`,
 `credentials:git_repo:read`, `credentials:git_repo:write`,
@@ -61,7 +94,7 @@ Every published release upgrades the previous one in place:
 | v0.1.3 | 00020 |
 | v0.1.4–v0.1.5 | 00021 |
 | v0.1.6 | 00023 |
-| unreleased (after v0.1.6) | 00027 |
+| unreleased (after v0.1.6) | 00028 |
 
 Keep the Compose project name and volumes stable across upgrades. Never use `docker compose down -v` to upgrade, recover or rotate passwords: it deletes the database.
 

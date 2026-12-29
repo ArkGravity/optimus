@@ -288,7 +288,8 @@ func (e *Engine) runUnit(ctx context.Context, provider Provider, parentRunID uin
 	}
 	// The guarded success is settled inside the publish transaction; there is
 	// no separate success finish.
-	_, err = PublishSnapshot(unitCtx, e.db, PublishDeps{Runs: e.runs}, unit, snapshot, settlement)
+	deps := PublishDeps{Runs: e.runs, Observer: e.observer(unit, settlement, parentRunID, trigger, actor)}
+	_, err = PublishSnapshot(unitCtx, e.db, deps, unit, snapshot, settlement)
 	if errors.Is(err, ErrCommitUnknown) {
 		return e.resolveCommit(unitCtx, target, snapshot.Warnings)
 	}

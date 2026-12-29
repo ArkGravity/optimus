@@ -200,3 +200,45 @@ func TestConfigRetentionVsTimeout(t *testing.T) {
 		require.EqualError(t, err, "assets.sync_run_retention_days must exceed twice assets.sync_timeout", tc.timeout)
 	}
 }
+
+func TestLoad_AssetsChangeDefaults(t *testing.T) {
+	// Shell overrides must not change the defaults under test.
+	for _, k := range []string{"OPTIMUS_ASSETS_CHANGE_RETENTION_DAYS", "OPTIMUS_ASSETS_CHANGE_RECORDS_ENABLED"} {
+		t.Setenv(k, "") // restores the caller's value at cleanup
+		require.NoError(t, os.Unsetenv(k))
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("server:\n  port: 8080\n"), 0o600))
+
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	require.Equal(t, 180, cfg.Assets.ChangeRetentionDays)
+	require.True(t, cfg.Assets.ChangeRecordsEnabled)
+
+	cfg, err = config.Load(filepath.Join("..", "..", "..", "configs", "config.yaml"))
+	require.NoError(t, err)
+	require.Equal(t, 180, cfg.Assets.ChangeRetentionDays)
+	require.True(t, cfg.Assets.ChangeRecordsEnabled)
+}
+
+func TestLoad_AssetsChangeEnvOverride(t *testing.T) {
+	t.Setenv("OPTIMUS_ASSETS_CHANGE_RECORDS_ENABLED", "false")
+	t.Setenv("OPTIMUS_ASSETS_CHANGE_RETENTION_DAYS", "30")
+	cfg, err := config.Load(filepath.Join("..", "..", "..", "configs", "config.yaml"))
+	require.NoError(t, err)
+	require.False(t, cfg.Assets.ChangeRecordsEnabled)
+	require.Equal(t, 30, cfg.Assets.ChangeRetentionDays)
+}
+
+func TestValidateStrict_ChangeRetentionBounds(t *testing.T) {
+	for _, days := range []int{-1, 36501} {
+		cfg := validStrictConfig()
+		cfg.Assets.ChangeRetentionDays = days
+		require.EqualError(t, cfg.ValidateStrict(), "assets.change_retention_days must be between 0 and 36500", days)
+	}
+	for _, days := range []int{0, 36500} {
+		cfg := validStrictConfig()
+		cfg.Assets.ChangeRetentionDays = days
+		require.NoError(t, cfg.ValidateStrict(), days)
+	}
+}

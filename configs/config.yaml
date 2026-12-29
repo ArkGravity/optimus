@@ -65,3 +65,7 @@ assets:
   aws_request_timeout: 30s
   # Account ceiling; per-unit budgets remain bounded at 15m.
   sync_timeout: 15m
+  # Days to keep change records (0..36500); 0 disables pruning.
+  change_retention_days: 180
+  # Kill switch for change capture; fencing and settlement stay on either way.
+  change_records_enabled: true

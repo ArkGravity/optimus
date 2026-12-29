@@ -50,9 +50,9 @@ func TestRepo_NameConflictOnAlive(t *testing.T) {
 	r, gdb := setupRepo(t)
 	ctx := context.Background()
 	ck := dbtest.SeedCloudKey(t, gdb, "k1")
-	a := &models.CloudAccount{Name: "x", Provider: "aws", CloudKeyID: ck.ID, EnabledRegions: models.StringArray{"us-east-1"}}
+	a := &models.CloudAccount{Name: "x", Provider: "aws", CloudKeyID: ck.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1"}}
 	require.NoError(t, r.Create(ctx, a))
-	b := &models.CloudAccount{Name: "x", Provider: "aws", CloudKeyID: ck.ID, EnabledRegions: models.StringArray{"us-east-1"}}
+	b := &models.CloudAccount{Name: "x", Provider: "aws", CloudKeyID: ck.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1"}}
 	require.Error(t, r.Create(ctx, b))
 }
 
@@ -60,10 +60,10 @@ func TestRepo_NameReusableAfterSoftDelete(t *testing.T) {
 	r, gdb := setupRepo(t)
 	ctx := context.Background()
 	ck := dbtest.SeedCloudKey(t, gdb, "k1")
-	a := &models.CloudAccount{Name: "x", Provider: "aws", CloudKeyID: ck.ID, EnabledRegions: models.StringArray{"us-east-1"}}
+	a := &models.CloudAccount{Name: "x", Provider: "aws", CloudKeyID: ck.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1"}}
 	require.NoError(t, r.Create(ctx, a))
 	require.NoError(t, r.SoftDelete(ctx, a.ID))
-	b := &models.CloudAccount{Name: "x", Provider: "aws", CloudKeyID: ck.ID, EnabledRegions: models.StringArray{"us-east-1"}}
+	b := &models.CloudAccount{Name: "x", Provider: "aws", CloudKeyID: ck.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1"}}
 	require.NoError(t, r.Create(ctx, b))
 }
 
@@ -71,8 +71,8 @@ func TestRepo_NameUniqueViolationMappedOnCreateAndUpdate(t *testing.T) {
 	r, gdb := setupRepo(t)
 	ctx := context.Background()
 	key := dbtest.SeedCloudKey(t, gdb, "conflict-key")
-	first := &models.CloudAccount{Name: "first", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: models.StringArray{"us-east-1"}}
-	second := &models.CloudAccount{Name: "second", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: models.StringArray{"us-east-1"}}
+	first := &models.CloudAccount{Name: "first", Provider: "aws", CloudKeyID: key.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1"}}
+	second := &models.CloudAccount{Name: "second", Provider: "aws", CloudKeyID: key.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1"}}
 	require.NoError(t, r.Create(ctx, first))
 	require.NoError(t, r.Create(ctx, second))
 	assertNameConflict := func(err error) {
@@ -81,7 +81,7 @@ func TestRepo_NameUniqueViolationMappedOnCreateAndUpdate(t *testing.T) {
 		require.True(t, ok)
 		require.Equal(t, errs.CodeAssetsCloudAccountNameConflict, bizErr.Code)
 	}
-	duplicate := &models.CloudAccount{Name: "first", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: models.StringArray{"us-east-1"}}
+	duplicate := &models.CloudAccount{Name: "first", Provider: "aws", CloudKeyID: key.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1"}}
 	assertNameConflict(r.Create(ctx, duplicate))
 	assertNameConflict(r.Update(ctx, second.ID, map[string]any{"name": "first"}))
 }
@@ -90,7 +90,7 @@ func TestRepo_CascadeSoftDelete_AllRegions(t *testing.T) {
 	r, gdb := setupRepo(t)
 	ctx := context.Background()
 	ck := dbtest.SeedCloudKey(t, gdb, "k1")
-	a := &models.CloudAccount{Name: "p", Provider: "aws", CloudKeyID: ck.ID, EnabledRegions: models.StringArray{"us-east-1", "us-west-2"}}
+	a := &models.CloudAccount{Name: "p", Provider: "aws", CloudKeyID: ck.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1", "us-west-2"}}
 	require.NoError(t, r.Create(ctx, a))
 	seedResourceSet(t, gdb, a.ID, "us-east-1", "east")
 	seedResourceSet(t, gdb, a.ID, "us-west-2", "west")
@@ -103,7 +103,7 @@ func TestRepo_CascadeSoftDelete_SubsetRegions(t *testing.T) {
 	r, gdb := setupRepo(t)
 	ctx := context.Background()
 	ck := dbtest.SeedCloudKey(t, gdb, "k1")
-	a := &models.CloudAccount{Name: "p", Provider: "aws", CloudKeyID: ck.ID, EnabledRegions: models.StringArray{"us-east-1", "us-west-2"}}
+	a := &models.CloudAccount{Name: "p", Provider: "aws", CloudKeyID: ck.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1", "us-west-2"}}
 	require.NoError(t, r.Create(ctx, a))
 	seedResourceSet(t, gdb, a.ID, "us-east-1", "east")
 	seedResourceSet(t, gdb, a.ID, "us-west-2", "west")

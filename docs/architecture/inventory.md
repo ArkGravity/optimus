@@ -27,6 +27,8 @@ Read-only discovery of AWS, Aliyun and GCP resources under Assets > Inventory
   the sync without publishing or pruning anything.
 - Removing a region soft-deletes that region's resources and increments
   `scope_revision`, so in-flight work for the old scope cannot revive them.
+  Both cascades stamp `deleted_at` from one database `clock_timestamp()`
+  and record one exit per live row ([change records](#change-records)).
   Deleting an account cascades soft-deletes to its resources and deletes the
   data policies that name it (all-accounts policies are untouched) in one
   transaction with its audit event (`WithTx`). The response is `{id}`; the
@@ -62,7 +64,7 @@ Read-only discovery of AWS, Aliyun and GCP resources under Assets > Inventory
   `security_group` per region; GCP runs global `network` and `firewall`,
   regional `subnet` and `database`, and one `instance` unit per discovered
   zone. Runs older than `assets.sync_run_retention_days` are pruned. Cron
-  writes runs, not audit rows.
+  writes runs and change records, not audit rows.
 - **Rounds, fencing and expiry (migration 00027).** A planning run is the
   round head; unit runs are its children (`parent_run_id`), at most one per
   planned identity, and `planned_units` (sorted `type/location_type/location/
@@ -78,7 +80,8 @@ Read-only discovery of AWS, Aliyun and GCP resources under Assets > Inventory
     the sweep time. A new fence starts at the unit's newest `last_seen_at`,
     so a host clock ahead of the database can delay a unit's first round
     (logged `43101`). Every writer must run 1B code; a pre-1B writer
-    cannot be fenced.
+    cannot be fenced, and from 00028 a pre-00028 (PR 1) writer records
+    neither change records nor gaps.
   - *Expiry.* One formula, `COALESCE(expires_at, started_at + sync_timeout +
     5 min) <= t`, serves display, reaping, admission, settlement and
     closure; mutations evaluate it with `clock_timestamp()` after locking
@@ -500,6 +503,226 @@ Deliberate exceptions to the scope:
 - **Account name uniqueness** may reveal that a name is taken; a duplicate
   returns the generic "cloud account name unavailable" without details.
 
+## Change records
+
+Migration 00028 adds `assets_changes`: one row per asset entry, governed
+field update or exit, written in the same transaction as the publish or
+account cascade that caused it. **Change records are write-only in 1B**:
+no API, menu, permission or UI reads them; operators inspect them with the
+[operator SQL](../testing/inventory.md#change-records). Package
+`internal/modules/assets/changes` (projection, address normaliser, diff,
+projector registry, capture, cascade writer, pruner) works on scalar
+context only and never imports `account`, `sync`, `query` or `scope`
+(`imports_test.go`).
+
+- **Table and invariants.** Row identity is the asset key
+  `provider:family:asset_row_id` plus `native_id`, `region` and
+  `cloud_account_id` (the only foreign key besides
+  `triggered_by_user_id → users`). `provider + family` names the table
+  (`vpc`/`subnet` are two tables of one network unit; AWS and Aliyun
+  security groups record family `firewall`), and every in-memory map is
+  keyed by `(table, id)`. `run_id` and `round_id` carry **no foreign key**,
+  there are **no triggers** and no raw provider payloads, only the
+  projection. Six CHECKs fix the shape: provider and family lists; kinds
+  `first_seen|updated|missing_sweep|reappeared|scope_removed|account_deleted`;
+  sources `sync` (the first four kinds, `run_id` and `round_id` NOT NULL),
+  `scope_change` (`scope_removed`) and `account_delete`
+  (`account_deleted`), both `evidence = 'local_scope'` with NULL run and
+  round; every exit carries `asset_deleted_at` (the tombstone written);
+  `updated` has at least one `changed_fields` entry. Indexes: per asset
+  `(provider, family, asset_row_id, observed_at DESC, id DESC)`, per account
+  `(cloud_account_id, observed_at DESC, id DESC)` and a BRIN on
+  `recorded_at` for retention. 41 tables including Goose (40 business).
+- **Projection v1** (`projection_version = 1`), the only fields compared:
+
+  | Family | Fields |
+  | --- | --- |
+  | instance | `status` (raw native status: AWS `state`, Aliyun/GCP `native_status`); `addresses` (sorted, de-duplicated canonical IPs over all NICs, private and public, IPv4-mapped unmapped, invalid skipped) |
+  | database | `publicly_accessible` (`true`/`false`/`null` = unknown), `engine_version` |
+  | vpc, subnet, firewall | none: lifecycle kinds only |
+
+  Database status is excluded (daily `backing-up`/`maintenance` noise);
+  revisit with measured transition rates. The Go address normaliser is
+  pinned to the search SQL by canonical-set parity fixtures over all six
+  instance/database sources; search keeps its SQL. JSON shape: `updated`
+  stores only the changed fields in `before`/`after` (`unknown → known` is
+  `updated` with JSON `null` in `before`); `first_seen` and `reappeared`
+  store the full projection in `after`, `before` NULL; `missing_sweep`
+  stores the pre-read projection in `before`, `after` NULL; cascade exits
+  store both NULL. A family with no fields stores NULL, never `{}`.
+- **Publish algorithm.** The change observer runs inside the fenced publish
+  transaction, after the scope and unit-row locks and the fence check. For
+  every table of the unit it pre-reads the live rows (projection,
+  `native_id`, `region`, `last_seen_at`) and the scoped tombstone IDs with
+  their stored `deleted_at` (no max-ID shortcut), calls the publisher once,
+  then streams the post-live rows: a pre-live key compares to `updated`, a
+  tombstone key is `reappeared`, anything else is `first_seen` unless the
+  unit is in baseline mode. Remaining pre-live keys must now be tombstoned
+  by this publish (`missing_sweep`, `asset_deleted_at` read back).
+  Location predicates are `unitspec` functions bound from the canonical
+  unit, proven per provider × unit by neighbour-seeded dbtests (a swapped
+  predicate fails), independently of the runtime checks.
+- **Reconciliation.** Post-live = rows with `deleted_at IS NULL AND
+  last_seen_at = SweepAt` in the unit predicate; `|post-live| =
+  Stats.Seen` and `|missing| = Stats.SoftDeleted` summed over the unit's
+  tables, and every remaining pre-live key is tombstoned by this publish.
+  A mismatch rolls the publish and its run back with `10002` ("asset
+  persistence failed") and logs `assets.sync.changes.inconsistent`
+  (`run_id` and counts only); recorder errors are stored as `10002` too.
+  Valid empty sweeps and numeric IDs shared by the two network tables
+  succeed. Every cursor is closed before the buffered rows are inserted
+  (1,000 per statement); a zero diff inserts nothing.
+- **Times.** Sync rows use `observed_at = SweepAt`. A cascade reads
+  `clock_timestamp()` once and writes it as the rows' `deleted_at` and as
+  the exits' `observed_at` and `asset_deleted_at`, so a cascade's
+  tombstones and exits carry database time, never host time.
+  `previous_observed_at` is the pre-read `last_seen_at` for `updated`,
+  `missing_sweep` and cascade exits, NULL for `first_seen`, and the paired
+  exit's `observed_at` for `reappeared`. `recorded_at` is the column
+  default.
+- **Pairing and `G`.** The gap end `G` is fixed before pairing: `G =
+  COALESCE(change_gap_ended_at, '-infinity')`; a recovery publish (the
+  unit has `change_gap_started_at` set) pairs nothing. A `reappeared` row
+  binds an exit of the same `(provider, family, asset_row_id)` whose
+  `asset_deleted_at` equals the tombstone's stored `deleted_at` and whose
+  `observed_at` is **strictly after** `G`; the candidates are counted
+  first, and exactly one candidate observed **strictly before** the
+  current `SweepAt` gives its `observed_at` and `evidence` (`sweep`
+  after `missing_sweep`; `local_scope` after `scope_removed`, meaning local
+  visibility returned, not that the resource was absent in the cloud). Zero
+  or several candidates (repeated timestamps, pruned history, exits
+  recorded before the gap end, pre-1B tombstones), or one candidate at or
+  after `SweepAt`, give NULL and `evidence = 'sweep'`; a reactivated row is never `first_seen` and is never matched
+  to an older or ambiguous cycle. The recovery publish's own exits are
+  observed at the new `G`, so they never bind a later `reappeared` either
+  (a NULL bound: less precise, never wrong).
+- **Clock rule.** The strict upper bound, applied after counting, keeps an
+  exit dated at or after the current sweep (database clock stepped back)
+  from inverting an interval or hiding an older matching cycle, and
+  recovery sets `change_gap_ended_at = GREATEST(SweepAt, latest
+  retained exit of any row in the unit's scope)`, so a pre-gap exit never
+  binds after the clock catches up.
+- **Baseline and gaps** live on `assets_sync_units` (00027). A unit is in
+  baseline mode while `change_baseline_at` is NULL and on a recovery
+  publish; baseline suppresses only `first_seen` (`updated`,
+  `missing_sweep` and `reappeared` are still recorded). Only the first
+  successful enabled publish (empty included) sets `change_baseline_at =
+  SweepAt` and `change_baseline_run_id`: a recovery publish keeps an
+  existing baseline and only suppresses `first_seen`, and a failed publish
+  rolls everything back. After upgrade every existing unit starts in
+  baseline mode against its existing rows, so updates and disappearances
+  since the last pre-upgrade sync are recorded and only that interval's
+  `first_seen` is lost.
+- **Kill switch** `assets.change_records_enabled` (default `true`) disables
+  history only. A disabled publish does no pre-reads, inserts or
+  reconciliation and sets `change_gap_started_at =
+  COALESCE(change_gap_started_at, SweepAt)`; fencing, completeness,
+  settlement, sweep verification and scope checks always stay on. The first
+  successful enabled publish after a gap sets `change_gap_ended_at =
+  SweepAt` (or a later retained exit, see the clock rule), clears the start
+  and counts as baseline. A disabled cascade writes no rows, opens a gap
+  at its `$now` (unless one is open) and resets the baseline of the
+  affected units: on removal the removed regions' units, on deletion every
+  unit of the account.
+- **Cascades and revisions.** `CascadeSoftDeleteResourcesReturning` runs
+  one `UPDATE … SET deleted_at = $now … WHERE deleted_at IS NULL RETURNING
+  id, <native_id>, region, last_seen_at` per allowlisted table (GCP global
+  tables skipped on region removal) and drains each cursor before writing.
+  Region removal records one `scope_removed` per live row with
+  `scope_revision` = the **new** revision and actor = editor, and resets
+  the baseline of the removed regions' units only (`location_type <>
+  'global' AND region = ANY($regions)`); on re-add, existing IDs return as
+  `reappeared` (`local_scope`) and new IDs are baselined, while other
+  regions and GCP global units keep their baseline. Deletion records
+  `account_deleted` with the locked account's revision and actor =
+  deleter and changes no unit row. Already deleted rows are never touched
+  again, so exits are never duplicated. Region-removal audit stays after
+  commit, deletion audit stays transactional, and a recorder failure rolls
+  back both cascades. Deletion rows are hidden afterwards like their
+  account.
+- **Retention.** `assets.change_retention_days` (default 180, `0..36500`,
+  `0` disables) runs daily in its own cron entry `30 3 * * *`, independent
+  of run retention: each transaction deletes 10,000 rows with `recorded_at
+  < clock_timestamp() - make_interval(days => R)`, repeating until a batch
+  deletes nothing. It never touches runs, resources or unit rows, and logs
+  `assets.changes.prune.completed` (`deleted`) or
+  `assets.changes.prune.failed`. Cron writes change rows, never audit
+  rows. `run_id` and `round_id` may dangle in either direction: run
+  retention deletes old rounds while their change rows live on, and keeps
+  each account's latest head however old (the "latest outcome" exception
+  under Synchronization) while change retention may already have deleted
+  that round's rows. A tombstone whose exit was pruned reactivates as
+  `reappeared` with a NULL bound, never `first_seen`.
+- **Verification split.** The scripted gate matrix
+  (`assetstest/changematrix`: lifecycle, zero diff, empty and failed first
+  publish, reactivation IDs, gap recovery, after-gap-end pairing,
+  falsified counts, pre-live key removal, network ID collision) runs every
+  unit of all three providers through the real engine, fence,
+  `PublishSnapshot`, observer and `Publish*` functions. AWS reaches it
+  through the production `Provider.Fetch` over a scripted client-side
+  fetcher; Aliyun and GCP have no injectable fetcher, so a fixture
+  Provider (`aliyuntest`, `gcptest`) replaces their Plan and Fetch there.
+  Their production SDK-backed Fetch is covered by `TestChangesSDKRecording`
+  in each provider package, through the HTTP transport fixtures with
+  recording on, for every unit: empty baseline, populated, changed
+  (governed-field updates and selected replacements: Aliyun instance, VPC
+  and database, with VSwitches unchanged; GCP network, subnet, database
+  and instance; the Aliyun security-group and GCP firewall renames are
+  rename-only controls that record nothing), an empty round that removes
+  every table's rows, and a populated round again, asserting
+  each run's kinds, `before`/`after` projections, changed fields,
+  `previous_observed_at`, run and round IDs, and `items_seen` and
+  `items_softdeleted` against the unit's rows. Interval, gap, clock,
+  cascade and fault-injection cases (gap recovery and pairing bounds,
+  falsified counts, insert failures, settlement expiry, cascades) live only
+  in the scripted matrix and the `changes`, `sync` and `account` dbtests;
+  they are not repeated at the SDK level.
+- **Phase 2 read rule** (documented now, implemented in Phase 2): a change
+  row is readable exactly when its asset row is readable through the
+  family detail with `include_deleted`. That means a live account join,
+  `Grants.Predicate(family)` on the current asset row (`network` covers
+  `vpc`/`subnet`), and soft-deleted assets only for whole-account readers.
+  The zero value denies, and `System()` is for background work only.
+- **History coverage** is reported as separate facts, never as one
+  "history since" date, and none of them promises uninterrupted entries:
+  1. *Deployment date*: the release containing 00028; its release record
+     states the date per environment. Nothing before it exists.
+  2. *Per-unit coverage start*: `change_baseline_at` (with
+     `change_baseline_run_id`), set only by a successful enabled sweep:
+     the unit's first, or the first after a reset to NULL (an enabled
+     region removal resets the removed regions' units, a disabled cascade
+     every affected unit; a recovery publish sets it only while it is
+     NULL). That sweep may itself emit no rows. Older rows of
+     the same unit can exist: rows from before a reset, and cascade exits
+     written while the baseline was NULL.
+  3. *Gap fields*, which are independent: `change_gap_started_at` is the
+     start of the currently open gap (first disabled publish or disabled
+     cascade; it stays set after re-enablement until that unit's next
+     successful enabled sweep, and indefinitely for a unit of a deleted
+     account); `change_gap_ended_at` is the end of the last completed gap
+     (the recovery's `SweepAt` or a later retained exit, see the clock
+     rule). Recovery clears the start, so the start of a completed gap is
+     not kept; when both are set, the end belongs to an earlier gap than
+     the open start. No closed gap interval can be reconstructed from the
+     unit row, and only the latest end is kept.
+  4. *Retention*: for `change_retention_days` R > 0 the nominal horizon is
+     `clock_timestamp() − R days` on `recorded_at`, applied by the daily
+     job only, so rows a little older than the horizon remain until the
+     next completed prune. The horizon is not the actual retained history:
+     that starts at the oldest retained row and can be much later
+     (deployment, resets, gaps, units without changes). R = 0 disables
+     pruning: there is no cutoff and rows are kept indefinitely.
+
+  Disabled publishes record nothing, but a gap window is not empty: an
+  enabled cascade may record exits while the unit's gap is still open,
+  and the recovery publish records `updated`, `missing_sweep`
+  and `reappeared` (NULL bound) at its own `SweepAt`. `first_seen` is
+  written only by enabled publishes after the coverage start that are
+  neither baseline nor recovery publishes, so entries are at most complete
+  between the later of the coverage start and the last completed gap end
+  and the open gap start, if any. Earlier resets and gaps are not visible
+  on the unit row at all.
+
 ## Query measurements
 
 Recorded on 2026-12-25 for Phase 1A with the opt-in harness
@@ -555,7 +778,8 @@ Recorded on 2026-12-25 with the opt-in harness `tests/perf` (`-tags
 dbtest`, runs only with `OPTIMUS_PERF=1`; Markdown results and full
 `EXPLAIN (ANALYZE, BUFFERS)` plans go to `OPTIMUS_PERF_OUT`), same
 environment as above (PostgreSQL `17-alpine` defaults, 4 CPU / 6 GiB Colima,
-warm buffers, `scope.System()`, 30 iterations, nearest-rank p50/p95, client
+warm buffers, `scope.System()`, 30 iterations, p50 the upper median (the
+16th of 30 sorted samples) and p95 the nearest rank (the 29th), client
 time through dockertest's port forward). The project gate runs it with
 `-race`; the numbers below are from the separate instrumentation-free run
 (`go test -tags dbtest -count=1 -timeout 3h ./tests/perf/ -v`), which is also
@@ -700,6 +924,156 @@ missing and 10 % new (VPC:subnet 1:4). The contender waits for the rest of
 the transaction, always within transaction p95 + 100 ms and under 2 s at
 5,000. With `-race` the 50,000-row transactions take about twice as long.
 
+### Phase 1B PR 2 measurements
+
+Recorded on 2026-12-29 with `tests/perf` (`TestPerfChangesPublish`,
+`TestPerfChangesCascade`, `TestPerfChangesVolume`), same host and settings
+as PR 1 (PostgreSQL `17-alpine` defaults, 4 CPU / 6 GiB Colima on an
+otherwise idle VM, warm buffers, 30 iterations per variant, p50 the upper
+median (the 16th of 30 sorted samples) and p95 the nearest rank (the 29th),
+client time through dockertest's port forward). The numbers below
+are from the **instrumentation-free run** (`OPTIMUS_PERF=1 go test -tags
+dbtest -count=1 -timeout 3h ./tests/perf/ -run 'TestPerfChanges' -v`, all
+three `--- PASS`), which decides every timing budget; the `-race` project
+gate run reports timing breaches without failing and enforces the heap and
+change-count checks. Before every sample, outside the timing, assets,
+tombstones, the unit row (`change_baseline_*`, `change_gap_*`, fence) and
+`assets_changes` are restored for both variants; off and on samples are
+interleaved. **Off** is the PR 1 publish path (no change observer); **on**
+wraps the production `NewChangeObserver` with recording enabled. Both start
+the contender `UPDATE cloud_accounts` from the same post-lock hook (after the
+scope lock and fence check, before any pre-read). Change counts by kind are
+asserted outside the timing for every sample (for example mass change at N:
+`updated` 0.9 N, `first_seen` 0.1 N, `missing_sweep` 0.1 N, `reappeared`
+0.05 N; baseline: none, baseline established only when on). Heap is the
+1 ms high-water maximum over the samples; allocations, WAL and the bytes added
+to `assets_changes` are p50.
+
+**Publish, off → on** (tx p50 / p95; lock wait p95 of the on variant):
+
+| Scenario | N | off tx | on tx | on − off p95 | lock wait p95 (on) | heap off → on | allocations off → on | WAL off → on | change rows (heap + index) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| instance zero-change | 1,000 | 50 / 69 ms | 58 / 85 ms | +16 ms | 83 ms | 5.4 → 7.4 MiB | 7.7 → 11.1 MiB | 1.0 → 1.0 MiB | 0 |
+| instance mass-change | 1,000 | 53 / 79 ms | 114 / 147 ms | +68 ms | 145 ms | 6.7 → 9.5 MiB | 8.0 → 24.4 MiB | 1.2 → 1.8 MiB | 1,150 (0.3 + 0.2 MiB) |
+| network zero-change | 1,000 | 46 / 71 ms | 54 / 100 ms | +29 ms | 80 ms | 3.8 → 4.4 MiB | 5.4 → 6.8 MiB | 0.7 → 0.7 MiB | 0 |
+| network churn | 1,000 | 47 / 74 ms | 64 / 91 ms | +17 ms | 89 ms | 3.8 → 5.0 MiB | 5.3 → 8.2 MiB | 0.7 → 0.8 MiB | 200 |
+| instance baseline | 1,000 | 49 / 76 ms | 55 / 69 ms | −7 ms | 66 ms | 6.3 → 7.5 MiB | 7.5 → 9.2 MiB | 0.9 → 0.9 MiB | 0 |
+| network baseline | 1,000 | 43 / 60 ms | 49 / 62 ms | +2 ms | 59 ms | 3.6 → 3.9 MiB | 5.4 → 5.7 MiB | 0.5 → 0.5 MiB | 0 |
+| instance zero-change | 5,000 | 195 / 273 ms | 221 / 328 ms | +55 ms | 325 ms | 12.9 → 18.4 MiB | 38.7 → 54.5 MiB | 5.0 → 5.0 MiB | 0 |
+| instance mass-change | 5,000 | 210 / 252 ms | 419 / 562 ms | +309 ms | 559 ms | 14.6 → 22.6 MiB | 40.5 → 124 MiB | 5.8 → 9.0 MiB | 5,750 (1.5 + 0.8 MiB) |
+| network zero-change | 5,000 | 171 / 213 ms | 183 / 204 ms | −9 ms | 201 ms | 12.7 → 14.5 MiB | 28.2 → 33.7 MiB | 3.3 → 3.3 MiB | 0 |
+| network churn | 5,000 | 167 / 192 ms | 209 / 261 ms | +69 ms | 257 ms | 13.5 → 15.2 MiB | 28.5 → 43.2 MiB | 3.6 → 4.1 MiB | 1,000 (0.2 + 0.2 MiB) |
+| instance baseline | 5,000 | 208 / 245 ms | 219 / 330 ms | +85 ms | 326 ms | 16.1 → 15.5 MiB | 38.4 → 45.2 MiB | 4.4 → 4.4 MiB | 0 |
+| network baseline | 5,000 | 172 / 234 ms | 190 / 302 ms | +68 ms | 299 ms | 13.5 → 13.5 MiB | 27.9 → 30.3 MiB | 2.7 → 2.7 MiB | 0 |
+| instance zero-change | 50,000 | 1.85 / 2.10 s | 2.06 / 2.35 s | +256 ms (+12 %) | 2.35 s | 63.5 → 119.7 MiB | 387 → 542 MiB | 50.5 → 53.8 MiB | 0 |
+| instance mass-change | 50,000 | 2.02 / 2.22 s | 3.84 / 4.06 s | +1.83 s | 4.05 s | 71.3 → 130.9 MiB | 406 → 1,263 MiB | 58.8 → 91.2 MiB | 57,500 (15.4 + 8.2 MiB) |
+| network zero-change | 50,000 | 1.59 / 2.03 s | 1.74 / 2.15 s | +118 ms (+6 %) | 2.14 s | 54.1 → 72.5 MiB | 283 → 337 MiB | 33.4 → 33.4 MiB | 0 |
+| network churn | 50,000 | 1.57 / 1.73 s | 1.86 / 2.03 s | +295 ms | 2.02 s | 54.8 → 73.3 MiB | 283 → 433 MiB | 35.8 → 41.1 MiB | 10,000 (2.0 + 1.9 MiB) |
+| instance baseline | 50,000 | 1.88 / 2.07 s | 1.99 / 2.16 s | +98 ms | 2.16 s | 67.6 → 67.6 MiB | 386 → 451 MiB | 43.9 → 43.9 MiB | 0 |
+| network baseline | 50,000 | 1.28 / 1.57 s | 1.31 / 1.57 s | −9 ms | 1.56 s | 55.1 → 55.6 MiB | 283 → 301 MiB | 26.9 → 26.9 MiB | 0 |
+
+The off column reproduces the PR 1 baseline within run-to-run variation
+(instance zero-change 50k p95 1.85 s then, 2.10 s now); the two runs do
+not isolate what moving the contender to the post-lock hook does to
+transaction time. TOAST stays empty in every scenario.
+
+**Cascades** (one region; N live rows: 40 % instances, 10 % VPCs, 40 %
+subnets, 10 % security groups, plus N untouched tombstones; each in a
+service-equivalent transaction that takes the account row lock first, then
+the contender, `UPDATE … RETURNING` and the recorder; off is the disabled
+recorder, which returns before building any change row and in production
+also opens the affected units' gaps (a few unit-row updates, negligible)
+but here finds no unit rows, because the harness seeds none; every sample
+asserts N exits on, none off, and every tombstone untouched; re-measured
+on the same host after the disabled path stopped building rows,
+`-run 'TestPerfChangesCascade'`, `--- PASS`):
+
+| Cascade | N | off tx | on tx | lock wait p95 (on) | heap off → on | allocations off → on | WAL off → on | change rows (heap + index) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| region removal | 1,000 | 24 / 48 ms | 69 / 95 ms | 95 ms | 0.3 → 6.7 MiB | 0.3 → 9.1 MiB | 0.7 → 1.2 MiB | 1,000 (0.2 + 0.2 MiB) |
+| account deletion | 1,000 | 24 / 43 ms | 60 / 72 ms | 72 ms | 0.3 → 6.5 MiB | 0.3 → 9.1 MiB | 0.7 → 1.2 MiB | 1,000 (0.2 + 0.2 MiB) |
+| region removal | 5,000 | 83 / 107 ms | 236 / 317 ms | 316 ms | 2.3 → 14.2 MiB | 2.3 → 46.5 MiB | 3.7 → 6.3 MiB | 5,000 (1.0 + 0.9 MiB) |
+| account deletion | 5,000 | 86 / 107 ms | 206 / 262 ms | 260 ms | 2.3 → 14.3 MiB | 2.3 → 46.5 MiB | 3.7 → 6.3 MiB | 5,000 (1.0 + 0.9 MiB) |
+| region removal | 50,000 | 0.70 / 0.82 s | 2.10 / 2.49 s | 2.49 s | 16.6 → 56.2 MiB | 29 → 470 MiB | 37.6 → 63.1 MiB | 50,000 (9.7 + 8.2 MiB) |
+| account deletion | 50,000 | 0.69 / 0.79 s | 1.75 / 1.86 s | 1.86 s | 16.6 → 57.5 MiB | 29 → 470 MiB | 37.6 → 63.2 MiB | 50,000 (10.0 + 8.2 MiB) |
+
+**Recovery publish** (`TestPerfChangesRecovery`, same settings: one AWS
+instance unit with N live rows, N tombstones and an update-heavy history of
+13 change rows per live/tombstone pair, zero-change publishes; off is the PR
+1 path, steady records with no gap, recovery closes an open gap and runs
+the gap-end lookup). The first lookup probed the newest exit of every live
+and tombstoned row (a LATERAL index walk per row): at 50k it added 579 /
+898 ms (p50 / p95) over steady and its EXPLAIN ANALYZE read 422k shared
+buffers (3.3 GiB) in 614 ms. Only exits observed after `SweepAt` can raise
+the gap end, so the lookup now reads the account's observations after
+`SweepAt` (`idx_assets_changes_account`, normally none) and keeps those of
+rows in the unit's scope; re-measured:
+
+| N | off tx | steady tx | recovery tx | recovery − steady | lock wait p95 (recovery) | lookup (EXPLAIN ANALYZE) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 5,000 | 185 / 202 ms | 209 / 245 ms | 216 / 241 ms | +7 / −4 ms | 239 ms | 0.05 ms, 6 buffers |
+| 50,000 | 1.82 / 1.92 s | 2.08 / 2.22 s | 2.09 / 2.38 s | +13 / +154 ms | 2.38 s | 0.15 ms, 6 buffers |
+
+Heap and allocations of recovery match steady (116 / 113 MiB high-water,
+542 MiB allocations at 50k). The lookup cost grows with the number of
+future-dated exits of the account, which only a database clock step
+produces.
+
+**Budgets** (instrumentation-free run; all within, so the temp-table
+compare fallback was not triggered and capture keeps the in-memory pre-read):
+
+| Budget | Measured |
+| --- | --- |
+| Zero-change overhead 50k ≤ max(30 % of off p95, 500 ms) | instance +256 ms (limit 629 ms), network +118 ms (limit 608 ms) |
+| Mass change 50k p95 ≤ 10 s | 4.06 s |
+| Lock wait p95 ≤ tx p95 + 100 ms; ≤ 2 s at 5k | always within tx p95 + 100 ms; 5k maximum 559 ms |
+| Heap high-water 50k ≤ 64 MiB above off | publish: instance zero-change +56.2 MiB, mass change +59.6 MiB, network +18.5 MiB, baselines +0.5 MiB; cascades +39.6 / +40.9 MiB (the off path no longer builds rows) |
+| Cascade 50k p95 ≤ 10 s | region removal 2.49 s, account deletion 1.86 s |
+
+**`-race` run** (project gate, `-run 'TestPerfChanges|TestPerfPublishBaseline'`,
+all `--- PASS`): race and plain timings disagree at 50k instances, so the
+plain run decides and both are recorded. Under the race detector instance
+zero-change 50k is 3.94 / 4.47 s off and 6.36 / 6.94 s on (+2.47 s p95,
+over its 1.34 s limit) and instance mass change 50k is 12.6 / 13.2 s on
+(over 10 s), both reported only; network zero-change is +0.73 s (+21 %)
+and lock waits stay within tx p95 + 100 ms. Publish heap deltas match the
+plain run (instance +48.4 / +45.2 MiB, network +18–19 MiB); the volume
+result is identical. The cascades were re-run under `-race` after the
+disabled path stopped building rows (`-run 'TestPerfChangesCascade'`,
+`--- PASS`, heap enforced): 50k on is 4.96 / 5.08 s (region removal) and
+4.63 / 4.78 s (account deletion) against 0.90 / 0.96 s and 0.88 / 0.95 s
+off, lock waits within tx p95 + 100 ms, heap high-water +41.0 / +49.5 MiB
+above off (limit 64 MiB).
+
+The instance heap margin is the smallest (4–8 MiB under the limit at 50k):
+the pre-read holds every live row's projection until the compare. The
+max-peak heap varies by about ±10 MiB from run to run (the off peak was
+60.1 MiB in PR 1, 63.5 MiB in this plain run and 72.3 MiB under `-race`),
+which is larger than that headroom. These are local Colima figures; the
+operator re-measures on a representative host before release, and a heap
+breach there (or after any growth of the instance projection or the
+pre-read) triggers the mandatory temp-table compare fallback, not a relaxed
+budget.
+
+**Change volume** (`TestPerfChangesVolume`): 50,000 live rows in each of the
+five AWS families, baselines established by a recording publish first, then
+one simulated day through real captures: 1,000 instance status changes and
+250 address changes on disjoint survivors (each `updated` row carries exactly
+one field), 1 % creates and 1 % deletes per family on distinct rows. The day
+produced exactly the model's 6,250 rows (1,250 `updated`, 2,500 `first_seen`,
+2,500 `missing_sweep`): heap 1.4 MiB, indexes 1.2 MiB, total 2.7 MiB,
+447 B/row including indexes. 180-day projection (1,125,000 rows): 480 MiB
+linear (0.50 GB); replicating the captured day into 180 chronological days
+(timestamps shifted, vacuumed) measured heap 258 MiB, TOAST 0, indexes
+196 MiB, total 454 MiB (0.48 GB). The test enforces ≤ 2 GB (decimal) at the
+configured default read from the config package (`change_retention_days`,
+180), so **the 180-day default stays**. The model is the spec's churn model
+and excludes cascade exits (`scope_removed`, `account_deleted`) and
+`reappeared` rows; the 0.48 GB projection leaves about 4× headroom for
+them, but 2 GB is not a ceiling for every event kind: a mass region removal
+adds one row per live asset (about 375 B/row with indexes, from the cascade
+table above).
+
 ## Decisions
 
 - **Provider-native tables plus unified projections** instead of one generic
@@ -729,6 +1103,36 @@ the transaction, always within transaction p95 + 100 ms and under 2 s at
   columns, all or none, only on closed planning heads): the state filter
   over 90 days otherwise derives 3.4 M children per request. Reads keep one
   derivation and aggregate children live only for heads without them.
+- **Change capture by pre-read, not triggers or max-ID inference**: live
+  rows and scoped tombstones are read inside the fenced publish
+  transaction, compared in memory and reconciled against the publisher's
+  counts; predicate binding is proven by neighbour-seeded tests. All
+  Phase 1B PR 2 budgets held in the instrumentation-free run, so the
+  temp-table compare fallback stays unused (it becomes mandatory if a
+  re-measure breaches a budget) and `change_retention_days` keeps its
+  180-day default ([measurements](#phase-1b-pr-2-measurements)).
+- **Exit and reappearance pair by stored tombstone `deleted_at`**, strictly
+  between the gap end and the current sweep, on a unique match or not at
+  all, and never on a recovery publish; a NULL bound is preferred to a
+  wrong one. `evidence` separates cloud sweeps from
+  local scope actions, and region removal resets only its own units'
+  baselines.
+- **Projection v1 is deliberately small** (instance status and addresses,
+  database exposure and engine version; database status excluded) and
+  versioned by `projection_version`, so a later projection never
+  reinterprets old rows.
+- **Write-only history in 1B**: capture ships before any reader, and the
+  Phase 2 read rule (family detail with `include_deleted`) is fixed now so
+  history never widens what a caller can see. History coverage is reported
+  as deployment date, per-unit coverage start, the independent gap fields
+  and the retention horizon, never as one date.
+- **IP search index deferred to Phase 2** (owner: the Phase 2
+  relationships / `assets.Consumer` design): a stored address array would
+  need a column on the six instance/database tables, every publisher and a
+  backfill, and CIDR "within" still needs a separate GiST-indexed relation;
+  Phase 2 needs an address relation anyway, and the change-record Go
+  normaliser is reusable for it. Pull it forward when one family exceeds
+  50k rows in a real installation or IP search p95 exceeds 1.5 s.
 - **Search** auto-detects only full asset keys, IPs, canonical CIDRs and
   `k=v`; bare numbers are text; one primary criterion; CIDR means "within".
   It compiles its own predicate and scan struct but shares `scopedWhere`,
