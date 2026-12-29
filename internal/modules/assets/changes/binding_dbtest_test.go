@@ -207,7 +207,7 @@ var (
 func setupBinding(t *testing.T, c bindingCase, n counts) *fixture {
 	t.Helper()
 	env := assetstest.NewEnv(t, c.target.Provider, c.regions...)
-	otherAcc := &models.CloudAccount{Name: "binding-other-account", Provider: c.target.Provider, CloudKeyID: env.Account.CloudKeyID, EnabledRegions: models.StringArray(c.regions)}
+	otherAcc := &models.CloudAccount{Name: "binding-other-account", Provider: c.target.Provider, CloudKeyID: env.Account.CloudKeyID, Enabled: true, EnabledRegions: models.StringArray(c.regions)}
 	if c.target.Provider == "gcp" {
 		otherAcc.ProjectID = "other-project"
 	}

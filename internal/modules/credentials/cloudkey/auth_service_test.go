@@ -159,7 +159,7 @@ func TestAuthTypeConversionRejectsLiveDisabledReferencesAndAllowsRotation(t *tes
 			}
 			key, err := svc.Create(t.Context(), 0, "", "", newReq())
 			require.NoError(t, err)
-			row := &models.CloudAccount{Name: "disabled", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: models.StringArray{"us-east-1"}}
+			row := &models.CloudAccount{Name: "disabled", Provider: "aws", CloudKeyID: key.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1"}}
 			require.NoError(t, db.Create(row).Error)
 			require.NoError(t, db.Model(row).Update("enabled", false).Error)
 			provider := "aliyun"
@@ -254,7 +254,7 @@ func TestConcurrentBindingPreventsAuthTypeConversion(t *testing.T) {
 	require.NoError(t, tx.Error)
 	defer tx.Rollback()
 	require.NoError(t, advisorylock.LockCloudKey(ctx, tx, key.ID))
-	require.NoError(t, tx.Create(&models.CloudAccount{Name: "racing", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: models.StringArray{"us-east-1"}}).Error)
+	require.NoError(t, tx.Create(&models.CloudAccount{Name: "racing", Provider: "aws", CloudKeyID: key.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1"}}).Error)
 	done := make(chan error, 1)
 	provider, ak, sk := "aliyun", "ak", "sk"
 	go func() {

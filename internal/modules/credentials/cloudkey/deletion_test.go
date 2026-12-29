@@ -91,9 +91,9 @@ func TestDeletePreservesLiveAndUnrelatedCloudAccountReferences(t *testing.T) {
 	otherReq.Name = "other"
 	otherKey, err := svc.Create(t.Context(), 0, "", "", otherReq)
 	require.NoError(t, err)
-	history := &models.CloudAccount{Name: "history", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: models.StringArray{"us-east-1"}}
-	live := &models.CloudAccount{Name: "live-disabled", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: models.StringArray{"us-east-1"}}
-	other := &models.CloudAccount{Name: "other-history", Provider: "aws", CloudKeyID: otherKey.ID, EnabledRegions: models.StringArray{"us-east-1"}}
+	history := &models.CloudAccount{Name: "history", Provider: "aws", CloudKeyID: key.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1"}}
+	live := &models.CloudAccount{Name: "live-disabled", Provider: "aws", CloudKeyID: key.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1"}}
+	other := &models.CloudAccount{Name: "other-history", Provider: "aws", CloudKeyID: otherKey.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1"}}
 	for _, row := range []*models.CloudAccount{history, live, other} {
 		require.NoError(t, db.Create(row).Error)
 	}
@@ -128,7 +128,7 @@ func TestDeleteRollsBackCloudKeyCleanupOnFailure(t *testing.T) {
 			svc.SetAccountsInUseCounter(inuse.New(db))
 			key, err := svc.Create(t.Context(), 0, "", "", newReq())
 			require.NoError(t, err)
-			history := &models.CloudAccount{Name: "history", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: models.StringArray{"us-east-1"}}
+			history := &models.CloudAccount{Name: "history", Provider: "aws", CloudKeyID: key.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1"}}
 			require.NoError(t, db.Create(history).Error)
 			require.NoError(t, db.Delete(history).Error)
 			require.NoError(t, db.Exec(`CREATE FUNCTION reject_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced cleanup failure'; END $$`).Error)
@@ -162,7 +162,7 @@ func TestConcurrentCloudAccountReferencePreventsCloudKeyDeletion(t *testing.T) {
 	require.NoError(t, tx.Error)
 	defer tx.Rollback()
 	require.NoError(t, tx.Create(&models.CloudAccount{
-		Name: "racing", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: models.StringArray{"us-east-1"},
+		Name: "racing", Provider: "aws", CloudKeyID: key.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1"},
 	}).Error)
 	done := make(chan error, 1)
 	go func() { done <- svc.Delete(ctx, 0, "", "", key.ID) }()
@@ -186,7 +186,7 @@ func TestHandlerDeletesCloudKeyAfterAccountCleanup(t *testing.T) {
 	svc.SetAccountsInUseCounter(inuse.New(db))
 	key, err := svc.Create(t.Context(), 0, "", "", newReq())
 	require.NoError(t, err)
-	row := &models.CloudAccount{Name: "cleanup", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: models.StringArray{"us-east-1"}}
+	row := &models.CloudAccount{Name: "cleanup", Provider: "aws", CloudKeyID: key.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1"}}
 	require.NoError(t, db.Create(row).Error)
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

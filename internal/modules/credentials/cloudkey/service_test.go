@@ -289,7 +289,7 @@ func TestCloudKeyInUse_MessageHasNoCount(t *testing.T) {
 	// Conversion path: the real counter still counts every account, including
 	// disabled ones, and the message stays generic.
 	svc.SetAccountsInUseCounter(inuse.New(db))
-	row := &models.CloudAccount{Name: "count-hidden", Provider: "aws", CloudKeyID: detail.ID, EnabledRegions: models.StringArray{"us-east-1"}}
+	row := &models.CloudAccount{Name: "count-hidden", Provider: "aws", CloudKeyID: detail.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1"}}
 	require.NoError(t, db.Create(row).Error)
 	require.NoError(t, db.Model(row).Update("enabled", false).Error)
 	provider := "aliyun"

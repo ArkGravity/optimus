@@ -19,7 +19,7 @@ type CloudAccount struct {
 	// Only deleted rows may have a NULL reference, represented as zero here.
 	CloudKeyID     uint64      `gorm:"column:cloudkey_id;index"`
 	EnabledRegions StringArray `gorm:"type:text[];not null"`
-	Enabled        bool        `gorm:"not null;default:true"`
+	Enabled        bool        `gorm:"not null"`
 	Description    string      `gorm:"type:text;not null;default:''"`
 	CreatedAt      time.Time
 	UpdatedAt      time.Time

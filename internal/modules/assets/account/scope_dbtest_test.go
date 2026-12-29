@@ -390,7 +390,7 @@ func TestAccountName_ConflictIsGeneric(t *testing.T) {
 	_, err = svc.Update(creator, 7, "", "", other.ID, UpdateRequest{Name: &hidden})
 	requireNameUnavailable(t, err)
 	// The database unique-violation branch uses the same message.
-	requireNameUnavailable(t, repo.Create(context.Background(), &models.CloudAccount{Name: "hidden-name", Provider: "aws", CloudKeyID: key.ID, EnabledRegions: models.StringArray{"us-east-1"}}))
+	requireNameUnavailable(t, repo.Create(context.Background(), &models.CloudAccount{Name: "hidden-name", Provider: "aws", CloudKeyID: key.ID, Enabled: true, EnabledRegions: models.StringArray{"us-east-1"}}))
 }
 
 func requireNameUnavailable(t *testing.T, err error) {
