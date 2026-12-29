@@ -17,6 +17,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/account"
 	"github.com/ArkGravity/optimus/internal/modules/assets/assetstest"
+	"github.com/ArkGravity/optimus/internal/modules/assets/changes"
 	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
 	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/unitspec"
@@ -41,50 +42,82 @@ func newPublishEnv(t *testing.T) *publishEnv {
 }
 
 // admit opens a round planning only this unit and admits its run, as the
-// engine does, outside any timing.
-func (e *publishEnv) admit(resourceType string) (assetsync.Unit, assetsync.Settlement) {
+// engine does, outside any timing; it also returns the real planning head ID
+// (the round ID a change observer records).
+func (e *publishEnv) admit(resourceType string) (assetsync.Unit, assetsync.Settlement, uint64) {
 	spec := unitspec.Unit{Provider: "aws", ResourceType: resourceType, LocationType: "region", Location: publishRegion, Region: publishRegion}
 	env := &assetstest.Env{DB: e.gdb, Account: &e.acc, Runs: e.repo}
 	a := env.Admit(e.t, spec, "manual", nil)
 	unit := assetsync.Unit{Key: resourceType + "/" + publishRegion, ResourceType: resourceType, LocationType: "region", Location: publishRegion, Region: publishRegion,
 		Scope: account.CaptureScope(e.acc), Attempt: a.Attempt, SweepAt: a.SweepAt}
-	return unit, assetsync.Settlement{RunID: a.RunID, Attempt: a.Attempt, SweepAt: a.SweepAt}
+	return unit, assetsync.Settlement{RunID: a.RunID, Attempt: a.Attempt, SweepAt: a.SweepAt}, a.HeadID
 }
 
 type publishSample struct {
 	tx, wait     time.Duration
 	wal          int64
 	peak, allocs uint64
+	changes      changeSize // added to assets_changes by the sample
+}
+
+// startObserver is the post-lock contender hook: PublishSnapshot calls
+// BeforePublish after LockScopeTx and checkFenceTx and before any pre-read,
+// so closing start there begins the contender at the same point whether
+// recording is on (next is the change observer) or off (next is nil, the PR 1
+// nil-observer path).
+type startObserver struct {
+	start chan struct{}
+	next  assetsync.PublishObserver
+}
+
+func (o *startObserver) BeforePublish(ctx context.Context, tx *gorm.DB, unit assetsync.Unit) error {
+	close(o.start)
+	if o.next == nil {
+		return nil
+	}
+	return o.next.BeforePublish(ctx, tx, unit)
+}
+
+func (o *startObserver) AfterPublish(ctx context.Context, tx *gorm.DB, unit assetsync.Unit, stats assetsync.Stats) error {
+	if o.next == nil {
+		return nil
+	}
+	return o.next.AfterPublish(ctx, tx, unit, stats)
 }
 
 // measurePublish restores the staged tables, admits a fresh attempt and
-// times one fenced publish (nil observer) of build()'s snapshot, with a
-// contender UPDATE of the account row started from inside the publisher,
-// i.e. after the transaction holds the account lock.
-func (e *publishEnv) measurePublish(resourceType string, staged []string, publish func(ctx context.Context, tx *gorm.DB, unit assetsync.Unit) (assetsync.Stats, error)) publishSample {
+// times one fenced publish of the snapshot written by publish. A contender
+// UPDATE of the account row starts from the post-lock hook (startObserver).
+// observer=false is the PR 1 path (no change capture); observer=true
+// delegates to the production change observer with recording enabled.
+func (e *publishEnv) measurePublish(resourceType string, staged []string, observer bool, publish func(ctx context.Context, tx *gorm.DB, unit assetsync.Unit) (assetsync.Stats, error)) publishSample {
 	t := e.t
 	for _, s := range staged {
 		restore(t, e.gdb, s)
 	}
-	unit, settlement := e.admit(resourceType)
-	start := make(chan struct{})
+	unit, settlement, headID := e.admit(resourceType)
+	hook := &startObserver{start: make(chan struct{})}
+	if observer {
+		hook.next = assetsync.NewChangeObserver(changes.NewRecorder(true), unit, settlement, headID, "manual", nil, nil)
+	}
 	waited := make(chan time.Duration, 1)
-	go func() { waited <- contenderLockWait(t, e.gdb, e.acc.ID, start) }()
+	go func() { waited <- contenderLockWait(t, e.gdb, e.acc.ID, hook.start) }()
 	snap := assetsync.Snapshot{Complete: true, Attempt: unit.Attempt, SweepAt: unit.SweepAt, Publish: func(ctx context.Context, tx *gorm.DB) (assetsync.Stats, error) {
-		close(start)
 		return publish(ctx, tx, unit)
 	}}
+	sizeBefore := changeSizes(t, e.gdb)
 	walBefore := walBytes(t, e.gdb)
 	var sample publishSample
 	var err error
 	sample.peak, sample.allocs = heapHighWater(func() {
 		begin := time.Now()
-		_, err = assetsync.PublishSnapshot(context.Background(), e.gdb, assetsync.PublishDeps{Runs: e.repo}, unit, snap, settlement)
+		_, err = assetsync.PublishSnapshot(context.Background(), e.gdb, assetsync.PublishDeps{Runs: e.repo, Observer: hook}, unit, snap, settlement)
 		sample.tx = time.Since(begin)
 	})
 	require.NoError(t, err)
 	sample.wait = <-waited
 	sample.wal = walBytes(t, e.gdb) - walBefore
+	sample.changes = changeSizes(t, e.gdb).minus(sizeBefore)
 	return sample
 }
 
@@ -269,7 +302,7 @@ func networkSets(n int, churn bool) ([]models.AWSVPC, []models.AWSSubnet) {
 func TestPerfPublishBaseline(t *testing.T) {
 	requirePerf(t)
 	rep := newReport(t, "publish-baseline")
-	rep.printf("## Publish baseline (PR 1, fenced, nil observer; %d iterations, restored outside timing)\n", iterations)
+	rep.printf("## Publish baseline (PR 1, fenced, no change observer; %d iterations, restored outside timing)\n", iterations)
 	rep.printf("| scenario | N | tx p50 | tx p95 | lock wait p50 | lock wait p95 | lock gate | heap high-water (max) | allocations (p50) | WAL (p50) |")
 	rep.printf("|---|---|---|---|---|---|---|---|---|---|")
 	for _, n := range []int{1_000, 5_000, 50_000} {
@@ -287,10 +320,10 @@ func TestPerfPublishBaseline(t *testing.T) {
 					deleted, err := assetsync.UpsertInstancesTx(ctx, tx, unit.Scope.AccountID, unit.Region, unit.SweepAt, items)
 					return assetsync.Stats{Seen: int64(len(items)), SoftDeleted: deleted}, err
 				}
-				e.measurePublish("instance", staged, publish) // warm-up
+				e.measurePublish("instance", staged, false, publish) // warm-up
 				samples := make([]publishSample, 0, iterations)
 				for i := 0; i < iterations; i++ {
-					samples = append(samples, e.measurePublish("instance", staged, publish))
+					samples = append(samples, e.measurePublish("instance", staged, false, publish))
 				}
 				summarise(t, rep, sc.name, n, samples)
 			}
@@ -310,10 +343,10 @@ func TestPerfPublishBaseline(t *testing.T) {
 					dv, ds, err := assetsync.UpsertVPCsAndSubnetsTx(ctx, tx, unit.Scope.AccountID, unit.Region, unit.SweepAt, vpcs, subnets)
 					return assetsync.Stats{Seen: int64(len(vpcs) + len(subnets)), SoftDeleted: dv + ds}, err
 				}
-				e.measurePublish("network", staged, publish) // warm-up
+				e.measurePublish("network", staged, false, publish) // warm-up
 				samples := make([]publishSample, 0, iterations)
 				for i := 0; i < iterations; i++ {
-					samples = append(samples, e.measurePublish("network", staged, publish))
+					samples = append(samples, e.measurePublish("network", staged, false, publish))
 				}
 				summarise(t, rep, sc.name, n, samples)
 			}

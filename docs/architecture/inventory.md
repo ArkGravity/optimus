@@ -700,6 +700,114 @@ missing and 10 % new (VPC:subnet 1:4). The contender waits for the rest of
 the transaction, always within transaction p95 + 100 ms and under 2 s at
 5,000. With `-race` the 50,000-row transactions take about twice as long.
 
+### Phase 1B PR 2 measurements
+
+Recorded on 2026-12-29 with `tests/perf` (`TestPerfChangesPublish`,
+`TestPerfChangesCascade`, `TestPerfChangesVolume`), same host and settings
+as PR 1 (PostgreSQL `17-alpine` defaults, 4 CPU / 6 GiB Colima on an
+otherwise idle VM, warm buffers, 30 iterations per variant, nearest-rank
+p50/p95, client time through dockertest's port forward). The numbers below
+are from the **instrumentation-free run** (`OPTIMUS_PERF=1 go test -tags
+dbtest -count=1 -timeout 3h ./tests/perf/ -run 'TestPerfChanges' -v`, all
+three `--- PASS`), which decides every timing budget; the `-race` project
+gate run reports timing breaches without failing and enforces the heap and
+change-count checks. Before every sample, outside the timing, assets,
+tombstones, the unit row (`change_baseline_*`, `change_gap_*`, fence) and
+`assets_changes` are restored for both variants; off and on samples are
+interleaved. **Off** is the PR 1 publish path (no change observer); **on**
+wraps the production `NewChangeObserver` with recording enabled. Both start
+the contender `UPDATE cloud_accounts` from the same post-lock hook (after the
+scope lock and fence check, before any pre-read). Change counts by kind are
+asserted outside the timing for every sample (for example mass change at N:
+`updated` 0.9 N, `first_seen` 0.1 N, `missing_sweep` 0.1 N, `reappeared`
+0.05 N; baseline: none, baseline established only when on). Heap is the
+1 ms high-water maximum over the samples; allocations, WAL and the bytes added
+to `assets_changes` are p50.
+
+**Publish, off → on** (tx p50 / p95; lock wait p95 of the on variant):
+
+| Scenario | N | off tx | on tx | on − off p95 | lock wait p95 (on) | heap off → on | allocations off → on | WAL off → on | change rows (heap + index) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| instance zero-change | 1,000 | 50 / 69 ms | 58 / 85 ms | +16 ms | 83 ms | 5.4 → 7.4 MiB | 7.7 → 11.1 MiB | 1.0 → 1.0 MiB | 0 |
+| instance mass-change | 1,000 | 53 / 79 ms | 114 / 147 ms | +68 ms | 145 ms | 6.7 → 9.5 MiB | 8.0 → 24.4 MiB | 1.2 → 1.8 MiB | 1,150 (0.3 + 0.2 MiB) |
+| network zero-change | 1,000 | 46 / 71 ms | 54 / 100 ms | +29 ms | 80 ms | 3.8 → 4.4 MiB | 5.4 → 6.8 MiB | 0.7 → 0.7 MiB | 0 |
+| network churn | 1,000 | 47 / 74 ms | 64 / 91 ms | +17 ms | 89 ms | 3.8 → 5.0 MiB | 5.3 → 8.2 MiB | 0.7 → 0.8 MiB | 200 |
+| instance baseline | 1,000 | 49 / 76 ms | 55 / 69 ms | −7 ms | 66 ms | 6.3 → 7.5 MiB | 7.5 → 9.2 MiB | 0.9 → 0.9 MiB | 0 |
+| network baseline | 1,000 | 43 / 60 ms | 49 / 62 ms | +2 ms | 59 ms | 3.6 → 3.9 MiB | 5.4 → 5.7 MiB | 0.5 → 0.5 MiB | 0 |
+| instance zero-change | 5,000 | 195 / 273 ms | 221 / 328 ms | +55 ms | 325 ms | 12.9 → 18.4 MiB | 38.7 → 54.5 MiB | 5.0 → 5.0 MiB | 0 |
+| instance mass-change | 5,000 | 210 / 252 ms | 419 / 562 ms | +309 ms | 559 ms | 14.6 → 22.6 MiB | 40.5 → 124 MiB | 5.8 → 9.0 MiB | 5,750 (1.5 + 0.8 MiB) |
+| network zero-change | 5,000 | 171 / 213 ms | 183 / 204 ms | −9 ms | 201 ms | 12.7 → 14.5 MiB | 28.2 → 33.7 MiB | 3.3 → 3.3 MiB | 0 |
+| network churn | 5,000 | 167 / 192 ms | 209 / 261 ms | +69 ms | 257 ms | 13.5 → 15.2 MiB | 28.5 → 43.2 MiB | 3.6 → 4.1 MiB | 1,000 (0.2 + 0.2 MiB) |
+| instance baseline | 5,000 | 208 / 245 ms | 219 / 330 ms | +85 ms | 326 ms | 16.1 → 15.5 MiB | 38.4 → 45.2 MiB | 4.4 → 4.4 MiB | 0 |
+| network baseline | 5,000 | 172 / 234 ms | 190 / 302 ms | +68 ms | 299 ms | 13.5 → 13.5 MiB | 27.9 → 30.3 MiB | 2.7 → 2.7 MiB | 0 |
+| instance zero-change | 50,000 | 1.85 / 2.10 s | 2.06 / 2.35 s | +256 ms (+12 %) | 2.35 s | 63.5 → 119.7 MiB | 387 → 542 MiB | 50.5 → 53.8 MiB | 0 |
+| instance mass-change | 50,000 | 2.02 / 2.22 s | 3.84 / 4.06 s | +1.83 s | 4.05 s | 71.3 → 130.9 MiB | 406 → 1,263 MiB | 58.8 → 91.2 MiB | 57,500 (15.4 + 8.2 MiB) |
+| network zero-change | 50,000 | 1.59 / 2.03 s | 1.74 / 2.15 s | +118 ms (+6 %) | 2.14 s | 54.1 → 72.5 MiB | 283 → 337 MiB | 33.4 → 33.4 MiB | 0 |
+| network churn | 50,000 | 1.57 / 1.73 s | 1.86 / 2.03 s | +295 ms | 2.02 s | 54.8 → 73.3 MiB | 283 → 433 MiB | 35.8 → 41.1 MiB | 10,000 (2.0 + 1.9 MiB) |
+| instance baseline | 50,000 | 1.88 / 2.07 s | 1.99 / 2.16 s | +98 ms | 2.16 s | 67.6 → 67.6 MiB | 386 → 451 MiB | 43.9 → 43.9 MiB | 0 |
+| network baseline | 50,000 | 1.28 / 1.57 s | 1.31 / 1.57 s | −9 ms | 1.56 s | 55.1 → 55.6 MiB | 283 → 301 MiB | 26.9 → 26.9 MiB | 0 |
+
+The off column reproduces the PR 1 baseline (instance zero-change 50k p95
+1.85 s then, 2.10 s now with the contender started earlier, at the post-lock
+hook). TOAST stays empty in every scenario.
+
+**Cascades** (one region; N live rows: 40 % instances, 10 % VPCs, 40 %
+subnets, 10 % security groups, plus N untouched tombstones; each in a
+service-equivalent transaction that takes the account row lock first, then
+the contender, `UPDATE … RETURNING` and the recorder; off is the disabled
+recorder, which writes only the unit gap; every sample asserts N exits on,
+none off, and every tombstone untouched):
+
+| Cascade | N | off tx | on tx | lock wait p95 (on) | heap off → on | allocations off → on | WAL off → on | change rows (heap + index) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| region removal | 1,000 | 25 / 54 ms | 61 / 83 ms | 81 ms | 1.2 → 9.6 MiB | 1.2 → 8.8 MiB | 0.7 → 1.2 MiB | 1,000 (0.2 + 0.2 MiB) |
+| account deletion | 1,000 | 25 / 42 ms | 61 / 76 ms | 75 ms | 1.2 → 8.8 MiB | 1.2 → 8.8 MiB | 0.7 → 1.2 MiB | 1,000 (0.2 + 0.2 MiB) |
+| region removal | 5,000 | 81 / 101 ms | 228 / 245 ms | 244 ms | 6.5 → 23.2 MiB | 6.5 → 46.3 MiB | 3.7 → 6.3 MiB | 5,000 (1.0 + 0.9 MiB) |
+| account deletion | 5,000 | 83 / 100 ms | 198 / 240 ms | 239 ms | 6.5 → 23.2 MiB | 6.5 → 45.9 MiB | 3.7 → 6.3 MiB | 5,000 (1.0 + 0.9 MiB) |
+| region removal | 50,000 | 0.72 / 0.83 s | 2.09 / 2.25 s | 2.25 s | 48.7 → 65.6 MiB | 72 → 470 MiB | 37.6 → 63.1 MiB | 50,000 (9.7 + 8.2 MiB) |
+| account deletion | 50,000 | 0.70 / 0.77 s | 1.71 / 1.93 s | 1.93 s | 48.7 → 67.3 MiB | 72 → 470 MiB | 37.6 → 63.2 MiB | 50,000 (10.0 + 8.2 MiB) |
+
+**Budgets** (instrumentation-free run; all within, so the temp-table
+compare fallback was not triggered and capture keeps the in-memory pre-read):
+
+| Budget | Measured |
+| --- | --- |
+| Zero-change overhead 50k ≤ max(30 % of off p95, 500 ms) | instance +256 ms (limit 629 ms), network +118 ms (limit 608 ms) |
+| Mass change 50k p95 ≤ 10 s | 4.06 s |
+| Lock wait p95 ≤ tx p95 + 100 ms; ≤ 2 s at 5k | always within tx p95 + 100 ms; 5k maximum 559 ms |
+| Heap high-water 50k ≤ 64 MiB above off | publish: instance zero-change +56.2 MiB, mass change +59.6 MiB, network +18.5 MiB, baselines +0.5 MiB; cascades +16.9 / +18.6 MiB |
+| Cascade 50k p95 ≤ 10 s | region removal 2.25 s, account deletion 1.93 s |
+
+**`-race` run** (project gate, `-run 'TestPerfChanges|TestPerfPublishBaseline'`,
+all `--- PASS`): race and plain timings disagree at 50k instances, so the
+plain run decides and both are recorded. Under the race detector instance
+zero-change 50k is 3.94 / 4.47 s off and 6.36 / 6.94 s on (+2.47 s p95,
+over its 1.34 s limit) and instance mass change 50k is 12.6 / 13.2 s on
+(over 10 s), both reported only; network zero-change is +0.73 s (+21 %),
+cascades 50k on are 5.29 s (region removal) and 4.98 s (account deletion)
+p95, and lock waits stay within tx p95 + 100 ms. Heap deltas match the plain
+run (instance +48.4 / +45.2 MiB, network +18–19 MiB, cascades +15–16 MiB);
+the volume result is identical.
+
+The instance heap margin is the smallest (4–8 MiB under the limit at 50k):
+the pre-read holds every live row's projection until the compare. Any future
+growth of the instance projection or the pre-read should re-run this
+harness.
+
+**Change volume** (`TestPerfChangesVolume`): 50,000 live rows in each of the
+five AWS families, baselines established by a recording publish first, then
+one simulated day through real captures: 1,000 instance status changes and
+250 address changes on disjoint survivors (each `updated` row carries exactly
+one field), 1 % creates and 1 % deletes per family on distinct rows. The day
+produced exactly the model's 6,250 rows (1,250 `updated`, 2,500 `first_seen`,
+2,500 `missing_sweep`): heap 1.4 MiB, indexes 1.2 MiB, total 2.7 MiB,
+447 B/row including indexes. 180-day projection (1,125,000 rows): 480 MiB
+linear (0.50 GB); replicating the captured day into 180 chronological days
+(timestamps shifted, vacuumed) measured heap 258 MiB, TOAST 0, indexes
+196 MiB, total 454 MiB (0.48 GB). The test enforces ≤ 2 GB (decimal) at the
+configured default read from the config package (`change_retention_days`,
+180), so **the 180-day default stays**.
+
 ## Decisions
 
 - **Provider-native tables plus unified projections** instead of one generic
