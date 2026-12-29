@@ -14,6 +14,7 @@ import (
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/awsclient"
+	"github.com/ArkGravity/optimus/internal/modules/assets/changes"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
 	"github.com/ArkGravity/optimus/internal/modules/credentials"
@@ -58,6 +59,12 @@ type Engine struct {
 	// them.
 	reapFn  func(context.Context) (runs.ReapResult, error)
 	pruneFn func(context.Context, int) (int64, error)
+	// changeRecorder captures change records in every unit publish; nil
+	// (tests only) publishes without an observer.
+	changeRecorder *changes.Recorder
+	// wrapObserver is nil in production; tests wrap the per-unit observer
+	// to inspect the publish transaction.
+	wrapObserver func(PublishObserver) PublishObserver
 }
 
 // SetLogger enables operator diagnostics for failed sync units. A nil logger

@@ -5,6 +5,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -15,6 +16,9 @@ import (
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/account"
+	"github.com/ArkGravity/optimus/internal/modules/assets/assetstest"
+	"github.com/ArkGravity/optimus/internal/modules/assets/changes"
+	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/unitspec"
 	"github.com/ArkGravity/optimus/tests/dbtest"
@@ -42,10 +46,16 @@ func admitTestUnit(t *testing.T, gdb *gorm.DB, unit Unit) (Unit, Settlement) {
 // instanceSnapshot publishes ids through the real AWS instance publisher at
 // the unit's fenced sweep time.
 func instanceSnapshot(unit Unit, ids ...string) Snapshot {
+	return statefulInstanceSnapshot(unit, nil, ids...)
+}
+
+// statefulInstanceSnapshot is instanceSnapshot with a native state per ID, so
+// a publish can produce a recorded update.
+func statefulInstanceSnapshot(unit Unit, states map[string]string, ids ...string) Snapshot {
 	return Snapshot{Complete: true, Attempt: unit.Attempt, SweepAt: unit.SweepAt, Publish: func(ctx context.Context, tx *gorm.DB) (Stats, error) {
 		items := make([]models.AWSInstance, len(ids))
 		for i, id := range ids {
-			items[i] = models.AWSInstance{InstanceID: id}
+			items[i] = models.AWSInstance{InstanceID: id, State: states[id]}
 		}
 		deleted, err := UpsertInstancesTx(ctx, tx, unit.Scope.AccountID, unit.Region, unit.SweepAt, items)
 		return Stats{Seen: int64(len(items)), SoftDeleted: deleted}, err
@@ -140,6 +150,47 @@ func TestFenceStaleAttemptRejected(t *testing.T) {
 			require.Equal(t, rowsBefore, instanceStates(t, gdb))
 			require.Equal(t, fenceBefore, readFence(t, gdb, unit))
 		})
+	}
+}
+
+// TestStaleWinnerMatrix: with the change observer wired (recorder enabled or
+// disabled), an older attempt behind an accepted fence is rejected before the
+// observer runs and leaves the full state, gaps and the winner's change rows
+// unchanged.
+func TestStaleWinnerMatrix(t *testing.T) {
+	for _, winner := range []string{"empty", "non-empty"} {
+		for _, enabled := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/recording=%t", winner, enabled), func(t *testing.T) {
+				gdb, row, unit := awsFenceAccount(t)
+				fx := &assetstest.Env{DB: gdb, Account: row, Runs: runs.NewRepo(gdb)}
+				recorder := changes.NewRecorder(enabled)
+				require.NoError(t, gdb.Create(&models.AWSInstance{CloudAccountID: row.ID, Region: "us-east-1", InstanceID: "old", LastSeenAt: time.Now().Add(-time.Hour)}).Error)
+				a, sa := admitTestUnit(t, gdb, unit)
+				b, sb := admitTestUnit(t, gdb, unit)
+				var ids []string
+				if winner == "non-empty" {
+					ids = []string{"b-row"}
+				}
+				_, err := PublishSnapshot(context.Background(), gdb, observedDeps(t, gdb, recorder, b, sb), b, instanceSnapshot(b, ids...), sb)
+				require.NoError(t, err)
+				spec := unitSpec(unit)
+				before := fx.Snapshot(t, spec)
+				require.Len(t, before.Unit, 1)
+				if enabled {
+					require.Nil(t, before.Unit[0]["change_gap_started_at"])
+					require.Equal(t, []string{"missing_sweep:old"}, changeKeysOf(fx.ChangesForRun(t, sb.RunID)))
+				} else {
+					require.NotNil(t, before.Unit[0]["change_gap_started_at"], "the disabled recorder still marks the gap")
+					require.Empty(t, fx.ChangesForRun(t, sb.RunID))
+				}
+
+				_, err = PublishSnapshot(context.Background(), gdb, observedDeps(t, gdb, recorder, a, sa), a, instanceSnapshot(a, "old", "a-row"), sa)
+				require.ErrorIs(t, err, ErrStaleAttempt)
+				require.Equal(t, errs.CodeAssetsSyncBusy, safeProviderError(err).Code)
+				require.Equal(t, before, fx.Snapshot(t, spec))
+				require.Empty(t, fx.ChangesForRun(t, sa.RunID))
+			})
+		}
 	}
 }
 

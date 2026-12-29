@@ -48,6 +48,10 @@ type settleEnv struct {
 	warnings  []SafeWarning
 	partial   bool
 	fetchHook func(ctx context.Context, unit Unit) error
+	// states sets the native state per instance ID; adjust rewrites the
+	// publisher's reported stats.
+	states map[string]string
+	adjust func(Stats) Stats
 	// onFinalise runs before each failure finalisation.
 	onFinalise func(runID uint64)
 	publishes  atomic.Int32
@@ -67,11 +71,15 @@ func newSettleEnv(t *testing.T) *settleEnv {
 				return Snapshot{}, err
 			}
 		}
-		snap := instanceSnapshot(unit, env.ids...)
+		snap := statefulInstanceSnapshot(unit, env.states, env.ids...)
 		publish := snap.Publish
 		snap.Publish = func(ctx context.Context, tx *gorm.DB) (Stats, error) {
 			env.publishes.Add(1)
-			return publish(ctx, tx)
+			stats, err := publish(ctx, tx)
+			if env.adjust != nil {
+				stats = env.adjust(stats)
+			}
+			return stats, err
 		}
 		snap.Warnings = env.warnings
 		snap.Complete = !env.partial
@@ -173,7 +181,11 @@ func requireCode(t *testing.T, err error, code apperr.Code) {
 func publishNewerAttempt(t *testing.T, env *settleEnv, ids ...string) Settlement {
 	t.Helper()
 	b, sb := admitTestUnit(t, env.gdb, env.unit())
-	_, err := PublishSnapshot(context.Background(), env.gdb, PublishDeps{Runs: runs.NewRepo(env.gdb)}, b, instanceSnapshot(b, ids...), sb)
+	deps := PublishDeps{Runs: runs.NewRepo(env.gdb)}
+	if env.engine.changeRecorder != nil {
+		deps = observedDeps(t, env.gdb, env.engine.changeRecorder, b, sb)
+	}
+	_, err := PublishSnapshot(context.Background(), env.gdb, deps, b, instanceSnapshot(b, ids...), sb)
 	require.NoError(t, err)
 	return sb
 }
@@ -305,6 +317,57 @@ func TestSettlementGuardExpired(t *testing.T) {
 	})
 }
 
+// The settlement guard fails after the observer staged its change rows: the
+// whole transaction rolls back, change rows, baseline and gap included
+// (Review Focus 6). The attempt is a recovery publish of a unit without a
+// baseline, so it would have set the baseline and closed the gap.
+func TestSettlementGuardExpiredAfterChangesStaged(t *testing.T) {
+	for _, mode := range []string{"expired", "reaped"} {
+		t.Run(mode, func(t *testing.T) {
+			env := newSettleEnv(t)
+			env.states = map[string]string{"a": "running", "b": "running"}
+			env.seed("a", "b")
+			env.record(false)
+			require.NoError(t, env.run())
+			first := unitRun(t, env.gdb, "instance")
+			env.record(true)
+			env.ids, env.states = []string{"a"}, map[string]string{"a": "stopped"}
+			before := env.state()
+			require.Nil(t, before.Unit[0]["change_baseline_at"])
+			require.NotNil(t, before.Unit[0]["change_gap_started_at"])
+			staged := env.stageCounter()
+			var reaped string
+			setPublishFailpoint(t, func(stage string, runID uint64) error {
+				if stage != "at_guarded_update" {
+					return nil
+				}
+				require.EqualValues(t, 2, staged.Load(), "one update and one disappearance are staged")
+				switch mode {
+				case "expired":
+					require.NoError(t, env.gdb.Exec(`UPDATE assets_sync_runs SET expires_at = clock_timestamp() - interval '1 second' WHERE id = ?`, runID).Error)
+				case "reaped":
+					require.NoError(t, env.gdb.Exec(`UPDATE assets_sync_runs SET status = 'failed', finished_at = clock_timestamp(), error_code = 43211, error = 'sync run interrupted' WHERE id = ?`, runID).Error)
+					reaped = runText(t, env.gdb, runID)
+				}
+				return nil
+			})
+			err := env.run()
+			run := unitRun(t, env.gdb, "instance")
+			require.Equal(t, before, env.state(), "assets, fence, baseline, gaps and history are byte-identical")
+			require.Empty(t, env.changeKeys(run.ID))
+			require.Equal(t, first.ID, env.fenceRunID())
+			switch mode {
+			case "expired":
+				requireCode(t, err, errs.CodeAssetsInterrupted)
+				requireStored(t, run, errs.CodeAssetsInterrupted, "sync run interrupted")
+			case "reaped":
+				requireCode(t, err, apperr.CodeDBError)
+				require.Equal(t, reaped, runText(t, env.gdb, run.ID), "the reaped row stays byte-identical")
+			}
+		})
+	}
+}
+
 // A reaper (FOR UPDATE SKIP LOCKED) running after the guarded success cannot
 // touch the locked row, so a committed snapshot and advanced fence never sit
 // next to a run stored as 43211.
@@ -358,9 +421,11 @@ func TestCommitFailedNotCommitted(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newSettleEnv(t)
+			env.record(true)
 			first := env.seed("a", "b")
 			before := instanceStates(t, env.gdb)
 			env.ids, env.warnings = []string{"c"}, []SafeWarning{tagWarning}
+			staged := env.stageCounter()
 			setPublishFailpoint(t, func(stage string, _ uint64) error {
 				if stage == "before_commit" {
 					return errors.New("commit lost")
@@ -389,6 +454,8 @@ func TestCommitFailedNotCommitted(t *testing.T) {
 			require.Equal(t, before, instanceStates(t, env.gdb))
 			require.Equal(t, first.ID, env.fenceRunID())
 			require.Empty(t, env.records("assets.sync.unit.tags_unavailable"))
+			require.EqualValues(t, 3, staged.Load(), "the rolled-back attempt had staged its changes")
+			require.Empty(t, env.changeKeys(unitRun(t, env.gdb, "instance").ID))
 		})
 	}
 }
@@ -443,7 +510,11 @@ func TestCommitFailedResolvedTerminal(t *testing.T) {
 
 func TestLostAckTwoConnections(t *testing.T) {
 	env := newSettleEnv(t)
-	env.ids, env.warnings = []string{"a-row"}, []SafeWarning{tagWarning}
+	env.record(true)
+	env.states = map[string]string{"x": "running"}
+	seeded := env.seed("x")
+	env.ids, env.warnings = []string{"x", "a-row"}, []SafeWarning{tagWarning}
+	env.states = map[string]string{"x": "stopped"}
 	var b Settlement
 	fired := false
 	setPublishFailpoint(t, func(stage string, _ uint64) error {
@@ -459,7 +530,7 @@ func TestLostAckTwoConnections(t *testing.T) {
 	})
 	require.NoError(t, env.run(), "A is reported as success")
 	var a models.AssetsSyncRun
-	require.NoError(t, env.gdb.Where("resource_type = 'instance' AND id <> ?", b.RunID).First(&a).Error)
+	require.NoError(t, env.gdb.Where("resource_type = 'instance' AND id NOT IN ?", []uint64{seeded.ID, b.RunID}).First(&a).Error)
 	require.Equal(t, "success", a.Status)
 	require.Equal(t, "success", runByID(t, env.gdb, b.RunID).Status)
 	require.Equal(t, b.RunID, env.fenceRunID())
@@ -468,6 +539,10 @@ func TestLostAckTwoConnections(t *testing.T) {
 	warnings := env.records("assets.sync.unit.tags_unavailable")
 	require.Len(t, warnings, 1)
 	require.EqualValues(t, a.ID, warnings[0]["run_id"])
+	// Each attempt's deltas exist exactly once, under its own run.
+	require.Equal(t, []string{"first_seen:a-row", "updated:x"}, env.changeKeys(a.ID))
+	require.Equal(t, []string{"first_seen:b-row", "missing_sweep:a-row", "missing_sweep:x"}, env.changeKeys(b.RunID))
+	require.Len(t, env.state().Changes, 5, "no delta is duplicated")
 }
 
 func TestLostAckIndeterminate(t *testing.T) {

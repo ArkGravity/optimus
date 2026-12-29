@@ -17,6 +17,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/modules/assets"
 	"github.com/ArkGravity/optimus/internal/modules/assets/account"
 	"github.com/ArkGravity/optimus/internal/modules/assets/account/inuse"
+	"github.com/ArkGravity/optimus/internal/modules/assets/changes"
 	assetdatabase "github.com/ArkGravity/optimus/internal/modules/assets/database"
 	asseterrs "github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/firewall"
@@ -92,6 +93,9 @@ func Wire(rootCtx context.Context, in Input) *Module {
 	registry := providerRegistry(in, timeout)
 	engine := assetsync.NewProviderEngine(in.DB, runsRepo, registry, in.CredentialsConsumer, timeout, accountTimeout)
 	engine.SetLogger(in.Logger)
+	// One recorder (the kill switch) is shared by every change writer.
+	changeRecorder := changes.NewRecorder(in.Config.ChangeRecordsEnabled)
+	engine.SetChangeRecorder(changeRecorder)
 
 	module := &Module{
 		Consumer:             assets.NewConsumer(in.DB),
