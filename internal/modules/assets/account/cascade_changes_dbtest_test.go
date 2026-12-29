@@ -460,7 +460,13 @@ func TestCascadeWhilePublishWaits(t *testing.T) {
 			defer cancel()
 			done := make(chan error, 1)
 			go func() { done <- s.engine.RunAccount(ctx, f.env.Account.ID, "manual", &f.editor) }()
-			<-reached
+			select {
+			case <-reached:
+			case err := <-done:
+				t.Fatalf("sync finished before the barrier: %v", err)
+			case <-time.After(30 * time.Second):
+				t.Fatal("barrier not reached")
+			}
 			head := f.latestHead(t)
 
 			tx := f.env.DB.WithContext(ctx).Begin()
@@ -500,7 +506,12 @@ AND wait_event_type = 'Lock' AND query ILIKE '%cloud_accounts%'`).Scan(&n).Error
 				require.EqualValues(t, 1, n)
 			}
 			require.NoError(t, tx.Commit().Error)
-			require.Error(t, <-done)
+			select {
+			case err := <-done:
+				require.Error(t, err)
+			case <-time.After(30 * time.Second):
+				t.Fatal("the waiting publish did not finish after the cascade committed")
+			}
 
 			held := f.unitRun(t, head, awsRegion("instance", "us-east-1"))
 			require.Equal(t, "failed", held.Status)
