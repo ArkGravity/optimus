@@ -878,6 +878,125 @@ func TestPairingAfterScopeRemovedIsLocalScope(t *testing.T) {
 	require.Equal(t, "local_scope", got[0].Evidence)
 }
 
+// clockPublish runs one enabled publish of the pairing unit under a fresh
+// run with SweepAt seeded directly (a database clock that stepped back or
+// caught up, without touching the host clock). It re-observes keep and
+// returns the run's change rows by row.
+func (p *pairing) clockPublish(t *testing.T, sweepAt time.Time, keep ...uint64) map[string]change {
+	t.Helper()
+	pc := p.e.admit(t, p.u)
+	pc.SweepAt = sweepAt
+	p.e.run(t, changes.NewRecorder(true), pc, func(tx *gorm.DB) (int64, int64) {
+		pub := p.e.publisher(tx, awsInstanceTable, awsRegion, sweepAt)
+		for _, id := range keep {
+			pub.keep(t, id, nil)
+		}
+		return int64(len(keep)), pub.prune(t)
+	})
+	return byRow(p.e.changesFor(t, pc.RunID))
+}
+
+// requireOrderedIntervals fails on any change row whose bound is not
+// strictly before its own observation.
+func requireOrderedIntervals(t *testing.T, e *capEnv) {
+	t.Helper()
+	var inverted int64
+	require.NoError(t, e.DB.Raw("SELECT count(*) FROM assets_changes WHERE previous_observed_at >= observed_at AND kind = 'reappeared'").Scan(&inverted).Error)
+	require.Zero(t, inverted, "no reappeared interval is inverted")
+}
+
+func (p *pairing) reappeared(t *testing.T, got map[string]change, i int) change {
+	t.Helper()
+	c, ok := got[fmt.Sprintf("instance:%d", p.ids[i])]
+	require.True(t, ok)
+	require.Equal(t, changes.KindReappeared, c.Kind)
+	return c
+}
+
+// A clock step back after a region removal leaves a matching scope_removed
+// exit dated after the next sweep; it never binds (strict upper bound), nor
+// does one dated exactly at the sweep.
+func TestPairingFutureExitWithoutGap(t *testing.T) {
+	p := newPairing(t, 2, baselined)
+	s := p.pc.SweepAt
+	p.exit(t, 0, changes.KindScopeRemoved, p.d, s.Add(10*time.Minute))
+	p.exit(t, 1, changes.KindScopeRemoved, p.d, s)
+	got := p.clockPublish(t, s, p.ids...)
+	for i := range p.ids {
+		x := p.reappeared(t, got, i)
+		require.Nil(t, x.PreviousObservedAt, "an exit at or after this sweep never binds")
+		require.Equal(t, "sweep", x.Evidence)
+	}
+	requireOrderedIntervals(t, p.e)
+}
+
+// Delayed reactivation without a gap: once the clock has caught up past the
+// removal, the exit binds and the interval is ordered.
+func TestPairingFutureExitDelayedReactivationWithoutGap(t *testing.T) {
+	p := newPairing(t, 1, baselined)
+	s := p.pc.SweepAt
+	exitAt := s.Add(10 * time.Minute)
+	p.exit(t, 0, changes.KindScopeRemoved, p.d, exitAt)
+	require.Empty(t, p.clockPublish(t, s), "X stays tombstoned while the clock is behind")
+	got := p.clockPublish(t, s.Add(20*time.Minute), p.ids[0])
+	x := p.reappeared(t, got, 0)
+	sameTime(t, exitAt, x.PreviousObservedAt, "bound once a later sweep follows the exit")
+	require.Equal(t, "local_scope", x.Evidence)
+	requireOrderedIntervals(t, p.e)
+}
+
+// With a gap, a future-dated pre-gap exit is pushed behind the gap end by
+// the recovery publish: neither the recovery nor a delayed reactivation
+// after the clock catches up binds it.
+func TestPairingFutureExitAcrossGap(t *testing.T) {
+	var s time.Time
+	p := newPairing(t, 2, func(sweepAt time.Time) (*time.Time, *time.Time, *time.Time) {
+		s = sweepAt
+		return ptr(sweepAt.Add(-3 * time.Hour)), ptr(sweepAt.Add(-time.Minute)), nil
+	})
+	exitAt := s.Add(10 * time.Minute)
+	p.exit(t, 0, changes.KindScopeRemoved, p.d, exitAt)
+	p.exit(t, 1, changes.KindScopeRemoved, p.d, exitAt)
+	// Recovery at S restores X0 and leaves X1 tombstoned.
+	got := p.clockPublish(t, s, p.ids[0])
+	x0 := p.reappeared(t, got, 0)
+	require.Nil(t, x0.PreviousObservedAt, "the recovery publish pairs nothing")
+	require.Equal(t, "sweep", x0.Evidence)
+	st := p.e.unitState(t, p.u)
+	require.Nil(t, st.ChangeGapStartedAt)
+	sameTime(t, exitAt, st.ChangeGapEndedAt, "gap end moves past the retained future exit")
+	// The clock catches up; X1 returns after the exit.
+	got = p.clockPublish(t, s.Add(20*time.Minute), p.ids[0], p.ids[1])
+	x1 := p.reappeared(t, got, 1)
+	require.Nil(t, x1.PreviousObservedAt, "a pre-gap exit never binds across the gap")
+	require.Equal(t, "sweep", x1.Evidence)
+	requireOrderedIntervals(t, p.e)
+}
+
+// The recovery publish records a disappearance at its own sweep; the next
+// sweep reactivates the row, and the recovery's own exit (observed at G)
+// never binds under the strict lower bound.
+func TestPairingRecoveryOwnExitNeverBinds(t *testing.T) {
+	var s time.Time
+	p := newPairing(t, 0, func(sweepAt time.Time) (*time.Time, *time.Time, *time.Time) {
+		s = sweepAt
+		return ptr(sweepAt.Add(-3 * time.Hour)), ptr(sweepAt.Add(-time.Minute)), nil
+	})
+	x := p.e.Seed(t, assetstest.Row{Table: awsInstanceTable, NativeID: "i-live", Region: awsRegion, LastSeenAt: s.Add(-time.Hour)})[0]
+	p.ids = []uint64{x.ID}
+	got := p.clockPublish(t, s)
+	exit, ok := got[fmt.Sprintf("instance:%d", x.ID)]
+	require.True(t, ok)
+	require.Equal(t, changes.KindMissingSweep, exit.Kind)
+	require.True(t, s.Equal(exit.ObservedAt))
+	sameTime(t, s, p.e.unitState(t, p.u).ChangeGapEndedAt, "gap end is the recovery sweep")
+	got = p.clockPublish(t, s.Add(time.Minute), x.ID)
+	r := p.reappeared(t, got, 0)
+	require.Nil(t, r.PreviousObservedAt, "the recovery's own exit is at G, not after it")
+	require.Equal(t, "sweep", r.Evidence)
+	requireOrderedIntervals(t, p.e)
+}
+
 func TestReappearedPairsOnStoredDeletedAt(t *testing.T) {
 	e := newCapEnv(t, "aws", awsRegion)
 	u := regional("aws", "instance", awsRegion)

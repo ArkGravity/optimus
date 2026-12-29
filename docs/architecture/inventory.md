@@ -581,20 +581,25 @@ context only and never imports `account`, `sync`, `query` or `scope`
   exit's `observed_at` for `reappeared`. `recorded_at` is the column
   default.
 - **Pairing and `G`.** The gap end `G` is fixed before pairing: `G =
-  SweepAt` on a recovery publish (the unit has `change_gap_started_at`
-  set), else `COALESCE(change_gap_ended_at, '-infinity')`. A `reappeared`
-  row binds an exit of the same `(provider, family, asset_row_id)` whose
+  COALESCE(change_gap_ended_at, '-infinity')`; a recovery publish (the
+  unit has `change_gap_started_at` set) pairs nothing. A `reappeared` row
+  binds an exit of the same `(provider, family, asset_row_id)` whose
   `asset_deleted_at` equals the tombstone's stored `deleted_at` and whose
-  `observed_at` is **strictly after** `G`. Exactly one candidate gives its
-  `observed_at` and `evidence` (`sweep` after `missing_sweep`;
-  `local_scope` after `scope_removed`, meaning local visibility returned,
-  not that the resource was absent in the cloud). Zero or several
-  candidates (repeated timestamps, pruned history, exits recorded before
-  the gap end, pre-1B tombstones) give NULL and `evidence = 'sweep'`; a
-  reactivated row is never `first_seen` and is never matched to an older or
-  ambiguous cycle. The recovery publish rejects every exit up to its own
-  sweep, so its own exits never bind a later `reappeared` either (a NULL
-  bound: less precise, never wrong).
+  `observed_at` is **strictly between** `G` and the current `SweepAt`.
+  Exactly one candidate gives its `observed_at` and `evidence` (`sweep`
+  after `missing_sweep`; `local_scope` after `scope_removed`, meaning local
+  visibility returned, not that the resource was absent in the cloud). Zero
+  or several candidates (repeated timestamps, pruned history, exits
+  recorded before the gap end, pre-1B tombstones) give NULL and `evidence
+  = 'sweep'`; a reactivated row is never `first_seen` and is never matched
+  to an older or ambiguous cycle. The recovery publish's own exits are
+  observed at the new `G`, so they never bind a later `reappeared` either
+  (a NULL bound: less precise, never wrong).
+- **Clock rule.** The strict upper bound keeps an exit dated after the
+  current sweep (database clock stepped back) from inverting an interval,
+  and recovery sets `change_gap_ended_at = GREATEST(SweepAt, latest
+  retained exit of any row in the unit's scope)`, so a pre-gap exit never
+  binds after the clock catches up.
 - **Baseline and gaps** live on `assets_sync_units` (00027). A unit is in
   baseline mode while `change_baseline_at` is NULL and on a recovery
   publish; baseline suppresses only `first_seen` (`updated`,
@@ -612,10 +617,11 @@ context only and never imports `account`, `sync`, `query` or `scope`
   COALESCE(change_gap_started_at, SweepAt)`; fencing, completeness,
   settlement, sweep verification and scope checks always stay on. The first
   successful enabled publish after a gap sets `change_gap_ended_at =
-  SweepAt`, clears the start and counts as baseline. A disabled cascade
-  writes no rows, opens a gap at its `$now` (unless one is open) and resets
-  the baseline of the affected units: on removal the removed regions'
-  units, on deletion every unit of the account.
+  SweepAt` (or a later retained exit, see the clock rule), clears the start
+  and counts as baseline. A disabled cascade writes no rows, opens a gap
+  at its `$now` (unless one is open) and resets the baseline of the
+  affected units: on removal the removed regions' units, on deletion every
+  unit of the account.
 - **Cascades and revisions.** `CascadeSoftDeleteResourcesReturning` runs
   one `UPDATE … SET deleted_at = $now … WHERE deleted_at IS NULL RETURNING
   id, <native_id>, region, last_seen_at` per allowlisted table (GCP global

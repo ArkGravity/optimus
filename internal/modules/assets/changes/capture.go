@@ -93,6 +93,9 @@ type Capture struct {
 	tables  []*tableCapture
 
 	baselineAt, gapStartedAt, gapEndedAt *time.Time
+	// recovery is set when the unit has an open gap: this publish closes it
+	// and pairs nothing.
+	recovery bool
 	// pairAfter is G: exits observed at or before it never bind a
 	// reappearance; nil is -infinity.
 	pairAfter *time.Time
@@ -125,14 +128,11 @@ WHERE cloud_account_id = ? AND resource_type = ? AND location_type = ? AND locat
 		return nil, errors.New("changes: unit row missing")
 	}
 	c.baselineAt, c.gapStartedAt, c.gapEndedAt = state[0].ChangeBaselineAt, state[0].ChangeGapStartedAt, state[0].ChangeGapEndedAt
-	// G is fixed before any pairing: a recovery publish rejects every exit
-	// up to its own sweep; otherwise exits must follow the last gap end.
-	if c.gapStartedAt != nil {
-		g := pc.SweepAt
-		c.pairAfter = &g
-	} else {
-		c.pairAfter = c.gapEndedAt
-	}
+	// G is fixed before any pairing: exits must follow the last gap end. A
+	// recovery publish pairs nothing and moves the gap end past every
+	// retained exit of the unit (settleUnitTx).
+	c.recovery = c.gapStartedAt != nil
+	c.pairAfter = c.gapEndedAt
 	if !c.enabled {
 		return c, nil
 	}
@@ -269,7 +269,7 @@ func (c *Capture) FinishTx(ctx context.Context, tx *gorm.DB, seen, softDeleted i
 	if !c.enabled {
 		return Summary{}, c.markGapTx(tx)
 	}
-	baseline := c.baselineAt == nil || c.gapStartedAt != nil
+	baseline := c.baselineAt == nil || c.recovery
 	f := &finish{pending: make([][]reappearance, len(c.tables)), consistent: true}
 	for ti, tc := range c.tables {
 		if err := c.classifyTx(tx, ti, tc, baseline, f); err != nil {
@@ -284,7 +284,8 @@ func (c *Capture) FinishTx(ctx context.Context, tx *gorm.DB, seen, softDeleted i
 		return Summary{}, &InconsistentError{PostLive: f.postLive, Seen: seen, Missing: f.missing, SoftDeleted: softDeleted}
 	}
 	for ti, cands := range f.pending {
-		if len(cands) == 0 {
+		// A recovery publish leaves every reappeared bound NULL.
+		if len(cands) == 0 || c.recovery {
 			continue
 		}
 		if err := c.pairTx(tx, c.tables[ti], cands, f.out); err != nil {
@@ -394,7 +395,9 @@ func (c *Capture) verifyExitsTx(tx *gorm.DB, tc *tableCapture, f *finish) error 
 
 // pair binds reappeared rows to exactly one exit record of the same asset
 // whose asset_deleted_at equals the stored tombstone and whose observed_at
-// is after G; zero or several candidates leave the bound NULL.
+// is strictly between G and this sweep (a future-dated exit after a clock
+// step back never inverts the interval); zero or several candidates leave
+// the bound NULL.
 func (c *Capture) pairTx(tx *gorm.DB, tc *tableCapture, cands []reappearance, out []models.AssetsChange) error {
 	ids := make([]uint64, len(cands))
 	deleted := make([]time.Time, len(cands))
@@ -413,8 +416,9 @@ FROM unnest(?::bigint[], ?::timestamptz[]) AS k(id, deleted_at)
 JOIN assets_changes c ON c.provider = ? AND c.family = ? AND c.asset_row_id = k.id
  AND c.kind IN (`+exitKinds+`) AND c.asset_deleted_at = k.deleted_at
  AND c.observed_at > COALESCE(?::timestamptz, '-infinity'::timestamptz)
+ AND c.observed_at < ?::timestamptz
 GROUP BY k.id
-HAVING count(*) = 1`, bigintArray(ids), timestamptzArray(deleted), tc.spec.Provider, tc.spec.Family, c.pairAfter).Scan(&bound).Error
+HAVING count(*) = 1`, bigintArray(ids), timestamptzArray(deleted), tc.spec.Provider, tc.spec.Family, c.pairAfter, c.pc.SweepAt).Scan(&bound).Error
 	if err != nil {
 		return err
 	}
@@ -435,15 +439,44 @@ func (c *Capture) settleUnitTx(tx *gorm.DB, baseline bool) error {
 	if !baseline {
 		return nil
 	}
+	gapEnd := c.pc.SweepAt
+	if c.recovery {
+		var err error
+		if gapEnd, err = c.recoveryGapEndTx(tx); err != nil {
+			return err
+		}
+	}
 	result := tx.Exec(`UPDATE assets_sync_units
 SET change_baseline_run_id = CASE WHEN change_baseline_at IS NULL THEN ? ELSE change_baseline_run_id END,
     change_baseline_at = COALESCE(change_baseline_at, ?::timestamptz),
     change_gap_ended_at = CASE WHEN change_gap_started_at IS NOT NULL THEN ?::timestamptz ELSE change_gap_ended_at END,
     change_gap_started_at = NULL
 WHERE cloud_account_id = ? AND resource_type = ? AND location_type = ? AND location = ?`,
-		c.pc.RunID, c.pc.SweepAt, c.pc.SweepAt,
+		c.pc.RunID, c.pc.SweepAt, gapEnd,
 		c.pc.AccountID, c.pc.Unit.ResourceType, c.pc.Unit.LocationType, c.pc.Unit.Location)
 	return unitUpdated(result)
+}
+
+// recoveryGapEndTx is GREATEST(SweepAt, latest retained exit of any row in
+// the unit's scope): an exit dated after the recovery sweep (a database
+// clock stepped back) can never bind a later reappearance across the gap.
+func (c *Capture) recoveryGapEndTx(tx *gorm.DB) (time.Time, error) {
+	end := c.pc.SweepAt
+	for _, tc := range c.tables {
+		var latest []struct{ At *time.Time }
+		args := append([]any{tc.spec.Provider, tc.spec.Family}, tc.args...)
+		if err := tx.Raw(`SELECT max(m.observed_at) AS at FROM `+tc.spec.Table+` t
+CROSS JOIN LATERAL (SELECT c.observed_at FROM assets_changes c
+ WHERE c.provider = ? AND c.family = ? AND c.asset_row_id = t.id AND c.kind IN (`+exitKinds+`)
+ ORDER BY c.observed_at DESC LIMIT 1) m
+WHERE (`+tc.where+`)`, args...).Scan(&latest).Error; err != nil {
+			return time.Time{}, err
+		}
+		if len(latest) == 1 && latest[0].At != nil && latest[0].At.After(end) {
+			end = *latest[0].At
+		}
+	}
+	return end, nil
 }
 
 // markGapTx opens a recording gap at this publish unless one is open.
