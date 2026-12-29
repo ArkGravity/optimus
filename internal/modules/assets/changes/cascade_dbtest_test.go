@@ -201,6 +201,37 @@ func TestCascadeWriterDisabled(t *testing.T) {
 			require.True(t, now.Equal(*s.ChangeGapStartedAt), unitspec.Identity(u))
 		}
 	})
+	t.Run("zero_rows", func(t *testing.T) {
+		for _, cc := range []func(e *cascadeEnv, now time.Time) changes.CascadeContext{
+			func(e *cascadeEnv, now time.Time) changes.CascadeContext {
+				return changes.CascadeContext{AccountID: e.Account.ID, Source: changes.SourceScopeChange, ScopeRevision: 4, Regions: []string{"us-central1"}, Now: now}
+			},
+			func(e *cascadeEnv, now time.Time) changes.CascadeContext {
+				return changes.CascadeContext{AccountID: e.Account.ID, Source: changes.SourceAccountDelete, ScopeRevision: 4, Now: now}
+			},
+		} {
+			e := newCascadeEnv(t)
+			now := dbNow(t, e.DB)
+			require.NoError(t, e.record(t, changes.NewRecorder(false), cc(e, now), nil))
+			require.Zero(t, countChanges(t, e))
+			for _, u := range []unitspec.Unit{e.removed, e.removedZone} {
+				s := e.unitState(t, u)
+				require.Nil(t, s.ChangeBaselineAt, "units reset even when nothing was soft-deleted")
+				require.NotNil(t, s.ChangeGapStartedAt)
+				require.True(t, now.Equal(*s.ChangeGapStartedAt))
+			}
+		}
+	})
+	t.Run("rows_not_built", func(t *testing.T) {
+		e := newCascadeEnv(t)
+		now := dbNow(t, e.DB)
+		// An unknown table fails only the enabled recorder: the disabled one
+		// returns before building rows.
+		require.NoError(t, e.record(t, changes.NewRecorder(false), changes.CascadeContext{
+			AccountID: e.Account.ID, Source: changes.SourceAccountDelete, ScopeRevision: 4, Now: now,
+		}, []changes.ExitRow{{Table: "cloud_accounts", AssetRowID: 1}}))
+		require.Zero(t, countChanges(t, e))
+	})
 	t.Run("existing_gap_kept", func(t *testing.T) {
 		e := newCascadeEnv(t)
 		gap := time.Date(2026, 12, 10, 1, 2, 3, 456789000, time.UTC)
@@ -227,16 +258,21 @@ func TestCascadeWriterRejectsInvalidContext(t *testing.T) {
 	for name, tc := range map[string]struct {
 		cc   changes.CascadeContext
 		rows []changes.ExitRow
+		// enabledOnly: the disabled recorder builds no rows, so it never
+		// inspects them.
+		enabledOnly bool
 	}{
-		"unknown source":         {changes.CascadeContext{AccountID: e.Account.ID, Source: "sync", Now: now}, e.rows},
-		"removal without region": {changes.CascadeContext{AccountID: e.Account.ID, Source: changes.SourceScopeChange, Now: now}, e.rows},
-		"deletion with regions":  {changes.CascadeContext{AccountID: e.Account.ID, Source: changes.SourceAccountDelete, Regions: []string{"us-central1"}, Now: now}, e.rows},
-		"zero time":              {changes.CascadeContext{AccountID: e.Account.ID, Source: changes.SourceAccountDelete}, e.rows},
-		"unknown table":          {changes.CascadeContext{AccountID: e.Account.ID, Source: changes.SourceAccountDelete, Now: now}, []changes.ExitRow{{Table: "cloud_accounts", AssetRowID: 1}}},
+		"unknown source":         {cc: changes.CascadeContext{AccountID: e.Account.ID, Source: "sync", Now: now}, rows: e.rows},
+		"removal without region": {cc: changes.CascadeContext{AccountID: e.Account.ID, Source: changes.SourceScopeChange, Now: now}, rows: e.rows},
+		"deletion with regions":  {cc: changes.CascadeContext{AccountID: e.Account.ID, Source: changes.SourceAccountDelete, Regions: []string{"us-central1"}, Now: now}, rows: e.rows},
+		"zero time":              {cc: changes.CascadeContext{AccountID: e.Account.ID, Source: changes.SourceAccountDelete}, rows: e.rows},
+		"unknown table":          {cc: changes.CascadeContext{AccountID: e.Account.ID, Source: changes.SourceAccountDelete, Now: now}, rows: []changes.ExitRow{{Table: "cloud_accounts", AssetRowID: 1}}, enabledOnly: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, enabled := range []bool{true, false} {
-				require.Error(t, e.record(t, changes.NewRecorder(enabled), tc.cc, tc.rows))
+				if enabled || !tc.enabledOnly {
+					require.Error(t, e.record(t, changes.NewRecorder(enabled), tc.cc, tc.rows))
+				}
 			}
 		})
 	}

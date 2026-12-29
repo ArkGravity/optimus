@@ -52,6 +52,12 @@ func (r *Recorder) RecordCascadeTx(ctx context.Context, tx *gorm.DB, cc CascadeC
 	if err != nil {
 		return err
 	}
+	tx = tx.WithContext(ctx)
+	if !r.Enabled() {
+		// No rows are built; the units are reset even when nothing was
+		// soft-deleted.
+		return resetUnitsTx(tx, cc, true)
+	}
 	out := make([]models.AssetsChange, 0, len(rows))
 	for _, row := range rows {
 		provider, d, ok := unitspec.DescriptorByTable(row.Table)
@@ -76,10 +82,6 @@ func (r *Recorder) RecordCascadeTx(ctx context.Context, tx *gorm.DB, cc CascadeC
 			ScopeRevision:      cc.ScopeRevision,
 			TriggeredByUserID:  cc.ActorID,
 		})
-	}
-	tx = tx.WithContext(ctx)
-	if !r.Enabled() {
-		return resetUnitsTx(tx, cc, true)
 	}
 	if err := insertChanges(ctx, tx, out); err != nil {
 		return err
