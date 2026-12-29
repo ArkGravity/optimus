@@ -395,9 +395,10 @@ func (c *Capture) verifyExitsTx(tx *gorm.DB, tc *tableCapture, f *finish) error 
 
 // pair binds reappeared rows to exactly one exit record of the same asset
 // whose asset_deleted_at equals the stored tombstone and whose observed_at
-// is strictly between G and this sweep (a future-dated exit after a clock
-// step back never inverts the interval); zero or several candidates leave
-// the bound NULL.
+// is after G; zero or several candidates leave the bound NULL. The single
+// candidate must also precede this sweep: the upper bound applies after
+// counting, so an exit dated after the sweep (a clock step back) neither
+// inverts the interval nor hides an ambiguous older cycle.
 func (c *Capture) pairTx(tx *gorm.DB, tc *tableCapture, cands []reappearance, out []models.AssetsChange) error {
 	ids := make([]uint64, len(cands))
 	deleted := make([]time.Time, len(cands))
@@ -416,9 +417,8 @@ FROM unnest(?::bigint[], ?::timestamptz[]) AS k(id, deleted_at)
 JOIN assets_changes c ON c.provider = ? AND c.family = ? AND c.asset_row_id = k.id
  AND c.kind IN (`+exitKinds+`) AND c.asset_deleted_at = k.deleted_at
  AND c.observed_at > COALESCE(?::timestamptz, '-infinity'::timestamptz)
- AND c.observed_at < ?::timestamptz
 GROUP BY k.id
-HAVING count(*) = 1`, bigintArray(ids), timestamptzArray(deleted), tc.spec.Provider, tc.spec.Family, c.pairAfter, c.pc.SweepAt).Scan(&bound).Error
+HAVING count(*) = 1 AND max(c.observed_at) < ?::timestamptz`, bigintArray(ids), timestamptzArray(deleted), tc.spec.Provider, tc.spec.Family, c.pairAfter, c.pc.SweepAt).Scan(&bound).Error
 	if err != nil {
 		return err
 	}

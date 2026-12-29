@@ -947,16 +947,24 @@ func TestPairingFutureExitDelayedReactivationWithoutGap(t *testing.T) {
 
 // With a gap, a future-dated pre-gap exit is pushed behind the gap end by
 // the recovery publish: neither the recovery nor a delayed reactivation
-// after the clock catches up binds it.
+// after the clock catches up binds it. Each cascade tombstone carries its
+// exit's observation; the row that stays deleted holds the unique latest
+// in-unit exit, so a lookup over live rows only would miss it, and a later
+// exit outside the unit must not count.
 func TestPairingFutureExitAcrossGap(t *testing.T) {
 	var s time.Time
 	p := newPairing(t, 2, func(sweepAt time.Time) (*time.Time, *time.Time, *time.Time) {
 		s = sweepAt
 		return ptr(sweepAt.Add(-3 * time.Hour)), ptr(sweepAt.Add(-time.Minute)), nil
 	})
-	exitAt := s.Add(10 * time.Minute)
-	p.exit(t, 0, changes.KindScopeRemoved, p.d, exitAt)
-	p.exit(t, 1, changes.KindScopeRemoved, p.d, exitAt)
+	exit0, exit1 := s.Add(10*time.Minute), s.Add(15*time.Minute+654321*time.Microsecond)
+	for i, at := range []time.Time{exit0, exit1} {
+		require.NoError(t, p.e.DB.Exec("UPDATE "+awsInstanceTable+" SET deleted_at = ? WHERE id = ?", at, p.ids[i]).Error)
+		p.exit(t, i, changes.KindScopeRemoved, at, at)
+	}
+	// Out-of-unit control: a later exit of a row in another region.
+	other := p.e.Seed(t, assetstest.Row{Table: awsInstanceTable, NativeID: "i-other", Region: "us-west-2", LastSeenAt: s.Add(-time.Hour), DeletedAt: ptr(s.Add(time.Hour))})[0]
+	p.e.exitRow(t, "aws", "instance", changes.KindScopeRemoved, other.ID, s.Add(time.Hour), s.Add(time.Hour))
 	// Recovery at S restores X0 and leaves X1 tombstoned.
 	got := p.clockPublish(t, s, p.ids[0])
 	x0 := p.reappeared(t, got, 0)
@@ -964,13 +972,32 @@ func TestPairingFutureExitAcrossGap(t *testing.T) {
 	require.Equal(t, "sweep", x0.Evidence)
 	st := p.e.unitState(t, p.u)
 	require.Nil(t, st.ChangeGapStartedAt)
-	sameTime(t, exitAt, st.ChangeGapEndedAt, "gap end moves past the retained future exit")
-	// The clock catches up; X1 returns after the exit.
+	sameTime(t, exit1, st.ChangeGapEndedAt, "gap end is the latest in-unit exit, of the still-deleted row")
+	// The clock catches up; X1 returns after its exit.
 	got = p.clockPublish(t, s.Add(20*time.Minute), p.ids[0], p.ids[1])
 	x1 := p.reappeared(t, got, 1)
 	require.Nil(t, x1.PreviousObservedAt, "a pre-gap exit never binds across the gap")
 	require.Equal(t, "sweep", x1.Evidence)
 	requireOrderedIntervals(t, p.e)
+}
+
+// Two retained exits share the stored deletion time D: an older
+// missing_sweep at D-2m and the current scope_removed at D. A re-add sweep
+// at or before D (clock stepped back) must see the ambiguity, not bind the
+// older cycle once the upper bound hides the current exit.
+func TestPairingRepeatedTimestampStraddlesSweep(t *testing.T) {
+	for name, offset := range map[string]time.Duration{"S=D-1m": -time.Minute, "S=D": 0} {
+		t.Run(name, func(t *testing.T) {
+			p := newPairing(t, 1, baselined)
+			d := p.d
+			p.exit(t, 0, changes.KindMissingSweep, d, d.Add(-2*time.Minute))
+			p.exit(t, 0, changes.KindScopeRemoved, d, d)
+			got := p.clockPublish(t, d.Add(offset), p.ids[0])
+			x := p.reappeared(t, got, 0)
+			require.Nil(t, x.PreviousObservedAt, "two matching exits: NULL, never the older cycle")
+			require.Equal(t, "sweep", x.Evidence)
+		})
+	}
 }
 
 // The recovery publish records a disappearance at its own sweep; the next

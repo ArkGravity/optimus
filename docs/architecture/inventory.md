@@ -585,19 +585,21 @@ context only and never imports `account`, `sync`, `query` or `scope`
   unit has `change_gap_started_at` set) pairs nothing. A `reappeared` row
   binds an exit of the same `(provider, family, asset_row_id)` whose
   `asset_deleted_at` equals the tombstone's stored `deleted_at` and whose
-  `observed_at` is **strictly between** `G` and the current `SweepAt`.
-  Exactly one candidate gives its `observed_at` and `evidence` (`sweep`
+  `observed_at` is **strictly after** `G`; the candidates are counted
+  first, and exactly one candidate observed **strictly before** the
+  current `SweepAt` gives its `observed_at` and `evidence` (`sweep`
   after `missing_sweep`; `local_scope` after `scope_removed`, meaning local
   visibility returned, not that the resource was absent in the cloud). Zero
   or several candidates (repeated timestamps, pruned history, exits
-  recorded before the gap end, pre-1B tombstones) give NULL and `evidence
-  = 'sweep'`; a reactivated row is never `first_seen` and is never matched
+  recorded before the gap end, pre-1B tombstones), or one candidate at or
+  after `SweepAt`, give NULL and `evidence = 'sweep'`; a reactivated row is never `first_seen` and is never matched
   to an older or ambiguous cycle. The recovery publish's own exits are
   observed at the new `G`, so they never bind a later `reappeared` either
   (a NULL bound: less precise, never wrong).
-- **Clock rule.** The strict upper bound keeps an exit dated after the
-  current sweep (database clock stepped back) from inverting an interval,
-  and recovery sets `change_gap_ended_at = GREATEST(SweepAt, latest
+- **Clock rule.** The strict upper bound, applied after counting, keeps an
+  exit dated at or after the current sweep (database clock stepped back)
+  from inverting an interval or hiding an older matching cycle, and
+  recovery sets `change_gap_ended_at = GREATEST(SweepAt, latest
   retained exit of any row in the unit's scope)`, so a pre-gap exit never
   binds after the clock catches up.
 - **Baseline and gaps** live on `assets_sync_units` (00027). A unit is in
