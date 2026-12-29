@@ -6,6 +6,7 @@ package awstest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -86,10 +87,17 @@ func (f *Fetcher) WrapFactory(inner assetsync.ClientFactory) assetsync.ClientFac
 	})
 }
 
+// errUnknownClients fails a Fetch whose clients were not built through
+// WrapFactory, instead of silently serving an empty sweep for region "".
+var errUnknownClients = errors.New("awstest: fetch with clients not built by WrapFactory")
+
 func (f *Fetcher) next(ctx context.Context, resourceType string, clients *assetsync.Clients) (any, error) {
 	f.mu.Lock()
-	region := f.regions[clients]
+	region, ok := f.regions[clients]
 	f.mu.Unlock()
+	if !ok {
+		return nil, errUnknownClients
+	}
 	return f.script.Next(ctx, resourceType, region)
 }
 
@@ -127,11 +135,16 @@ func (identity) AccountID(context.Context, *credentials.CloudKey, string) (strin
 	return assetstest.AWSAccountID, nil
 }
 
-// NewEngine builds the real AWS provider over f (identity
-// assetstest.AWSAccountID, empty clients) and a provider engine on env.
+// NewProvider builds the real AWS provider over f (identity
+// assetstest.AWSAccountID, empty clients built through WrapFactory).
+func NewProvider(f *Fetcher) *aws.Provider {
+	return aws.New(aws.Options{ClientFactory: f.WrapFactory(nil), Fetcher: f, Identity: identity{}, RequestTimeout: 30 * time.Second})
+}
+
+// NewEngine builds NewProvider(f) and a provider engine on env.
 func NewEngine(t *testing.T, env *assetstest.Env, f *Fetcher) *assetsync.Engine {
 	t.Helper()
-	registry, err := assetsync.NewRegistry(aws.New(aws.Options{ClientFactory: f.WrapFactory(nil), Fetcher: f, Identity: identity{}, RequestTimeout: 30 * time.Second}))
+	registry, err := assetsync.NewRegistry(NewProvider(f))
 	if err != nil {
 		t.Fatalf("awstest: registry: %v", err)
 	}
