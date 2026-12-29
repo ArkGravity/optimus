@@ -11,3 +11,11 @@ var (
 
 func (s tableSpec) LiveQuery(where string) string      { return s.liveQuery(where) }
 func (s tableSpec) TombstoneQuery(where string) string { return s.tombstoneQuery(where) }
+
+// SetInsertBatchDone installs the insert-statement seam; the returned
+// function restores the previous one.
+func SetInsertBatchDone(f func(n int)) (restore func()) {
+	prev := insertBatchDone
+	insertBatchDone = f
+	return func() { insertBatchDone = prev }
+}
