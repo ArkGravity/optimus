@@ -40,7 +40,9 @@ Compose additionally uses `COMPOSE_PROJECT_NAME`, `IMAGE_REPOSITORY`, `OPTIMUS_V
 | `assets.request_timeout` | `30s` | same | Per-request timeout for Aliyun and GCP. |
 | `assets.aws_request_timeout` | `30s` | same | Independent per-request timeout for AWS. |
 | `assets.sync_timeout` | `15m` | same | Ceiling for one account's whole sync; each unit is still capped at 15m. |
+| `assets.change_retention_days` | `180` | same | Change-record retention by `recorded_at`, `0..36500`; `0` disables pruning. Pruned daily at 03:30 UTC, independent of sync-run retention. |
+| `assets.change_records_enabled` | `true` | same | Kill switch for change records. It disables history only; fencing, completeness, settlement and scope checks stay on, and each affected unit records a gap. |
 
-Timeouts must be positive; invalid values fail startup. Startup also fails unless `sync_run_retention_days` × 24h exceeds 2 × `sync_timeout` (whole rounds are pruned by their newest run, so retention must outlast two round timeouts; the default 15m timeout needs at least 1 day). Manual sync returns immediately and runs in the background.
+Timeouts must be positive; invalid values fail startup, as does a `change_retention_days` outside `0..36500`. Startup also fails unless `sync_run_retention_days` × 24h exceeds 2 × `sync_timeout` (whole rounds are pruned by their newest run, so retention must outlast two round timeouts; the default 15m timeout needs at least 1 day). Manual sync returns immediately and runs in the background.
 
 Cloud access always uses the credential selected on the Cloud Account; ambient cloud credentials are never used. For GCP, `GOOGLE_API_USE_CLIENT_CERTIFICATE` must be unset or `false`, otherwise configuration fails.

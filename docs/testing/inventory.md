@@ -291,6 +291,168 @@ row. These are fixture outputs only (the live API comparison was not run on the
 fixture); Dev or Production acceptance is recorded
 separately.
 
+## Change records
+
+Change records (migration 00028) have no UI or API in 1B; check them with
+the read-only SQL below against a disposable database, then on Dev. Rules:
+[change records](../architecture/inventory.md#change-records). Replace
+`:account`, `:round`, `:region`, `:prune_time` and `:days` with literals
+(`psql -v` variables work too). The region query lists the AWS tables;
+use `aliyun_{instances,vpcs,vswitches,security_groups,databases}` or the
+regional `gcp_{instances,subnets,databases}` for the other providers. Run
+the checks as one sequence: a first sync after upgrade, a zero-change
+sync, a sync with real changes, one region removal and re-add, and one
+disabled-switch window (`assets.change_records_enabled: false`, sync,
+restore `true`, restart).
+
+1. **Last round of an account** (the `:round` for the next queries):
+
+   ```sql
+   SELECT max(id) AS round FROM assets_sync_runs
+   WHERE cloud_account_id = :account AND resource_type = 'planning'
+     AND parent_run_id IS NULL AND round_version = 1 AND status <> 'skipped';
+   ```
+
+2. **Rows per kind and unit over one round**:
+
+   ```sql
+   SELECT r.id AS run, r.resource_type, r.location, r.status,
+          r.items_softdeleted,
+          count(c.id) FILTER (WHERE c.kind = 'first_seen')    AS first_seen,
+          count(c.id) FILTER (WHERE c.kind = 'updated')       AS updated,
+          count(c.id) FILTER (WHERE c.kind = 'missing_sweep') AS missing_sweep,
+          count(c.id) FILTER (WHERE c.kind = 'reappeared')    AS reappeared
+   FROM assets_sync_runs r
+   LEFT JOIN assets_changes c ON c.run_id = r.id
+   WHERE r.parent_run_id = :round
+   GROUP BY r.id ORDER BY r.resource_type, r.location;
+   ```
+
+   Expect `missing_sweep = items_softdeleted` on every `success` run, no
+   rows on failed runs, and only the kinds the sweep explains (a status or
+   address change is one `updated` row; a new ID is `first_seen` only once
+   the unit has a baseline).
+3. **Zero-change round** (expect `0`; the run is still `success` and its
+   fence advanced):
+
+   ```sql
+   SELECT count(*) AS change_rows FROM assets_changes WHERE round_id = :round;
+   ```
+
+4. **Region removal**, run after removing `:region` (expect `exits =
+   tombstoned`, both equal to the region's live rows before the removal,
+   and `scope_revision = account_revision`, the new revision, until the
+   next scope edit):
+
+   ```sql
+   WITH removal AS (
+     SELECT observed_at, scope_revision, count(*) AS exits
+     FROM assets_changes
+     WHERE cloud_account_id = :account AND kind = 'scope_removed' AND region = ':region'
+     GROUP BY observed_at, scope_revision
+     ORDER BY observed_at DESC LIMIT 1),
+   tombstones AS (
+               SELECT deleted_at FROM aws_instances       WHERE cloud_account_id = :account AND region = ':region'
+     UNION ALL SELECT deleted_at FROM aws_vpcs            WHERE cloud_account_id = :account AND region = ':region'
+     UNION ALL SELECT deleted_at FROM aws_subnets         WHERE cloud_account_id = :account AND region = ':region'
+     UNION ALL SELECT deleted_at FROM aws_security_groups WHERE cloud_account_id = :account AND region = ':region'
+     UNION ALL SELECT deleted_at FROM aws_databases       WHERE cloud_account_id = :account AND region = ':region')
+   SELECT r.exits,
+          (SELECT count(*) FROM tombstones t WHERE t.deleted_at = r.observed_at) AS tombstoned,
+          r.scope_revision, a.scope_revision AS account_revision
+   FROM removal r JOIN cloud_accounts a ON a.id = :account;
+   ```
+
+5. **Re-add**, on the first round after adding the region back (expect
+   every returning ID with `evidence = local_scope` and `bound_to_removal =
+   true`; query 2 shows no `first_seen` for the re-added region's units,
+   whose new IDs are baselined):
+
+   ```sql
+   SELECT c.native_id, c.evidence, c.previous_observed_at = x.observed_at AS bound_to_removal
+   FROM assets_changes c
+   LEFT JOIN assets_changes x
+     ON x.provider = c.provider AND x.family = c.family AND x.asset_row_id = c.asset_row_id
+    AND x.kind = 'scope_removed' AND x.asset_deleted_at IS NOT NULL
+    AND x.observed_at = c.previous_observed_at
+   WHERE c.cloud_account_id = :account AND c.kind = 'reappeared' AND c.round_id = :round
+   ORDER BY c.native_id;
+   ```
+
+   After a disabled window the same rows read `evidence = sweep` with
+   `bound_to_removal` NULL: no exit binds across a gap.
+6. **Baseline** (expect `first_seen = 0` on every unit: its baseline run,
+   the first successful sync after upgrade or after a region re-add,
+   records no entries):
+
+   ```sql
+   SELECT u.resource_type, u.location, u.change_baseline_run_id AS baseline_run,
+          count(c.id) FILTER (WHERE c.kind = 'first_seen') AS first_seen
+   FROM assets_sync_units u
+   LEFT JOIN assets_changes c ON c.run_id = u.change_baseline_run_id
+   WHERE u.cloud_account_id = :account
+   GROUP BY u.resource_type, u.location, u.change_baseline_run_id
+   ORDER BY u.resource_type, u.location;
+   ```
+
+7. **Per-unit coverage start and gaps**:
+
+   ```sql
+   SELECT u.cloud_account_id AS account, u.resource_type, u.location,
+          u.change_baseline_at AS coverage_start,
+          u.change_gap_started_at AS open_gap_since,
+          u.change_gap_ended_at AS last_gap_end,
+          a.deleted_at IS NOT NULL AS account_deleted
+   FROM assets_sync_units u JOIN cloud_accounts a ON a.id = u.cloud_account_id
+   ORDER BY 1, 2, 3;
+   ```
+
+   `coverage_start` is set once a unit has had a successful enabled sweep.
+   A gap is open while `open_gap_since IS NOT NULL`. An open gap may
+   outlive re-enablement: it stays open after the switch is back on until
+   that unit's next successful enabled sweep (then `last_gap_end` is that
+   sweep's time and `open_gap_since` NULL), and stays open indefinitely for
+   units of a deleted account. Record coverage start and gaps per unit,
+   apart from the deployment date.
+8. **Retention**, after a daily prune with positive `R =
+   assets.change_retention_days`. Take `:prune_time` from the
+   `assets.changes.prune.completed` log line, not "now" (expect
+   `within_retention = true`; NULL means the table is empty):
+
+   ```sql
+   SELECT min(recorded_at) AS oldest,
+          ':prune_time'::timestamptz - make_interval(days => :days) AS cutoff,
+          min(recorded_at) >= ':prune_time'::timestamptz - make_interval(days => :days) AS within_retention
+   FROM assets_changes;
+   ```
+
+   The prune's real cutoff is `clock_timestamp() − R` at each batch,
+   slightly before the logged time, so a row a few seconds inside the
+   logged cutoff is explained by that delay; anything older is a defect.
+
+Fixture evidence (PostgreSQL 17 at head 28, the Task 8 cascade fixture
+with the real AWS engine, account service and change recorder; one AWS
+account with regions `us-east-1`/`us-west-2`, four units each; queries
+run verbatim with literals). Round 1 (first sync): query 2 all zeros, query
+6 `first_seen = 0` on all eight units. Round 10 (zero change): query 3
+returned `0`. Round 19 (`i-b` gone in `us-east-1`; `i-w` stopped and
+`i-w2` new in `us-west-2`): query 2 returned `us-east-1/instance
+items_softdeleted 1, missing_sweep 1` and `us-west-2/instance first_seen 1,
+updated 1`, zeros elsewhere. Removing `us-east-1`: query 4 returned
+`exits 1, tombstoned 1, scope_revision 2, account_revision 2`. Re-adding it
+with `i-a` back and `i-new` added (round 28): query 2 returned `us-east-1/
+instance reappeared 1` and no `first_seen`; query 5 returned `i-a,
+local_scope, true`; query 6 showed the re-added region's units on round 28
+baseline runs (29–32), `first_seen = 0`. A disabled-switch round, then the
+switch on again: query 7 showed all eight units with `open_gap_since` set
+and `last_gap_end` NULL; after the next enabled round `open_gap_since` NULL
+and `last_gap_end` set, `coverage_start` unchanged. With round 19's three
+rows aged 40 days, `Prune(R = 30)` deleted 3 of 5 rows; query 8 returned
+`within_retention = true` (oldest row the region-removal exit, cutoff 30 days before
+the prune). These are fixture outputs only; Dev acceptance (one region
+removal and re-add, one disabled-switch window, on a real provider) is
+recorded separately.
+
 ## Data permissions
 
 Run as the admin unless noted; use a disposable database.

@@ -60,4 +60,4 @@ release version. See [upgrade and recovery](../operations/recovery.md).
 
 ## Verification record
 
-Record the exact Git revision, source CI run, native platform and actual-image smoke results, archive checksums, image digests, published manifest/configuration equality, anonymous manifest reads and draft review. Do not record planned checks as passed. Real-provider acceptance should identify the operator, revision and date without exposing credentials or raw SDK responses. Production deployment remains an operator action unless separately authorized.
+Record the exact Git revision, source CI run, native platform and actual-image smoke results, archive checksums, image digests, published manifest/configuration equality, anonymous manifest reads and draft review. Do not record planned checks as passed. The release containing 00028 records the deployment date per environment in its release record; per-unit coverage and gaps are read from `assets_sync_units`. Real-provider acceptance should identify the operator, revision and date without exposing credentials or raw SDK responses. Production deployment remains an operator action unless separately authorized.
