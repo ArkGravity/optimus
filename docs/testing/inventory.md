@@ -361,28 +361,36 @@ read only at startup).
    removal's exits):
 
    ```sql
-   WITH removal AS (
-     SELECT count(*) AS exits, count(DISTINCT observed_at) AS exit_times, min(observed_at) AS observed_at
+   WITH exits AS (
+     SELECT provider, family, asset_row_id, observed_at
      FROM assets_changes
      WHERE cloud_account_id = :account AND kind = 'scope_removed' AND region = :'region'
        AND scope_revision = :removal_revision),
    tombstones AS (
-               SELECT deleted_at FROM aws_instances       WHERE cloud_account_id = :account AND region = :'region'
-     UNION ALL SELECT deleted_at FROM aws_vpcs            WHERE cloud_account_id = :account AND region = :'region'
-     UNION ALL SELECT deleted_at FROM aws_subnets         WHERE cloud_account_id = :account AND region = :'region'
-     UNION ALL SELECT deleted_at FROM aws_security_groups WHERE cloud_account_id = :account AND region = :'region'
-     UNION ALL SELECT deleted_at FROM aws_databases       WHERE cloud_account_id = :account AND region = :'region')
-   SELECT r.exits, r.exit_times,
-          (SELECT count(*) FROM tombstones t WHERE t.deleted_at = r.observed_at) AS tombstoned
-   FROM removal r;
+               SELECT 'instance' AS family, id, deleted_at FROM aws_instances       WHERE cloud_account_id = :account AND region = :'region'
+     UNION ALL SELECT 'vpc',      id, deleted_at FROM aws_vpcs            WHERE cloud_account_id = :account AND region = :'region'
+     UNION ALL SELECT 'subnet',   id, deleted_at FROM aws_subnets         WHERE cloud_account_id = :account AND region = :'region'
+     UNION ALL SELECT 'firewall', id, deleted_at FROM aws_security_groups WHERE cloud_account_id = :account AND region = :'region'
+     UNION ALL SELECT 'database', id, deleted_at FROM aws_databases       WHERE cloud_account_id = :account AND region = :'region')
+   SELECT (SELECT count(*) FROM exits) AS exits,
+          (SELECT count(DISTINCT observed_at) FROM exits) AS exit_times,
+          (SELECT count(*) FROM exits e
+            JOIN tombstones t ON t.family = e.family AND t.id = e.asset_row_id
+                             AND t.deleted_at = e.observed_at) AS tombstoned;
    ```
+
+   Each selected exit is matched to its own tombstone by family, row ID
+   and stored deletion time, so an unrelated tombstone with the same
+   timestamp is not counted.
 
 5. **Re-add**, on the first round after adding `:region` back (`:round`
    from query 1, `:removal_revision` from query 4). The check lists
    exactly that removal's exits, selected by its revision rather than by
    time, so a clock step or a later removal cannot change the selection.
    Expect `returned = true` with `evidence = local_scope` and
-   `bound_to_removal = true` for every ID back in the cloud, and `returned
+   `bound_to_removal = true` for every ID back in the cloud (the bound is
+   NULL, not true, when the timestamps are ambiguous or the sweep is at or
+   before the exit), and `returned
    = false` for IDs still gone; an empty removal lists no rows. Query 2
    shows no `first_seen` for the re-added region's units, whose new IDs
    are baselined. `reappeared` rows of other regions, or of IDs already
@@ -479,8 +487,9 @@ account service and change recorder; one AWS account with regions
 `first_seen = 0` on all eight units. Round 10 (`i-gone` and `i-w2` gone):
 query 2 returned `items_softdeleted 1, missing_sweep 1` on both instance
 units, zeros elsewhere. Round 19 (zero change): query 3 returned `0`.
-Removing `us-east-1`: query 4 returned `exits 2, tombstoned 2,
-scope_revision 2, account_revision 2`. Re-adding it with `i-a`, `i-gone`
+Removing `us-east-1`: the former query 4 (before it was joined by family,
+row ID and deletion time; historical output, not re-run) returned
+`exits 2, tombstoned 2, scope_revision 2, account_revision 2`. Re-adding it with `i-a`, `i-gone`
 and `i-new` in `us-east-1` and `i-w2` back in `us-west-2` (round 28):
 query 2 returned `reappeared 2` (`us-east-1`) and `1` (`us-west-2`) and no
 `first_seen`; query 5 returned exactly `i-a | t | local_scope | t` and

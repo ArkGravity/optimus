@@ -98,8 +98,9 @@ func explainBuffers(t *testing.T, gdb *gorm.DB, sql string) (exec time.Duration,
 }
 
 // TestPerfChangesRecovery measures the recovery publish, whose gap-end
-// lookup probes the newest exit of every live and tombstoned row of the
-// unit under the publish locks, against a steady recording publish (no
+// lookup scans the account's exits recorded after the sweep once and
+// applies a scoped existence check, under the publish locks, rather than
+// probing each asset, against a steady recording publish (no
 // gap, no lookup) and the PR 1 path, on one AWS instance unit with n live
 // rows, n tombstones and an update-heavy history (13 change rows per asset
 // pair). Every variant is a zero-change publish, so assets_changes is not
