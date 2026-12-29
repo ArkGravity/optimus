@@ -93,10 +93,20 @@ func runAtBarrier(ctx context.Context, t *testing.T, engine *assetsync.Engine, f
 	case <-reached:
 	case err := <-done:
 		t.Fatalf("run finished before the instance fetch: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("instance fetch barrier not reached")
 	}
 	during()
 	release()
-	return <-done
+	// The join deadline is a plain timer, independent of ctx, which a
+	// caller may cancel in during.
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(30 * time.Second):
+		t.Fatal("run did not finish after the barrier was released")
+		return nil
+	}
 }
 
 func TestEngineRunAccountUsesFreshCredentialsAndClientsPerSweep(t *testing.T) {
