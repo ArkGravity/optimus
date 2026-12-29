@@ -664,8 +664,12 @@ context only and never imports `account`, `sync`, `query` or `scope`
   Provider (`aliyuntest`, `gcptest`) replaces their Plan and Fetch there.
   Their production SDK-backed Fetch is covered by `TestChangesSDKRecording`
   in each provider package, through the HTTP transport fixtures with
-  recording on, for every unit: empty baseline, populated, changed (updated
-  plus a replaced resource per table), empty and populated rounds, asserting
+  recording on, for every unit: empty baseline, populated, changed
+  (governed-field updates and selected replacements: Aliyun instance, VPC
+  and database, with VSwitches unchanged; GCP network, subnet, database
+  and instance; the Aliyun security-group and GCP firewall renames are
+  rename-only controls that record nothing), an empty round that removes
+  every table's rows, and a populated round again, asserting
   each run's kinds, `before`/`after` projections, changed fields,
   `previous_observed_at`, run and round IDs, and `items_seen` and
   `items_softdeleted` against the unit's rows. Interval, gap, clock,

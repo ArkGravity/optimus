@@ -21,8 +21,8 @@ import (
 // Provider (Plan and the SDK-backed Fetch over the HTTP transport seam), the
 // real engine, fence, PublishSnapshot and an enabled change recorder. Rounds:
 // empty baseline, populated (first_seen), changed (updated, missing_sweep and
-// first_seen in one sweep), empty (missing_sweep) and populated again
-// (reappeared). Interval, gap, cascade and fault cases stay in the scripted
+// first_seen in one sweep), empty for every table (missing_sweep) and
+// populated again (reappeared). Interval, gap, cascade and fault cases stay in the scripted
 // matrix (TestChangesEngineGCP).
 func TestChangesSDKRecording(t *testing.T) {
 	gdb, row := setupPersistence(t)
@@ -102,8 +102,10 @@ func TestChangesSDKRecording(t *testing.T) {
 	check(r2, "database", firstSeen(databases, "central-db", proj["central-db"]), firstSeen(databases, "plain-db", proj["plain-db"]))
 	check(r2, "instance", firstSeen(instances, "201", proj["201"]), firstSeen(instances, "202", proj["202"]))
 
-	// 3. Changed: governed fields change, one resource per table is replaced;
-	// the renamed firewall changes no projected field and records nothing.
+	// 3. Changed: instance and database governed fields change; one network,
+	// subnet, database and instance are replaced. The renamed firewall is a
+	// rename-only control: it changes no projected field and records
+	// nothing.
 	r3 := round("changed")
 	check(r3, "network", missing(networks, "2", "", r2["network"]), firstSeen(networks, "3", ""))
 	check(r3, "firewall")
@@ -140,8 +142,8 @@ func TestChangesSDKRecording(t *testing.T) {
 
 // gcpRecordingResponse is the Compute and Cloud SQL fixture body of one
 // recording round. "base" is a populated project, "empty" complete empty
-// lists and "changed" edits governed fields and replaces one resource per
-// table. The zone catalog is the same in every round.
+// lists for every table and "changed" edits governed fields, replaces one
+// network, subnet, database and instance and renames the firewall only. The zone catalog is the same in every round.
 func gcpRecordingResponse(mode, path string) (string, bool) {
 	if strings.HasSuffix(path, "/zones") {
 		return `{"items":[{"name":"us-central1-a","region":"regions/us-central1"}]}`, true

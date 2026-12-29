@@ -21,8 +21,8 @@ import (
 // Provider (Plan and the SDK-backed Fetch over the HTTP transport seam), the
 // real engine, fence, PublishSnapshot and an enabled change recorder. Rounds:
 // empty baseline, populated (first_seen), changed (updated, missing_sweep and
-// first_seen in one sweep), empty (missing_sweep) and populated again
-// (reappeared). Interval, gap, cascade and fault cases stay in the scripted
+// first_seen in one sweep), empty for every table (missing_sweep) and
+// populated again (reappeared). Interval, gap, cascade and fault cases stay in the scripted
 // matrix (TestChangesEngineAliyun).
 func TestChangesSDKRecording(t *testing.T) {
 	gdb, row := setupPersistence(t)
@@ -101,8 +101,10 @@ func TestChangesSDKRecording(t *testing.T) {
 	check(r2, "database", firstSeen(databases, "rm-a", proj["rm-a"]), firstSeen(databases, "rm-b", proj["rm-b"]))
 	check(r2, "security_group", firstSeen(groups, "sg-a", ""))
 
-	// 3. Changed: governed fields change, one resource per table is replaced;
-	// renamed VPCs and groups change no projected field and record nothing.
+	// 3. Changed: instance and database governed fields change; one
+	// instance, one VPC and one database are replaced. VSwitches stay as
+	// they are, and the renamed security group is a rename-only control: it
+	// changes no projected field and records nothing.
 	r3 := round("changed")
 	check(r3, "instance",
 		updated(instances, "i-a", proj["i-a"], proj["i-a changed"], []string{"addresses", "status"}, r2["instance"]),
@@ -136,8 +138,9 @@ func TestChangesSDKRecording(t *testing.T) {
 
 // sdkRecordingResponse overrides the shared Aliyun SDK fixtures for one
 // recording round. "base" keeps the fixtures, "empty" returns complete empty
-// lists and "changed" edits governed fields and replaces one resource per
-// table.
+// lists for every table and "changed" edits governed fields, replaces one
+// instance, VPC and database, keeps the VSwitches and renames the security
+// group only.
 func sdkRecordingResponse(mode string, r *http.Request) (string, bool) {
 	action := r.Header.Get("x-acs-action")
 	page2 := r.FormValue("PageNumber") == "2"
