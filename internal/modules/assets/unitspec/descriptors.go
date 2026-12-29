@@ -46,6 +46,20 @@ func Descriptors(provider, resourceType string) []Descriptor {
 	return append([]Descriptor(nil), ds...)
 }
 
+// DescriptorByTable finds the provider and descriptor of one asset table.
+func DescriptorByTable(table string) (provider string, d Descriptor, ok bool) {
+	for _, p := range slices.Sorted(maps.Keys(descriptors)) {
+		for _, rt := range slices.Sorted(maps.Keys(descriptors[p])) {
+			for _, d := range descriptors[p][rt] {
+				if d.Table == table {
+					return p, d, true
+				}
+			}
+		}
+	}
+	return "", Descriptor{}, false
+}
+
 // LocationPredicate is the publisher's prune scope for a unit: regional units
 // filter by region, zone units by zone and global units by account only. A
 // descriptor and unit that disagree (a global table for a located unit, or a

@@ -1,5 +1,6 @@
 // Package changes owns asset change records: Projection v1, the canonical
-// address normaliser and the field diff.
+// address normaliser, the field diff and the per-table projector registry
+// bound from unitspec.
 //
 // Import rule: changes works on scalar context only. Besides the standard
 // library it may import internal/models, internal/modules/assets/unitspec,

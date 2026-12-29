@@ -252,29 +252,33 @@ type cascadeTarget struct {
 	// callback writes DeletedAt into the destination, so a shared pointer
 	// would be a data race between concurrent cascades of different accounts.
 	newModel func() any
-	global   bool
+	// table is the schema table of newModel's model, used to bind the
+	// target to its unitspec descriptor.
+	table  string
+	global bool
 }
 
 func model[T any]() any { return new(T) }
 
 // cascadeTargets is the fixed cascade allowlist; a test asserts it equals
-// unitspec.Tables() with global set exactly for the GCP global families.
+// unitspec.Tables(), each table equals its model's schema table, and global
+// is set exactly for the GCP global families.
 var cascadeTargets = []cascadeTarget{
-	{model[models.AWSSecurityGroup], false},
-	{model[models.AWSInstance], false},
-	{model[models.AWSVPC], false},
-	{model[models.AWSSubnet], false},
-	{model[models.AWSDatabase], false},
-	{model[models.AliyunInstance], false},
-	{model[models.AliyunVPC], false},
-	{model[models.AliyunVSwitch], false},
-	{model[models.AliyunDatabase], false},
-	{model[models.AliyunSecurityGroup], false},
-	{model[models.GCPInstance], false},
-	{model[models.GCPNetwork], true},
-	{model[models.GCPSubnet], false},
-	{model[models.GCPDatabase], false},
-	{model[models.GCPFirewall], true},
+	{model[models.AWSSecurityGroup], models.AWSSecurityGroup{}.TableName(), false},
+	{model[models.AWSInstance], models.AWSInstance{}.TableName(), false},
+	{model[models.AWSVPC], models.AWSVPC{}.TableName(), false},
+	{model[models.AWSSubnet], models.AWSSubnet{}.TableName(), false},
+	{model[models.AWSDatabase], models.AWSDatabase{}.TableName(), false},
+	{model[models.AliyunInstance], models.AliyunInstance{}.TableName(), false},
+	{model[models.AliyunVPC], models.AliyunVPC{}.TableName(), false},
+	{model[models.AliyunVSwitch], models.AliyunVSwitch{}.TableName(), false},
+	{model[models.AliyunDatabase], models.AliyunDatabase{}.TableName(), false},
+	{model[models.AliyunSecurityGroup], models.AliyunSecurityGroup{}.TableName(), false},
+	{model[models.GCPInstance], models.GCPInstance{}.TableName(), false},
+	{model[models.GCPNetwork], models.GCPNetwork{}.TableName(), true},
+	{model[models.GCPSubnet], models.GCPSubnet{}.TableName(), false},
+	{model[models.GCPDatabase], models.GCPDatabase{}.TableName(), false},
+	{model[models.GCPFirewall], models.GCPFirewall{}.TableName(), true},
 }
 
 // CascadeSoftDeleteResources uses a fixed model allowlist. Region removal skips
