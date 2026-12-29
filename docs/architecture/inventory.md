@@ -997,6 +997,28 @@ on the same host after the disabled path stopped building rows,
 | region removal | 50,000 | 0.70 / 0.82 s | 2.10 / 2.49 s | 2.49 s | 16.6 → 56.2 MiB | 29 → 470 MiB | 37.6 → 63.1 MiB | 50,000 (9.7 + 8.2 MiB) |
 | account deletion | 50,000 | 0.69 / 0.79 s | 1.75 / 1.86 s | 1.86 s | 16.6 → 57.5 MiB | 29 → 470 MiB | 37.6 → 63.2 MiB | 50,000 (10.0 + 8.2 MiB) |
 
+**Recovery publish** (`TestPerfChangesRecovery`, same settings: one AWS
+instance unit with N live rows, N tombstones and an update-heavy history of
+13 change rows per live/tombstone pair, zero-change publishes; off is the PR
+1 path, steady records with no gap, recovery closes an open gap and runs
+the gap-end lookup). The first lookup probed the newest exit of every live
+and tombstoned row (a LATERAL index walk per row): at 50k it added 579 /
+898 ms (p50 / p95) over steady and its EXPLAIN ANALYZE read 422k shared
+buffers (3.3 GiB) in 614 ms. Only exits observed after `SweepAt` can raise
+the gap end, so the lookup now reads the account's observations after
+`SweepAt` (`idx_assets_changes_account`, normally none) and keeps those of
+rows in the unit's scope; re-measured:
+
+| N | off tx | steady tx | recovery tx | recovery − steady | lock wait p95 (recovery) | lookup (EXPLAIN ANALYZE) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 5,000 | 185 / 202 ms | 209 / 245 ms | 216 / 241 ms | +7 / −4 ms | 239 ms | 0.05 ms, 6 buffers |
+| 50,000 | 1.82 / 1.92 s | 2.08 / 2.22 s | 2.09 / 2.38 s | +13 / +154 ms | 2.38 s | 0.15 ms, 6 buffers |
+
+Heap and allocations of recovery match steady (116 / 113 MiB high-water,
+542 MiB allocations at 50k). The lookup cost grows with the number of
+future-dated exits of the account, which only a database clock step
+produces.
+
 **Budgets** (instrumentation-free run; all within, so the temp-table
 compare fallback was not triggered and capture keeps the in-memory pre-read):
 

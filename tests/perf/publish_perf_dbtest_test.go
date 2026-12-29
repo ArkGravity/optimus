@@ -32,6 +32,9 @@ type publishEnv struct {
 	gdb  *gorm.DB
 	repo *runs.Repo
 	acc  models.CloudAccount
+	// beforeAdmit, when set, runs after the staged tables are restored and
+	// before the attempt is admitted (for example to open a gap).
+	beforeAdmit func()
 }
 
 func newPublishEnv(t *testing.T) *publishEnv {
@@ -94,6 +97,9 @@ func (e *publishEnv) measurePublish(resourceType string, staged []string, observ
 	t := e.t
 	for _, s := range staged {
 		restore(t, e.gdb, s)
+	}
+	if e.beforeAdmit != nil {
+		e.beforeAdmit()
 	}
 	unit, settlement, headID := e.admit(resourceType)
 	hook := &startObserver{start: make(chan struct{})}

@@ -460,16 +460,19 @@ WHERE cloud_account_id = ? AND resource_type = ? AND location_type = ? AND locat
 // recoveryGapEndTx is GREATEST(SweepAt, latest retained exit of any row in
 // the unit's scope): an exit dated after the recovery sweep (a database
 // clock stepped back) can never bind a later reappearance across the gap.
+// Only exits later than SweepAt can raise the result, so the scan reads the
+// account's observations after SweepAt (idx_assets_changes_account, normally
+// none) and keeps those whose asset row is in the unit's scope, live or
+// tombstoned.
 func (c *Capture) recoveryGapEndTx(tx *gorm.DB) (time.Time, error) {
 	end := c.pc.SweepAt
 	for _, tc := range c.tables {
 		var latest []struct{ At *time.Time }
-		args := append([]any{tc.spec.Provider, tc.spec.Family}, tc.args...)
-		if err := tx.Raw(`SELECT max(m.observed_at) AS at FROM `+tc.spec.Table+` t
-CROSS JOIN LATERAL (SELECT c.observed_at FROM assets_changes c
- WHERE c.provider = ? AND c.family = ? AND c.asset_row_id = t.id AND c.kind IN (`+exitKinds+`)
- ORDER BY c.observed_at DESC LIMIT 1) m
-WHERE (`+tc.where+`)`, args...).Scan(&latest).Error; err != nil {
+		args := append([]any{c.pc.AccountID, c.pc.SweepAt, tc.spec.Provider, tc.spec.Family}, tc.args...)
+		if err := tx.Raw(`SELECT max(c.observed_at) AS at FROM assets_changes c
+WHERE c.cloud_account_id = ? AND c.observed_at > ?::timestamptz
+ AND c.provider = ? AND c.family = ? AND c.kind IN (`+exitKinds+`)
+ AND EXISTS (SELECT 1 FROM `+tc.spec.Table+` t WHERE t.id = c.asset_row_id AND (`+tc.where+`))`, args...).Scan(&latest).Error; err != nil {
 			return time.Time{}, err
 		}
 		if len(latest) == 1 && latest[0].At != nil && latest[0].At.After(end) {
