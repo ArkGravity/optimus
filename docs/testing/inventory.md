@@ -299,7 +299,8 @@ the read-only SQL below against a disposable database, then on Dev. Rules:
 queries use psql variables: set them with `psql -v account=7 -v round=42
 -v region=us-east-1 -v days=30` or `\set`; `:'region'` and
 `:'prune_cutoff'` are interpolated as quoted literals, `:account`,
-`:round` and `:days` as bare numbers (outside psql, replace them with
+`:round`, `:days` and `:removal_revision` (set by `\gset` in query 4)
+as bare numbers (outside psql, replace them with
 literals of the same form). The region queries list the AWS tables; use
 `aliyun_{instances,vpcs,vswitches,security_groups,databases}` or the
 regional `gcp_{instances,subnets,databases}` for the other providers. Run
@@ -346,51 +347,53 @@ read only at startup).
    SELECT count(*) AS change_rows FROM assets_changes WHERE round_id = :round;
    ```
 
-4. **Region removal**, run after removing `:region` (expect `exits =
-   tombstoned`, both equal to the region's live rows before the removal,
-   and `scope_revision = account_revision`, the new revision, until the
-   next scope edit):
+4. **Region removal.** Immediately after saving the removal of `:region`
+   (before any other scope edit), capture the account's new revision, which
+   identifies this removal:
+
+   ```sql
+   SELECT scope_revision AS removal_revision FROM cloud_accounts WHERE id = :account \gset
+   ```
+
+   Then check its exits (expect `exits = tombstoned`, both equal to the
+   region's live rows before the removal, and `exit_times = 1`; an empty
+   removal returns `exits = 0`, `exit_times = 0`, never an earlier
+   removal's exits):
 
    ```sql
    WITH removal AS (
-     SELECT observed_at, scope_revision, count(*) AS exits
+     SELECT count(*) AS exits, count(DISTINCT observed_at) AS exit_times, min(observed_at) AS observed_at
      FROM assets_changes
      WHERE cloud_account_id = :account AND kind = 'scope_removed' AND region = :'region'
-     GROUP BY observed_at, scope_revision
-     ORDER BY observed_at DESC LIMIT 1),
+       AND scope_revision = :removal_revision),
    tombstones AS (
                SELECT deleted_at FROM aws_instances       WHERE cloud_account_id = :account AND region = :'region'
      UNION ALL SELECT deleted_at FROM aws_vpcs            WHERE cloud_account_id = :account AND region = :'region'
      UNION ALL SELECT deleted_at FROM aws_subnets         WHERE cloud_account_id = :account AND region = :'region'
      UNION ALL SELECT deleted_at FROM aws_security_groups WHERE cloud_account_id = :account AND region = :'region'
      UNION ALL SELECT deleted_at FROM aws_databases       WHERE cloud_account_id = :account AND region = :'region')
-   SELECT r.exits,
-          (SELECT count(*) FROM tombstones t WHERE t.deleted_at = r.observed_at) AS tombstoned,
-          r.scope_revision, a.scope_revision AS account_revision
-   FROM removal r JOIN cloud_accounts a ON a.id = :account;
+   SELECT r.exits, r.exit_times,
+          (SELECT count(*) FROM tombstones t WHERE t.deleted_at = r.observed_at) AS tombstoned
+   FROM removal r;
    ```
 
 5. **Re-add**, on the first round after adding `:region` back (`:round`
-   from query 1). The check is anchored to the removal selected in query
-   4 (the region's newest `scope_removed` time and its revision) and lists
-   exactly that removal's exits. Expect `returned = true` with `evidence =
-   local_scope` and `bound_to_removal = true` for every ID back in the
-   cloud, and `returned = false` for IDs still gone; query 2 shows no
-   `first_seen` for the re-added region's units, whose new IDs are
-   baselined. `reappeared` rows of other regions, or of IDs already absent
-   before the removal, are outside this check:
+   from query 1, `:removal_revision` from query 4). The check lists
+   exactly that removal's exits, selected by its revision rather than by
+   time, so a clock step or a later removal cannot change the selection.
+   Expect `returned = true` with `evidence = local_scope` and
+   `bound_to_removal = true` for every ID back in the cloud, and `returned
+   = false` for IDs still gone; an empty removal lists no rows. Query 2
+   shows no `first_seen` for the re-added region's units, whose new IDs
+   are baselined. `reappeared` rows of other regions, or of IDs already
+   absent before the removal, are outside this check:
 
    ```sql
-   WITH removal AS (
-     SELECT observed_at, scope_revision
-     FROM assets_changes
-     WHERE cloud_account_id = :account AND kind = 'scope_removed' AND region = :'region'
-     ORDER BY observed_at DESC LIMIT 1),
-   exits AS (
+   WITH exits AS (
      SELECT x.provider, x.family, x.asset_row_id, x.native_id, x.observed_at
      FROM assets_changes x
-     JOIN removal r ON x.observed_at = r.observed_at AND x.scope_revision = r.scope_revision
-     WHERE x.cloud_account_id = :account AND x.kind = 'scope_removed' AND x.region = :'region')
+     WHERE x.cloud_account_id = :account AND x.kind = 'scope_removed' AND x.region = :'region'
+       AND x.scope_revision = :removal_revision)
    SELECT e.native_id, c.id IS NOT NULL AS returned, c.evidence,
           c.previous_observed_at = e.observed_at AS bound_to_removal
    FROM exits e
