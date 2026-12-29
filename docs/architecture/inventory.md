@@ -933,19 +933,21 @@ transaction time. TOAST stays empty in every scenario.
 subnets, 10 % security groups, plus N untouched tombstones; each in a
 service-equivalent transaction that takes the account row lock first, then
 the contender, `UPDATE … RETURNING` and the recorder; off is the disabled
-recorder, which in production also opens the affected units' gaps (a few
-unit-row updates, negligible) but here finds no unit rows, because the
-harness seeds none; every sample asserts N exits on, none off, and every
-tombstone untouched):
+recorder, which returns before building any change row and in production
+also opens the affected units' gaps (a few unit-row updates, negligible)
+but here finds no unit rows, because the harness seeds none; every sample
+asserts N exits on, none off, and every tombstone untouched; re-measured
+on the same host after the disabled path stopped building rows,
+`-run 'TestPerfChangesCascade'`, `--- PASS`):
 
 | Cascade | N | off tx | on tx | lock wait p95 (on) | heap off → on | allocations off → on | WAL off → on | change rows (heap + index) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| region removal | 1,000 | 25 / 54 ms | 61 / 83 ms | 81 ms | 1.2 → 9.6 MiB | 1.2 → 8.8 MiB | 0.7 → 1.2 MiB | 1,000 (0.2 + 0.2 MiB) |
-| account deletion | 1,000 | 25 / 42 ms | 61 / 76 ms | 75 ms | 1.2 → 8.8 MiB | 1.2 → 8.8 MiB | 0.7 → 1.2 MiB | 1,000 (0.2 + 0.2 MiB) |
-| region removal | 5,000 | 81 / 101 ms | 228 / 245 ms | 244 ms | 6.5 → 23.2 MiB | 6.5 → 46.3 MiB | 3.7 → 6.3 MiB | 5,000 (1.0 + 0.9 MiB) |
-| account deletion | 5,000 | 83 / 100 ms | 198 / 240 ms | 239 ms | 6.5 → 23.2 MiB | 6.5 → 45.9 MiB | 3.7 → 6.3 MiB | 5,000 (1.0 + 0.9 MiB) |
-| region removal | 50,000 | 0.72 / 0.83 s | 2.09 / 2.25 s | 2.25 s | 48.7 → 65.6 MiB | 72 → 470 MiB | 37.6 → 63.1 MiB | 50,000 (9.7 + 8.2 MiB) |
-| account deletion | 50,000 | 0.70 / 0.77 s | 1.71 / 1.93 s | 1.93 s | 48.7 → 67.3 MiB | 72 → 470 MiB | 37.6 → 63.2 MiB | 50,000 (10.0 + 8.2 MiB) |
+| region removal | 1,000 | 24 / 48 ms | 69 / 95 ms | 95 ms | 0.3 → 6.7 MiB | 0.3 → 9.1 MiB | 0.7 → 1.2 MiB | 1,000 (0.2 + 0.2 MiB) |
+| account deletion | 1,000 | 24 / 43 ms | 60 / 72 ms | 72 ms | 0.3 → 6.5 MiB | 0.3 → 9.1 MiB | 0.7 → 1.2 MiB | 1,000 (0.2 + 0.2 MiB) |
+| region removal | 5,000 | 83 / 107 ms | 236 / 317 ms | 316 ms | 2.3 → 14.2 MiB | 2.3 → 46.5 MiB | 3.7 → 6.3 MiB | 5,000 (1.0 + 0.9 MiB) |
+| account deletion | 5,000 | 86 / 107 ms | 206 / 262 ms | 260 ms | 2.3 → 14.3 MiB | 2.3 → 46.5 MiB | 3.7 → 6.3 MiB | 5,000 (1.0 + 0.9 MiB) |
+| region removal | 50,000 | 0.70 / 0.82 s | 2.10 / 2.49 s | 2.49 s | 16.6 → 56.2 MiB | 29 → 470 MiB | 37.6 → 63.1 MiB | 50,000 (9.7 + 8.2 MiB) |
+| account deletion | 50,000 | 0.69 / 0.79 s | 1.75 / 1.86 s | 1.86 s | 16.6 → 57.5 MiB | 29 → 470 MiB | 37.6 → 63.2 MiB | 50,000 (10.0 + 8.2 MiB) |
 
 **Budgets** (instrumentation-free run; all within, so the temp-table
 compare fallback was not triggered and capture keeps the in-memory pre-read):
@@ -955,8 +957,8 @@ compare fallback was not triggered and capture keeps the in-memory pre-read):
 | Zero-change overhead 50k ≤ max(30 % of off p95, 500 ms) | instance +256 ms (limit 629 ms), network +118 ms (limit 608 ms) |
 | Mass change 50k p95 ≤ 10 s | 4.06 s |
 | Lock wait p95 ≤ tx p95 + 100 ms; ≤ 2 s at 5k | always within tx p95 + 100 ms; 5k maximum 559 ms |
-| Heap high-water 50k ≤ 64 MiB above off | publish: instance zero-change +56.2 MiB, mass change +59.6 MiB, network +18.5 MiB, baselines +0.5 MiB; cascades +16.9 / +18.6 MiB |
-| Cascade 50k p95 ≤ 10 s | region removal 2.25 s, account deletion 1.93 s |
+| Heap high-water 50k ≤ 64 MiB above off | publish: instance zero-change +56.2 MiB, mass change +59.6 MiB, network +18.5 MiB, baselines +0.5 MiB; cascades +39.6 / +40.9 MiB (the off path no longer builds rows) |
+| Cascade 50k p95 ≤ 10 s | region removal 2.49 s, account deletion 1.86 s |
 
 **`-race` run** (project gate, `-run 'TestPerfChanges|TestPerfPublishBaseline'`,
 all `--- PASS`): race and plain timings disagree at 50k instances, so the
@@ -964,9 +966,10 @@ plain run decides and both are recorded. Under the race detector instance
 zero-change 50k is 3.94 / 4.47 s off and 6.36 / 6.94 s on (+2.47 s p95,
 over its 1.34 s limit) and instance mass change 50k is 12.6 / 13.2 s on
 (over 10 s), both reported only; network zero-change is +0.73 s (+21 %),
-cascades 50k on are 5.29 s (region removal) and 4.98 s (account deletion)
+cascades 50k on (before that change) are 5.29 s (region removal) and 4.98 s (account deletion)
 p95, and lock waits stay within tx p95 + 100 ms. Heap deltas match the plain
-run (instance +48.4 / +45.2 MiB, network +18–19 MiB, cascades +15–16 MiB);
+run (instance +48.4 / +45.2 MiB, network +18–19 MiB, cascades +15–16 MiB, measured before the disabled
+cascade stopped building rows);
 the volume result is identical.
 
 The instance heap margin is the smallest (4–8 MiB under the limit at 50k):
