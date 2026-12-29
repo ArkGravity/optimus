@@ -202,6 +202,11 @@ func TestConfigRetentionVsTimeout(t *testing.T) {
 }
 
 func TestLoad_AssetsChangeDefaults(t *testing.T) {
+	// Shell overrides must not change the defaults under test.
+	for _, k := range []string{"OPTIMUS_ASSETS_CHANGE_RETENTION_DAYS", "OPTIMUS_ASSETS_CHANGE_RECORDS_ENABLED"} {
+		t.Setenv(k, "") // restores the caller's value at cleanup
+		require.NoError(t, os.Unsetenv(k))
+	}
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(path, []byte("server:\n  port: 8080\n"), 0o600))
 
