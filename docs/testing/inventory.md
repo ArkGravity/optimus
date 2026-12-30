@@ -293,8 +293,9 @@ separately.
 
 ## Change records
 
-Change records (migration 00028) have no UI or API in 1B; check them with
-the read-only SQL below against a disposable database, then on Dev. Rules:
+Check the stored change records (migration 00028) with the read-only SQL
+below against a disposable database, then on Dev; the reads through the API
+and UI are checked under [History reads](#history-reads). Rules:
 [change records](../architecture/inventory.md#change-records). The
 queries use psql variables: set them with `psql -v account=7 -v round=42
 -v region=us-east-1 -v days=30` or `\set`; `:'region'` and
@@ -508,6 +509,85 @@ showed `items_softdeleted 1, missing_sweep 0` (rows pruned, runs kept).
 These are fixture outputs only; Dev acceptance (one region removal and
 re-add, one disabled-switch window, on a real provider) is recorded
 separately.
+
+## History reads
+
+Phase 2 PR 1 acceptance for the Changes section, the History tab, run
+focus and the subnet surface. Rules: [reads](../architecture/inventory.md#reads)
+and [workspace state](../workspace-tabs.md). Run on Dev against real
+providers after the change-record checks above have produced rows (a first
+sync, a sync with real changes, one region removal and re-add, one
+disabled-switch window). Record the results in an acceptance record,
+separately from CI and fixture evidence, which never substitute for it.
+Create each test user with `assets:resource:read` (and `assets:sync:read`
+only where stated) and the stated data policy, and compare every visible
+row with the operator SQL above or the admin's view.
+
+1. **Region-limited reader.** Give a user a `resource_read` policy on one
+   account, family `instance`, one enabled region, without
+   `assets:sync:read`. Open **Inventory > Changes**. Expect: only changes of
+   instances of that account and region, judged by the instances' current
+   rows; no VPC, subnet, firewall or database rows (the family filter offers
+   only Instances); no rows of deleted instances, also with a 31-day
+   window; no Run column links. An instance detail of another region (and
+   `GET /api/v1/assets/instances/<key>/changes` for it) returns not found
+   (`40401`), identical to a nonexistent key; a malformed key is `40002`.
+2. **Whole-account reader with focused run links and coverage.** Give a
+   user an unconditional read of all four families on one account and both
+   `assets:sync:read` and `assets:resource:read`. Expect: deleted assets'
+   changes are listed with a "Deleted" tag and still link to the detail;
+   sync rows show a Run link. Open a Run link on a run that is not on Sync
+   Runs page one: Sync Runs opens on that run's page with the "Round #id"
+   chip, the run highlighted as "Linked run" and scrolled into view, and
+   changing a filter, the page or the size removes `focus_run` from the URL.
+   The History tab of an asset shows the coverage lines (coverage start,
+   any gap lines, the caveat) and the oldest retained entry. The same user
+   without `assets:sync:read` sees no Run links and the History tab reads
+   "Coverage details need sync history access". A Run link to a run pruned
+   by run retention reads "This run is not available" on page one.
+3. **Deleted account.** As admin, note an account's changes in Changes,
+   then delete the account. Expect: its rows (including `account_deleted`
+   exits) disappear from Changes for every user, admin included; its assets'
+   timelines return not found; the kind and source filters never offer
+   `account_deleted` or `account_delete`.
+4. **Tag change after the change happened.** Give a user an instance policy
+   with tag condition `env=prod` on one account. Pick an instance without
+   that tag that has recorded changes. Expect: neither its changes nor its
+   History tab are visible. Add the tag in the cloud and sync: its earlier
+   changes (from before the tag) now appear in Changes and the History tab.
+   Remove the tag and sync again: they disappear again.
+5. **Kill switch off.** Set `assets.change_records_enabled: false`,
+   restart, and open Changes and a History tab before any sync. Expect:
+   "Recording is disabled" shown once in the facts above the table, and no
+   gap line in the coverage yet (switching off opens no gap by itself). Sync
+   once: the asset's History tab shows "Open gap since <time>" for its unit,
+   and no new rows were recorded. Set it back to `true`, restart and sync:
+   the open gap line is replaced by "Previous gap ended <time>; entries
+   before this may be incomplete".
+6. **Fresh-install date wording.** On a fresh install (all migrations
+   applied in one `migrate`), open Changes. Expect: "Change-record schema
+   installed on <YYYY-MM-DD> (database server time)", the date of that
+   migrate, followed by "Recording begins with eligible writes — sync
+   publishes and account cascades — of a release containing it; see the
+   release record for this environment's deployment date". Nothing on the
+   page presents the date as the start of recording or as "history since".
+   Before the first sync the list is empty ("No recorded changes match these
+   filters in this window"). After the first sync (a baseline, which records
+   no `first_seen` rows) an admin's History tab shows "Coverage start:
+   <time>" and "No recorded changes since <time>".
+7. **Subnet parent states.** Open subnet details from a VPC detail's
+   subnet links and from Search: the URL is `/assets/subnets/<key>`, the
+   VPCs tab stays highlighted, and Back returns to the search when opened
+   from it. Expect a "Parent network" link to the VPC when the parent is a
+   live, readable VPC of the same provider, account and (AWS, Aliyun)
+   region. Expect the single text "Parent network unavailable", with no
+   link and no reason, for each of: a deleted subnet opened with
+   **Include deleted** by a whole-account reader after its VPC was deleted
+   with it, a GCP Shared VPC subnet whose host network is in another project
+   (not collected by this account), and any other subnet whose parent is not
+   collected. `GET /api/v1/assets/subnets?include_deleted=true` lists
+   orphaned subnets; a hidden and a nonexistent subnet key both return
+   `40401`.
 
 ## Data permissions
 
