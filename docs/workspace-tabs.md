@@ -176,7 +176,7 @@ at once and earlier responses are dropped, and coverage lines and Run links
 render only while `assets:sync:read` is held. Older and Newer **replace** the visible page with exactly one
 server page (a deliberate reading of the spec's paging labels: no appended
 or duplicated rows); the paging position is not kept in the URL. A failed
-Older or Newer keeps the visible page and its cursors and shows the error
+Older, Newer or First page keeps the visible page and its cursors and shows the error
 only when the failure is retryable (network, server-side or rate-limited),
 so the step can be retried; a definitive answer (hidden and absent alike as
 `40401`, or a denial such as `40302`) clears the page, its facts, Run links

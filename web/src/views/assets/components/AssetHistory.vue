@@ -81,16 +81,20 @@ async function load(params: TimelineParams) {
   loading.value = false
   if (!canRead.value) { timeline.value = undefined; return }
   loading.value = true
+  // A visible page means navigation within the same asset and user (the
+  // watcher clears it on any change of those); a first load has none.
+  const navigating = timeline.value !== undefined
   const current = () => alive && token === generation
   try {
     const result = await api.getTimeline(props.family, props.assetKey, params)
     if (current()) { timeline.value = result; seek.value = !!params.cursor }
   } catch (cause) {
     if (!current()) return
-    // A failed first page has nothing to show. A failed Older or Newer keeps
-    // the visible page and its cursors only when the failure is retryable;
-    // a definitive answer (hidden or absent, denied) withdraws what was shown.
-    if (!params.cursor || !retryable(cause)) { timeline.value = undefined; seek.value = false }
+    // A failed first load has nothing to show. A failed Older, Newer or
+    // First page keeps the visible page and its cursors only when the
+    // failure is retryable; a definitive answer (hidden or absent, denied)
+    // withdraws what was shown.
+    if (!navigating || !retryable(cause)) { timeline.value = undefined; seek.value = false }
     error.value = isBizError(cause) ? cause.message : t('network.error')
   } finally {
     if (current()) loading.value = false
