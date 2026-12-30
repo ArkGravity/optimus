@@ -195,11 +195,17 @@ describe.each(['en-US', 'zh-CN'] as const)('asset history states (%s)', locale =
     expect(wrapper.find('[data-testid="history-empty"]').exists()).toBe(false)
     expect(wrapper.get('[data-row="1"]').attributes('data-before-baseline')).toBe('true')
     expect(wrapper.get('[data-row="2"]').attributes('data-before-baseline')).toBeUndefined()
+    // One copy on screen: next to the rows, not repeated in the facts panel.
+    expect(wrapper.text().split(caveat[locale]).length - 1).toBe(1)
+    expect(wrapper.get('[data-testid="history-facts"]').text()).not.toContain(caveat[locale])
   })
 
   it('shows no row caveat when every row is inside coverage', async () => {
     const wrapper = await render(page([2, 1], null, null))
     expect(wrapper.find('[data-testid="history-caveat"]').exists()).toBe(false)
+    // The facts panel keeps the single copy.
+    expect(wrapper.get('[data-testid="history-facts"]').text()).toContain(caveat[locale])
+    expect(wrapper.text().split(caveat[locale]).length - 1).toBe(1)
   })
 
   it('renders rows with localized kind, change and paging labels', async () => {

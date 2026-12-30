@@ -3,9 +3,13 @@
     <a-alert v-if="error" type="error" :message="error" show-icon />
     <a-spin :spinning="loading">
       <template v-if="timeline">
-        <HistoryFacts mode="timeline" :history="timeline.history" :coverage="timeline.coverage" :earliest-retained-at="timeline.earliest_retained_at" />
+        <HistoryFacts
+          mode="timeline" :history="timeline.history" :coverage="timeline.coverage"
+          :earliest-retained-at="timeline.earliest_retained_at" :omit-caveat="hasRowsBeforeBaseline"
+        />
         <!-- Rows observed before the coverage start (from before a reset, or
-             cascade exits) are shown normally and explained by the caveat. -->
+             cascade exits) are shown normally and explained by the caveat,
+             which then moves here from the facts panel: one copy on screen. -->
         <p v-if="hasRowsBeforeBaseline" class="asset-history__caveat" data-testid="history-caveat">{{ t('assets.changes.coverage.caveat') }}</p>
         <a-table
           v-if="timeline.items.length" class="asset-history__table" row-key="id" size="small"

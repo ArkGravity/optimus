@@ -12,11 +12,14 @@ import { formatDateTime } from '@/utils/date-time'
 
 // list mode shows configuration facts only; timeline mode adds the unit's
 // coverage, which is null when the caller may not read sync history.
+// omitCaveat leaves the coverage caveat to a copy the parent renders next
+// to the rows it explains, so the page shows it once.
 const props = defineProps<{
   history: HistoryFacts
   coverage?: UnitCoverage | null
   earliestRetainedAt?: string | null
   mode: 'list' | 'timeline'
+  omitCaveat?: boolean
 }>()
 const { t } = useI18n()
 
@@ -51,7 +54,7 @@ function coverageLines(coverage: UnitCoverage | null): Line[] {
   if (coverage.gap_open_since) out.push({ key: 'gap-open', text: t('assets.changes.coverage.gap_open', { time: time(coverage.gap_open_since) }), warning: true })
   // When both gap facts are set, the end belongs to an earlier gap.
   if (coverage.previous_gap_ended_at) out.push({ key: 'gap-ended', text: t('assets.changes.coverage.gap_ended', { time: time(coverage.previous_gap_ended_at) }) })
-  out.push({ key: 'caveat', text: t('assets.changes.coverage.caveat') })
+  if (!props.omitCaveat) out.push({ key: 'caveat', text: t('assets.changes.coverage.caveat') })
   return out
 }
 </script>
