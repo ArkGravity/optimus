@@ -176,7 +176,8 @@
       "search": "Search",
       "sync_runs": "Sync Runs",
       "security_groups": "Security Groups",
-      "firewalls": "Firewalls"
+      "firewalls": "Firewalls",
+      "changes": "Changes"
     },
     "observability_group": "Observability",
     "observability": {
@@ -674,6 +675,10 @@
         "available_ip_count": "Available IP addresses",
         "purpose": "Purpose",
         "private_ip_google_access": "Private Google access"
+      },
+      "tabs": {
+        "details": "Details",
+        "history": "History"
       }
     },
     "scope": {
@@ -820,6 +825,93 @@
           "unknown": "Unknown reason"
         }
       }
+    },
+    "changes": {
+      "coverage": {
+        "schema_installed": "Change-record schema installed on {date} (database server time)",
+        "schema_unknown": "Change-record schema installation date unknown",
+        "recording_note": "Recording begins with eligible writes — sync publishes and account cascades — of a release containing it; see the release record for this environment's deployment date",
+        "recording_disabled": "Recording is disabled",
+        "baseline": "Coverage start: {time}",
+        "baseline_pending": "Coverage not yet established",
+        "unit_unknown": "No sync of this unit recorded yet",
+        "gap_open": "Open gap since {time}",
+        "gap_ended": "Previous gap ended {time}; entries before this may be incomplete",
+        "retention": "Retention horizon: {time} (rows older than this are pruned daily)",
+        "retention_disabled": "Retention disabled: rows are kept indefinitely",
+        "oldest": "Oldest retained entry: {time}",
+        "hidden": "Coverage details need sync history access",
+        "caveat": "Entries are at most complete between the later of the coverage start and the previous gap end, and the open gap start; earlier resets and gaps are not visible."
+      },
+      "empty": {
+        "since": "No recorded changes since {time}",
+        "no_baseline": "Coverage not yet established for this unit",
+        "hidden": "No coverage details visible",
+        "list": "No recorded changes match these filters in this window"
+      },
+      "run_pruned": "This run is not available",
+      "deleted": "Deleted",
+      "kind": {
+        "first_seen": "First seen",
+        "updated": "Updated",
+        "missing_sweep": "Missing from sweep",
+        "reappeared": "Reappeared",
+        "scope_removed": "Removed from scope",
+        "account_deleted": "Account deleted"
+      },
+      "evidence": {
+        "sweep": "Sweep",
+        "local_scope": "Local scope"
+      },
+      "source": {
+        "sync": "Sync",
+        "scope_change": "Scope change",
+        "account_delete": "Account deletion"
+      },
+      "field": {
+        "status": "Status",
+        "addresses": "Addresses",
+        "publicly_accessible": "Public access",
+        "engine_version": "Engine version"
+      },
+      "value": {
+        "unknown": "Unknown"
+      },
+      "diff": {
+        "update": "{field}: {before} → {after}",
+        "value": "{field}: {value}"
+      },
+      "window": {
+        "24h": "Last 24 hours",
+        "7d": "Last 7 days",
+        "31d": "Last 31 days",
+        "custom": "Custom range",
+        "too_long": "The range cannot exceed 31 days"
+      },
+      "paging": {
+        "newer": "Newer",
+        "older": "Older"
+      },
+      "columns": {
+        "observed_at": "Observed at",
+        "kind": "Kind",
+        "asset": "Asset",
+        "family": "Family",
+        "provider": "Provider",
+        "account": "Account",
+        "region": "Region",
+        "change": "Change",
+        "evidence_source": "Evidence / Source",
+        "run": "Run"
+      }
+    },
+    "subnet": {
+      "detail": "Subnet details",
+      "parent": "Parent network",
+      "parent_unavailable": "Parent network unavailable"
+    },
+    "sync_runs": {
+      "focused": "Linked run"
     }
   },
   "form": {
