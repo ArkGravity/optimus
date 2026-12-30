@@ -80,7 +80,7 @@ import type { AssetsAccountApi } from '@/api/assets/account'
 import { useI18n } from '@/hooks/useI18n'
 import { usePermission } from '@/hooks/usePermission'
 import { useAssetFilters } from '@/hooks/use-asset-filters'
-import { usePageState } from '@/hooks/usePageState'
+import { usePageState, useScrollClaim } from '@/hooks/usePageState'
 import type { LocationType, Provider, SyncRunResourceType, SyncRunState, SyncRunStatus, SyncRunSummary } from '@/types/assets'
 import { useListData, locationLabel } from '../components/use-asset-list'
 import { providerLabel, providerOptions } from '@/utils/cloud-provider'
@@ -126,6 +126,8 @@ const focusRun = ref(routeFocusRun.value)
 const highlightedRun = ref<number>()
 const focusUnavailable = ref(false)
 const card = ref<{ $el?: Element } | null>(null)
+// The linked run's scroll takes precedence over the page's scroll restore.
+const claimScroll = useScrollClaim()
 function resetForRound() { controller.resetFilters(); filters.value = {} }
 if (roundId.value !== undefined || focusRun.value !== undefined) resetForRound()
 const startedAfterInput = computed(() => filters.value.started_after ? dayjs(filters.value.started_after) : null)
@@ -151,7 +153,12 @@ const { items, total, errorMessage, reload, onPageChange } = useListData<SyncRun
   if (Number.isSafeInteger(result.page) && result.page > 0) controller.page.value = result.page
   if (result.focused) {
     highlightedRun.value = requestedFocus
-    void nextTick(() => { card.value?.$el?.querySelector?.('[data-testid="focused-run"]')?.scrollIntoView({ block: 'center' }) })
+    void nextTick(() => {
+      const target = card.value?.$el?.querySelector?.('[data-testid="focused-run"]')
+      if (!target) return
+      claimScroll()
+      target.scrollIntoView({ block: 'center' })
+    })
   } else if (result.focused === false) {
     focusUnavailable.value = true
   }

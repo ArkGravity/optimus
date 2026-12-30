@@ -6,7 +6,10 @@ Only one page is mounted at a time. There is no close-tab or empty-workspace flo
 
 Safe filter, pagination and scroll controls remain in memory per route. They
 are cleared on logout or changes to permissions/menus; a reload starts a fresh
-workspace. Pages fetch current data on each visit. API responses, form drafts,
+workspace. The saved scroll offset is re-applied while a visit's content
+grows, until the user interacts or the page claims the scroll for an
+explicit target (`useScrollClaim`, used by the Sync Runs focused run), which
+then wins over the restore. Pages fetch current data on each visit. API responses, form drafts,
 credentials, Secret data and active streams are never saved in page state.
 Installation, upgrade and profile forms retain their unsaved-change guards.
 
@@ -154,7 +157,9 @@ Assets / 资产管理 has two built-in sidebar children:
   `round_id` from the URL (Back and reload restore it) and returns to page
   one. A `focus_run` in the URL (from a change row's Run link) resets the
   restored filters and page the same way and requests the run's page; the
-  focused run is highlighted with a "Linked run" tag and scrolled into view,
+  focused run is highlighted with a "Linked run" tag and scrolled into view
+  (on initial load, reload and Back alike; the focus wins over the page's
+  scroll restore),
   and a run the server cannot focus (purged, out of scope, filtered out or
   in another round) shows "This run is not available" on page one.
   `focus_run` is never retained in page state. Any filter, reset, page or

@@ -7,7 +7,7 @@ import List from '../Runs.vue'
 import { choose, ListTable, listStubs, pending, permission } from '../../components/__tests__/resource-list-contract'
 import enUS from '@/locales/en-US.json'
 import zhCN from '@/locales/zh-CN.json'
-import { pageStateKey } from '@/hooks/usePageState'
+import { pageScrollKey, pageStateKey, type PageScroll } from '@/hooks/usePageState'
 import type { PageState } from '@/stores/workspace'
 import type { SyncRunSummary } from '@/types/assets'
 vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string, args?: Record<string, unknown>) => args ? `${key}:${JSON.stringify(args)}` : key, te: (key: string) => key === 'error.43210' }) }))
@@ -21,10 +21,10 @@ describe('multi-cloud sync run inventory', () => {
   function makeRouter(): Router {
     return createRouter({ history: createMemoryHistory(), routes: [{ path: '/assets/sync/runs', component: { template: '<div />' } }] })
   }
-  function setup(load = vi.fn().mockResolvedValue({ items: [row], total: 200 }), options: { router?: Router; state?: PageState } = {}) {
+  function setup(load = vi.fn().mockResolvedValue({ items: [row], total: 200 }), options: { router?: Router; state?: PageState; scroll?: PageScroll } = {}) {
     const accountApi = { list: vi.fn().mockResolvedValue({ items: [{ id: 9, name: 'account-nine' }], total: 1 }) }
     const router = options.router ?? makeRouter()
-    const wrapper = mount(List, { attachTo: document.body, global: { plugins: [router], provide: { assetsSyncApi: { listRuns: load }, assetsAccountApi: accountApi, ...(options.state ? { [pageStateKey as symbol]: options.state } : {}) }, components: { AInput: Input, AInputNumber: InputNumber, ASelect: Select, APagination: Pagination }, stubs: { ...listStubs, 'a-date-picker': datePicker, 'a-tooltip': { props: ['title'], template: '<span class="tooltip" :data-title="title"><slot/></span>' } } } })
+    const wrapper = mount(List, { attachTo: document.body, global: { plugins: [router], provide: { assetsSyncApi: { listRuns: load }, assetsAccountApi: accountApi, ...(options.state ? { [pageStateKey as symbol]: options.state } : {}), ...(options.scroll ? { [pageScrollKey as symbol]: options.scroll } : {}) }, components: { AInput: Input, AInputNumber: InputNumber, ASelect: Select, APagination: Pagination }, stubs: { ...listStubs, 'a-date-picker': datePicker, 'a-tooltip': { props: ['title'], template: '<span class="tooltip" :data-title="title"><slot/></span>' } } } })
     mounted.push(wrapper); return { wrapper, load, accountApi, router }
   }
   it('renders provider, truthful global scope, deleted-account numeric fallback, statuses and fixed error codes', async () => {
@@ -163,10 +163,10 @@ describe('multi-cloud sync run inventory', () => {
       Element.prototype.scrollIntoView = vi.fn(function (this: Element) { scrolled.push(this) })
     })
     afterEach(() => { delete (Element.prototype as Partial<Element>).scrollIntoView })
-    async function open(query: string, load: ReturnType<typeof vi.fn>, state?: PageState) {
+    async function open(query: string, load: ReturnType<typeof vi.fn>, state?: PageState, scroll?: PageScroll) {
       const router = makeRouter()
       await router.push(`/assets/sync/runs?${query}`); await router.isReady()
-      const result = setup(load, { router, state })
+      const result = setup(load, { router, state, scroll })
       await flushPromises()
       return result
     }
@@ -184,6 +184,13 @@ describe('multi-cloud sync run inventory', () => {
       expect(enUS.assets.sync_runs.focused).toBe('Linked run')
       expect(zhCN.assets.sync_runs.focused).toBe('关联的运行记录')
       expect(scrolled).toEqual([target.element])
+    })
+    it('claims the page scroll before scrolling to the run, so restoration cannot undo it', async () => {
+      const order: string[] = []
+      Element.prototype.scrollIntoView = vi.fn(() => { order.push('scroll') })
+      const claim = vi.fn(() => { order.push('claim') })
+      await open('round_id=990&focus_run=991', vi.fn().mockResolvedValue(focused([989, 991, 993])), undefined, { claim })
+      expect(order).toEqual(['claim', 'scroll'])
     })
     it('shows the unavailable notice on page 1 when the run is not focused', async () => {
       const { wrapper } = await open('round_id=990&focus_run=991', vi.fn().mockResolvedValue({ items: children([989]), total: 1, as_of: '2026-07-15T12:00:00Z', page: 1, focused: false }))
