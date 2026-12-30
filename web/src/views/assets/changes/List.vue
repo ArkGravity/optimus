@@ -160,10 +160,10 @@ const identity = () => `${auth.user?.id ?? ''}|${auth.permissions.join('|')}`
 function keyOf(params: ChangeListParams) { return JSON.stringify([params, identity()]) }
 const requestKey = computed(() => keyOf(state.value))
 
-// Navigation helpers: filter changes and paging add history entries, so
-// Back walks through them; only the window normalization replaces.
-function pushQuery(query: LocationQuery) { void router.push({ path: route.path, query }) }
-function setFilters(patch: Partial<ChangeListParams>) { pushQuery(writeFilters(route.query, patch)) }
+// Navigation: paging pushes, so Back returns to the previous page; filter,
+// window and size changes replace the current entry, as does the window
+// normalization.
+function setFilters(patch: Partial<ChangeListParams>) { void router.replace({ path: route.path, query: writeFilters(route.query, patch) }) }
 
 // Window choice. A preset counts back from the server's clock, estimated
 // from the last as_of, so the bounds stay within its accepted range.
@@ -247,7 +247,7 @@ function goPage(direction: PageDirection) {
   const cursor = direction === 'older' ? olderCursor.value : newerCursor.value
   if (!cursor) return
   const query: LocationQuery = { ...route.query, cursor, direction }
-  pushQuery(query)
+  void router.push({ path: route.path, query })
 }
 
 // One generation token for the view: any newer request (filters, window,
@@ -277,7 +277,11 @@ async function load() {
     // replaced URL is not requested again.
     const replacement = canonicalWindowQuery(route.query, result.window)
     if (replacement) {
-      settledKey = keyOf(readChangesQuery(replacement))
+      // Only a replacement that changes the request is answered here; one
+      // that parses to the same request (spacing, repeated keys) triggers no
+      // watcher run, so a settled key would linger and skip a later load.
+      const next = keyOf(readChangesQuery(replacement))
+      if (next !== requestKey.value) settledKey = next
       void router.replace({ path: route.path, query: replacement })
     }
   } catch (cause) {

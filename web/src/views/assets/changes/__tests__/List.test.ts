@@ -134,6 +134,22 @@ describe('changes list: frozen window', () => {
     expect(sent(listChanges)).toEqual([{ ...frozen }])
   })
 
+  it('reloads on Back when the normalization did not change the request', async () => {
+    // A padded bound parses to the same request, so the replace answers
+    // nothing new and must not suppress a later load of that request.
+    const { router, listChanges } = await setup({ query: { since: ` ${SINCE}`, until: UNTIL } })
+    expect(router.currentRoute.value.query).toEqual(frozen)
+    expect(listChanges).toHaveBeenCalledTimes(1)
+    await router.push({ path: changesPath, query: { ...frozen, provider: 'aws' } })
+    await flushPromises()
+    expect(listChanges).toHaveBeenCalledTimes(2)
+    router.back()
+    await flushPromises(); await flushPromises()
+    expect(router.currentRoute.value.query).toEqual(frozen)
+    expect(listChanges).toHaveBeenCalledTimes(3)
+    expect(sent(listChanges).at(-1)).toEqual({ ...frozen })
+  })
+
   it('ignores a stale response that arrives during normalization', async () => {
     const first = pending<ChangeListResponse>()
     const listChanges = vi.fn().mockReturnValueOnce(first.promise)
@@ -228,21 +244,31 @@ describe('changes list: window and filters', () => {
     const listChanges = vi.fn((params: ChangeListParams) => Promise.resolve(response(params, { older_cursor: 'OLD', newer_cursor: 'NEW' })))
     const { wrapper, router } = await setup({ query: { ...frozen, cursor: 'MID', direction: 'older' }, listChanges })
     const push = vi.spyOn(router, 'push')
+    const replace = vi.spyOn(router, 'replace')
     await wrapper.get('[data-testid="changes-newer"]').trigger('click')
     await flushPromises()
     expect(push).toHaveBeenLastCalledWith({ path: changesPath, query: { ...frozen, cursor: 'NEW', direction: 'newer' } })
     await wrapper.get('[data-testid="changes-older"]').trigger('click')
     await flushPromises()
     expect(push).toHaveBeenLastCalledWith({ path: changesPath, query: { ...frozen, cursor: 'OLD', direction: 'older' } })
+    expect(replace).not.toHaveBeenCalled()
+    push.mockClear()
     select(wrapper, 'changes-provider').vm.$emit('change', 'gcp')
     await flushPromises()
+    // Filters replace the entry; only paging pushes.
+    expect(replace).toHaveBeenLastCalledWith({ path: changesPath, query: { ...frozen, provider: 'gcp' } })
+    expect(push).not.toHaveBeenCalled()
     expect(router.currentRoute.value.query).toEqual({ ...frozen, provider: 'gcp' })
     expect(sent(listChanges).at(-1)).toEqual({ ...frozen, provider: 'gcp' })
     // Size is a filter for paging purposes.
     await router.push({ path: changesPath, query: { ...frozen, provider: 'gcp', cursor: 'X', direction: 'newer' } })
     await flushPromises()
+    push.mockClear()
+    replace.mockClear()
     select(wrapper, 'changes-size').vm.$emit('change', 100)
     await flushPromises()
+    expect(replace).toHaveBeenLastCalledWith({ path: changesPath, query: { ...frozen, provider: 'gcp', size: '100' } })
+    expect(push).not.toHaveBeenCalled()
     expect(router.currentRoute.value.query).toEqual({ ...frozen, provider: 'gcp', size: '100' })
   })
 
