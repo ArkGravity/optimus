@@ -84,11 +84,18 @@ already committed there; no task commits it again.
    While the summary is pending or failed, no family is labelled either
    way.
 6. **"Cells link to the family list filtered by provider".** Family lists
-   keep filters in memory. An Overview cell navigates with a history-state
-   marker `assetsProviderSeed`, never a query parameter. The target list
-   applies the marker once, after page-state restoration, then clears it by
-   `router.replace` with the same URL. Public query and hash on any URL,
-   legacy arrivals included, are never stripped.
+   keep filters in memory. An Overview cell links to the canonical list path
+   with a dedicated one-shot URL field `overview_provider=<p>`, so the href
+   works in a new tab too.
+   - The target list validates and consumes the field once: after
+     page-state restoration, and before the account-choice watcher and the
+     first list load.
+   - It then removes **only** that field by `router.replace`.
+   - A public `provider`, other query keys and the hash are never stripped,
+     legacy arrivals included.
+   - A history-state marker was rejected: Vue Router reports a same-location
+     replace as a navigation failure (16) without committing the state, and
+     the href omits the marker (Codex r2 reproduction).
 7. **The network landing.** It needs the asynchronous scope summary, so the
    network section decides in the component, using the scope owner's
    explicit status (Task 6).
@@ -172,6 +179,8 @@ JSON names are exact (spec §PR 2 API plus resolution 4).
 - **`sync`** is `null` unless the caller holds both `assets:sync:read` and
   `assets:resource:read`, resolved once per request through the shared
   permission cache.
+  - Summary SQL runs only with both codes **and** a whole-account predicate
+    other than `FALSE`.
   - Otherwise it is `{whole_account_accounts, summary}`, with
     `whole_account_accounts = summary.accounts`.
   - Zero whole-read accounts give `{0, null}`.
@@ -376,16 +385,24 @@ These carry over the PR 1 lessons and are binding.
   - `TestRoundSummaryScope` stays as is (one clock statement on the outer
     zero path).
 - [ ] **Step 2: Write the failing recent-changes dbtests** (`recent_dbtest_test.go`)
-  The setup is `historyworld.Build` plus the following rows, each inserted
-  with `w.InsertChange` and recorded in `w.Changes`:
-  - 14 rows inside the last 24 h on A, L and G, covering every offered
-    kind;
-  - three rows sharing one `observed_at`;
-  - one row at exactly `asOf − 24h` and one at `asOf − 24h − 1µs`;
-  - one `account_deleted` row on C.
-
-  `asOf` is read once with `SELECT clock_timestamp()` inside the test's
-  `ReadTx`, and the same transaction calls `RecentTx`.
+  The snapshot only learns its clock inside the read-only transaction, so
+  the test fixes its own instant first:
+  - Capture a fixed microsecond instant `T`: the database clock read
+    beforehand, truncated to µs.
+  - Then seed and commit, through `w.InsertChange` (recorded in
+    `w.Changes`):
+    - 14 rows in `(T − 24h, T)` on A, L and G, covering every offered kind;
+    - three rows sharing one `observed_at`;
+    - on A with a whole grant, rows at exactly `T − 24h` and exactly `T`
+      (both inclusive), and at `T − 24h − 1µs` and `T + 1µs` (both
+      outside);
+    - one `account_deleted` row on C.
+  - Then call `RecentTx(…, asOf = T, …)` inside a **subsequent**
+    `history.Repo.ReadTx`, passing `T` rather than the transaction clock.
+  - Rows beyond the top ten are checked through histogram deltas against a
+    second fixture without the four boundary rows.
+  - Production clock propagation (`asOf` equal to the transaction clock)
+    is tested separately in Task 3.
 
   The tests:
   - `TestRecentMatchesOracle`, for every `w.Matrix()` case:
@@ -394,14 +411,15 @@ These carry over the PR 1 lessons and are binding.
       provider;
     - `ByKind` equals the per-kind tally of the **full** oracle list;
     - the System() case has more than 10 visible rows;
-    - the boundary row is included and the row 1 µs before it is excluded;
+    - both inclusive endpoint rows are counted and both outside rows are
+      not, read from the histogram delta for the whole-grant case;
     - the ties are ordered as in PR 1;
     - `ByKind` has exactly the five keys.
   - `TestRecentProviderNarrows`: with `provider=aliyun`, items and counts
     are Aliyun-only.
   - `TestRecentZeroGrantsNoStatement`: no `assets_changes` or
     `cloud_accounts` statement is captured.
-  - `TestRecentWindowEcho`: `Window.Until == asOf`, `Window.Since == asOf − 24h`
+  - `TestRecentWindowEcho`: `Window.Until == T`, `Window.Since == T − 24h`
     and `WindowHours == 24`.
 - [ ] **Step 3: Run** the new tests and confirm they fail.
 
@@ -524,7 +542,10 @@ predicate is `FALSE`.
   func (r *Repo) ReadAccountsTx(ctx context.Context, tx *gorm.DB, g scope.Grants, provider string) (int64, error) // FALSE → 0, no SQL
   type Deps struct {
       Snapshot interface{ ReadTx(ctx context.Context, fn func(tx *gorm.DB, asOf time.Time) error) error }
-      Counts   interface{ OverviewCountsTx(ctx context.Context, tx *gorm.DB, g scope.Grants, provider string) ([]query.FamilyRegionCount, error) }
+      Counts   interface {
+          OverviewCountsTx(ctx context.Context, tx *gorm.DB, g scope.Grants, provider string) ([]query.FamilyRegionCount, error)
+          OverviewFamilyCountsTx(ctx context.Context, tx *gorm.DB, g scope.Grants, family, provider string) ([]query.FamilyRegionCount, error) // Task 8
+      }
       Accounts interface{ ReadAccountsTx(ctx context.Context, tx *gorm.DB, g scope.Grants, provider string) (int64, error) }
       Rounds   interface{ RoundSummaryTx(ctx context.Context, tx *gorm.DB, g scope.Grants, asOf time.Time, provider string) (*runs.RoundSummary, error) }
       History  interface {
@@ -536,7 +557,9 @@ predicate is `FALSE`.
   func NewService(d Deps) *Service
   func (s *Service) Get(ctx context.Context, q Query, codes history.CallerCodes) (*Response, error) // g read once from ctx
   func toTiles(rows []query.FamilyRegionCount) ([]CountRow, []TagGapRow) // pure
-  func NewHandler(svc *Service) *Handler
+  // The handler depends on this interface (the real *Service implements it), so handler tests use a recording fake.
+  type overviewService interface { Get(ctx context.Context, q Query, codes history.CallerCodes) (*Response, error) }
+  func NewHandler(svc overviewService) *Handler
   func (h *Handler) SetPermissionLookup(lookup history.PermissionLookup)
   func (h *Handler) SetLogger(logger *slog.Logger)
   func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(string) gin.HandlerFunc) // GET /overview
@@ -567,9 +590,13 @@ predicate is `FALSE`.
       - an absent provider is OK;
       - `""`, `"azure"` and `"AWS"` are `40002` before `ReadTx`;
       - every dependency receives the same provider.
-    - `TestOverviewSameTxAndInstant`: a recording fake checks that every
-      dependency, `FactsTx` and the zero-grant branches included, receives
-      the identical `tx` and `asOf` that `ReadTx` yielded.
+    - `TestOverviewSameTxAndInstant` uses the real `Service` with recording
+      dependencies:
+      - every dependency receives the identical `tx` that `ReadTx` yielded,
+        `FactsTx` and the zero-grant branches included;
+      - methods that take `asOf` receive that `asOf`;
+      - `Rounds` is called only with both codes and a whole-account
+        predicate other than `FALSE`.
   - `handler_test.go`, `TestOverviewHandlerCodes`. Each combination is
     checked through a fake service that records the codes it received:
     - only `assets:resource:read` gives no `SyncRead`;
@@ -577,17 +604,22 @@ predicate is `FALSE`.
     - both codes give both;
     - a failed lookup gives neither code and logs no error text.
 - [ ] **Step 2: Write the failing snapshot dbtest** (`snapshot_dbtest_test.go`)
-  `TestOverviewSnapshot` wraps the counts reader with a test-local decorator
-  passed in `Deps.Counts`. After the inner call, the decorator commits the
-  following from another connection:
+  `TestOverviewSnapshot` wraps `Deps.Accounts` with a test-local decorator.
+  That read runs in both variants. After the inner call, the decorator
+  commits the following from another connection:
   - a live instance on A;
   - a change row **backdated** to `asOf − 1h` on A;
   - a closed complete round head that moves A from `partial` to `complete`;
-  - a read grant for a new account, changing `in_read_scope`.
+  - a new live AWS account covered by the existing all-account grant, with
+    one instance, which changes `in_read_scope`, the summary denominator and
+    its `missing` bucket. A policy insert would not do this, because the
+    service uses grants already resolved in `ctx`.
 
   The first response equals pre-written expected values exactly: counts,
   `in_read_scope`, the summary buckets, the recent IDs and `by_kind`. A
-  second call equals the updated expected values.
+  second call with the same `ctx` equals the updated expected values.
+  Grant re-resolution after a policy change is tested over separate HTTP
+  requests in Step 3.
 
   On the populated path, the statements captured for one `Get` start with
   exactly one `clock_timestamp()` and one `SET LOCAL jit = off`. The
@@ -612,9 +644,19 @@ predicate is `FALSE`.
     - each user is checked with resource only and with both codes;
     - assert the counts, tag gaps, `in_read_scope`, `sync`, the 10 newest
       IDs and `by_kind`.
-  - `TestOverviewRouteHiddenRowsInvisible`: deleting M's hidden rows, then
-    calling again, leaves every value except `as_of` and the window
-    unchanged.
+  - `TestOverviewRouteHiddenRowsInvisible`: delete M's hidden rows, then call
+    again.
+    - First, check every clock-derived field against its own response
+      instant: `as_of`, the `recent_changes.window`,
+      `history.retention_horizon` (180-day retention) and the nested
+      `sync.summary.as_of`.
+    - Then compare the stable fields, which must be unchanged.
+    - HTTP users are real principals: the all-account user is a real
+      all-account policy. `System()` is exercised at the service boundary
+      only.
+  - `TestOverviewRouteGrantReResolution`: add a read policy for L between
+    two HTTP requests. The second request's `in_read_scope` and counts
+    include L.
   - `TestOverviewRouteItemSync`: `items[].sync` is present exactly on
     sync-sourced rows for a user who holds both codes and a single
     whole-account grant on that row's account. It is absent for every
@@ -696,19 +738,21 @@ func DecideOverviewVariant(p95By5k, p95By50k map[string]time.Duration) (Overview
   confirm it passes.
 - [ ] **Step 2: Parameterize the history model.** `seedHistoryN` derives
   these from `live` together:
-  - the live/deleted ID boundary, which replaces the hard-coded `499`,
-    `49999` and `139999`;
+  - the live/deleted ID boundary, which replaces the hard-coded `499`
+    and `49999`;
   - the cascade IDs;
   - the concentrated A1/R1 updates;
   - the general update modulus.
 
-  Live-asset change rows reference IDs `1..live`. `first_seen` rows never
-  point at deleted assets.
+  `updated` rows reference live IDs only. The `first_seen` modulus stays
+  PR 1's rule, written as `live + histDeleted − 1`, which is `139999` at
+  50k. Some first sightings therefore keep pointing at now-deleted assets,
+  exactly as in PR 1 (for example day 179, group 0, slot 5 → ID 89,502).
 
   `seedHistoryN(50000)` must reproduce PR 1's model exactly: the
   `assertModel` checks are unchanged and `TestPerfHistory` gives identical
-  oracle IDs. At 5,000, assert that every change row joins its current
-  asset row and that the A1/R1 concentration holds.
+  oracle IDs. At both sizes, assert that every change row joins a current
+  (live or soft-deleted) asset row and that the A1/R1 concentration holds.
 - [ ] **Step 3: Seed the combined model.** For each N in {5,000, 50,000},
   on its own database and outside timing:
   - run `seedHistoryN(N)` on 20 AWS accounts × 5 regions;
@@ -767,7 +811,9 @@ func DecideOverviewVariant(p95By5k, p95By50k map[string]time.Duration) (Overview
   - On a breach, first change only the SQL shape (Tasks 1–3 tests
     unchanged; no index, no relaxed budget) and rerun the plain gate.
   - `inline`: Task 8 is skipped.
-  - `separate`: Task 8 runs after Task 7.
+  - `separate`: a tuned inline 50k miss is itself the recorded decision.
+    Task 8 runs after Task 7, and its final plain PASS on the separate
+    variant is the gate. Both original budgets and the 5k gate still apply.
   - Error (a 5k miss): the gate failed. Fix the SQL; there is no fallback.
 - [ ] **Step 8: Record** in `inventory.md`:
   - p50 and p95 per N and scope;
@@ -790,22 +836,31 @@ func DecideOverviewVariant(p95By5k, p95By50k map[string]time.Duration) (Overview
 
 ```ts
 // use-asset-filters.ts
-export interface AssetFiltersOptions { /* existing */; tagFilters?: boolean } // default family !== 'subnet'
+export interface AssetFiltersOptions { /* existing */; tagFilters?: boolean; seedProvider?: () => Provider | undefined } // tagFilters default family !== 'subnet'
+// seedProvider is read once, right after usePageState restores the filters and before the immediate account-choice
+// watcher (use-asset-filters.ts:145-166); a value resets filters to { provider } and page to 1.
 // controller gains readonly tagFilters: boolean; AssetFilters.vue uses it instead of family !== 'subnet'
 // use-asset-list.ts
-export const providerSeedState = 'assetsProviderSeed'
-// Reads a valid seed (aws|aliyun|gcp) from history state; invalid → undefined.
-export function readProviderSeed(state: unknown): Provider | undefined
+export const overviewProviderParam = 'overview_provider'
+// Valid value (aws|aliyun|gcp) of the one-shot field; anything else → undefined.
+export function readOverviewProvider(query: LocationQuery): Provider | undefined
+// The query without overview_provider, or undefined when the field is absent (no replace).
+export function withoutOverviewProvider(query: LocationQuery): LocationQuery | undefined
 export function useResourceList<T>(family: AssetFamily, fetcher, extraFields?) // passes tagFilters: true
 ```
 
-**Seed rule.** The seed is applied after `usePageState` restores the filters
-and before the first list request and account-choice load. It is applied on
-setup, and on any later navigation to the same path whose history state
-carries a seed. A seed resets the filters to `{ provider }` and the page to
-1. The marker is then removed with
-`router.replace({ path, query, hash, state: { ...state, [providerSeedState]: undefined } })`,
-so the URL stays unchanged.
+**Handoff rule** (preamble 6).
+- `useResourceList` passes `seedProvider: () => readOverviewProvider(route.query)`
+  to `useAssetFilters`, so the value is applied before the account watcher
+  and the first list load.
+- Afterwards `router.replace({ path, query: withoutOverviewProvider(query), hash })`
+  removes only that field. An invalid value is removed without seeding.
+- A same-path navigation that adds the field applies it the same way: a
+  watcher on `route.query.overview_provider` resets filters and page,
+  reloads once, then replaces.
+- The consumed history entry no longer carries the field, so Back and
+  Forward never re-seed. A reload starts a fresh workspace with default
+  filters (`docs/workspace-tabs.md`).
 
 **List access.** `useListData` sends no request and clears its rows when
 the caller lacks `assets:resource:read`. It drops results when
@@ -822,18 +877,27 @@ the caller lacks `assets:resource:read`. It drops results when
   - `use-asset-filters.test.ts`: `tagFilters` defaults to false for
     `subnet` and true elsewhere; an explicit true wins.
   - `use-asset-list.test.ts`:
-    - `readProviderSeed({assetsProviderSeed:'gcp'})` is `'gcp'`;
-    - the values `'azure'` and `null` give `undefined`.
-    - A mounted list with restored `{region:'r1'}`, page 3 and a seed
-      `aws`:
+    - `readOverviewProvider`: `{overview_provider:'gcp'}` gives `'gcp'`;
+      `'azure'`, `''` and an array give `undefined`.
+    - `withoutOverviewProvider({overview_provider:'gcp', provider:'aws', x:'1'})`
+      gives `{provider:'aws', x:'1'}`; `{}` gives `undefined`.
+    - A mounted list (router with web-style memory history) at
+      `/assets/inventory/compute?overview_provider=aws&x=1#h`, with restored
+      `{region:'r1'}` and page 3:
       - the first list request is exactly `{provider:'aws', page:1, size:20}`;
-      - the first account request uses `provider: 'aws'`;
-      - the URL, query and hash are unchanged;
-      - the marker is cleared.
-    - A same-path navigation with a new seed re-applies it once.
-    - Back or Forward to the cleared entry does not re-seed.
-    - Reload restores the in-memory state, not the seed.
-    - A `?provider=aws` query parameter is ignored and kept.
+      - the first account request uses `provider: 'aws'` and no earlier
+        account request was sent;
+      - the settled URL is `/assets/inventory/compute?x=1#h`.
+    - A fresh tab is a new router and pinia opened at the href resolved from
+      Overview's link (`router.resolve(familyListLink('instance','gcp')).href`).
+      It requests `provider:'gcp'`.
+    - A same-path navigation adding `overview_provider=aliyun` applies it
+      once.
+    - Edit a filter and the page after consumption, navigate away, then
+      Back and Forward: the edited filter and page are kept and nothing is
+      re-seeded.
+    - A reload after consumption starts with default filters.
+    - A public `?provider=aws` is ignored by the list and kept in the URL.
     - Without `assets:resource:read`, nothing is requested.
     - An identity swap with the same codes drops a late result.
   - `subnets/__tests__/List.test.ts`:
@@ -929,9 +993,10 @@ slash, equals `base`, and `defaultSection` can open, return
   - Selecting a type pushes `/assets/inventory/network/<type>`.
 - **Landing, when `type` is absent:**
   - While the scope is pending, show a spinner and send no list request.
-  - On success with `has_read_grant === false`, stay on the bare path and
-    show the no-scope notice with the data-policy link, sending no request.
-  - On success otherwise, `router.replace` to `networkLanding(families)`.
+  - On success, `router.replace` to `networkLanding(families)`. With no
+    eligible family, `has_read_grant === false` included, that is `vpcs`
+    (spec §Menus: "else the first type"). The excluded or no-scope state
+    then renders below the switch, with the scope hint and no list call.
   - On failure, show the `assets.search.scope_failed` alert with retry,
     then `router.replace` to `vpcs`.
   - A landing whose generation, identity, permission set or route changed
@@ -957,8 +1022,10 @@ Keep every legacy shape.
       `installGuards` after bootstrap, with real dynamic routes from the
       contract.
     - The settled URL is `to + '?provider=aws#h'`.
-    - An `afterEach` counter records exactly one compatibility transition
-      after bootstrap.
+    - A global `beforeEach`, installed after bootstrap, records matched
+      legacy records (`to.name` ending in `.compatibility`). Exactly one is
+      recorded, and the final mounted component is the target section.
+      `afterEach` is not used: chained `beforeEnter` redirects fire it once.
     - Without `assets:resource:read` the result is `forbidden`.
   - `static-routes.test.ts`, route resolution:
     - `/assets/inventory/network/subnets` resolves to
@@ -976,7 +1043,8 @@ Keep every legacy shape.
     - all families land on vpcs;
     - `['instance']` lands on vpcs, rendering the `family_none` text in
       both locales, with no request and the switch still clickable;
-    - `has_read_grant: false` stays on the bare path with the no-scope text;
+    - `has_read_grant: false` lands on vpcs and shows the no-scope text,
+      with the switch kept and no list call;
     - a failure shows a retry and lands on vpcs;
     - a delayed success or error after the user pushed compute does not
       replace;
@@ -1025,8 +1093,8 @@ Keep every legacy shape.
   - `AppHeader.reveal.test.ts`:
     - keep the synthetic minimum-delta checks on Changes (now the fifth
       tab);
-    - add synthetic header widths of 800, 1000 and 1440 px in both
-      locales;
+    - add synthetic header content widths of 600 (below the 640 px search
+      collapse), 800, 1000 and 1440 px in both locales;
     - cover a sidebar toggle, search expansion and a manual scroll;
     - assert that the active tab's bounds lie inside the strip and its link
       receives the click.
@@ -1086,7 +1154,7 @@ export const installedProviders: Record<OverviewFamily, Provider[]> // PR 2: all
 export type GridCell = { state: 'count'; live: number; to: RouteLocationRaw } | { state: 'outside_scope' } | { state: 'not_collected' } | { state: 'unknown' }
 // providers = [selected] when a provider is selected, else all three; scopeFamilies null (pending/failed) → 'unknown'.
 export function familyGrid(counts: OverviewCount[], scopeFamilies: readonly string[] | null, providers: Provider[], installed?: typeof installedProviders): Record<OverviewFamily, Partial<Record<Provider, GridCell>>>
-// { path: list path, state: { assetsProviderSeed: provider } }: compute, network/<type>, databases
+// { path: list path, query: { overview_provider: provider } }: compute, network/<type>, databases
 export function familyListLink(family: OverviewFamily, provider: Provider): RouteLocationRaw
 // '' → 'global' (own row); live DESC, region ASC; rest beyond top (10) → 'other'
 export function regionBreakdown(counts: OverviewCount[], top?: number): Array<{ region: string; live: number }>
@@ -1173,8 +1241,9 @@ These keys get translated values in both locales:
       - a null scope gives `unknown`;
       - an `installed` map without Aliyun for vpc gives `not_collected`;
       - `providers: ['gcp']` has no aws or aliyun keys.
-    - `familyListLink`, for every family: the path and seed state are set
-      and there is no query.
+    - `familyListLink`, for every family: the path and
+      `query.overview_provider` are set, and the resolved href contains
+      `overview_provider=<p>`.
     - `regionBreakdown`: 12 regions plus global give 10 rows, `other` and
       `global`, with deterministic ties.
     - `kpis`:
@@ -1190,8 +1259,10 @@ These keys get translated values in both locales:
 
   Expected: FAIL.
 - [ ] **Step 4: Implement** the seed, fixture, types, client, `main.ts` and
-  model, then run the Step 3 commands. Expected: PASS. This is the
-  model/menu green boundary.
+  model, plus a minimal resolvable `Overview.vue` (an empty card), so that
+  the router test's real view glob keeps the `/assets/overview` route
+  (`dynamic-routes.ts:17-22`). Run the Step 3 commands. Expected: PASS.
+  This is the model/menu green boundary.
 - [ ] **Step 5: Write failing page tests** (`Overview.test.ts`, mocked API
   and scope, real messages, each locale). Every case asserts the rendered
   text.
@@ -1213,17 +1284,21 @@ These keys get translated values in both locales:
     - a pending scope sends no request;
     - a scope error shows one retry, which refreshes the scope, then
       requests the overview;
+    - after a successful scope lookup, a rejected base request shows one
+      error with one retry and no tiles from earlier data; the retry
+      refreshes the scope once and fetches the overview once, successfully;
     - `has_read_grant: false` gives the no-scope state with no request;
     - an identity swap with the same codes drops results.
   - **Content:**
     - **Grid and zeros:** a GCP-only grid; zero versus outside-scope
       cells; and `not_collected` from an injected `installed` map.
     - **Tag gaps:** the table renders.
-    - **Recording off:** the recording-disabled notice appears.
+    - **Recording off:** the recording-disabled notice appears for a
+      resource-only reader too, independently of the sync card.
     - **Links:**
       - "All changes" has the exact window and provider;
       - Run cells appear only with `sync`;
-      - cell links carry the seed state.
+      - cell links carry `overview_provider`.
 - [ ] **Step 6: Implement** `Overview.vue` and the keys, then run
   `bun x vitest run src/views/assets/overview` and the per-task gate (web
   and backend). Expected: PASS.
@@ -1257,8 +1332,12 @@ the "figures are read separately" notice.
   - New method:
     `func (s *Service) Family(ctx context.Context, family string, q Query) (*FamilyResponse, error)`.
   - A constant `countsMode = "inline"` is set to `"separate"` by this task.
+  - In separate mode, the base `Get` never calls `OverviewCountsTx` or
+    `OverviewFamilyCountsTx`.
 - **Web:**
-  - Add the client method `getFamily(family, params)`.
+  - Add the client method `getFamily(family, params, signal?: AbortSignal)`.
+    The signal is passed to axios (`{ signal }`), so an abort cancels the
+    transport, not only the result.
   - When `counts_mode === 'separate'`, `Overview.vue` requests every
     installed family whose policy family is in scope, in parallel.
   - Each family has its own state (`as_of`, error, retry) and an
@@ -1266,16 +1345,26 @@ the "figures are read separately" notice.
   - On a scope, provider, identity or permission change, or unmount, every
     controller is aborted and late completions are ignored.
   - Retry re-requests only that family.
-  - KPI "visible assets" and the tag-unknown total render "—" until every
-    requested family has succeeded. A partial sum is never shown.
+  - KPI "visible assets", the tag-unknown total and the region breakdown
+    render "—" until every requested family has succeeded. A partial sum is
+    never shown.
+  - Grid cells of pending or failed families have their own states
+    (`loading`, `failed`), distinct from a successful zero.
   - The page shows `assets.overview.read_separately`.
 
 - [ ] **Step 1: Write failing backend tests**
   - `TestOverviewFamilyEqualities` (dbtest, `overview_test`): for every
-    matrix case, family and provider, the family response equals the
-    inline `OverviewCountsTx` rows of that family.
-  - `TestOverviewSeparateBase`: the base response has `counts_mode`
-    `separate` with null arrays.
+    matrix case, family and provider:
+    - the family response's counts and gaps equal independent plain-SQL
+      expected rows;
+    - on a stable fixture, the union of the family responses equals the
+      inline `OverviewCountsTx` result.
+  - `TestOverviewSeparateBase`:
+    - the base response has `counts_mode` `separate` and null arrays;
+    - a recording `Deps.Counts` sees zero calls, and no family-table scan is
+      captured;
+    - the Task 3 snapshot barrier (on `Deps.Accounts`) still fires.
+  - Task 3's route and request-set assertions branch on `counts_mode`.
   - Validation: `40002` for `family=eip`, `provider=`, and `provider=azure`.
   - Access: `403` without resource read.
   - The schema test covers the new path, enums and `x-nullable` arrays.
@@ -1285,18 +1374,21 @@ the "figures are read separately" notice.
   - Different `as_of` values are shown per family.
   - One failing family shows its retry while the others render.
   - Retry calls only that family.
-  - A provider, identity or permission change aborts every controller and
-    ignores late resolutions.
+  - A provider, identity or permission change, or a scope-only refresh,
+    aborts every controller; the fake transport observes `signal.aborted`,
+    and late resolutions are ignored.
+  - Pending, failed and successful-zero cells render distinct states.
   - Unmount aborts.
   - The `read_separately` text renders in both locales.
   - The totals show "—" until all requested families succeed.
 - [ ] **Step 3: Implement**, then run `make swag`, the schema test and
   `make swagger-diff`.
 - [ ] **Step 4: Measure.** Extend Task 4's harness:
-  - time the base call and the concurrent completion of all family calls
-    (wall time from first send to last completion) through the production
-    services;
-  - use 30 samples and the same scopes, populated assertions and budgets;
+  - time from base dispatch to the last concurrent family completion,
+    through the production services;
+  - use 30 samples, the same scopes, populated assertions and both original
+    budgets (5k ≤ 300 ms, 50k ≤ 1.5 s);
+  - the final plain run must PASS on this variant;
   - record per-family plans.
 
   Record the results in `inventory.md` as the measured variant.
@@ -1320,6 +1412,10 @@ the "figures are read separately" notice.
     the landing path per base, the active tab, the selected menu, visible
     cards and the exact endpoint set.
 - **Fake client.** It returns populated data:
+  - non-empty instance pages, so the empty-list sync-runs probe
+    (`use-asset-list.ts:87-95`) does not fire; where a case keeps the list
+    empty, its expected set includes that probe exactly when
+    `canOpenSection(syncRunsSection)` holds;
   - an overview with a sync summary and items, with and without `sync`;
   - changes with run-linked rows;
   - a timeline with coverage.
@@ -1342,27 +1438,36 @@ the "figures are read separately" notice.
       default rules.
     - **`/assets/overview`:**
       - the menu is selected;
-      - the request set is exactly `/assets/scope` and `/assets/overview`;
-      - the sync card, Run links and recording-disabled copy are present
-        exactly for the roles that hold both codes.
+      - the request set is exactly `/assets/scope` and `/assets/overview`
+        (inline), or those plus the eligible
+        `/assets/overview/families/<f>` calls (separate); on a scope with
+        `has_read_grant: false`, only `/assets/scope`;
+      - the sync card and eligible Run links are present exactly for the
+        roles that hold both codes;
+      - the recording-disabled copy is present whenever recording is off,
+        for every role that opens the page, resource-only included.
     - **`/assets/inventory`:**
       - it settles on `/compute`, with five tabs and Compute active (not
         the first tab);
-      - the request set is `/assets/scope` and `/assets/instances`.
+      - the request set is `/assets/scope` and `/assets/instances`, plus
+        `/assets/cloud-accounts` for roles that hold `assets:account:read`
+        (account choices, `use-asset-filters.ts:148-166`).
     - **Network landing per configured scope:**
       - `['firewall']` lands on firewalls;
       - all families land on vpcs;
       - `['instance']` lands on vpcs with no `/assets/vpcs` request;
-      - `has_read_grant: false` stays on the bare path.
+      - `has_read_grant: false` lands on `/network/vpcs` with the no-scope
+        hint and no list call.
     - **Every network type URL and every legacy mapping:** each settles on
       its target with query and hash kept.
     - **Changes and a detail History tab:**
       - with a whole grant and both codes, Run links and coverage are shown;
       - with a partial grant, or resource read only, both are absent;
-      - recording off shows the recording-disabled copy;
+      - recording off shows the recording-disabled copy for resource-only
+        readers too;
       - a missing scope shows the no-scope state.
-    - **Saved page state:** a filter set on `/network/vpcs` survives a
-      visit to `/compute` and back.
+    - **Saved page state:** a filter and an explicit non-first page set on
+      `/network/vpcs` both survive a visit to `/compute` and back.
     - **No unauthorised request:** every recorded request satisfies
       `permitted(url, codes)`.
 - [ ] **Step 2: Run** the tests and confirm they fail.
@@ -1413,8 +1518,9 @@ the "figures are read separately" notice.
       no-grant states;
     - each type keeps its own state;
     - the subnet list;
-    - the history-state provider handoff from Overview (no URL change, not
-      re-applied on Back).
+    - the one-shot `overview_provider` handoff from Overview (consumed
+      before the first load, removed by replace, never re-applied on Back,
+      and works in a new tab).
   - **Overview:**
     - `?provider` lives in the URL and nothing is retained;
     - the page clears on scope, identity or provider change, and those
@@ -1435,8 +1541,15 @@ the "figures are read separately" notice.
     - the firewall-only network landing;
     - legacy bookmarks;
     - direct reload of every new path on the embedded server;
-    - real-browser header widths at 800, 1000 and 1440 px in both
-      languages, with the sidebar expanded and collapsed;
+    - a real browser at **viewport** widths of 800, 1000 and 1440 px, in
+      both languages:
+      - toggle the sidebar, resize the window, switch language, expand the
+        search box and change the Network type;
+      - after each step, the settled active tab lies fully inside the strip,
+        and the element at its centre (`document.elementFromPoint`) is that
+        tab's link before it is clicked;
+      - scroll the strip manually and check it stays put until the next
+        layout change;
     - `optimus seed` on an upgraded database, and the collision refusal.
   - Record these separately from CI evidence.
 - [ ] **Step 5: Final gates.** All must pass:
@@ -1468,7 +1581,7 @@ Codex review `tmp/specs/codex-p2-pr2-plan-review.md` (r1):
 | I5 | Adopted: real-mount route suite with exact values, hidden-row invariance, item-sync gate, binding and logger wiring |
 | I6 | Adopted: corrected per-scope expectations, parameterized seed preserving PR 1, statement inventory and typed replay |
 | I7 | Adopted: `provideAssetsScopeState` with status, retry and refresh; explicit pending, failed, no-grant and excluded states; list-seam access checks |
-| I8 | Adopted-modified: the handoff uses a history-state marker instead of a query, so public query and hash are never stripped; one-hop counting after bootstrap |
+| I8 | Adopted-modified in r1 (history-state marker); superseded by R2-1 below |
 | I9 | Adopted: independent per-role expectations × two real locales with populated fixtures and endpoint sets; shell tests gain the new URLs |
 | I10 | Adopted: labels in Task 6; both seed assertions; external test packages; swag before the schema test; green boundaries inside Tasks 6 and 7 |
 | M1 | Adopted: aliases, explicit provider rank, string capability, `OfferedKind`, gap aggregation and JSON tests |
@@ -1476,3 +1589,17 @@ Codex review `tmp/specs/codex-p2-pr2-plan-review.md` (r1):
 | M3 | Adopted: provider-restricted grid, `unknown` cell state, singular wording, no 0/0, recording notice |
 | M4 | Adopted-modified: synthetic geometry at 800/1000/1440 px in Vitest plus a manual real-browser checklist item; the repo has no browser test runner (Vitest/jsdom only) |
 | M5 | Adopted: literal pathspecs; cache and temp exports before every Go command |
+
+Codex review `tmp/specs/codex-p2-pr2-plan-review-r2.md` (r2):
+
+| Item | Resolution |
+|---|---|
+| R2-1 | Adopted (reverses the r1 I8 modification): a dedicated one-shot `overview_provider` URL field, consumed through `useAssetFilters({ seedProvider })` before the account watcher and first load, removing only that field; new-tab, same-path, Back/Forward and reload tests; hop counting through `beforeEach` legacy-record matches instead of `afterEach` |
+| R2-2 | Adopted: `Deps.Counts` gains the single-family method; the separate base makes zero counts calls; the snapshot barrier moves to `Deps.Accounts`; independent per-family expectations; variant-branched request sets; summary SQL only with both codes and a non-FALSE whole predicate; tuned inline miss = recorded decision; final PASS on the chosen variant, measured to the last family completion; `AbortSignal` passed to axios, plus scope-only refresh; pending/failed cells and withheld regional totals |
+| R2-3 | Adopted: a fixed instant `T` is seeded and committed before a subsequent snapshot; both endpoints and both outside rows; histogram deltas; the denominator change comes from a new account under an existing all-account grant; re-resolution tested over HTTP; same `tx` everywhere and `asOf` only where taken; the handler depends on an interface |
+| R2-4 | Adopted: clock-derived fields (`as_of`, window, `retention_horizon`, `summary.as_of`) are checked per response before stable fields are compared; real all-account principal over HTTP, `System()` at the service only |
+| R2-5 | Adopted: the `first_seen` modulus stays `live + histDeleted − 1` (139,999 at 50k); updated rows use live IDs only; joins checked at both sizes |
+| R2-6 | Adopted: no-eligible-family and no-grant land on `/network/vpcs` per spec; recording-disabled shown for resource-only readers; `/assets/cloud-accounts` and the runs probe accounted for; denial and separate-mode endpoint sets; non-first page restored |
+| R2-7 | Adopted: a minimal resolvable `Overview.vue` in Task 7 Step 4 |
+| m1 | Adopted: a synthetic 600 px case below the search collapse; the manual check uses viewport widths, interactions, settled bounds and an `elementFromPoint` hit test |
+| m2 | Adopted: base-request failure and retry test after a successful scope lookup |
