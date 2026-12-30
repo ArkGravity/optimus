@@ -68,7 +68,7 @@ it('replaces the page name with readable section tabs and navigates between them
   const tabs = wrapper.findAll('.section-tab')
   expect(tabs.map(tab => tab.text())).toEqual([
     'menu.assets.vpcs', 'menu.assets.firewalls',
-    'menu.assets.instances', 'menu.assets.databases', 'menu.assets.search',
+    'menu.assets.instances', 'menu.assets.databases', 'menu.assets.search', 'menu.assets.changes',
   ])
   expect(wrapper.findAll('[aria-current="page"]').map(tab => tab.text())).toEqual(['menu.assets.vpcs'])
   await tabs[1]!.trigger('click')
@@ -80,7 +80,7 @@ it('replaces the page name with readable section tabs and navigates between them
 
 it('keeps the family tab active on asset detail pages and hides unreadable sections', async () => {
   const { wrapper } = await mountAt('/assets/instances/i-123', ['assets:resource:read'])
-  expect(wrapper.findAll('.section-tab')).toHaveLength(5)
+  expect(wrapper.findAll('.section-tab')).toHaveLength(6)
   expect(wrapper.get('[aria-current="page"]').text()).toBe('menu.assets.instances')
   wrapper.unmount()
 })
@@ -101,7 +101,7 @@ it('highlights the Inventory VPC tab on a subnet detail in the real route table'
   expect(router.currentRoute.value.name).toBe('assets.subnets.detail')
   const wrapper = mount(AppHeader, { global: { plugins: [pinia, router], directives: { permission: permissionDirective }, mocks: { $t: (key: string) => key } } })
   await flushPromises()
-  expect(wrapper.findAll('.section-tab')).toHaveLength(5)
+  expect(wrapper.findAll('.section-tab')).toHaveLength(6)
   expect(wrapper.findAll('[aria-current="page"]').map(tab => tab.text())).toEqual(['menu.assets.vpcs'])
   wrapper.unmount()
 })

@@ -20,6 +20,7 @@ export const inventorySections = [
   { key: 'databases', label: 'menu.assets.databases', permissions: ['assets:resource:read'] },
   // Appended after the family sections so /assets/inventory keeps its default landing.
   { key: 'search', label: 'menu.assets.search', permissions: ['assets:resource:read'] },
+  { key: 'changes', label: 'menu.assets.changes', permissions: ['assets:resource:read'] },
 ] as const
 
 // Sync Center: cloud accounts, their sync rounds and the individual runs.

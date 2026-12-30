@@ -58,6 +58,14 @@ describe('static asset routes', () => {
     expect(route.meta.permissionsAny).toEqual(['assets:resource:read'])
     expect(route.meta.assetsSection).toBe('search')
   })
+  it('gates the inventory changes section with resource read and keeps the vpcs landing', () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })
+    const route = router.resolve('/assets/inventory/changes')
+    expect(route.name).toBe('assets.inventory.changes')
+    expect(route.meta.permissionsAny).toEqual(['assets:resource:read'])
+    expect(route.meta.assetsSection).toBe('changes')
+    expect(router.resolve('/assets/inventory/vpcs').meta.assetsSection).toBe('vpcs')
+  })
   it('resolves encoded server keys and legacy numeric IDs under each resource menu', () => {
     const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })
     for (const [path, family] of [['instances', 'instance'], ['vpcs', 'vpc'], ['databases', 'database'], ['firewalls', 'firewall']]) {

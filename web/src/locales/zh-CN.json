@@ -904,7 +904,22 @@
         "change": "变更内容",
         "evidence_source": "依据 / 来源",
         "run": "同步运行"
-      }
+      },
+      "filters": {
+        "window": "时间范围",
+        "family": "资源类别",
+        "kind": "变更类型",
+        "source": "来源",
+        "field": "变更字段"
+      },
+      "family": {
+        "instance": "实例",
+        "vpc": "VPC",
+        "subnet": "子网",
+        "firewall": "防火墙",
+        "database": "数据库"
+      },
+      "page_size": "每页条数"
     },
     "subnet": {
       "detail": "子网详情",

@@ -904,7 +904,22 @@
         "change": "Change",
         "evidence_source": "Evidence / Source",
         "run": "Run"
-      }
+      },
+      "filters": {
+        "window": "Time window",
+        "family": "Family",
+        "kind": "Kinds",
+        "source": "Source",
+        "field": "Changed field"
+      },
+      "family": {
+        "instance": "Instance",
+        "vpc": "VPC",
+        "subnet": "Subnet",
+        "firewall": "Firewall",
+        "database": "Database"
+      },
+      "page_size": "Page size"
     },
     "subnet": {
       "detail": "Subnet details",

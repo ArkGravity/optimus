@@ -109,7 +109,7 @@ func assetPagePaths() []string {
 		"/assets/inventory",
 		"/assets/inventory/accounts", "/assets/inventory/vpcs", "/assets/inventory/firewalls",
 		"/assets/inventory/instances", "/assets/inventory/databases", "/assets/inventory/sync-runs",
-		"/assets/inventory/search",
+		"/assets/inventory/search", "/assets/inventory/changes",
 		"/assets/cloud-accounts", "/assets/vpcs", "/assets/firewalls",
 		"/assets/instances", "/assets/databases", "/assets/sync-runs",
 		"/assets/security-groups",
@@ -133,7 +133,7 @@ func TestKnownAssetsPage(t *testing.T) {
 		"/assets/sync": true, "/assets/sync/accounts": true, "/assets/sync/rounds": true, "/assets/sync/runs": true,
 		"/assets/sync/x": false, "/assets/sync/runs/1": false, "/assets/sync/rounds/7": false, "/assets/sync/accounts/extra": false,
 		// Inventory sections and legacy deep links stay valid.
-		"/assets/inventory/search": true, "/assets/inventory/accounts": true,
+		"/assets/inventory/search": true, "/assets/inventory/accounts": true, "/assets/inventory/changes": true,
 		"/assets/cloud-accounts": true, "/assets/sync-runs": true,
 	} {
 		t.Run(p, func(t *testing.T) {
@@ -217,6 +217,7 @@ func TestUnknownAssetsPathsRemainNotFound(t *testing.T) {
 		"/assets/instances/42.js", "/assets/instances/42.js.map",
 		"/assets/instances/42/extra", "/assets/instances/gcp:instance:42/index.js",
 		"/assets/inventory/nope", "/assets/inventory/accounts/extra", "/assets/inventory/search/extra", "/assets/inventory/aws:instance:1",
+		"/assets/inventory/changes/extra",
 		"/assets/sync/x", "/assets/sync/runs/1", "/assets/sync/accounts/extra",
 		"/assets/cloud-accounts/new", "/assets/cloud-accounts/42", "/assets/sync-runs/42",
 		"/assets/security-groups/42",

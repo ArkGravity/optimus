@@ -218,7 +218,15 @@ describe('shared asset details', () => {
     expect(push).toHaveBeenCalledWith('/assets/inventory/search?q=10.0.0.1&instance_page=2')
     wrapper.unmount()
   })
-  it.each(['https://evil.example/assets/inventory/search?q=x', '//evil.example/assets/inventory/search', '/\\evil.example/assets/inventory/search', '/assets/inventory/instances?q=x', 'javascript:alert(1)', 42])('falls back to the family list for a recorded source %s', async (from) => {
+  it('returns to the changes list that opened the detail', async () => {
+    routerHistory.state = { assetsSearchFrom: '/assets/inventory/changes?kind=updated' }
+    const { wrapper } = setup({ family: 'instance', assetKey: 'gcp:instance:42' })
+    await flushPromises()
+    await wrapper.get('[data-testid="asset-detail-back"]').trigger('click')
+    expect(push).toHaveBeenCalledWith('/assets/inventory/changes?kind=updated')
+    wrapper.unmount()
+  })
+  it.each(['https://evil.example/assets/inventory/search?q=x', '//evil.example/assets/inventory/search', '//evil/assets/inventory/changes', '/assets/inventory/changes/extra', '/\\evil.example/assets/inventory/search', '/assets/inventory/instances?q=x', 'javascript:alert(1)', 42])('falls back to the family list for a recorded source %s', async (from) => {
     routerHistory.state = { assetsSearchFrom: from }
     const { wrapper } = setup({ family: 'instance', assetKey: 'gcp:instance:42' })
     await flushPromises()

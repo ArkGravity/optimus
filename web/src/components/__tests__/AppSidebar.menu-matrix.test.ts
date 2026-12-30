@@ -12,6 +12,7 @@ import type { AxiosInstance } from 'axios'
 import type { MeApi } from '@/api/me'
 import type { MeMenuNode } from '@/types/api'
 import { makeAssetsAccountApi } from '@/api/assets/account'
+import { makeAssetsHistoryApi } from '@/api/assets/history'
 import { makeAssetsResourceApi } from '@/api/assets/resource'
 import { makeAssetsScopeApi } from '@/api/assets/scope'
 import { makeAssetsSearchApi } from '@/api/assets/search'
@@ -49,6 +50,11 @@ function fakeClient(requests: string[]) {
   const reply = (url: string) => {
     requests.push(url)
     if (url === '/assets/scope') return { data: { code: 0, data: { has_read_grant: true, families: ['database', 'firewall', 'instance', 'network'], can_create_account: false } } }
+    if (url === '/assets/changes') {
+      const window = { since: '2026-12-23T10:00:00.000000Z', until: '2026-12-30T10:00:00.000000Z' }
+      const history = { schema_installed_on: null, recording_enabled: true, retention_days: 0, retention_horizon: null }
+      return { data: { code: 0, data: { as_of: window.until, window, items: [], older_cursor: null, newer_cursor: null, history } } }
+    }
     return { data: { code: 0, data: { items: [], total: 0 } } }
   }
   return {
@@ -106,6 +112,7 @@ async function open(codes: string[], path: string) {
         assetsSyncApi: makeAssetsSyncApi(client),
         assetsScopeApi: makeAssetsScopeApi(client),
         assetsSearchApi: makeAssetsSearchApi(client),
+        assetsHistoryApi: makeAssetsHistoryApi(client),
         cloudKeyApi: makeCloudKeyApi(client),
       },
       // The account form drives a real a-form instance; it is not under test.
@@ -130,7 +137,7 @@ interface Case {
   sync: { section: string; tabs: string[] } | null
 }
 
-const inventoryTabs = ['menu.assets.vpcs', 'menu.assets.firewalls', 'menu.assets.instances', 'menu.assets.databases', 'menu.assets.search']
+const inventoryTabs = ['menu.assets.vpcs', 'menu.assets.firewalls', 'menu.assets.instances', 'menu.assets.databases', 'menu.assets.search', 'menu.assets.changes']
 const cases: Case[] = [
   { name: 'none', codes: [], sidebar: [], inventory: null, sync: null },
   { name: 'account only', codes: [ACCOUNT], sidebar: ['menu.assets.sync_center'], inventory: null, sync: { section: '/assets/cloud-accounts', tabs: [] } },

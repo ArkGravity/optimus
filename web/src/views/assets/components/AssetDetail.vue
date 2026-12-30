@@ -35,7 +35,7 @@ import { isBizError } from '@/utils/http-error'
 import DetailSections from './DetailSections.vue'
 import FirewallRules from './FirewallRules.vue'
 import VPCSubnets from './VPCSubnets.vue'
-import { searchReturnPath } from './detail-back'
+import { detailReturnPath } from './detail-back'
 import { detailSections, parseDetailKey, type DetailFamily, type DetailRecord } from './detail-fields'
 
 const listPathByFamily: Record<DetailFamily, string> = {
@@ -54,7 +54,7 @@ const { has } = usePermission()
 const canRead = computed(() => has('assets:resource:read'))
 const api = inject<AssetsResourceApi>('assetsResourceApi')!
 // Back returns to the search that opened this detail, else to the family list.
-function goBack() { void router.push(searchReturnPath(router.options?.history?.state) ?? listPathByFamily[props.family]) }
+function goBack() { void router.push(detailReturnPath(router.options?.history?.state) ?? listPathByFamily[props.family]) }
 const detail = shallowRef<DetailRecord>()
 const loading = ref(false)
 const error = ref('')
