@@ -9,7 +9,7 @@ describe('readChangesQuery', () => {
       since: '2026-12-23T10:00:00.123456Z', until: '2026-12-30T10:00:00.123456Z', provider: 'gcp', account_id: '7', family: 'instance',
       kind: 'updated,first_seen', source: 'sync', region: 'us-central1', field: 'status', cursor: 'MTIzLjQ1', direction: 'newer', size: '20',
     })).toEqual({
-      since: '2026-12-23T10:00:00.123456Z', until: '2026-12-30T10:00:00.123456Z', provider: 'gcp', account_id: 7, family: 'instance',
+      since: '2026-12-23T10:00:00.123456Z', until: '2026-12-30T10:00:00.123456Z', provider: 'gcp', account_id: '7', family: 'instance',
       kind: 'first_seen,updated', source: 'sync', region: 'us-central1', field: 'status', cursor: 'MTIzLjQ1', direction: 'newer', size: 20,
     })
   })
@@ -26,6 +26,16 @@ describe('readChangesQuery', () => {
     expect(readChangesQuery({ direction: 'newer' })).toEqual({})
   })
 
+  it('keeps every account ID the server accepts as its decimal string', () => {
+    // 16 digits: beyond the old 15-digit limit, still a safe integer.
+    expect(readChangesQuery({ account_id: '1000000000000000' })).toEqual({ account_id: '1000000000000000' })
+    // Beyond the safe integer range the digits are kept exactly.
+    expect(readChangesQuery({ account_id: '9223372036854775807' })).toEqual({ account_id: '9223372036854775807' })
+    for (const raw of ['9223372036854775808', '10000000000000000000', '07', '-1', '1e3', '1.0']) {
+      expect(readChangesQuery({ account_id: raw }), raw).toEqual({})
+    }
+  })
+
   it('never offers account_deleted', () => {
     expect(uiKinds).not.toContain('account_deleted')
     expect(fieldsFor('instance')).toEqual(['addresses', 'status'])
@@ -40,7 +50,7 @@ describe('writeFilters', () => {
     [{ region: 'eu-west-1' }],
     [{ kind: 'updated' }],
     [{ source: 'scope_change' as const }],
-    [{ account_id: 9 }],
+    [{ account_id: '9' }],
     [{ since: '2026-12-01T00:00:00Z', until: '2026-12-02T00:00:00Z' }],
     [{ size: 100 }],
   ])('drops both cursor fields for %o', (patch) => {

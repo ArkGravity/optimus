@@ -851,6 +851,7 @@
         "list": "No recorded changes match these filters in this window",
         "page": "No recorded changes on this page; its entries may have been pruned since the previous page. Return to the first page to continue."
       },
+      "account_invalid": "Enter an account ID from 1 to 9223372036854775807",
       "run_pruned": "This run is not available",
       "deleted": "Deleted",
       "kind": {

@@ -127,7 +127,9 @@ Assets / 资产管理 has two built-in sidebar children:
   `account_deleted` or `account_delete`; `field` is enabled only for a
   family with Projection v1 fields. Account readers pick the account from
   a selector, a resource-only reader types an account ID and no accounts
-  request is sent. Asset cells link to the family detail with the list's
+  request is sent. A typed ID stays a decimal string from the input to the
+  URL and the request (1 to 9223372036854775807, never rounded); anything
+  else shows an error and leaves the filter unchanged. Asset cells link to the family detail with the list's
   location in `assetsSearchFrom`, so the detail's Back returns to the same
   window, filters and page; deleted assets keep the link and a "Deleted"
   tag. The Run cell (only when the row carries `sync`) links to

@@ -23,12 +23,12 @@
         </span>
         <span class="changes-control">
           <a-select
-            v-if="canReadAccounts" data-testid="changes-account" :value="state.account_id"
+            v-if="canReadAccounts" data-testid="changes-account" :value="selectedAccount"
             :options="accountOptions" :loading="loadingAccounts" allow-clear show-search option-filter-prop="label"
             :placeholder="t('assets.account.title')" :aria-label="t('assets.account.title')" @change="setAccount"
           />
           <a-input-number
-            v-else data-testid="changes-account-id" :value="state.account_id" :min="1" :precision="0"
+            v-else data-testid="changes-account-id" :value="state.account_id" string-mode :min="1" :precision="0"
             :placeholder="t('assets.filters.account_id')" :aria-label="t('assets.filters.account_id')" @change="setAccount"
           />
         </span>
@@ -64,6 +64,7 @@
           />
         </span>
       </div>
+      <p v-if="accountError" class="changes-range-error" data-testid="changes-account-error">{{ t('assets.changes.account_invalid') }}</p>
       <p v-if="rangeError" class="changes-range-error" data-testid="changes-range-error">{{ t(`assets.changes.window.${rangeError}`) }}</p>
     </a-card>
 
@@ -135,7 +136,7 @@ import { searchFromState } from '../components/detail-back'
 import ChangeDiff from '../components/ChangeDiff.vue'
 import HistoryFacts from '../components/HistoryFacts.vue'
 import {
-  canonicalWindowQuery, changeFamilies, fieldsFor, MAX_WINDOW_MS, presetWindow, readChangesQuery,
+  canonicalWindowQuery, changeFamilies, fieldsFor, isAccountID, MAX_WINDOW_MS, presetWindow, readChangesQuery,
   uiKinds, uiSources, windowPresets, writeFilters, type WindowPreset,
 } from './url-state'
 
@@ -209,9 +210,15 @@ function setProvider(value: Provider | undefined) {
   // Accounts belong to a provider: a provider change drops the account.
   setFilters(value === state.value.provider ? { provider: value } : { provider: value || undefined, account_id: undefined })
 }
+// Account IDs stay decimal strings from the input to the URL and the
+// request; the selector's IDs come from the API and are safe integers.
+const selectedAccount = computed(() => (state.value.account_id === undefined ? undefined : Number(state.value.account_id)))
+const accountError = ref(false)
 function setAccount(value: number | string | null | undefined) {
-  const id = value == null || value === '' ? undefined : Number(value)
-  setFilters({ account_id: id && Number.isSafeInteger(id) && id > 0 ? id : undefined })
+  const id = value == null ? '' : String(value).trim()
+  if (id !== '' && !isAccountID(id)) { accountError.value = true; return }
+  accountError.value = false
+  setFilters({ account_id: id || undefined })
 }
 function setFamily(value: ChangeFamily | undefined) { setFilters({ family: value || undefined }) }
 function setKinds(value: string[] | undefined) {
@@ -319,6 +326,7 @@ watch(requestKey, (key) => {
   if (key === settledKey) { settledKey = undefined; return }
   settledKey = undefined
   rangeError.value = undefined
+  accountError.value = false
   void load()
 }, { immediate: true })
 onBeforeUnmount(() => { alive = false; generation += 1 })

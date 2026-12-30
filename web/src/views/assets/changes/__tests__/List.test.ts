@@ -405,8 +405,38 @@ describe('changes list: window and filters', () => {
     wrapper.getComponent(InputNumber).vm.$emit('change', 7)
     await flushPromises()
     expect(router.currentRoute.value.query.account_id).toBe('7')
-    expect(sent(listChanges).at(-1)).toEqual({ ...frozen, account_id: 7 })
+    expect(sent(listChanges).at(-1)).toEqual({ ...frozen, account_id: '7' })
     expect(accountApi.list).not.toHaveBeenCalled()
+  })
+
+  it.each(['1000000000000000', '9223372036854775807'])('keeps the typed account ID %s from input to URL, request and reload', async (id) => {
+    const { wrapper, router, listChanges } = await setup({ query: frozen, permissions: ['assets:resource:read'] })
+    expect(wrapper.getComponent(InputNumber).props('stringMode')).toBe(true)
+    wrapper.getComponent(InputNumber).vm.$emit('change', id)
+    await flushPromises()
+    expect(router.currentRoute.value.query.account_id).toBe(id)
+    expect(sent(listChanges).at(-1)).toEqual({ ...frozen, account_id: id })
+    expect(wrapper.getComponent(InputNumber).props('value')).toBe(id)
+    const reloaded = await setup({ query: router.currentRoute.value.query as Record<string, string>, permissions: ['assets:resource:read'] })
+    expect(sent(reloaded.listChanges)).toEqual([{ ...frozen, account_id: id }])
+    expect(reloaded.wrapper.getComponent(InputNumber).props('value')).toBe(id)
+  })
+
+  it.each([
+    ['en-US', 'Enter an account ID from 1 to 9223372036854775807'],
+    ['zh-CN', '请输入 1 到 9223372036854775807 之间的云账号 ID'],
+  ] as const)('refuses an account ID the server cannot accept, visibly, in %s', async (locale, text) => {
+    const { wrapper, router, listChanges } = await setup({ query: { ...frozen, account_id: '7' }, permissions: ['assets:resource:read'], locale })
+    wrapper.getComponent(InputNumber).vm.$emit('change', '9223372036854775808')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="changes-account-error"]').text()).toBe(text)
+    expect(router.currentRoute.value.query.account_id).toBe('7')
+    expect(listChanges).toHaveBeenCalledTimes(1)
+    // Clearing the input removes the filter and the error.
+    wrapper.getComponent(InputNumber).vm.$emit('change', null)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="changes-account-error"]').exists()).toBe(false)
+    expect(router.currentRoute.value.query.account_id).toBeUndefined()
   })
 
   it('offers the account selector to account readers', async () => {

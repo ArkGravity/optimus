@@ -34,6 +34,14 @@ export function fieldsFor(family: ChangeFamily | undefined): string[] {
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/i
 const CURSOR = /^[A-Za-z0-9_-]{1,256}$/
 
+const MAX_INT64 = '9223372036854775807'
+
+// isAccountID accepts the decimal account IDs the server accepts, 1 to
+// MaxInt64, compared as digits so no value is rounded.
+export function isAccountID(value: string): boolean {
+  return /^[1-9]\d{0,18}$/.test(value) && (value.length < MAX_INT64.length || value <= MAX_INT64)
+}
+
 export function isInstant(value: string | undefined): value is string {
   return !!value && INSTANT.test(value) && !Number.isNaN(Date.parse(value))
 }
@@ -55,7 +63,7 @@ export function readChangesQuery(query: LocationQuery): ChangeListParams {
   const provider = text(query.provider)
   if (provider && providers.includes(provider as Provider)) out.provider = provider as Provider
   const account = text(query.account_id)
-  if (account && /^[1-9]\d{0,14}$/.test(account)) out.account_id = Number(account)
+  if (account && isAccountID(account)) out.account_id = account
   const family = text(query.family)
   if (family && changeFamilies.includes(family as ChangeFamily)) out.family = family as ChangeFamily
   const kinds = (text(query.kind) ?? '').split(',').map(kind => kind.trim())

@@ -19,7 +19,9 @@ export interface ChangeListParams {
   since?: string
   until?: string
   provider?: Provider
-  account_id?: number
+  // A decimal string from 1 to MaxInt64, sent digit for digit: IDs beyond
+  // JavaScript's safe integer range must not be rounded.
+  account_id?: string
   family?: ChangeFamily
   kind?: string
   source?: ChangeSource
