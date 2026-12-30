@@ -58,6 +58,11 @@ func TestHandlerListInvalidQueryUsesValidationEnvelope(t *testing.T) {
 		"/sync-runs?account_id=9223372036854775808",
 		"/sync-runs?resource_type=bucket",
 		"/sync-runs?started_after=not-a-date",
+		"/sync-runs?focus_run=0",
+		"/sync-runs?focus_run=-1",
+		"/sync-runs?focus_run=x",
+		"/sync-runs?focus_run=9223372036854775808",
+		"/sync-runs?focus_run=",
 	} {
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))

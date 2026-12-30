@@ -27,7 +27,7 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(code stri
 
 // List returns a page of asset synchronization runs.
 // @Summary  List sync runs
-// @Description Lists only runs of accounts the caller reads whole (every family, region, name and tag); runs of soft-deleted accounts are never listed. Each item carries the stored status and a state derived at the returned as_of: running|interrupted|success|failed|skipped (interrupted = running past its expiry, or failed with 43211). round_id keeps a visible planning head and its children; any other id, 0 included, yields an empty page.
+// @Description Lists only runs of accounts the caller reads whole (every family, region, name and tag); runs of soft-deleted accounts are never listed. Each item carries the stored status and a state derived at the returned as_of: running|interrupted|success|failed|skipped (interrupted = running past its expiry, or failed with 43211). round_id keeps a visible planning head and its children; any other id, 0 included, yields an empty page. page is the page returned. focus_run returns the page holding that run under the same scope, filters and order (started_at DESC, id DESC), ignoring the requested page, with focused=true; a run that is purged, out of scope, filtered out or in another round gives page 1 with focused=false. focused is present only when focus_run is given.
 // @Tags     assets
 // @Security BearerAuth
 // @Produce  json
@@ -39,6 +39,7 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(code stri
 // @Param    status        query string false "running|success|failed|skipped"
 // @Param    started_after query string false "inclusive RFC3339 lower bound"
 // @Param    round_id      query int    false "planning head id: the head and its children"
+// @Param    focus_run     query int    false "run id whose page to return (ignores page)" minimum(1)
 // @Param    page          query int    false "page" default(1)
 // @Param    size          query int    false "page size" default(20) maximum(200)
 // @Success  200 {object} response.Envelope{data=ListResponse}

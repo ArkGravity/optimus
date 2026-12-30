@@ -2,6 +2,7 @@ package runs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"testing"
@@ -23,7 +24,11 @@ func (r *stubListRepo) List(_ context.Context, _ scope.Grants, filter ListFilter
 	if r.err != nil {
 		return nil, r.err
 	}
-	return &ListPage{Items: r.items, Total: r.total, AsOf: stubAsOf}, nil
+	page := &ListPage{Items: r.items, Total: r.total, AsOf: stubAsOf, Page: filter.Page}
+	if filter.HasFocus {
+		page.Page, page.Focused = 1, ptr(false)
+	}
+	return page, nil
 }
 
 var stubAsOf = time.Date(2026, 12, 25, 8, 0, 0, 0, time.UTC)
@@ -136,6 +141,55 @@ func TestServiceListMapsRepositoryError(t *testing.T) {
 	}
 	if biz.Message != "database operation failed" || biz.MessageKey != "common.database_error" {
 		t.Fatalf("unsafe database error mapping: %#v", biz)
+	}
+}
+
+func TestFocusRunValidation(t *testing.T) {
+	for _, value := range []string{"0", "-1", "x", "9223372036854775808", ""} {
+		t.Run(value, func(t *testing.T) {
+			repo := &stubListRepo{}
+			_, err := NewService(repo).List(context.Background(), ListQuery{FocusRun: ptr(value)})
+			var biz *apperr.BizError
+			if !errors.As(err, &biz) || biz.Code != apperr.CodeValidation || biz.MessageKey != "common.validation" {
+				t.Fatalf("focus_run=%q: %#v, want 40002", value, err)
+			}
+		})
+	}
+
+	repo := &stubListRepo{}
+	resp, err := NewService(repo).List(context.Background(), ListQuery{FocusRun: ptr("9223372036854775807"), Page: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !repo.filter.HasFocus || repo.filter.FocusRun != math.MaxInt64 || repo.filter.Page != 3 {
+		t.Fatalf("focus not passed: %+v", repo.filter)
+	}
+	if resp.Page != 1 || resp.Focused == nil || *resp.Focused {
+		t.Fatalf("focused response = page %d focused %v", resp.Page, resp.Focused)
+	}
+
+	// Without focus, page echoes the request and focused is absent.
+	repo = &stubListRepo{}
+	resp, err = NewService(repo).List(context.Background(), ListQuery{Page: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repo.filter.HasFocus || resp.Page != 3 || resp.Focused != nil {
+		t.Fatalf("unfocused: filter %+v page %d focused %v", repo.filter, resp.Page, resp.Focused)
+	}
+	raw, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["focused"]; ok {
+		t.Fatalf("focused must be absent without focus_run: %s", raw)
+	}
+	if fields["page"] != float64(3) {
+		t.Fatalf("page = %v, want 3", fields["page"])
 	}
 }
 

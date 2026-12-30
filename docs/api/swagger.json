@@ -3676,7 +3676,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Lists only runs of accounts the caller reads whole (every family, region, name and tag); runs of soft-deleted accounts are never listed. Each item carries the stored status and a state derived at the returned as_of: running|interrupted|success|failed|skipped (interrupted = running past its expiry, or failed with 43211). round_id keeps a visible planning head and its children; any other id, 0 included, yields an empty page.",
+                "description": "Lists only runs of accounts the caller reads whole (every family, region, name and tag); runs of soft-deleted accounts are never listed. Each item carries the stored status and a state derived at the returned as_of: running|interrupted|success|failed|skipped (interrupted = running past its expiry, or failed with 43211). round_id keeps a visible planning head and its children; any other id, 0 included, yields an empty page. page is the page returned. focus_run returns the page holding that run under the same scope, filters and order (started_at DESC, id DESC), ignoring the requested page, with focused=true; a run that is purged, out of scope, filtered out or in another round gives page 1 with focused=false. focused is present only when focus_run is given.",
                 "produces": [
                     "application/json"
                 ],
@@ -3731,6 +3731,13 @@
                         "type": "integer",
                         "description": "planning head id: the head and its children",
                         "name": "round_id",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "run id whose page to return (ignores page)",
+                        "name": "focus_run",
                         "in": "query"
                     },
                     {
@@ -11782,11 +11789,18 @@
                 "as_of": {
                     "type": "string"
                 },
+                "focused": {
+                    "type": "boolean",
+                    "x-nullable": true
+                },
                 "items": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/internal_modules_assets_sync_runs.Summary"
                     }
+                },
+                "page": {
+                    "type": "integer"
                 },
                 "total": {
                     "type": "integer"

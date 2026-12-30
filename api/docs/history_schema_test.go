@@ -265,6 +265,38 @@ func TestSwaggerSubnetSchema(t *testing.T) {
 	require.Equal(t, []string{"unavailable"}, parent.Properties["status"].Enum)
 }
 
+const runsDef = "internal_modules_assets_sync_runs."
+
+// TestSwaggerRunFocusSchema pins the sync-runs focus parameter and the page
+// and focused response fields (Task 6).
+func TestSwaggerRunFocusSchema(t *testing.T) {
+	doc := loadSwagger(t)
+	op, ok := doc.Paths["/assets/sync-runs"]["get"]
+	require.True(t, ok, "/assets/sync-runs is documented")
+	byName := map[string]swaggerParam{}
+	for _, p := range op.Parameters {
+		byName[p.Name] = p
+	}
+	focus, ok := byName["focus_run"]
+	require.True(t, ok, "focus_run is documented")
+	require.Equal(t, "query", focus.In)
+	require.Equal(t, "integer", focus.Type)
+	require.NotNil(t, focus.Minimum)
+	require.EqualValues(t, 1, *focus.Minimum)
+	require.Contains(t, byName, "page")
+	require.Contains(t, byName, "round_id")
+
+	resp, ok := doc.Definitions[runsDef+"ListResponse"]
+	require.True(t, ok)
+	require.Equal(t, "integer", resp.Properties["page"].Type)
+	require.False(t, resp.Properties["page"].Nullable, "page is always present")
+	require.Equal(t, "boolean", resp.Properties["focused"].Type)
+	require.True(t, resp.Properties["focused"].Nullable, "focused is optional")
+	for _, prop := range []string{"items", "total", "as_of"} {
+		require.Contains(t, resp.Properties, prop)
+	}
+}
+
 func keys(m map[string]swaggerSchema) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
