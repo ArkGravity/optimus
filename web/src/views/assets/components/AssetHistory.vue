@@ -93,13 +93,19 @@ watch([() => props.family, () => props.assetKey, canRead], () => {
 }, { immediate: true, flush: 'sync' })
 onBeforeUnmount(() => { alive = false; generation += 1; timeline.value = undefined })
 
-// Instants are UTC; Date.parse is enough to order them against the baseline.
-const baselineMs = computed(() => {
+// Instants carry microseconds, which Date drops: order them as integer
+// microseconds (exact for every instant up to year 2255).
+function micros(at: string): number {
+  const match = /^(.*T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/i.exec(at)
+  if (!match) return Date.parse(at) * 1000
+  return Date.parse(`${match[1]}${match[3]}`) * 1000 + Number((match[2] ?? '').padEnd(6, '0').slice(0, 6))
+}
+const baselineMicros = computed(() => {
   const at = timeline.value?.coverage?.baseline_at
-  return at ? Date.parse(at) : undefined
+  return at ? micros(at) : undefined
 })
 function beforeBaseline(item: ChangeItem) {
-  return baselineMs.value !== undefined && Date.parse(item.observed_at) < baselineMs.value
+  return baselineMicros.value !== undefined && micros(item.observed_at) < baselineMicros.value
 }
 const hasRowsBeforeBaseline = computed(() => timeline.value?.items.some(beforeBaseline) ?? false)
 function customRow(record: ChangeItem) {

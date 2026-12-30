@@ -200,6 +200,21 @@ describe.each(['en-US', 'zh-CN'] as const)('asset history states (%s)', locale =
     expect(wrapper.get('[data-testid="history-facts"]').text()).not.toContain(caveat[locale])
   })
 
+  it('orders rows against the coverage start to the microsecond', async () => {
+    const at = '2026-12-20T00:00:00.123456Z'
+    const response = page([3, 2, 1], null, null, { coverage: coverage({ baseline_at: at }) })
+    response.items = [
+      item(3, { observed_at: '2026-12-20T00:00:00.123457Z' }),
+      item(2, { observed_at: at }),
+      item(1, { observed_at: '2026-12-20T00:00:00.123455Z' }),
+    ]
+    const wrapper = await render(response)
+    expect(wrapper.get('[data-row="1"]').attributes('data-before-baseline')).toBe('true')
+    expect(wrapper.get('[data-row="2"]').attributes('data-before-baseline')).toBeUndefined()
+    expect(wrapper.get('[data-row="3"]').attributes('data-before-baseline')).toBeUndefined()
+    expect(wrapper.get('[data-testid="history-caveat"]').text()).toBe(caveat[locale])
+  })
+
   it('shows no row caveat when every row is inside coverage', async () => {
     const wrapper = await render(page([2, 1], null, null))
     expect(wrapper.find('[data-testid="history-caveat"]').exists()).toBe(false)
