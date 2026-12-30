@@ -222,6 +222,9 @@ mapping is an error. A known unit without a database row gives
   no-whole-account early return.
 - `ListResponse` gains `page`, always present, and `focused`, present only
   when `focus_run` is requested.
+- Without `focus_run`, `page` echoes the validated requested page on both
+  paths, including the early return. Page 1 and `focused: false` replace
+  it only for an unavailable requested focus.
 - `round_id=0` semantics are unchanged.
 - The UI drops `focus_run` on a round, filter, page or size change.
 
@@ -428,10 +431,13 @@ func ParseTimelineQuery(q TimelineQuery) (TimelineParams, error) // size default
     - vpc, subnet, firewall: `nil`
   - `params_test.go`:
     - `TestCursorRoundTrip`: microsecond precision, ID up to MaxInt64,
-      URL-safe output with no `=`.
+      URL-safe output with no `=`. The pre-epoch tuple `"-1.5"`
+      (`1969-12-31T23:59:59.999999Z`, id 5) is valid and round-trips, and
+      so does the first microsecond of year 1 (`"-62135596800000000.5"`).
     - `TestDecodeCursorMalformed`: rejects `""`, `"!!"`, padded input, and
-      base64 of `"abc"`, `"1.0"`, `"-1.5"`, `"1.5.6"`,
-      `"1.9223372036854775808"` (MaxInt64+1) and micros beyond 9999-12-31.
+      base64 of `"abc"`, `"1.0"`, `"1.-5"`, `"1.5.6"`,
+      `"1.9223372036854775808"` (MaxInt64+1), `"-62135596800000001.5"`
+      (one microsecond before year 1) and micros beyond 9999-12-31.
     - `TestParseKinds`: `"updated,first_seen,updated"` gives
       `[first_seen updated]`. `"account_deleted"` is accepted. `"deleted"`,
       `"updated,,first_seen"` and `","` are errors.
@@ -547,7 +553,9 @@ func (r *Repo) ListChangesTx(ctx context.Context, tx *gorm.DB, g scope.Grants, a
     - all-accounts gives `TRUE`;
     - `System()` gives `TRUE`.
   - `assetstest_dbtest_test.go`: `TestAddAccountSameDB`, and
-    `TestInsertChangeRejectsInvalidShape` (an `updated` VPC row must fail).
+    `TestInsertChangeRejectsInvalidShape`: an `updated` row with an empty
+    `changed_fields` array (`'{}'`) fails on `ck_assets_changes_updated`.
+    The helper does not repair it.
   - `scope_dbtest_test.go`:
     - `TestChangeListEqualsOracle` runs over the grant matrix: none, one
       account, all accounts, regional, name glob, tag exact, tag present,
@@ -790,9 +798,19 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(string) g
   - `handler_test.go`: `TestHandlerOptionalLookup`. A failed lookup logs
     `assets.history.permission_lookup_failed` at warn level, passes
     `CallerCodes{}` and returns `200`. The lookup runs once per request.
-  - `routes_dbtest_test.go` uses the real `module.Wire` and `MountRoutes`
-    with a real `rbac.PermissionCache` and the JWT and active-user chain,
-    on the Task 2 world.
+  - `routes_dbtest_test.go` is in the external package `history_test`,
+    because it imports the composition module. It uses the real
+    `module.Wire` and `MountRoutes` with a real `rbac.PermissionCache` and
+    the JWT and active-user chain, on the Task 2 world.
+    - `TestRoutesParameterPresence` covers both the list and a timeline:
+      - an omitted `size` returns 50 or 20 items, and `size=0` is `400`
+        with `40002`;
+      - an omitted `account_id` means no filter, and `account_id=0` is
+        `400` with `40002`;
+      - `size=100` is OK and `size=101` is `40002`.
+    - `TestRoutesPreEpochCursorEmpty`: the cursor `"-1.5"`, encoded, is
+      outside the window. It returns `200` with empty `items` and both
+      cursors `null`.
     - `TestRoutesRequireResourceRead`: the list and all five timelines
       return `403` without `assets:resource:read`, and no history
       statement runs.
@@ -805,18 +823,23 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(string) g
       - fields that may be null (`sync`, `coverage`, `previous_observed_at`)
         appear as JSON `null`;
       - no audit row is written.
-    - `TestRoutesFailedLookupSuppressesFacts`: the data has sync rows and
-      a known unit. The optional lookup errors, so `sync` and `coverage`
-      are `null` and the status is `200`. The count of lookup calls is
-      separate from the mandatory middleware's.
+    - The optional-lookup failure case lives in the module test below, not
+      here.
     - `TestTimelineKeyParityWithDetail` (Review Focus 4), per family:
       - numeric and canonical keys resolve like the detail;
       - a wrong-family key and a malformed key return `400` with `40002`;
       - hidden and missing keys return byte-identical `40401` envelopes,
         and `/vpcs/<hidden>/changes` returns `40401`.
-  - `module/history_wire_dbtest_test.go`: `TestWireHistoryConfig`. With
-    `change_retention_days=45`, `history.retention_days` is 45. With
-    `change_records_enabled=false`, `recording_enabled` is false.
+  - `module/history_wire_dbtest_test.go` is in `package module`.
+    - `TestWireHistoryConfig`: with `change_retention_days=45`,
+      `history.retention_days` is 45. With
+      `change_records_enabled=false`, `recording_enabled` is false.
+    - `TestWireHistoryFailedLookupSuppressesFacts`: after mounting,
+      replace only the history handler's lookup with one that fails. The
+      mandatory middleware keeps the real cache. On populated data with
+      sync rows and a known unit, the response is `200` and `sync` and
+      `coverage` are `null`. The failing lookup's call count is asserted
+      separately from the middleware's.
 - [ ] **Step 2: Run** `go test -race -count=1 ./internal/modules/assets/history` and `go test -tags dbtest -race -count=1 ./internal/modules/assets/history ./internal/modules/assets/module -run 'TestRoutes|TestTimelineKeyParity|TestWireHistory'` → FAIL.
 - [ ] **Step 3: Implement.** The service flow:
   1. Parse the request.
@@ -889,7 +912,7 @@ func (s *Service) FindByKey(ctx context.Context, key string, includeDeleted bool
       others, `{"status":"unavailable"}`:
       - a VPC with the same `vpc_id` in **another region**;
       - an empty reference;
-      - a hidden VPC (no network grant on that account);
+      - a hidden VPC (a network grant whose name glob excludes the VPC);
       - an absent VPC;
       - a deleted VPC, for a live subnet and for a deleted one read by a
         whole reader;
@@ -898,9 +921,14 @@ func (s *Service) FindByKey(ctx context.Context, key string, includeDeleted bool
     - `TestSubnetDetailNotFoundParity`: a denied source subnet and a
       missing one return the same `40401` body. `aws:vpc:1` returns
       `40002`.
-  - `routes_dbtest_test.go`, `TestSubnetRoutes`: the real mounted routes
-    return `403` without resource read, and allowed and hidden rows behave
-    as above through HTTP.
+  - `routes_dbtest_test.go` (external package `subnet_test`),
+    `TestSubnetRoutes`: the real mounted routes return `403` without
+    resource read, and allowed and hidden rows behave as above through
+    HTTP. A subnet on an account without a network grant is itself hidden,
+    so it returns `40401`.
+  - `query` dbtest `TestFindSubnetParentNoNetworkGrant`: called directly
+    with a subnet row and grants lacking `network` on the parent's account,
+    the parent helper returns `ok == false` and no error.
   - `vpc/tag_status_test.go` uses the exported mapper and keeps its
     current assertions.
 - [ ] **Step 2: Run** `go test -tags dbtest -race -count=1 ./internal/modules/assets/subnet ./internal/modules/assets/query ./internal/modules/assets/vpc -run 'TestSubnet|TestTagEvidence'` → FAIL.
@@ -914,7 +942,7 @@ func (s *Service) FindByKey(ctx context.Context, key string, includeDeleted bool
 
 **Files:**
 - Modify: `sync/runs/dto.go`, `sync/runs/repo.go` (`List` early return and `list`), `sync/runs/service.go` (`validateListQuery`, response mapping), `sync/runs/handler.go` (annotation), generated Swagger, the Task 4 schema test (`focus_run`, `page`, `focused`)
-- Create: `sync/runs/focus_dbtest_test.go`, plus cases in `sync/runs/service_test.go`
+- Create: `sync/runs/focus_dbtest_test.go` (external package `runs_test`, so it can use `assetstest`, which imports `runs`), plus cases in `sync/runs/service_test.go`
 
 **Interfaces:**
 ```go
@@ -927,8 +955,11 @@ type ListResponse struct {
 }
 ```
 - Rule:
-  - The early return (no whole-account predicate) returns `Page = 1`, plus
-    `Focused = false` when focus was requested, with no run SQL.
+  - Both paths start the response with the validated requested page and
+    no `Focused`.
+  - The early return (no whole-account predicate) runs no run SQL. Only
+    when focus was requested does it override the response with
+    `Page = 1` and `Focused = false`.
   - Inside `list`, all statements derive from the same filtered base
     query. They are independent: the total, the target
     `(started_at, id) WHERE id = ?`, the ahead count
@@ -952,13 +983,18 @@ type ListResponse struct {
     round, a run filtered out by `status`, and a run of a deleted account
     each give `Page == 1`, `Focused == false` and the unfocused page-1
     items.
-  - `TestFocusRunLossOfLastGrant`: the early return gives `Page == 1` and
-    `Focused == false`. Captured statements contain no run SQL.
+  - `TestFocusRunLossOfLastGrant`: at `page=3` with focus, the early
+    return gives `Page == 1` and `Focused == false`.
+  - `TestEarlyReturnEchoesPage`: at `page=3` without focus, the early
+    return gives `Page == 3` and no `focused` key.
+  - In both early-return tests, captured statements contain no run SQL.
   - `TestFocusRunLossOfAWithBVisible`: focusing a run of A returns
     `Focused == false`, with B's page 1.
-  - `TestFocusHiddenEqualsMissing`: same caller, same filters and the same
-    injected clock (`Repo.clock`). Focusing a hidden run and a nonexistent
-    one returns JSON equal in every field except `as_of`.
+  - `TestFocusHiddenEqualsMissing`: same caller and filters, with
+    **terminal** rows only (`success`/`failed`, so no state depends on the
+    clock). Focusing a hidden run and a nonexistent one returns JSON equal
+    in every field except `as_of`. `Repo.clock` does not reach the list
+    transaction, so the test does not rely on it.
   - `TestRoundZeroPreserved`: `round_id=0` still returns an empty page.
   - `service_test.go`, `TestFocusRunValidation`: the four invalid values
     each give `40002`. Without focus, `page` echoes the request and
@@ -1353,10 +1389,24 @@ export function useListData<T, R extends ListResponse<T> = ListResponse<T>>(cont
 
   Report the denied cases (zero grants) and the empty cases separately.
   They never count as positive results.
-- [ ] **Step 4: Capture actual plans.** Capture the statements of one call
-  per case (`captureLogger`) and re-run each with `explainTx` inside
-  `repo.ReadTx`. Assert that the timeline statement uses
-  `idx_assets_changes_asset` on this analyzed data.
+- [ ] **Step 4: Capture actual plans.**
+  - Register a GORM callback (`Callback().Raw()` and `Query()` `After`)
+    that records `stmt.SQL.String()` and the **typed** `stmt.Vars` before
+    interpolation. Never use the logger's rendered SQL, which formats
+    `time.Time` to milliseconds.
+  - Keep only data statements that start with `SELECT` or `WITH`, following
+    `dataStatements` (`tests/perf/rounds_perf_dbtest_test.go:224-235`).
+    Drop `SELECT clock_timestamp()`, `SET LOCAL`, `SAVEPOINT` and
+    `RELEASE`.
+  - Replay each kept statement with its original typed arguments (window,
+    cursor tuple, `as_of`) inside `repo.ReadTx`, so the settings are
+    `REPEATABLE READ`, read-only and JIT off.
+  - Before taking the plan, run the replayed page statement plainly in
+    that transaction. Its IDs must equal the service result for a cursor
+    with a non-millisecond microsecond part (for example `.123456`).
+  - Then run `explainTx`. Assert that the timeline statement uses
+    `idx_assets_changes_asset` on this analyzed data.
+  - The timing budgets are unchanged.
 - [ ] **Step 5: Run both variants.** They write to distinct output
   directories:
   - `OPTIMUS_PERF=1 OPTIMUS_PERF_OUT=$PWD/tmp/perf/pr1-plain go test -tags dbtest -count=1 -timeout 2h ./tests/perf/ -run TestPerfHistory -v`. This run enforces the budgets.
