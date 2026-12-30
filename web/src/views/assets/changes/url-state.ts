@@ -119,15 +119,6 @@ export function presetWindow(preset: WindowPreset, at: string): { since: string;
   }
 }
 
-// presetOf names the preset a window matches, or custom. A URL without
-// bounds is the server's default window, the last 7 days.
-export function presetOf(window: { since?: string; until?: string }): WindowPreset | 'custom' {
-  if (!window.since && !window.until) return '7d'
-  if (!window.since || !window.until) return 'custom'
-  const span = Date.parse(window.until) - Date.parse(window.since)
-  return windowPresets.find(preset => presetSpan[preset] === span) ?? 'custom'
-}
-
 // canonicalWindowQuery returns the query with the server's echoed bounds
 // when the URL holds anything else (missing, offset or shortened values),
 // keeping every other field, the cursor included. It returns undefined when

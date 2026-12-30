@@ -888,7 +888,8 @@
         "7d": "Last 7 days",
         "31d": "Last 31 days",
         "custom": "Custom range",
-        "too_long": "The range cannot exceed 31 days"
+        "too_long": "The range cannot exceed 31 days",
+        "not_positive": "The end must be after the start"
       },
       "paging": {
         "newer": "Newer",

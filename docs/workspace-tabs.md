@@ -104,9 +104,14 @@ Assets / 资产管理 has two built-in sidebar children:
   window (`since`, `until`), `provider`, `account_id`, `family`, `kind`
   (canonical order), `source`, `region`, `field`, `size`, and the paging
   `cursor` and `direction`. Empty values are never written or sent. The
-  window offers the last 24 hours, 7 days or 31 days, counted back from the
-  server clock (the last `as_of` plus the elapsed client time), or a custom
-  range; a custom range over 31 days shows an error and sends nothing. The
+  range picker always shows the frozen bounds themselves (never a preset
+  label inferred from their span, so a historical or bookmarked window is
+  not presented as a recent one) and edits them as a custom range; a custom
+  range over 31 days or with the end not after the start shows an error and
+  sends nothing. The last 24 hours, 7 days and 31 days buttons are actions:
+  each click, including the one that produced the current window, counts
+  back from the server clock (the last `as_of` plus the elapsed client time)
+  and drops both cursor fields. The
   window is frozen: when a current response echoes bounds that differ from
   the URL (missing, preset or non-canonical), the URL is **replaced** once
   with the server's strings, without a second request, so reload, Back and

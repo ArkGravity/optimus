@@ -205,8 +205,6 @@ describe('changes list: history and reload', () => {
 describe('changes list: window and filters', () => {
   it('rejects a custom range longer than 31 days without a request', async () => {
     const { wrapper, router, listChanges } = await setup({ query: frozen })
-    select(wrapper, 'changes-window').vm.$emit('change', 'custom')
-    await flushPromises()
     wrapper.getComponent(RangePicker).vm.$emit('change', [dayjs('2026-11-01T00:00:00Z'), dayjs('2026-12-30T00:00:00Z')])
     await flushPromises()
     expect(wrapper.get('[data-testid="changes-range-error"]').text()).toBe('The range cannot exceed 31 days')
@@ -220,8 +218,6 @@ describe('changes list: window and filters', () => {
 
   it('rejects a long custom range in zh-CN too', async () => {
     const { wrapper } = await setup({ query: frozen, locale: 'zh-CN' })
-    select(wrapper, 'changes-window').vm.$emit('change', 'custom')
-    await flushPromises()
     wrapper.getComponent(RangePicker).vm.$emit('change', [dayjs('2026-11-01T00:00:00Z'), dayjs('2026-12-30T00:00:00Z')])
     await flushPromises()
     expect(wrapper.get('[data-testid="changes-range-error"]').text()).toBe('时间范围不能超过 31 天')
@@ -231,13 +227,73 @@ describe('changes list: window and filters', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-12-30T10:00:00.123Z'))
     const { wrapper, router } = await setup({ query: { ...frozen, cursor: 'C2', direction: 'older' } })
-    select(wrapper, 'changes-window').vm.$emit('change', '24h')
+    await wrapper.get('[data-testid="changes-window-24h"]').trigger('click')
     await flushPromises()
     const query = router.currentRoute.value.query
     expect(query.cursor).toBeUndefined()
     expect(query.direction).toBeUndefined()
     expect(Date.parse(query.until as string) - Date.parse(query.since as string)).toBe(24 * 3_600_000)
     expect(Math.abs(Date.parse(query.until as string) - Date.parse(AS_OF))).toBeLessThan(1000)
+  })
+
+  const shown = (wrapper: VueWrapper) => (wrapper.getComponent(RangePicker).props('value') as dayjs.Dayjs[] | undefined)?.map(value => value.toISOString())
+
+  it('shows the actual bounds of a historical custom range of exactly one day', async () => {
+    const { wrapper, router, listChanges } = await setup({ query: frozen })
+    expect(shown(wrapper)).toEqual(['2026-12-23T10:00:00.123Z', '2026-12-30T10:00:00.123Z'])
+    wrapper.getComponent(RangePicker).vm.$emit('change', [dayjs('2026-11-01T00:00:00Z'), dayjs('2026-11-02T00:00:00Z')])
+    await flushPromises()
+    const bounds = { since: '2026-11-01T00:00:00.000Z', until: '2026-11-02T00:00:00.000Z' }
+    expect(router.currentRoute.value.query).toEqual(bounds)
+    expect(sent(listChanges).at(-1)).toEqual(bounds)
+    // The control shows that day, not a "Last 24 hours" label.
+    expect(shown(wrapper)).toEqual([bounds.since, bounds.until])
+    expect(wrapper.text()).not.toContain('Custom range')
+  })
+
+  it('keeps showing and requesting the bookmarked bounds of an aged bookmark', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2027-01-05T10:00:00Z'))
+    const { wrapper, listChanges } = await setup({ query: frozen })
+    expect(sent(listChanges)).toEqual([{ ...frozen }])
+    expect(shown(wrapper)).toEqual(['2026-12-23T10:00:00.123Z', '2026-12-30T10:00:00.123Z'])
+  })
+
+  it('reapplies the same preset against the estimated server clock and drops the cursor', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-30T10:00:00.123Z'))
+    const { wrapper, router, listChanges } = await setup({ query: frozen })
+    await wrapper.get('[data-testid="changes-window-24h"]').trigger('click')
+    await flushPromises()
+    const first = { ...router.currentRoute.value.query }
+    expect(Date.parse(first.until as string) - Date.parse(first.since as string)).toBe(24 * 3_600_000)
+    await router.push({ path: changesPath, query: { ...first, cursor: 'C2', direction: 'older' } })
+    await flushPromises()
+    // An hour later the same preset counts back from the new server time.
+    vi.setSystemTime(new Date('2026-12-30T11:00:00.123Z'))
+    const calls = listChanges.mock.calls.length
+    await wrapper.get('[data-testid="changes-window-24h"]').trigger('click')
+    await flushPromises()
+    const again = router.currentRoute.value.query
+    expect(again.cursor).toBeUndefined()
+    expect(again.direction).toBeUndefined()
+    expect(Date.parse(again.until as string) - Date.parse(first.until as string)).toBe(3_600_000)
+    expect(Date.parse(again.until as string) - Date.parse(again.since as string)).toBe(24 * 3_600_000)
+    expect(listChanges.mock.calls.length).toBe(calls + 1)
+    expect(sent(listChanges).at(-1)).toEqual({ since: again.since, until: again.until })
+    expect(shown(wrapper)).toEqual([new Date(again.since as string).toISOString(), new Date(again.until as string).toISOString()])
+  })
+
+  it.each([
+    ['en-US', 'The end must be after the start'],
+    ['zh-CN', '结束时间必须晚于开始时间'],
+  ] as const)('refuses a nonpositive custom span with feedback in %s', async (locale, text) => {
+    const { wrapper, router, listChanges } = await setup({ query: frozen, locale })
+    wrapper.getComponent(RangePicker).vm.$emit('change', [dayjs('2026-12-01T00:00:00Z'), dayjs('2026-12-01T00:00:00Z')])
+    await flushPromises()
+    expect(wrapper.get('[data-testid="changes-range-error"]').text()).toBe(text)
+    expect(listChanges).toHaveBeenCalledTimes(1)
+    expect(router.currentRoute.value.query).toEqual(frozen)
   })
 
   it('pushes the returned cursors for Older and Newer and a filter change drops both', async () => {

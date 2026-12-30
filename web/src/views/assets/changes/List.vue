@@ -2,13 +2,15 @@
   <div class="changes-page">
     <a-card>
       <div class="changes-bar">
-        <span class="changes-control">
-          <a-select
-            data-testid="changes-window" :value="windowChoice" :options="windowOptions"
-            :aria-label="t('assets.changes.filters.window')" @change="setWindow"
-          />
+        <!-- The picker always shows the frozen bounds themselves; presets are
+             actions, never a label inferred from the span, so a historical
+             or bookmarked window is never presented as a recent one. -->
+        <span class="changes-window" role="group" :aria-label="t('assets.changes.filters.window')">
+          <a-button
+            v-for="preset in windowPresets" :key="preset" :data-testid="`changes-window-${preset}`" @click="setWindow(preset)"
+          >{{ t(`assets.changes.window.${preset}`) }}</a-button>
         </span>
-        <span v-if="showRange" class="changes-control changes-control--range">
+        <span class="changes-control changes-control--range">
           <a-range-picker
             :value="rangeValue" show-time :aria-label="t('assets.changes.window.custom')" @change="setRange"
           />
@@ -62,7 +64,7 @@
           />
         </span>
       </div>
-      <p v-if="rangeError" class="changes-range-error" data-testid="changes-range-error">{{ t('assets.changes.window.too_long') }}</p>
+      <p v-if="rangeError" class="changes-range-error" data-testid="changes-range-error">{{ t(`assets.changes.window.${rangeError}`) }}</p>
     </a-card>
 
     <!-- The facts panel carries the recording state, including "Recording is
@@ -133,7 +135,7 @@ import { searchFromState } from '../components/detail-back'
 import ChangeDiff from '../components/ChangeDiff.vue'
 import HistoryFacts from '../components/HistoryFacts.vue'
 import {
-  canonicalWindowQuery, changeFamilies, fieldsFor, MAX_WINDOW_MS, presetOf, presetWindow, readChangesQuery,
+  canonicalWindowQuery, changeFamilies, fieldsFor, MAX_WINDOW_MS, presetWindow, readChangesQuery,
   uiKinds, uiSources, windowPresets, writeFilters, type WindowPreset,
 } from './url-state'
 
@@ -168,19 +170,15 @@ const requestKey = computed(() => keyOf(state.value))
 // normalization.
 function setFilters(patch: Partial<ChangeListParams>) { void router.replace({ path: route.path, query: writeFilters(route.query, patch) }) }
 
-// Window choice. A preset counts back from the server's clock, estimated
-// from the last as_of, so the bounds stay within its accepted range.
+// Window. A preset counts back from the server's clock, estimated from the
+// last as_of, so the bounds stay within its accepted range; choosing one
+// again re-resolves it and drops the cursor. The picker shows the frozen
+// bounds and edits them as a custom range.
 let serverOffset = 0
-const customOpen = ref(false)
-const rangeError = ref(false)
-const windowChoice = computed(() => (customOpen.value ? 'custom' : presetOf(state.value)))
-const showRange = computed(() => windowChoice.value === 'custom')
-const windowOptions = computed(() => [...windowPresets, 'custom' as const].map(value => ({ value, label: t(`assets.changes.window.${value}`) })))
+const rangeError = ref<'too_long' | 'not_positive'>()
 const rangeValue = computed<[Dayjs, Dayjs] | undefined>(() => (state.value.since && state.value.until ? [dayjs(state.value.since), dayjs(state.value.until)] : undefined))
-function setWindow(value: WindowPreset | 'custom') {
-  rangeError.value = false
-  if (value === 'custom') { customOpen.value = true; return }
-  customOpen.value = false
+function setWindow(value: WindowPreset) {
+  rangeError.value = undefined
   setFilters(presetWindow(value, new Date(Date.now() + serverOffset).toISOString()))
 }
 function setRange(value: [Dayjs, Dayjs] | null | undefined) {
@@ -188,10 +186,11 @@ function setRange(value: [Dayjs, Dayjs] | null | undefined) {
   const since = value[0].toISOString()
   const until = value[1].toISOString()
   const span = Date.parse(until) - Date.parse(since)
-  // The server accepts at most 31 days; refuse longer ranges before asking.
-  if (span > MAX_WINDOW_MS) { rangeError.value = true; return }
-  rangeError.value = false
-  if (span <= 0) return
+  // The server accepts 0 < until − since ≤ 31 days; refuse anything else
+  // before asking.
+  if (span > MAX_WINDOW_MS) { rangeError.value = 'too_long'; return }
+  if (span <= 0) { rangeError.value = 'not_positive'; return }
+  rangeError.value = undefined
   setFilters({ since, until })
 }
 
@@ -319,8 +318,7 @@ watch(requestKey, (key) => {
   if (route.path !== CHANGES_PATH) return
   if (key === settledKey) { settledKey = undefined; return }
   settledKey = undefined
-  customOpen.value = false
-  rangeError.value = false
+  rangeError.value = undefined
   void load()
 }, { immediate: true })
 onBeforeUnmount(() => { alive = false; generation += 1 })
@@ -349,6 +347,7 @@ const columns = computed(() => [
 <style scoped>
 .changes-page { display: flex; flex-direction: column; gap: 12px; }
 .changes-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.changes-window { display: inline-flex; gap: 8px; }
 .changes-control { flex: 0 0 168px; width: 168px; }
 .changes-control--wide { flex-basis: 260px; width: 260px; }
 .changes-control--range { flex-basis: 380px; width: 380px; }

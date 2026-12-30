@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canonicalWindowQuery, fieldsFor, presetOf, presetWindow, readChangesQuery, uiKinds, windowPresets, writeFilters } from '../url-state'
+import { canonicalWindowQuery, fieldsFor, presetWindow, readChangesQuery, uiKinds, windowPresets, writeFilters } from '../url-state'
 
 const cursorQuery = { since: '2026-12-23T10:00:00.123456Z', until: '2026-12-30T10:00:00.123456Z', family: 'instance', field: 'status', cursor: 'MTIzLjQ1', direction: 'older' }
 
@@ -65,13 +65,6 @@ describe('presetWindow', () => {
     expect(presetWindow('24h', '2026-03-01T00:30:00Z')).toEqual({ since: '2026-02-28T00:30:00Z', until: '2026-03-01T00:30:00Z' })
     expect(presetWindow('31d', '2026-12-31T12:00:00.5+02:00')).toEqual({ since: '2026-11-30T10:00:00.5Z', until: '2026-12-31T10:00:00.5Z' })
     expect(windowPresets).toEqual(['24h', '7d', '31d'])
-  })
-
-  it('recognizes a preset span and anything else as custom', () => {
-    expect(presetOf({ since: '2026-12-23T10:00:00.123456Z', until: '2026-12-30T10:00:00.123456Z' })).toBe('7d')
-    expect(presetOf({ since: '2026-12-29T10:00:00Z', until: '2026-12-30T10:00:00Z' })).toBe('24h')
-    expect(presetOf({ since: '2026-12-20T10:00:00Z', until: '2026-12-30T10:00:00Z' })).toBe('custom')
-    expect(presetOf({})).toBe('7d')
   })
 })
 
