@@ -73,3 +73,19 @@ func sameJSON(a, b any) bool {
 	jb, errB := json.Marshal(b)
 	return errA == nil && errB == nil && string(ja) == string(jb)
 }
+
+// Fields returns the sorted Projection v1 field names of a family, or nil
+// for lifecycle-only families. It is derived from Project so the two never
+// disagree.
+func Fields(family string) []string {
+	p := Project(family, Raw{})
+	if p == nil {
+		return nil
+	}
+	names := make([]string, 0, len(p))
+	for name := range p {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}

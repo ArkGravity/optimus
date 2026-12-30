@@ -1,6 +1,7 @@
 package changes
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -142,4 +143,25 @@ func TestDiffStatusAndEngine(t *testing.T) {
 func TestDiffNilProjectionsEmpty(t *testing.T) {
 	require.Empty(t, Diff(nil, nil))
 	require.Empty(t, Diff(Project("vpc", Raw{}), Project("vpc", Raw{})))
+}
+
+// Fields lists exactly the keys Project emits, sorted; lifecycle-only
+// families have none.
+func TestFieldsMatchProjection(t *testing.T) {
+	want := map[string][]string{
+		"instance": {"addresses", "status"},
+		"database": {"engine_version", "publicly_accessible"},
+		"vpc":      nil,
+		"subnet":   nil,
+		"firewall": nil,
+	}
+	for family, fields := range want {
+		require.Equal(t, fields, Fields(family), family)
+		var keys []string
+		for k := range Project(family, Raw{}) {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		require.Equal(t, keys, Fields(family), family)
+	}
 }

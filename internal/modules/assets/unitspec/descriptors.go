@@ -93,3 +93,45 @@ func Tables() []string {
 	}
 	return out
 }
+
+// TableOf maps a provider's public family to its asset table.
+func TableOf(provider, family string) (table string, ok bool) {
+	for _, rt := range slices.Sorted(maps.Keys(descriptors[provider])) {
+		for _, d := range descriptors[provider][rt] {
+			if d.Family == family {
+				return d.Table, true
+			}
+		}
+	}
+	return "", false
+}
+
+// UnitFor inverts the descriptor map: the unit that publishes one asset row
+// of the provider's table. Global tables give location "global" with an
+// empty region; zone tables (GCP instance) give Zone = Location = zone;
+// regional tables give the canonical empty zone whatever the row carries.
+// A table outside the provider's descriptors, or a unit that fails
+// Validate, is ErrInvalid.
+func UnitFor(provider, table, region, zone string) (Unit, error) {
+	for _, rt := range slices.Sorted(maps.Keys(descriptors[provider])) {
+		for _, d := range descriptors[provider][rt] {
+			if d.Table != table {
+				continue
+			}
+			u := Unit{Provider: provider, ResourceType: rt, LocationType: matrix[provider][rt]}
+			switch u.LocationType {
+			case "global":
+				u.Location = "global"
+			case "zone":
+				u.Location, u.Region, u.Zone = zone, region, zone
+			default:
+				u.Location, u.Region = region, region
+			}
+			if err := Validate(u); err != nil {
+				return Unit{}, err
+			}
+			return u, nil
+		}
+	}
+	return Unit{}, ErrInvalid
+}
