@@ -234,6 +234,11 @@ func TestAddAccountSameDB(t *testing.T) {
 	require.Equal(t, b.ID, owner)
 	require.NoError(t, env.DB.Raw("SELECT cloud_account_id FROM aws_vpcs WHERE id = 7").Scan(&owner).Error)
 	require.Equal(t, env.Account.ID, owner)
+	// A soft-deleted account keeps its key name; the next account still gets
+	// fresh names.
+	require.NoError(t, env.DB.Exec("UPDATE cloud_accounts SET deleted_at = now() WHERE id = ?", g.ID).Error)
+	d := env.AddAccount(t, "aws", region)
+	require.NotEqual(t, g.ID, d.ID)
 }
 
 func TestInsertChangeRejectsInvalidShape(t *testing.T) {

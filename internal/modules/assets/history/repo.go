@@ -41,7 +41,7 @@ type ChangeRow struct {
 	Region             string
 	Kind               string
 	Evidence           string
-	ChangedFields      models.StringArray
+	ChangedFields      models.StringArray `gorm:"type:text[]"`
 	Before             datatypes.JSON
 	After              datatypes.JSON
 	ProjectionVersion  int16
@@ -61,10 +61,12 @@ type ChangeRow struct {
 
 // ChangePage is one page in display order (observed_at DESC, id DESC).
 // HasOlder and HasNewer report a readable row beyond the page inside the
-// window.
+// window. Seek is the request cursor (nil on the first page); an empty page
+// hands it out as the cursor of a set flag.
 type ChangePage struct {
 	Rows               []ChangeRow
 	HasOlder, HasNewer bool
+	Seek               *Cursor
 }
 
 // changeColumns are the ChangeRow columns of one branch: c is the change
@@ -191,7 +193,8 @@ func (rel changeRelation) statement(cursor *Cursor, older bool, limit int) (stri
 // no branch or no readable account, gives an empty page without any
 // statement. The first page (no cursor) seeks older from the newest row and
 // has no newer row; a cursor page also runs one LIMIT 1 probe on the same
-// relation in the direction it did not seek.
+// relation in the direction it did not seek, from the page's displayed
+// boundary (from the cursor when the page is empty).
 func (r *Repo) ListChangesTx(ctx context.Context, tx *gorm.DB, g scope.Grants, asOf time.Time, f ListFilter) (ChangePage, error) {
 	if err := NormalizeWindow(&f, asOf); err != nil {
 		return ChangePage{}, err
@@ -199,7 +202,7 @@ func (r *Repo) ListChangesTx(ctx context.Context, tx *gorm.DB, g scope.Grants, a
 	if f.Size < 1 || f.Size > maxSize {
 		return ChangePage{}, validation("invalid size")
 	}
-	page := ChangePage{Rows: []ChangeRow{}}
+	page := ChangePage{Rows: []ChangeRow{}, Seek: f.Cursor}
 	if f.CursorOutsideWindow() {
 		return page, nil
 	}
@@ -224,7 +227,18 @@ func (r *Repo) ListChangesTx(ctx context.Context, tx *gorm.DB, g scope.Grants, a
 	}
 	beyond := false
 	if f.Cursor != nil {
-		probe, probeArgs := rel.statement(f.Cursor, !older, 1)
+		// The probe seeks past the displayed boundary (the first row of an
+		// older page, the last row of a newer page), so the request cursor
+		// row itself, when it still exists, counts as a row beyond the
+		// page. An empty page probes from the request cursor.
+		from := f.Cursor
+		if first, last := pageBounds(page.Rows); first != nil {
+			from = first
+			if !older {
+				from = last
+			}
+		}
+		probe, probeArgs := rel.statement(from, !older, 1)
 		if err := tx.WithContext(ctx).Raw("SELECT EXISTS ("+probe+")", probeArgs...).Scan(&beyond).Error; err != nil {
 			return ChangePage{}, err
 		}

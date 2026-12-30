@@ -61,7 +61,8 @@ func NewEnv(t *testing.T, provider string, regions ...string) *Env {
 func (e *Env) AddAccount(t *testing.T, provider string, regions ...string) *models.CloudAccount {
 	t.Helper()
 	var n int64
-	require.NoError(t, e.DB.Model(&models.CloudAccount{}).Count(&n).Error)
+	// Unscoped: soft-deleted accounts keep their names and keys.
+	require.NoError(t, e.DB.Unscoped().Model(&models.CloudAccount{}).Count(&n).Error)
 	return e.createAccount(t, fmt.Sprintf("assetstest-key-%d", n+1), fmt.Sprintf("assetstest-account-%d", n+1), provider, regions)
 }
 
@@ -226,9 +227,9 @@ func (e *Env) SeedFor(t *testing.T, accountID uint64, rows ...Row) []Row {
 	return out
 }
 
-// InsertChange writes one change row exactly as given and returns it with
-// its ID. It fails the test when the row violates a 00028 constraint; it
-// never repairs the row.
+// InsertChange writes one change row with every column as given except the
+// ID, which the sequence assigns, and returns it with that ID. It fails the
+// test when the row violates a 00028 constraint; it never repairs the row.
 func (e *Env) InsertChange(t *testing.T, c models.AssetsChange) models.AssetsChange {
 	t.Helper()
 	out, err := e.TryInsertChange(c)
@@ -237,7 +238,7 @@ func (e *Env) InsertChange(t *testing.T, c models.AssetsChange) models.AssetsCha
 }
 
 // TryInsertChange is InsertChange returning the insert error instead of
-// failing the test.
+// failing the test. Any ID set on c is ignored.
 func (e *Env) TryInsertChange(c models.AssetsChange) (models.AssetsChange, error) {
 	c.ID = 0
 	if err := e.DB.Create(&c).Error; err != nil {

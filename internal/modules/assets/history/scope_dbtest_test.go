@@ -258,7 +258,7 @@ func TestChangeListForeignAccountFilterEqualsAbsent(t *testing.T) {
 			f := w.Window(7)
 			f.AccountID, f.Cursor = id, c
 			page, _ := list(t, w.DB, g, f)
-			require.Equal(t, history.ChangePage{Rows: []history.ChangeRow{}}, page, "account %d", id)
+			require.Equal(t, history.ChangePage{Rows: []history.ChangeRow{}, Seek: c}, page, "account %d", id)
 		}
 	}
 }

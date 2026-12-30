@@ -134,7 +134,7 @@ func less(a, b history.Cursor) bool {
 // ExpectPage cuts the page f asks for out of an Oracle result: the first
 // page (no cursor) is older with no newer row; older takes the size rows
 // below the cursor, newer the size rows above it (still displayed newest
-// first); the opposite flag reports any row beyond the cursor. A cursor
+// first); the opposite flag reports any row beyond the displayed boundary. A cursor
 // outside the normalized window gives an empty page with both flags false.
 func ExpectPage(t *testing.T, w *World, all []uint64, f history.ListFilter, asOf time.Time) (ids []uint64, hasOlder, hasNewer bool) {
 	t.Helper()
@@ -156,12 +156,25 @@ func ExpectPage(t *testing.T, w *World, all []uint64, f history.ListFilter, asOf
 			above = append(above, id)
 		}
 	}
+	// The flag opposite to the seek reports a row beyond the displayed
+	// boundary: the cursor row itself counts when it still exists. An empty
+	// page looks beyond the cursor.
 	if f.Direction == history.DirectionNewer {
 		start := max(0, len(above)-f.Size)
-		return append(ids, above[start:]...), len(below) > 0, len(above) > f.Size
+		ids = append(ids, above[start:]...)
+		hasOlder = len(below) > 0
+		if len(ids) > 0 {
+			hasOlder = slices.Index(all, ids[len(ids)-1]) < len(all)-1
+		}
+		return ids, hasOlder, len(above) > f.Size
 	}
 	n := min(f.Size, len(below))
-	return append(ids, below[:n]...), len(below) > f.Size, len(above) > 0
+	ids = append(ids, below[:n]...)
+	hasNewer = len(above) > 0
+	if n > 0 {
+		hasNewer = slices.Index(all, ids[0]) > 0
+	}
+	return ids, len(below) > f.Size, hasNewer
 }
 
 // GrantCase is one grant shape of the matrix. Family, when set, is the

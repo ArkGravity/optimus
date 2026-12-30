@@ -167,7 +167,10 @@ func TestChangeListCursorOutsideWindowEmpty(t *testing.T) {
 			f := w.Window(7)
 			f.Cursor, f.Direction = c.cursor, c.direction
 			page, _ := list(t, session, scope.System(), f)
-			require.Equal(t, history.ChangePage{Rows: []history.ChangeRow{}}, page)
+			require.Equal(t, history.ChangePage{Rows: []history.ChangeRow{}, Seek: c.cursor}, page)
+			older, newer := page.CursorTuples()
+			require.Nil(t, older)
+			require.Nil(t, newer)
 			require.Empty(t, naming(logs.take(), historyTables()...), "no SQL runs for a cursor outside the window")
 		})
 	}
@@ -191,4 +194,68 @@ func TestChangeListInclusiveBounds(t *testing.T) {
 		}
 	}
 	require.Equal(t, historyworld.TieRows, tied, "rows at exactly until are returned")
+}
+
+func TestChangeListEmptyCursorPageKeepsItsWayBack(t *testing.T) {
+	w := historyworld.Build(t)
+	g := scope.System()
+	f := w.Window(7)
+	all := historyworld.Oracle(t, w, g, f, time.Now())
+	for range 2 {
+		page, _ := list(t, w.DB, g, f)
+		f.Cursor, _ = page.CursorTuples()
+		require.NotNil(t, f.Cursor)
+	}
+	third, _ := list(t, w.DB, g, f)
+	require.Equal(t, all[14:21], ids(third))
+	olderCursor, _ := third.CursorTuples()
+	require.NotNil(t, olderCursor)
+
+	// Every row older than older_cursor is pruned before the next request.
+	require.NoError(t, w.DB.Exec("DELETE FROM assets_changes WHERE (observed_at, id) < (?, ?)", olderCursor.ObservedAt, olderCursor.ID).Error)
+	f.Cursor = olderCursor
+	empty, _ := list(t, w.DB, g, f)
+	require.Empty(t, empty.Rows)
+	require.False(t, empty.HasOlder)
+	require.True(t, empty.HasNewer)
+	older, newer := empty.CursorTuples()
+	require.Nil(t, older)
+	require.Equal(t, olderCursor, newer, "the empty page hands back its request tuple as newer_cursor")
+
+	f.Cursor, f.Direction = newer, history.DirectionNewer
+	back, _ := list(t, w.DB, g, f)
+	// The seek tuple is the last row of page 3, so the newer page is the
+	// seven rows strictly above it.
+	require.Equal(t, all[13:20], ids(back), "newer_cursor leads back to the rows above the empty page")
+	remaining := historyworld.Oracle(t, w, g, f, time.Now())
+	want, wantOlder, wantNewer := historyworld.ExpectPage(t, w, remaining, f, time.Now())
+	require.Equal(t, want, ids(back))
+	require.Equal(t, wantOlder, back.HasOlder)
+	require.Equal(t, wantNewer, back.HasNewer)
+	require.True(t, back.HasNewer)
+	require.True(t, back.HasOlder, "the seek row itself remains older")
+}
+
+func TestChangeListCursorRowCountsBeyondPage(t *testing.T) {
+	w := historyworld.Build(t)
+	g := scope.System()
+	f := w.Window(3)
+	all := historyworld.Oracle(t, w, g, f, time.Now())
+	// The cursor rows are the newest and the oldest rows: only the cursor row
+	// itself lies beyond the page, and it still sets the opposite flag.
+	newest, oldest := w.Tuple(all[0]), w.Tuple(all[len(all)-1])
+	f.Cursor = &newest
+	older := checkPage(t, w, g, all, f, "older from the newest row")
+	require.True(t, older.HasNewer)
+	_, newer := older.CursorTuples()
+	require.Equal(t, all[1], newer.ID)
+	require.True(t, w.Tuple(all[1]).ObservedAt.Equal(newer.ObservedAt))
+
+	f.Cursor, f.Direction = &oldest, history.DirectionNewer
+	page := checkPage(t, w, g, all, f, "newer from the oldest row")
+	require.True(t, page.HasOlder)
+	back, _ := page.CursorTuples()
+	f.Cursor, f.Direction = back, history.DirectionOlder
+	last := checkPage(t, w, g, all, f, "older back to the oldest row")
+	require.Equal(t, []uint64{all[len(all)-1]}, ids(last))
 }
