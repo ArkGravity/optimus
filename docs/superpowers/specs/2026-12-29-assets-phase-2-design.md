@@ -1,6 +1,10 @@
 # Assets Phase 2: history reads, overview, one-hop relationships, network edge families, host lookup
 
-Status: **Draft for review** · Date: 2026-12-29 · Revision 1 ·
+Status: **Draft, revised after review** · Date: 2026-12-29 · Revision 2
+(resolves Codex review `tmp/specs/codex-p2-spec-review.md` C1, I1–I17,
+M1–M4 and the coordinator rulings in
+`.superpowers/sdd/2026-12-29-assets-phase-2/decisions.md`; see
+[Review resolution](#review-resolution)) ·
 Implementation base: `main` `0364977` (PR #48, Phase 1B fully merged), branch
 `feature/assets-phase-2` · Schema head 00028 (41 tables incl. Goose) ·
 Roadmap: `docs/superpowers/specs/2026-12-23-asset-management-roadmap.md`
@@ -31,52 +35,60 @@ release (see [Rollout](#rollout-and-upgrade)), but each is safe alone.
 
 | PR | Scope | Migration | Depends on | Ends with |
 |---|---|---|---|---|
-| **PR 1 — History reads** | Change list API and Inventory › Changes section; per-asset timeline API and History tab on every detail page; coverage facts | none | — | Change-read measurements at the 180-day volume model; architecture "Change records" read section; checklist |
-| **PR 2 — Overview and Inventory restructure** | `GET /assets/overview`, `/assets/overview` page (first Assets child); Inventory sections `search \| compute \| network \| databases \| changes`, network type switch (`vpcs`, `firewalls`), redirects | none (seed only) | PR 1 (recent changes tile) | Overview measurements; menu matrix gate; `menu-contract.json`; workspace-tabs doc |
-| **PR 3 — One-hop relationships (existing families)** | Reference columns on instance and database tables, collectors and publishers filling them, relationship capability table, `GET …/:asset_key/related` for instance, VPC, firewall, database; Related panels | **00029** | PR 2 (network switch routes) | Related-read measurements; head-29 release checks |
-| **PR 4 — Network edge families: schema and AWS** | Unit matrix and CHECK widening for all providers; AWS EIPs, NAT gateways, route tables (collect, publish, fence, rounds, change capture, cascades, search, tags, lists, details, related) | **00030** | PR 3 | Publish/capture overhead for the new unit; rounds storage re-measure; head-30 release checks |
-| **PR 5 — Network edge families: Aliyun** | Aliyun EIPs, NAT gateways, route tables | **00031** | PR 4 | SDK recording fixtures; head-31 release checks |
-| **PR 6 — Network edge families: GCP** | GCP static external addresses, Cloud NAT, network route tables | **00032** | PR 4 | SDK recording fixtures; head-32 release checks |
-| **PR 7 — Host lookup** | `assets.Consumer.MatchInstances` with purpose; Docker Hosts and Kubernetes Nodes "Cloud instance" columns and detail rows | none | PR 3 (Consumer shape); best after PR 4 | Batch lookup measurements; docker/kubernetes architecture updates |
+| **PR 1 — History reads** | Change list API and Inventory › Changes section (incl. its webui allowlist entry, detail return path and URL-state rules); per-asset timeline API and History tab on every detail page, including a standalone subnet detail; coverage facts | none | — | Change-read measurements at the 180-day volume model; architecture "Change records" read section; checklist |
+| **PR 2 — Overview and Inventory restructure** | `GET /assets/overview`, `/assets/overview` page (first Assets child); Inventory sections `search \| compute \| network \| databases \| changes`, network type switch (`vpcs`, `firewalls`), redirects, dashboard links | none (seed only) | PR 1 | Overview measurements; menu matrix gate; `menu-contract.json`; workspace-tabs doc |
+| **PR 3 — One-hop relationships (existing families)** | Reference columns on instance and database tables, collectors and publishers filling them, relationship capability table, `GET …/:asset_key/related` and exact relation drill-downs for instance, VPC, subnet, firewall, database; Related panels | **00029** | PR 2 | Related-read measurements; head-29 release checks |
+| **PR 4 — Edge policy families, shared schema and AWS** | Data-policy families `eip`, `nat_gateway`, `route_table` (schema, resolver, preview, effective grants, scope summary, UI, seed, upgrade gate); shared CHECK widening; AWS EIPs, NAT gateways, route tables (collect, publish, fence, rounds, change capture, cascades, search, tags, lists, details, related); rounds-storage decision | **00030** | PR 3 | Upgrade comparison gate; publish/capture overhead; rounds storage decision; head-30 release checks |
+| **PR 5 — Edge families: Aliyun** | Aliyun EIPs, NAT gateways, route tables | **00031** | PR 4 | SDK recording fixtures; provider budgets re-run; head-31 release checks |
+| **PR 6 — Edge families: GCP** | GCP regional static external addresses, Cloud NAT, network route sets | **00032** | PR 5 | SDK recording fixtures; provider budgets re-run; head-32 release checks |
+| **PR 7 — Host lookup** | `assets.Consumer.MatchInstances` (NIC addresses and provider IDs only) with purpose; Docker Hosts and Kubernetes Nodes "Cloud instance" columns and detail rows | none | none (reads only instance tables); ordered last for review load | Batch lookup measurements; docker/kubernetes architecture updates |
 
 **Why this order.** History reads need nothing new in the schema and have
-been accumulating since 00028, so they ship first and start paying back the
-1B investment. The overview depends only on existing reads plus the change
-read. Relationships on existing families decide the reference-column pattern,
-the capability table and the `related` contract that PR 4–6 reuse, so they
-come before new families. New families split per provider because each
-provider needs its own collectors, SDK fixtures and IAM documentation; 00030
-widens the shared CHECK constraints once for all three providers so 00031 and
-00032 only add tables. Host lookup is last because it touches the Docker and
-Kubernetes modules and benefits from EIP public addresses being collected.
+been accumulating since 00028, so they ship first. The overview depends only
+on existing reads plus the change read. Relationships on existing families
+decide the reference-column pattern, the capability table and the `related`
+contract that PR 4–6 reuse. PR 4 decides the authorization contract of the
+new families (their own policy families, C1) and freezes the shared schema
+before any provider ships. Host lookup is NIC-only, so it consults no edge
+table and can merge at any point; it is last only to spread review load.
 
-**Migration numbering is fixed here.** No PR may reorder its migration
-number; if PR 4–6 land out of order the later one rebases and keeps its number
-(Goose applies by version, and none of them depends on another's tables except
-00031/00032 on 00030's CHECK widening). This spec stays in
-`docs/superpowers/specs/` until PR 7 is merged and folded.
+**Fixed provider order and migration numbers (I8).** PR 4 (AWS, 00030) →
+PR 5 (Aliyun, 00031) → PR 6 (GCP, 00032), strictly in that order: Goose
+v3.22.1 `up` refuses a missing lower version (`cmd/optimus/migrate.go:60`), so
+00032 must never reach a database before 00031. 00030 widens the shared
+CHECKs (run resource types, change families, policy families) for all three
+providers once; every provider's descriptors, unit-matrix entries, plan
+units, collectors, projections, projector columns, capability rows and search
+relations are registered **only in the PR that creates its tables**, so no
+code path at heads 30 or 31 names a table that does not exist yet (see
+[Available sources](#available-sources-and-intermediate-heads)). This spec
+stays in `docs/superpowers/specs/` until PR 7 is merged and folded.
 
 ## Goals
 
 1. **History reads** that obey the Phase 2 read rule exactly: a change row is
    readable exactly when its asset row is readable through the family detail
    with `include_deleted`, and coverage is reported as separate facts
-   (deployment, per-unit baseline, gap fields, retention), never as one
-   "history since" date.
+   (schema installation, configuration, per-unit baseline, gap fields,
+   retention, oldest retained event), never as one "history since" date.
 2. **Overview** of counts by provider, family and region, sync health, recent
-   changes and tag gaps, every figure scope-gated and derived on read.
+   changes and tag gaps, every figure scope-gated, each with a named
+   denominator, derived on read.
 3. **Read-time one-hop relationships**: every edge defined by a join key over
    stored native references inside one account; both ends evaluated against
    the caller's grants separately; a related asset the caller cannot read is
-   never revealed, not even as "exists but hidden".
+   never revealed, not even as "exists but hidden", and no response differs
+   between a hidden and an absent target.
 4. **Three new public families** — `eip`, `nat_gateway`, `route_table` — for
-   AWS, Aliyun and GCP where the provider has the concept, plugged into
-   unitspec, fencing, rounds, change capture (Projection v1 extended), cascades,
-   data policies, search, tag evidence and the network type switch.
+   AWS, Aliyun and GCP where the provider has the concept, each its **own
+   data-policy family** that no existing grant implies, plugged into
+   unitspec, fencing, rounds, change capture (Projection v1 extended),
+   cascades, search, tag evidence and the network type switch.
 5. **Host lookup**: Docker host and Kubernetes node → cloud instance through
-   `assets.Consumer`, with an explicit purpose and the caller's grants.
-6. Measured performance budgets for every new read path and the new unit's
-   publish path, recorded in `docs/architecture/inventory.md`.
+   `assets.Consumer`, with an explicit purpose and the caller's grants, from
+   instance NIC addresses and provider IDs only.
+6. Measured performance budgets for every new read path and the new units'
+   publish paths, recorded in `docs/architecture/inventory.md`.
 
 ## Non-goals
 
@@ -99,11 +111,18 @@ number; if PR 4–6 land out of order the later one rebases and keeps its number
 - **Reverse lookups from assets into Docker or Kubernetes** ("which Docker
   host is this instance?"): Docker and Kubernetes have no data scope.
 - **Exporting change records**, webhooks, or change subscriptions.
-- **New conditions on the `network` policy family**; conditions stay limited
-  to `instance` and `database`.
+- **Conditions on the network-type policy families** (`network`, `firewall`,
+  `eip`, `nat_gateway`, `route_table`); conditions stay limited to `instance`
+  and `database`.
+- **Automatic widening of any existing grant** to the new families (D1).
+- **EIP-based host lookup** (D9); hosts reachable only through an EIP that
+  instance NIC data does not show read `not_found`.
 - **GCP global external addresses, internal static addresses, dynamic (BGP)
   routes learned by Cloud Router, peering routes, auto-allocated Cloud NAT
-  IPs** (see the GCP provider section for why).
+  IPs** (see the GCP provider section for why); route-set completeness is
+  claimed only for collected routes.
+- **Populated destructive downgrades** of 00030–00032 (refused; restore from
+  backup, see [Migration safety](#migration-safety)).
 - **Aliyun database security groups** (`rds:DescribeSecurityGroupConfiguration`
   would be one extra call per instance; capability `not_collected`).
 
@@ -138,7 +157,8 @@ Backend paths are relative to `internal/modules/assets/` unless rooted, at
 - **CHECKs that name values:** `assets_sync_runs.ck_assets_sync_run_resource_type`
   (`migrations/00019…:24-25`), `assets_changes.ck_assets_changes_family`
   (`00028`). `asset_access_policies.chk_aap_resource_read` restricts families
-  to the four policy families (`00025`), which Phase 2 does not change.
+  to the four policy families (`00025`); Phase 2 widens it to seven in 00030
+  (D1).
 - **Policy families** (`scope/grants.go:20-38`): `network` covers public `vpc`
   and `subnet`; whole-account read = all four policy families without
   conditions (`:127-139`).
@@ -178,114 +198,134 @@ Backend paths are relative to `internal/modules/assets/` unless rooted, at
 
 ## Decisions (with rationale)
 
-D1. **New public families map onto the existing `network` policy family.**
-`publicFamilies[FamilyNetwork] = {vpc, subnet, eip, nat_gateway,
-route_table}`. *Why:* a new policy family would change "whole-account read"
-(all policy families without conditions), silently demoting every existing
-whole-account grant (sync history, `include_deleted`, account detail) until an
-operator edited each policy, and would need a policy-table migration. EIPs,
-NAT gateways and route tables are network configuration, which is what
-`network` grants were written for. *Cost:* existing `network` grants start
-showing the new families after upgrade; the release notes and the Data
-Policies form help text say so ("network = VPCs, subnets, EIPs, NAT gateways,
-route tables").
+D1. **The new public families are their own data-policy families** (`eip`,
+`nat_gateway`, `route_table`), never implied by `network` (review C1,
+coordinator ruling). *Why:* the current contract defines `network` as VPCs
+and subnets; mapping new families onto it would give every existing
+network-bearing grant (direct, group, role, all-accounts) EIP bindings, NAT
+configuration and routing data, with history, counts, search hits and
+relationships, without anyone approving it. Help text cannot satisfy the
+no-widening rule. Existing grants gain nothing on upgrade; administrators opt
+in per policy by adding families. *Cost:* a policy-schema change (00030),
+resolver, preview, effective-grants, scope-summary, UI, seed and upgrade
+work, and a manual opt-in after upgrade. The full contract is in
+[Edge policy families](#edge-policy-families-pr-4-00030).
 
 D2. **One new regional unit `network_edge` per AWS/Aliyun region and per GCP
-region, plus one GCP global `route` unit.** AWS/Aliyun `network_edge` publishes
-EIPs, NAT gateways and route tables in one transaction (like `network`
-publishes VPCs and subnets); GCP `network_edge` publishes addresses and Cloud
-NATs, and `route` publishes network route tables. *Why:* a separate unit
-isolates the new IAM actions from the existing units (a denial fails only the
-new unit, never VPC or instance collection) while adding one unit per region
-instead of three, which keeps `planned_units` near the 1B storage threshold
-(see [Rounds storage](#rounds-storage-re-measure)). *Cost:* an EIP permission
-denial also blocks route tables of that region.
+region, plus one GCP global `route` unit**, scheduled after every legacy unit
+of the account. AWS/Aliyun `network_edge` publishes EIPs, NAT gateways and
+route tables in one fenced transaction; GCP `network_edge` publishes
+addresses and Cloud NATs, and `route` publishes network route sets
+independently. *Why:* the new IAM actions fail only the new units, never
+legacy collection, and one unit per region keeps `planned_units` growth to
+one element per region. *Cost:* one denied action blocks all three families
+of that region; the storage gate is tight (see
+[Rounds storage](#rounds-storage-decision)). Conditions (review D2): every
+component listing completes before the one publish, scheduling and deadlines
+per [Unit isolation](#unit-isolation-scheduling-and-error-codes).
 
 D3. **Relationships read stored native references; no relationship table.**
-Missing references are added as nullable columns (00029) filled by the
-existing collectors from fields the current API calls already return (no new
-cloud call, no new IAM action). `NULL` = not collected for the current
-snapshot; `''`/`'{}'` = observed none. *Why:* the roadmap defers a relationship
-table until measured; columns follow the tag-evidence pattern (explicit
-unknown, never inferred) and keep each edge an indexed equality join.
+Missing references are nullable columns (00029) filled from fields the
+current API calls already return (no new cloud call, no new IAM action).
+`NULL` = not collected for the current snapshot; `''`/`'{}'` = observed none.
+Conditions (review D3): every insert, conflict-update and reactivation path
+writes them, both directions report unknown evidence
+([Evidence completeness](#evidence-completeness)), and old writers are
+drained before upgrade ([Rollout](#rollout-and-upgrade)).
 
-D4. **Both ends of an edge are scoped independently, and hidden equals absent.**
-The source must be readable through its family detail; each target group is
-computed only when the target family is in scope, with
-`Grants.Predicate(targetFamily)` applied to the target projection. A forward
-reference whose target is not readable is shown only with the native
-reference already present on the readable source row (`visible: false`), and
-a reference to a target that does not exist renders identically. Reverse
-groups list and count only readable targets. *Why:* this is the only rule
-under which an edge can never reveal the existence, name or state of an asset
-the caller cannot read.
+D4. **Placeholders only from source-owned evidence; inferred and reverse sets
+show readable targets only; hidden equals absent.** Each group is classified
+by where its evidence is stored ([Edge classes](#edge-classes)). Only a
+reference stored on the readable source row may appear as a `visible: false`
+placeholder, and only in the same public form the source row already returns.
+Groups whose membership is derived from target rows (GCP firewall targeting,
+instance → EIP, EIP → NAT, every reverse group, next hops resolved through
+targets) are scoped before counting, ordering, limiting or linking, list and
+count only readable targets, and never emit placeholders. `out_of_scope`
+takes precedence over everything: no lookup, no count, no content. *Why:*
+under this rule the complete response is identical whether a target is
+hidden, deleted or absent.
 
-D5. **Change list uses keyset paging inside a bounded window, without a
-total.** `since`/`until` default to the last 7 days, at most 31 days apart;
-pages are `size` ≤ 100 with an opaque cursor `(observed_at, id)`. *Why:* the
-read rule joins every candidate change row to its current asset projection,
-so an exact total over 180 days is a scan of up to 1.1 M joined rows per
-request. This is a documented exception to the numbered-pagination list
-layout; the UI shows "Newer / Older" and the window.
+D5. **Change list: keyset paging in both directions inside a bounded,
+URL-frozen window, without a total.** `since`/`until` default to the last
+7 days, at most 31 days apart, and are stored in the URL as the absolute,
+normalized bounds the server returns; pages are `size` ≤ 100 with
+`older`/`newer` cursors. *Why:* the read rule joins every candidate change
+row to its current asset projection, so an exact total over 180 days is a
+scan of up to 1.1 M joined rows per request. This is a documented exception
+to numbered pagination; the asset timeline pages independently.
 
 D6. **No new permission codes.** History, overview and related reads require
-`assets:resource:read`; data policies decide rows. Coverage facts that come
-from sync units, and run/round links, additionally require `assets:sync:read`
-and whole-account read of the account, exactly like Sync Runs. Host lookup
-routes require the Docker/Kubernetes read code **and** `assets:resource:read`.
-*Why:* the read rule makes history a view of the same rows the detail page
-shows; a separate code would create a combination (history without current
-state) the read rule cannot express, and the 1B rule that sync-derived facts
-need both codes plus whole-account read already exists.
+`assets:resource:read`; data policies decide rows. Coverage facts derived
+from sync units, run/round links and the run trigger additionally require
+`assets:sync:read` and whole-account read of the account, exactly like Sync
+Runs. Host lookup routes require the Docker/Kubernetes read code **and**
+`assets:resource:read`. *Why:* the read rule makes history a view of the same
+rows the detail page shows: a caller who can currently read an asset
+intentionally also sees its earlier changes, including changes from before a
+tag or name made it readable. A separate conjunctive code would be possible
+but adds a role dimension no user has asked for; actor IDs are never exposed
+(audit data).
 
-D7. **GCP route tables are one synthesized row per VPC network.** GCP has no
-route-table resource; `routes.list` returns individual global routes, each
-naming its network. Optimus stores one `gcp_route_tables` row per network that
-has at least one listed route, identified by the network's canonical ref, with
-the routes nested. *Why:* it gives the `route_table` family one shape across
-providers (a set of routes bound to a VPC) and one edge to the VPC; the row is
-labelled "network routes" in the UI, has tag capability `not_applicable` and
-never claims an associations list.
+D7. **GCP route tables are one synthesized "route set" per non-empty
+canonical network within an account.** GCP has no route-table resource;
+`routes.list` returns individual global routes, each naming its network.
+Optimus stores one `gcp_route_tables` row per network that has at least one
+listed route, keyed by the network's canonical ref, with the routes nested.
+*Why:* one shape across providers (a set of routes bound to a VPC) and one
+edge to the VPC. *Limits (review D7, M3):* completeness claims cover only
+collected (static and subnet) routes; the row's history is the lifecycle of
+that named route set — it disappears when its last listed route disappears,
+and a recreated network with the same name reuses the key — never proof of
+VPC deletion or continuity.
 
 D8. **Projection v1 is extended to the new families, never changed for the
 old ones.** `projection_version` stays 1: rows of the new families have no
-earlier interpretation, so nothing old is reinterpreted. Route tables are
-tracked by a stored digest, not by the full route list (see
-[Projection v1 extension](#projection-v1-extension)).
+earlier interpretation, and the old families' projection bytes are pinned by
+golden tests. Route sets are tracked by a stored digest over a frozen
+canonical field list (see [Projection v1 extension](#projection-v1-extension)).
 
-D9. **Host lookup is explicit, batched and conservative.** A parseable
-Kubernetes provider ID is the only key used when present; IP literals are
-tried only without one, private before public; ambiguity is reported, never
-resolved by preference; Docker host names are never resolved. The new
-Consumer method takes a typed `Purpose` (validated allowlist) and the
-caller's grants; lookups still write no audit rows.
+D9. **Host lookup is NIC-only, explicit, batched and conservative** (review
+I1, coordinator ruling). A parseable Kubernetes provider ID is the only key
+when present; a non-empty unparseable one is terminal `not_applicable`;
+otherwise private NIC addresses decide when any private address is given,
+and public NIC addresses only when none is. No EIP rows are consulted, so a
+hidden EIP can never change a result; ambiguity is reported, never resolved;
+Docker host names are never resolved. *Cost:* a host reachable only through
+an EIP that the instance NIC data does not show reads `not_found`. The new
+Consumer method takes a typed `Purpose` and the caller's grants; lookups
+write no audit rows.
 
-D10. **History coverage dates come from the database.** "History available
-since" is the Goose apply time of version 28 (`goose_db_version.tstamp`,
-database time), read once at startup with `scope.System()`; per-unit facts
-come from `assets_sync_units`; the retention horizon is computed with
-`clock_timestamp()` at the response's `as_of`.
+D10. **Coverage facts are labelled by what proves them.** The Goose apply
+time of version 28 (`goose_db_version.tstamp`) is shown as "change-record
+schema installed", never as the start of recording: the schema can precede
+the writer deployment, and recording can be disabled. The per-environment
+deployment date stays in the release record. Per-unit facts come from
+`assets_sync_units`; the retention horizon is computed with
+`clock_timestamp()` at the response's `as_of`; all are UTC RFC 3339 with
+microseconds and rendered in local 24-hour time.
 
 ## PR 1 design: history reads
 
 ### API
 
 All routes under `/api/v1/assets`, `assets:resource:read`, behind
-`scope.Middleware`, envelope responses, no audit rows.
+`scope.Middleware`, envelope responses, no audit rows; `make swag` and
+`make swagger-diff` run in this PR (as in every PR that adds routes).
 
 **`GET /assets/changes`** — the change list.
 
 | Parameter | Rule |
 |---|---|
-| `since`, `until` | RFC 3339; default `until = as_of`, `since = until − 7 days`; `since < until`, `until − since ≤ 31 days`, `until ≤ as_of + 5 min`; else `CodeValidation` (`40002`) |
+| `since`, `until` | RFC 3339 (UTC normalized); default `until = as_of`, `since = until − 7 days`; `since < until`, `until − since ≤ 31 days`, `until ≤ as_of + 5 min`; else `CodeValidation` (`40002`). The response echoes the normalized absolute bounds, which the UI writes to the URL (presets never re-resolve on reload) |
 | `provider` | `aws\|aliyun\|gcp` |
 | `account_id` | positive, ≤ MaxInt64 |
-| `family` | public family: `instance\|vpc\|subnet\|firewall\|database` (PR 4 adds `eip\|nat_gateway\|route_table`) |
-| `kind` | comma list of `first_seen,updated,missing_sweep,reappeared,scope_removed,account_deleted` (deduplicated; unknown → `40002`) |
-| `source` | `sync\|scope_change\|account_delete` |
+| `family` | public family: `instance\|vpc\|subnet\|firewall\|database` (PR 4–6 add `eip\|nat_gateway\|route_table` for installed providers) |
+| `kind` | comma list of `first_seen,updated,missing_sweep,reappeared,scope_removed` (deduplicated; unknown → `40002`). `account_deleted` is accepted for API completeness but can never match (deleted accounts are hidden), and the UI does not offer it |
+| `source` | `sync\|scope_change` (`account_delete` accepted, never matches) |
 | `region` | exact; global rows have `''` and are matched by `region=global` |
-| `field` | one Projection v1 field name; matches `updated` rows whose `changed_fields` contains it |
-| `cursor` | opaque (base64url of `observed_at` microseconds and `id`); malformed → `40002`; a cursor outside the window → empty page |
+| `field` | one Projection v1 field name of the selected family; matches `updated` rows whose `changed_fields` contains it |
+| `cursor`, `direction` | opaque cursor (base64url of `observed_at` microseconds and `id`) plus `direction=older` (default) or `newer`; malformed → `40002`; a cursor outside the window → empty page |
 | `size` | 1–100, default 50 |
 
 Response `data`:
@@ -295,10 +335,21 @@ Response `data`:
   "as_of": "2026-12-29T10:00:00.123456Z",
   "window": {"since": "…", "until": "…"},
   "items": [ChangeItem],
-  "next_cursor": "…|null",
+  "older_cursor": "…|null",
+  "newer_cursor": "…|null",
   "history": HistoryFacts
 }
 ```
+
+**Bidirectional keyset (I6).** Display order is always `observed_at DESC,
+id DESC`. `older` seeks `(observed_at, id) < cursor` in descending order;
+`newer` seeks `(observed_at, id) > cursor` in ascending order with `LIMIT
+size + 1`, then reverses the page for display. `older_cursor` is the last
+displayed tuple when an older row exists; `newer_cursor` is the first
+displayed tuple when a newer row exists inside the window. A deep URL can
+therefore reconstruct both neighbours without client state. Ties on
+`observed_at` are broken by `id`; pruning between requests only shortens
+pages (never duplicates).
 
 `ChangeItem`:
 
@@ -311,163 +362,194 @@ Response `data`:
   "cloud_account_id": 7, "cloud_account_name": "prod",
   "region": "eu-west-1",
   "kind": "updated", "evidence": "sweep", "source": "sync",
-  "trigger": "cron|manual|null",
   "changed_fields": ["status"],
   "before": {"status": "running"}, "after": {"status": "stopped"},
   "projection_version": 1,
   "observed_at": "…", "previous_observed_at": "…|null",
   "asset_deleted_at": "…|null",
   "asset_deleted": false,
-  "run_id": 991, "round_id": 990
+  "sync": {"trigger": "cron|manual", "run_id": 991, "round_id": 990} | null
 }
 ```
 
 - `name` and `asset_deleted` come from the **current** asset row (the row the
   read rule evaluated); `cloud_account_name` from the live account.
-- `run_id`/`round_id` are present only when the caller holds both
-  `assets:sync:read` and `assets:resource:read` (resolved once per request
-  from the permission cache, as for account `last_round`) and reads the
-  account whole; otherwise `null`. They may dangle (run retention is
-  independent); the UI links them to Sync Runs/Rounds, which then show their
-  own not-found state.
-- `triggered_by_user_id` and `scope_revision` are **never** returned: the
-  trigger user is not the cloud actor (1B anti-goal) and actor identity is
-  audit data (`system:audit:read`).
-- Order: `observed_at DESC, id DESC`; `next_cursor` is the last item's key
-  when one more row exists.
+- `sync` (trigger, run and round IDs) is a sync-only fact (I7): present only
+  when the caller holds both `assets:sync:read` and `assets:resource:read`
+  (resolved once per request from the permission cache, as for account
+  `last_round`) and reads the account whole; otherwise `null`.
+- `triggered_by_user_id` and `scope_revision` are **never** returned.
+- Reference values inside `before`/`after` (new families: `bound_ref`,
+  `eip_refs`, `subnet_refs`) follow the [public reference
+  contract](#public-reference-contract).
 
-`HistoryFacts` (always present, global configuration and deployment facts;
-they reveal no row):
+`HistoryFacts` (always present; configuration and installation facts that
+reveal no row):
 
 ```json
 {
-  "available_since": "2026-12-30T08:12:00Z|null",
+  "schema_installed_at": "2026-12-30T08:12:00.000000Z|null",
   "recording_enabled": true,
   "retention_days": 180,
-  "retention_horizon": "2026-07-02T10:00:00Z|null"
+  "retention_horizon": "2026-07-02T10:00:00.000000Z|null"
 }
 ```
 
-`available_since` is D10's Goose apply time (null only if version 28 is not
-recorded, which startup treats as a migration error elsewhere);
-`retention_horizon` is `as_of − retention_days` and null when retention is 0.
-The UI words the horizon as nominal ("rows older than this are pruned
-daily"), never as "history starts here".
+- `schema_installed_at`: Goose version 28 apply time (D10), labelled
+  "Change-record schema installed"; the UI adds "Recording starts with the
+  first enabled sync of a release containing it; see the release record for
+  this environment's deployment date". Null when the Goose row is absent.
+- `recording_enabled` is the current configuration only. Switching recording
+  off opens no gap by itself; a unit's gap starts at its first disabled
+  publish or cascade.
+- `retention_horizon` is `as_of − retention_days` on `recorded_at`, nominal
+  ("rows older than this are pruned daily"), null when retention is 0
+  ("Retention disabled: rows are kept indefinitely").
 
-**`GET /assets/{instances|vpcs|firewalls|databases}/:asset_key/changes`** —
-the asset timeline (PR 4–6 add `eips`, `nat-gateways`, `route-tables`). Subnet
-timelines are reached as `GET /assets/vpcs/:vpc_key/subnets/:subnet_key/changes`
-(the subnet must belong to the visible VPC, as the nested subnet read
-requires). `cursor`, `size` (1–100, default 20); no window (the per-asset index
-serves it). The asset is resolved exactly as the family detail with
-`include_deleted=true` resolves it; anything else is `40401` like the detail.
+**Asset timeline** — `GET /assets/{instances|vpcs|subnets|firewalls|databases}/:asset_key/changes`
+(PR 4–6 add `eips`, `nat-gateways`, `route-tables`). Subnets use the new
+standalone subnet detail key (see [Subnet surface](#subnet-surface)), so
+timeline eligibility is exactly the read rule's standalone family lookup.
+`cursor`, `direction`, `size` (1–100, default 20); no window (the per-asset
+index serves it). The asset is resolved exactly as the family detail with
+`include_deleted=true`; anything else is `40401` like the detail.
 
 ```json
 {
   "as_of": "…",
   "asset": {"asset_key": "…", "name": "…", "deleted": false},
   "items": [ChangeItem],
-  "next_cursor": "…|null",
+  "older_cursor": "…|null", "newer_cursor": "…|null",
   "history": HistoryFacts,
-  "coverage": UnitCoverage
+  "earliest_retained_at": "…|null",
+  "coverage": UnitCoverage | null
 }
 ```
 
-`UnitCoverage` is non-null only for callers with both sync codes and
-whole-account read of the asset's account; otherwise `null` and the UI shows
-"Coverage details need sync history access".
+- `earliest_retained_at` is the oldest retained `observed_at` of **this
+  asset** (`idx_assets_changes_asset`, one probe); it is independent of the
+  unit row and always returned (it describes rows the caller can already
+  read).
+- `UnitCoverage` is non-null only for callers with both sync codes and
+  whole-account read of the asset's account (for edge families: the
+  family-aware whole-account read, see [Edge policy
+  families](#edge-policy-families-pr-4-00030)); otherwise `null` and the UI
+  shows "Coverage details need sync history access".
 
 ```json
 {
   "unit": {"resource_type": "instance", "location_type": "region", "location": "eu-west-1"},
+  "unit_known": true,
   "baseline_at": "…|null", "baseline_run_id": 12,
   "gap_open_since": "…|null",
-  "last_gap_ended_at": "…|null",
-  "earliest_retained_at": "…|null"
+  "previous_gap_ended_at": "…|null"
 }
 ```
 
-- The unit is derived by `unitspec.UnitFor(provider, table, region, zone)`
-  (new, inverse of the descriptor map: GCP instance → zone unit, GCP
-  network/firewall/route table → global unit, everything else → regional).
-  A missing `assets_sync_units` row returns all-null facts.
-- `earliest_retained_at` is the oldest retained `observed_at` of **this asset**
-  (`idx_assets_changes_asset`, one probe).
-- The UI renders these as separate lines (deployment, coverage start, open
-  gap, last gap end, retention, oldest entry), with the 1B caveats: entries
-  are at most complete between the later of the coverage start and the last
-  gap end, and the open gap start; earlier resets and gaps are not visible.
+- The unit comes from `unitspec.UnitFor(provider, table, region, zone)` (new,
+  inverse of the descriptor map). A missing `assets_sync_units` row gives
+  `unit_known: false` and null facts ("No sync of this unit recorded yet").
+- The UI renders separate lines — schema installed, recording configuration,
+  coverage start (`baseline_at`; "Coverage not yet established" when null),
+  open gap since, previous gap ended ("entries before this may be
+  incomplete"; when both gap facts are set, the end belongs to an earlier
+  gap), retention horizon, oldest retained entry — with the 1B caveat that
+  entries are at most complete between the later of the coverage start and
+  the previous gap end, and the open gap start; earlier resets and gaps are
+  not visible. Rows older than `baseline_at` (from before a reset, or
+  cascade exits) are shown normally and explained by that caveat.
 
 ### Read rule implementation
 
-Package `internal/modules/assets/history` (module layering `dto.go` →
-`repo.go` → `service.go` → `handler.go`); `changes` keeps its no-import rule
-(`changes/imports_test.go`) and gains nothing.
+Package `internal/modules/assets/history` (layering `dto.go` → `repo.go` →
+`service.go` → `handler.go`); `changes` keeps its no-import rule.
 
-For each public family `F` with `Grants.Predicate(policy(F)) <> FALSE`
-(families outside the scope run no SQL), one branch:
+For each public family `F` whose policy family has `Predicate <> FALSE`
+(families outside the scope run no SQL; zero grants run no asset query at
+all), one branch. Scope is applied **inside** a derived family projection
+with qualified columns (M1), never through unqualified helper output shared
+with `assets_changes`:
 
 ```sql
 SELECT c.*, r.name, (r.deleted_at IS NOT NULL) AS asset_deleted, r.cloud_account_name
 FROM assets_changes c
-JOIN (<family F projection, all providers or the filtered one>) r
-  ON r.provider = c.provider AND r.id = c.asset_row_id
+JOIN (SELECT * FROM (<family F projection>) p
+      WHERE <scope predicate for F, include_deleted rule>) r
+  ON r.cloud_account_id = c.cloud_account_id
+ AND r.provider = c.provider AND r.id = c.asset_row_id
 WHERE c.family = 'F'
-  AND <scopedWhere(g, policy(F), Filter{IncludeDeleted: true, …})>   -- on r
-  AND <window, cursor and client filters>                            -- on c
+  AND <window, cursor and client filters on c>
 ```
 
-- The projection already joins live accounts (`a.deleted_at IS NULL`), so
-  changes of deleted accounts (including every `account_deleted` row) are
+- The projection joins live accounts, so changes of deleted accounts are
   hidden for everyone, `System()` included.
-- `scopedWhere` with `IncludeDeleted` keeps soft-deleted assets only for
-  whole-account readers; conditions (region, name glob, tags) are evaluated on
-  the **current** row, as the read rule fixes.
-- Client filters only narrow (`AND`), never replace the predicate.
-- **Merge strategy (bound, builder chooses the exact shape):** candidate
-  accounts are the live accounts any read grant covers (`TRUE` grants: all
-  live accounts); per account, a `LATERAL` keyset scan of
-  `idx_assets_changes_account` joined to the branches with `LIMIT size + 1`,
-  merged by `(observed_at, id)` and cut to `size + 1`. The global top-N is a
-  subset of the per-account top-N, so the result is exact. The timeline
-  probes `idx_assets_changes_asset` with the same branch for one family.
+- Deleted assets are kept only for the family-aware whole-account read;
+  conditions (region, name glob, tags) are evaluated on the **current** row.
+- Client filters only narrow (`AND`).
+- **Merge strategy (bound; builder chooses the exact SQL):** candidate
+  accounts are the live accounts any read grant covers; per account, a
+  `LATERAL` keyset scan of `idx_assets_changes_account` joined to the scoped
+  branches with `LIMIT size + 1` (scope applied before each per-account
+  limit), merged by `(observed_at, id)` and cut to `size + 1`. The global
+  top-N is a subset of the per-account top-N, so the result is exact. The
+  timeline probes `idx_assets_changes_asset` with one branch.
 - One read-only `REPEATABLE READ` transaction per request; `as_of =
-  clock_timestamp()` captured first and bound; `SET LOCAL jit = off` (the
-  derived projections pass the JIT thresholds, as in search).
-- **Gate test (`history/scope_dbtest_test.go`):** for every grant shape of the
-  Phase 0 matrix (none, one account, all accounts, regional, name glob, tag
-  exact/present, Aliyun database evidence, whole account, action-only), the
-  set of change IDs returned equals `{c | FindFamily(g, c.asset_key,
-  include_deleted) succeeds}` computed through the existing detail reads.
+  clock_timestamp()` captured first and bound; `SET LOCAL jit = off`. Helpers
+  take the transaction and `as_of` so the overview can reuse them (I4).
+- **Gate tests (`history/scope_dbtest_test.go`):** for every grant shape of
+  the Phase 0 matrix (none, one account, all accounts, regional, name glob,
+  tag exact/present, Aliyun database evidence, whole account, action-only,
+  and from PR 4 each edge family), the set of change IDs returned equals
+  `{c | FindFamily(g, c.asset_key, include_deleted) succeeds}`; bound
+  predicates appear before every limit in the plan; zero grants issue no
+  asset query; paging both directions over tied timestamps is complete and
+  duplicate-free; reload, Back/Forward and pruning between pages behave as
+  specified.
 
 ### UI
 
 - **Inventory › Changes** (`/assets/inventory/changes`, section key
-  `changes`, `assets:resource:read`). Filter row: window preset (24 h, 7 d,
-  31 d, custom range ≤ 31 d), provider, account, family (scope-filtered list:
-  families outside the scope summary are not offered), kinds (multi), source,
-  region, field. Table columns: Observed at (24-hour absolute plus relative),
-  Kind (tag), Asset (name, link to the detail route; deleted assets show a
-  "Deleted" tag and still link, because the read rule only returns them to
-  whole-account readers, who can open deleted details), Family, Provider,
-  Account, Region, Change (rendered diff: `status running → stopped`,
-  `addresses +1 −0` with a popover of the lists, `publicly_accessible
-  unknown → true`), Evidence/Source ("Seen missing in a complete sweep",
-  "Region removed from account", "Account deleted", "Reappeared after a
-  sweep" / "Back in local scope"), Run (link when present). Above the table:
-  `HistoryFacts` as a compact line and a "Recording is disabled" warning when
-  `recording_enabled` is false. Paging: "Newer" / "Older" buttons.
-- **URL state** (documented in `docs/workspace-tabs.md`): every filter, the
-  window and `cursor` live in the URL; Back from a detail restores the page;
-  a filter change drops `cursor`; one generation token drops late responses.
-- **History tab** on instance, VPC (and per-subnet inside the subnet table's
-  row action), firewall and database detail pages: newest-first timeline
-  (`a-timeline`), "Load older", the coverage panel, and empty states that
-  distinguish "No recorded changes since {coverage start}", "Coverage not yet
-  established for this unit" (baseline NULL) and "No change history is
-  visible" (coverage hidden).
-- The empty list never says "no changes happened"; it says "No recorded
-  changes in this window", followed by the facts.
+  `changes`, `assets:resource:read`), shipped in PR 1 as an additional
+  Inventory section (PR 2 moves it into the final order), with its **webui
+  allowlist entry**, safe detail return path (only an internal
+  `/assets/inventory/changes` location is honoured, as for Search) and
+  workspace-state rules in the same PR. Filter row: window preset (24 h,
+  7 d, 31 d, custom range ≤ 31 d), provider, account, family
+  (scope-filtered), kinds (multi; no `account_deleted`), source, region,
+  field. Columns: Observed at, Kind, Asset (link to the detail; deleted
+  assets show "Deleted" and still link, since only whole-account readers
+  receive them), Family, Provider, Account, Region, Change (localized
+  rendered diff), Evidence/Source, Run. Above the table: `HistoryFacts` and a
+  "Recording is disabled" warning when `recording_enabled` is false. Paging:
+  "Newer" / "Older".
+- **Run links** open `/assets/sync/runs?round_id=<round_id>&run=<run_id>`:
+  the existing `round_id` filter plus a UI-only `run` highlight (no API
+  change; the highlighted row scrolls into view). If the round is no longer
+  retained, Runs shows its existing empty state with "This run is no longer
+  retained".
+- **URL state** (`docs/workspace-tabs.md`): every filter, the frozen window,
+  `cursor` and `direction` live in the URL; Back from a detail restores the
+  page; any filter or window change drops both cursor fields; one generation
+  token drops late responses.
+- **History tab** on instance, VPC, subnet, firewall and database details:
+  newest-first timeline, "Load older"/"Newer", the facts panel, and empty
+  states "No recorded changes since {coverage start}", "Coverage not yet
+  established for this unit" and "No coverage details visible" (coverage
+  hidden). The empty list never says "no changes happened".
+- Diff values and labels render through `assets.changes.field.*` and the
+  family renderers; tests assert rendered text in both locales, not only key
+  parity (M2).
+
+### Subnet surface
+
+(I5) `GET /assets/subnets/:asset_key` (family `subnet`, policy family
+`network`, `include_deleted` with the usual rule) returns the subnet
+projection plus `parent`: `{"asset_key": "…"}` when the parent VPC is
+readable and live in the same account, else `{"status": "unavailable"}`
+(hidden, absent, not collected or a GCP Shared VPC host network — one
+state). Detail page `/assets/subnets/:id` with facts, Related (PR 3) and
+History; subnet rows in the VPC subnets table and in Search link to it. The
+nested `GET /assets/vpcs/:asset_key/subnets` is unchanged.
 
 ### Error codes
 
@@ -477,18 +559,21 @@ None new. Validation uses `CodeValidation` (`40002`); not found `40401`.
 
 ### API
 
-**`GET /assets/overview`** (`assets:resource:read`), optional `provider`.
-One read-only `REPEATABLE READ` transaction, one bound `as_of`,
-`SET LOCAL jit = off`.
+**`GET /assets/overview`** (`assets:resource:read`), optional `provider`
+(narrows **every** tile). One read-only `REPEATABLE READ` transaction, one
+bound `as_of`, `SET LOCAL jit = off`. The round-summary and history reads are
+refactored into helpers that accept the transaction and `as_of` (today
+`sync/runs/summary.go:86-112` opens its own transaction and clock), including
+their zero-scope branches, so every tile is one snapshot (I4).
 
 ```json
 {
   "as_of": "…",
-  "accounts": {"visible": 12},
+  "accounts": {"in_read_scope": 12},
   "counts": [{"family": "instance", "provider": "aws", "region": "eu-west-1", "live": 120}],
   "tag_gaps": [{"family": "instance", "provider": "aws", "capability": "supported",
                 "live": 120, "unknown": 3, "untagged": 7}],
-  "sync": RoundSummary | null,
+  "sync": {"whole_account_accounts": 5, "summary": RoundSummary} | {"whole_account_accounts": 0, "summary": null} | null,
   "recent_changes": {"window_hours": 24, "by_kind": {"first_seen": 4, "updated": 9},
                      "items": [ChangeItem]},
   "history": HistoryFacts
@@ -496,23 +581,32 @@ One read-only `REPEATABLE READ` transaction, one bound `as_of`,
 ```
 
 - `counts`: live rows per (public family, provider, region; global rows
-  `region = ""`) for every public family whose policy family is in scope,
-  each family filtered by `Grants.Predicate(policy family)`. Families outside
-  the scope are absent (the UI uses the scope summary to say "outside your
-  data scope", never "zero").
-- `accounts.visible`: live accounts with any grant
-  (`AccountVisiblePredicate`), the same set the account list shows.
+  `region = ""`) for every public family whose policy family is in scope and
+  whose provider sources are installed, each filtered by its own policy
+  family predicate. Families outside the scope are absent (the UI says
+  "outside your data scope", never "zero").
+- `accounts.in_read_scope`: live accounts covered by at least one
+  `resource_read` grant (action-only accounts are **not** counted), labelled
+  "Accounts in your data scope". The account list (with `assets:account:read`)
+  stays the place where action-only accounts appear.
 - `tag_gaps`: per (family, provider) in scope: `unknown` = live rows with
   `tags_observed_at IS NULL` for `supported` pairs; `untagged` = observed rows
-  with `tags = '{}'`; `not_applicable`/`not_collected` pairs carry only
-  `live`. Computed in the same per-table scan as `counts` (`count(*) FILTER`).
-- `sync`: the existing `GET /sync-rounds/summary` derivation (same function,
-  same transaction), only when the caller holds both sync codes; else `null`
-  and the tile is not rendered.
-- `recent_changes`: last 24 h through the PR 1 read (same branches, `size =
-  10`), plus per-kind counts in the window, computed with the same branches
-  (bounded to 24 h by the account index).
-- Client filters never widen: `provider` only narrows.
+  with `tags = '{}'`; other capabilities carry only `live`. Same per-table
+  scan as `counts`.
+- `sync`: `null` without both sync codes (tile not rendered). Otherwise the
+  denominator is named: `whole_account_accounts` = live accounts the caller
+  reads whole; the summary covers exactly those, labelled "N accounts you
+  read whole"; zero gives `summary: null` and the explicit state "No account
+  is in your whole-account scope". A complete summary never claims coverage
+  for accounts outside that set.
+- `recent_changes`: last 24 h through the PR 1 helpers (`size = 10`), plus
+  per-kind counts in the window.
+- **Breach fallback** (see [Performance](#performance-budgets-and-measurement-method)):
+  if the 50k budget fails, `counts` moves to per-family requests issued in
+  parallel by the UI. Each then carries its own `as_of`, renders its own
+  failure with a retry, and all are cancelled on scope, provider or identity
+  change; the page then says "figures are read separately" instead of
+  promising one snapshot.
 
 ### Menus, sections and routes
 
@@ -526,55 +620,64 @@ One read-only `REPEATABLE READ` transaction, one bound `as_of`,
   `assets/Overview`, `assets:resource:read`, sort before Inventory; existing
   rows keep their IDs; the reserved-code collision rule applies).
   `menu-contract.json` updated.
-- Inventory tab order follows the roadmap; the **default section is
-  `compute`** (explicit `defaultSection`, not "first readable"), so
-  `/assets/inventory` does not land on an empty search.
-- `network` has an in-page type switch above the toolbar (platform rule):
-  `/assets/inventory/network/:type`, types `vpcs`, `firewalls` in PR 2;
-  PR 4 adds `eips`, `nat-gateways`, `routes`. `/assets/inventory/network`
-  replaces itself with the first type. Types are shown by permission (all
-  need `assets:resource:read`), never by data presence; a type whose family
-  is outside the scope summary shows "scope does not include this resource
-  type".
-- **Redirects** (guarded, keep query and hash, existing pattern):
-  `/assets/inventory/instances` → `/assets/inventory/compute`;
-  `/assets/inventory/vpcs` → `/assets/inventory/network/vpcs`;
-  `/assets/inventory/firewalls` → `/assets/inventory/network/firewalls`; the
-  older `/assets/{vpcs,firewalls,instances,databases,security-groups}` now
-  point at the new targets directly (one hop, no chains).
-- Detail URLs unchanged (`/assets/{instances,vpcs,firewalls,databases}/:id`);
-  "Back to list" goes to the new section paths; `highlightsInventory` keeps
-  Inventory selected for detail and network-type paths.
-- **Retained list state:** each network type keeps its own in-memory
-  filters and page (keyed by its route), as the old sections did; Changes and
-  Search keep theirs in the URL.
+- Inventory tab order follows the roadmap. The **inventory root redirects
+  explicitly to `compute`** (an explicit default, not the generic
+  first-accessible fallback of `useSectionNav.ts:71-84`); direct Search links
+  and the header search box keep opening `search` (I17).
+- `network` has an in-page type switch above the toolbar:
+  `/assets/inventory/network/:type`, types `vpcs` (family `network`),
+  `firewalls` (family `firewall`) in PR 2; PR 4–6 add `eips` (`eip`),
+  `nat-gateways` (`nat_gateway`), `routes` (`route_table`). Each type's family
+  is resolved independently from the scope summary: `/assets/inventory/network`
+  replaces itself with the **first type whose family is in scope** (a
+  firewall-only reader lands on Firewalls), else the first type, which then
+  shows "scope does not include this resource type". Types are shown by
+  permission, never by data presence.
+- **Redirects** (guarded, keep query and hash): `/assets/inventory/instances`
+  → `/assets/inventory/compute`; `/assets/inventory/vpcs` →
+  `/assets/inventory/network/vpcs`; `/assets/inventory/firewalls` →
+  `/assets/inventory/network/firewalls`; the older
+  `/assets/{vpcs,firewalls,instances,databases,security-groups}` point at the
+  new targets directly (one hop).
+- Detail URLs unchanged; "Back to list" goes to the new section paths;
+  `highlightsInventory` keeps Inventory selected for detail and network-type
+  paths.
+- **Retained list state:** each network type keeps its own in-memory filters
+  and page (keyed by its route); Changes and Search keep theirs in the URL.
 - **Server allowlist** (`webui.go`): add `/assets/overview`,
-  `/assets/inventory/{compute,network,changes}`,
-  `/assets/inventory/network/{vpcs,firewalls}` (PR 4 adds the three new
-  types and detail paths); keep legacy URLs.
-- The global Dashboard keeps its asset nodes; they link to the Overview.
+  `/assets/inventory/{compute,network}`, `/assets/inventory/network/{vpcs,firewalls}`
+  (`changes` and `/assets/subnets/:id` already shipped in PR 1; PR 4–6 add
+  their types and detail paths); keep legacy URLs.
+- **Dashboard (I17):** resource-backed asset nodes link to the Overview only
+  for callers with `assets:resource:read`; the Cloud Accounts node keeps
+  linking to Sync Center › Accounts (it needs only `assets:account:read`), so
+  account-only users are never sent to a page they cannot open.
 
 ### Overview UI
 
-Layout (Ant Design tokens through `AppTheme`, no custom palette):
+Layout (Ant Design tokens through `AppTheme`):
 
-1. KPI row: visible assets (sum of `counts`), visible accounts, rounds
-   complete (`complete/accounts` from `sync`, hidden without sync codes),
-   changes in 24 h, rows without tag evidence (sum of `unknown`).
-2. Assets by family × provider (table with inline bars; each cell links to the
-   family list filtered by provider), and a region breakdown (top 10 regions,
-   "Other" bucket; global rows as "Global").
-3. Sync health card: the round summary buckets and the dashboard wording
-   (never "synced" unless every readable account is complete), link to Sync
-   Center › Rounds.
-4. Recent changes: the 10 newest items with kind tags, link "All changes" to
-   `/assets/inventory/changes?since=…`.
-5. Tag gaps: per family × provider, `unknown` and `untagged` with
-   `not_applicable` pairs shown as "—" and a tooltip.
+1. KPI row: visible assets (sum of `counts`), accounts in your data scope,
+   rounds complete (`complete / whole_account_accounts`, hidden without sync
+   codes), changes in 24 h, rows without tag evidence.
+2. Assets by family × provider (each cell links to the family list filtered
+   by provider) and a region breakdown (top 10, "Other", "Global").
+3. Sync health card with the named denominator and the dashboard wording
+   (never "synced" unless every whole-read account is complete).
+4. Recent changes (10 newest), link "All changes" with the absolute window.
+5. Tag gaps per family × provider.
 
 Empty states: no read grant → "no asset scope" with the data-policy hint;
-families outside scope → "Outside your data scope". A failed overview request
-shows one retry; tiles never show stale numbers from another scope.
+families outside scope → "Outside your data scope"; provider not yet
+collected in this version → "Not collected for {provider} yet" (I8). A failed
+request shows one retry; tiles never show stale numbers from another scope.
+
+**Menu and navigation gate (I17):** the seven permission combinations of the
+matrix (see [Permissions](#permissions-menus-and-i18n)) are tested for seed
+and fixture, route meta, query- and hash-preserving legacy redirects, direct
+embedded reload of every new path, active menu, workspace tabs, network type
+landing per scope, and zero unauthorized requests, in both languages,
+including the missing-scope and disabled-recording states.
 
 ## PR 3 design: one-hop relationships
 
@@ -649,14 +752,15 @@ their previous value. Projection v1 does not include them (non-goal).
 
 ### Relationship capability (static, `resource/relcap.go`)
 
-`supported` (edge computed), `not_collected` (provider has it, Optimus does not
-read it), `not_applicable` (no such concept).
+`supported` (edge computed), `not_collected` (provider has it, Optimus does
+not read it), `not_applicable` (no such concept). Rows for edge families are
+added only by the PR that installs that provider's tables (I8).
 
 | Edge | AWS | Aliyun | GCP |
 |---|---|---|---|
 | instance → vpc, subnet | supported | supported | supported |
 | instance → firewall | supported (refs) | supported (refs) | supported (computed: targets) |
-| instance → eip (PR 4–6) | supported | supported | supported |
+| instance → eip (PR 4/5/6) | supported | supported | supported |
 | database → vpc | supported | supported | supported |
 | database → subnet | supported | supported | not_applicable |
 | database → firewall | supported | not_collected | not_applicable |
@@ -673,128 +777,314 @@ detail row. `ref ∈ arr` is `arr @> ARRAY[ref]` (GIN) and NIC references use
 |---|---|---|---|---|
 | R1 | instance → vpc / vpc ← instances | `i.vpc_id = v.vpc_id` | NIC `network_ref = v.native_ref` | NIC `network_ref = n.native_ref` (global) |
 | R2 | instance → subnet / subnet ← instances | `i.subnet_id = s.subnet_id` | NIC `subnet_ref = vs.subnet_id` | NIC `subnet_ref = 'projects/'‖project_id‖'/regions/'‖s.region‖'/subnetworks/'‖s.name` |
-| R3 | instance → firewall / firewall ← instances | `sg.group_id ∈ i.firewall_refs` | `sg.firewall_id ∈ i.firewall_refs` | `f.network_ref ∈ NIC network_refs` and the rule's declared targets match: no target tags and no target service accounts, or `target_network_tags ∩ native_details.network_tags ≠ ∅`; rules targeting service accounts are listed in a separate "targets service accounts (not evaluated)" group, because instance service accounts are not collected |
+| R3 | instance → firewall / firewall ← instances | `sg.group_id ∈ i.firewall_refs` | `sg.firewall_id ∈ i.firewall_refs` | `f.network_ref ∈ NIC network_refs` and the rule's declared targets match: no target tags and no target service accounts, or `target_network_tags ∩ native_details.network_tags ≠ ∅`; rules targeting service accounts form a separate "targets service accounts (not evaluated)" group |
 | R5 | database → vpc / vpc ← databases | `d.network_ref = v.vpc_id` | `d.network_ref = v.native_ref` | `d.network_ref = n.native_ref` |
 | R6 | database → subnet / subnet ← databases | `s.subnet_id ∈ d.subnet_refs` | `vs.subnet_id ∈ d.subnet_refs` | — |
 | R7 | database → firewall / firewall ← databases | `sg.group_id ∈ d.firewall_refs` | — | — |
 | R8 | firewall → vpc / vpc ← firewalls | `sg.vpc_id = v.vpc_id` | `sg.network_ref = v.native_ref` | `f.network_ref = n.native_ref` |
-| R9 | subnet → vpc / vpc ← subnets | existing nested subnets read (unchanged) | | |
+| R9 | subnet → vpc / vpc ← subnets | `s.vpc_id = v.vpc_id` | `vs.network_ref = v.native_ref` | `s.network_ref = n.native_ref` |
 
-PR 4–6 add R4 (instance ↔ eip), R10–R15 (see
+PR 4–6 add R4 (instance ↔ eip) and R10–R15 (see
 [Network edge relationships](#network-edge-relationships)).
+
+### Edge classes
+
+(I2) Every group is classified by **where its evidence is stored**:
+
+| Class | Groups | Placeholders | Count, order, limit |
+|---|---|---|---|
+| **Source-owned forward** | R1, R2, R3 (AWS/Aliyun), R5–R8, R9 forward, R10, R11 (AWS/Aliyun), R12 NAT → EIP, R13, R14 forward, R15 next-hop references | allowed: a stored reference whose target is not readable appears as `{"visible": false, "ref": <public form>}` | `total` = number of stored references (already visible on the source) |
+| **Inferred forward** | R3 GCP (targets, incl. the service-account group), R4 instance → EIP, R12 EIP → NAT, R11 GCP list mode | none | scoped before counting, ordering, limiting or linking; `total` = readable matches; at most 20 items |
+| **Reverse** | every `←` group | none | scoped first; `total` = readable count; at most 20 items, ordered by name, id; drill-down below |
+
+- `out_of_scope` (target policy family not in the caller's scope) takes
+  precedence over every class: no SQL, `total: null`, `items: []`, no
+  placeholders, no evidence status.
+- **Equality gate:** for each class, the complete response (all groups,
+  totals, statuses, items, order) is byte-identical when a target is hidden
+  by scope, soft-deleted or absent.
+
+### Evidence completeness
+
+(I10) Status per group: `ok` (collected, exact), `empty` (collected, none),
+`partial` (exact for collected evidence, but some in-scope candidates have
+not been collected yet), `not_collected` (source evidence NULL, or capability
+`not_collected`), `not_applicable`, `out_of_scope`.
+
+- **Forward, source-owned:** NULL source column → `not_collected`; `'{}'` →
+  `empty`.
+- **Reverse and inferred over reference columns** (e.g. firewall ← instances
+  through `instances.firewall_refs`, database ← firewall): the server also
+  counts **unknown candidates** — live, readable rows of the evidence-owning
+  family in the same account (and region for regional families) whose
+  reference column is NULL. When that count is > 0 the group is `partial`
+  with `unknown_candidates: n` and the UI shows "at least {total}"; the
+  count is computed over scoped rows only, so hidden rows never influence it.
+- Values reflect each row's last successful sweep (a failed refresh keeps
+  the last good value; items carry the evidence row's `last_seen_at`).
+- Tests: NULL, empty, mixed, and hidden-only unknown candidates, in both
+  directions.
+
+### Public reference contract
+
+(I3) Canonical references (for example GCP
+`projects/<project>/regions/<r>/subnetworks/<n>`, including Shared VPC host
+projects) are **internal join keys**. Fields introduced by Phase 2 — related
+placeholders, drill-down links, the new families' facts (`bound_ref`, `users`,
+`eip_refs`, `subnet_refs`, `router_ref`, `network_ref`, route `next_hop_ref`,
+the GCP route set's `native_id`) and history `before`/`after` values — are
+returned as:
+
+- the full canonical reference when the caller `ReadsAccountDetail` of the
+  row's account;
+- otherwise a **public form** with any `projects/<id>/` prefix removed
+  (`regions/<r>/subnetworks/<n>`), and for GCP route sets a `native_id` of
+  `global/networks/<name>`.
+
+Existing fields keep their current contract unchanged, as a documented
+exception: instance NIC `network_ref`/`subnet_ref`, subnet and firewall
+`network_ref` are returned as today (Phase 2 neither widens nor narrows
+them); placeholders echo exactly the form the source row returns. Filters
+never take raw canonical refs from clients for new features: drill-downs use
+asset keys (below), the `project_id` guard (`AccountDetailPredicate`) applies
+unchanged, and the GCP provider-ID tier of host lookup applies the same guard
+([PR 7](#pr-7-design-host-lookup)). Access to a source never grants access
+to a target or vice versa. Tests: conditional reader, manager without
+resource read, Shared VPC instance.
 
 ### API
 
-**`GET /assets/{instances|vpcs|firewalls|databases}/:asset_key/related`**
+**`GET /assets/{instances|vpcs|subnets|firewalls|databases}/:asset_key/related`**
 (`assets:resource:read`; PR 4–6 add `eips`, `nat-gateways`, `route-tables`).
 The source is resolved like the family detail **without** `include_deleted`:
-a soft-deleted or unreadable source is `40401` (relationships are a live-view
-feature; deleted details show no Related panel).
+a soft-deleted or unreadable source is `40401` (deleted details show no
+Related panel).
 
 ```json
 {
   "as_of": "…",
   "asset_key": "aws:instance:42",
   "groups": [{
-    "relation": "vpc",
+    "relation": "R1",
+    "name": "vpc",
     "direction": "forward|reverse",
+    "class": "source_owned|inferred|reverse",
     "target_family": "vpc",
-    "status": "ok|out_of_scope|not_collected|not_applicable",
+    "status": "ok|empty|partial|not_collected|not_applicable|out_of_scope",
     "total": 1,
-    "items": [{"visible": true, "asset_key": "aws:vpc:9", "native_ref": "vpc-1",
+    "unknown_candidates": 0,
+    "items": [{"visible": true, "asset_key": "aws:vpc:9", "ref": "vpc-1",
                "name": "main", "provider": "aws", "region": "eu-west-1",
                "native_status": "available"}],
-    "list_filter": {"section": "network/vpcs", "query": {"network_ref": "vpc-1"}}
+    "drill_down": {"related_to": "aws:vpc:9", "relation": "R1"} | null
   }]
 }
 ```
 
-- **Forward groups** list every reference on the source row, in stored order:
-  readable targets as full items, others as `{"visible": false,
-  "native_ref": "<ref from the source row>"}`. `total` = number of references.
-- **Reverse groups** list at most 20 readable targets ordered by name, id;
-  `total` = readable count; `list_filter` links to the target list filtered by
-  `network_ref` (new filter on database, firewall, NAT gateway and route
-  table lists, same `facts->>'network_ref'` rule as VPC and instance lists).
-  Unreadable targets are neither listed nor counted.
-- `status`: `out_of_scope` when the target's policy family is not in the
-  caller's scope (no SQL runs; the scope summary already reveals the
-  families); `not_collected` when the source's reference column is NULL or
-  the capability says so; `not_applicable` from the capability table.
-- Groups per source (fixed order; groups marked PR 4+ appear once the
-  family exists): instance → vpc, subnet, firewall (+ GCP "targets service
-  accounts"), eip (PR 4+); vpc ← subnets (count only, the subnets table is
-  already on the page), instances, databases, firewalls, nat gateways and
-  route tables (PR 4+); firewall → vpc, ← instances, databases;
-  database → vpc, subnet, firewall.
+- Group order per source is fixed: instance → vpc, subnet, firewall (+ GCP
+  service-account group), eip (PR 4+); vpc ← subnets, instances, databases,
+  firewalls, NAT gateways and route tables (PR 4+); subnet → vpc, ←
+  instances, databases, NAT gateways and route tables (PR 4+); firewall →
+  vpc, ← instances, databases; database → vpc, subnet, firewall.
 - One read-only `REPEATABLE READ` transaction, `SET LOCAL jit = off`, one
-  statement per group; account identifiers trimmed by `hideAccountIdentity`.
+  statement per group; account identifiers trimmed by `hideAccountIdentity`
+  and references by the public reference contract.
+
+**Exact drill-down (I5).** Reverse and inferred groups with more than 20
+items link to the target family list with `related_to=<source asset key>&relation=<id>`.
+The list service re-resolves the source through its own family detail (not
+readable → empty page, like any filter that matches nothing), then applies
+**the same group predicate** (account, location and join key) as an extra
+`AND` beside the target's own scope predicate and client filters. A
+`network_ref` filter is not used for drill-downs, because it cannot express
+firewall membership, exact subnets or next-hop participation. Gate: for
+groups of 21+ rows, including refs reused across accounts, following the
+drill-down yields precisely the group's `total`.
 
 ### UI
 
-A **Related** card on instance, VPC, firewall and database details (below the
-facts, above History): one row per group with links to target details, an
-"N more in list" link for reverse groups, "Not visible or not collected" for
-`visible: false` items (one wording for both, by design), "Not collected yet —
-available after the next sync" for `not_collected` caused by NULL columns,
-the capability wording otherwise, and "Outside your data scope" for
-`out_of_scope`. Instance lists gain no new columns; the database list gains a
-VPC column (native ref, linked when the related read resolves it on the
-detail only — lists never run related joins).
+A **Related** card on instance, VPC, subnet, firewall and database details
+(below the facts, above History): one row per group with links to target
+details; "N more" for drill-downs; "Not visible or not collected" for
+placeholders (one wording for hidden, absent and deleted, by design); "Not
+collected yet — available after the next sync" for `not_collected` from NULL
+columns; "At least N (some rows not collected yet)" for `partial`; the
+capability wording otherwise; "Outside your data scope" for `out_of_scope`.
+Lists never run related joins.
 
 ## PR 4–6 design: network edge families
 
 ### Families, providers, units
 
-| Public family | AWS | Aliyun | GCP |
+| Public family (= policy family) | AWS (PR 4) | Aliyun (PR 5) | GCP (PR 6) |
 |---|---|---|---|
 | `eip` (UI "Elastic IPs" / "弹性公网 IP") | Elastic IP addresses | EIP addresses | Regional static **external** addresses |
 | `nat_gateway` | NAT gateways (public and private) | NAT gateways (Enhanced) | Cloud NAT configurations on Cloud Routers |
-| `route_table` (UI "Routes") | Route tables with routes | VPC route tables (VRouter) with route entries | Network routes (one synthesized row per VPC network, D7) |
+| `route_table` (UI "Routes") | Route tables with routes | VPC route tables (VRouter) with route entries | Network route sets (one synthesized row per VPC network, D7) |
 
-`unitspec` matrix additions: AWS and Aliyun `network_edge: region`; GCP
-`network_edge: region`, `route: global`. Descriptors:
+`unitspec` matrix additions, each **registered only by its provider's PR**:
+AWS `network_edge: region` (PR 4), Aliyun `network_edge: region` (PR 5), GCP
+`network_edge: region` and `route: global` (PR 6). Descriptors:
 
-| Provider | Unit | Table | Family | Native ID column | Global |
-|---|---|---|---|---|---|
-| aws | network_edge | `aws_eips` | eip | `allocation_id` | no |
-| aws | network_edge | `aws_nat_gateways` | nat_gateway | `nat_gateway_id` | no |
-| aws | network_edge | `aws_route_tables` | route_table | `route_table_id` | no |
-| aliyun | network_edge | `aliyun_eips` | eip | `allocation_id` | no |
-| aliyun | network_edge | `aliyun_nat_gateways` | nat_gateway | `nat_gateway_id` | no |
-| aliyun | network_edge | `aliyun_route_tables` | route_table | `route_table_id` | no |
-| gcp | network_edge | `gcp_addresses` | eip | `address_id` | no |
-| gcp | network_edge | `gcp_nat_gateways` | nat_gateway | `nat_gateway_id` | no |
-| gcp | route | `gcp_route_tables` | route_table | `network_ref` | yes |
+| PR | Provider | Unit | Table | Family | Native ID column | Global |
+|---|---|---|---|---|---|---|
+| 4 | aws | network_edge | `aws_eips` | eip | `allocation_id` | no |
+| 4 | aws | network_edge | `aws_nat_gateways` | nat_gateway | `nat_gateway_id` | no |
+| 4 | aws | network_edge | `aws_route_tables` | route_table | `route_table_id` | no |
+| 5 | aliyun | network_edge | `aliyun_eips` | eip | `allocation_id` | no |
+| 5 | aliyun | network_edge | `aliyun_nat_gateways` | nat_gateway | `nat_gateway_id` | no |
+| 5 | aliyun | network_edge | `aliyun_route_tables` | route_table | `route_table_id` | no |
+| 6 | gcp | network_edge | `gcp_addresses` | eip | `address_id` | no |
+| 6 | gcp | network_edge | `gcp_nat_gateways` | nat_gateway | `nat_gateway_id` | no |
+| 6 | gcp | route | `gcp_route_tables` | route_table | `network_ref` | yes |
 
-Everything that derives from descriptors follows: `Tables()` (cascades,
-including the GCP global skip on region removal), change projector specs,
-neighbour-seeded binding dbtests, `LocationPredicate`, the 1B scripted change
-matrix (`assetstest/changematrix`) and the provider plans (`Plan` appends
-`network_edge` per region after `security_group`; GCP appends `route` after
-`firewall` and `network_edge` per region after `database`). Sync-run and
-health filter allowlists (`sync/runs/service.go:196`, `health.go:65`) and the
-Sync Center resource-type labels gain `network_edge` and `route`.
+Everything derived from descriptors follows per provider: `Tables()`
+(cascades, incl. the GCP global skip on region removal), change projector
+specs, neighbour-seeded binding dbtests, `LocationPredicate`, the 1B scripted
+change matrix, and the plans (see [Unit isolation](#unit-isolation-scheduling-and-error-codes)
+for ordering). Sync-run and health filter allowlists
+(`sync/runs/service.go:196`, `health.go:65`) and the Sync Center labels gain
+`network_edge` (PR 4) and `route` (PR 6), under the plural namespace the
+dashboard already reads, `assets.sync.resource_types.*` (M2).
+`resource.ParseAssetKey` accepts `eip`, `nat_gateway`, `route_table` from
+PR 4; `scope.FamilyOf` maps each to **its own policy family**.
 
-`resource.ParseAssetKey` accepts `eip`, `nat_gateway`, `route_table`;
-`scope.FamilyOf` maps them to `network`; `query.familySources[network]` adds
-the three sources (so `Count`, the overview and data-policy previews include
-them).
+### Edge policy families (PR 4, 00030)
+
+(C1, coordinator ruling.) Policy families become seven, in canonical byte
+order: `database, eip, firewall, instance, nat_gateway, network,
+route_table`. `network` keeps meaning VPCs and subnets.
+
+- **Schema (00030):** `chk_aap_resource_read` is replaced (same drained
+  migration, see [Migration safety](#migration-safety)) with
+  `cardinality(families) BETWEEN 1 AND 7 AND families <@
+  ARRAY['database','eip','firewall','instance','nat_gateway','network','route_table']`;
+  the canonical-array guard (`aap_valid_text_array(…, true)`) and the
+  condition rule (conditions only when families ⊆ {instance, database})
+  are unchanged. No existing row is rewritten.
+- **Go:** `scope.Family` gains `FamilyEIP`, `FamilyNATGateway`,
+  `FamilyRouteTable`; `familiesSorted` and `publicFamilies` gain them
+  (one public family each); validation in the data-policy service accepts
+  them; `taglessProviders`/`evidenceProviders` derive as before (unused for
+  these families because they take no conditions).
+- **Whole-account compatibility.** `wholeAccount()` keeps its definition:
+  all **four legacy** families without conditions. Existing whole-account
+  grants therefore keep every current right (sync history, rounds, runs,
+  health, account detail, `last_round`, `include_deleted` on legacy
+  families). New-family data always needs the family itself: a new
+  `WholeAccountReadFor(family)` (and `…PredicateFor`) holds when one single
+  grant is legacy-whole **and** lists that family; for legacy families it
+  equals today's predicate. It gates `include_deleted` (deleted EIP/NAT/route
+  rows and their history), `UnitCoverage` of edge units, and per-unit item
+  counts below. Grants stay evaluated one at a time.
+- **Unit metadata of `network_edge` and `route`.** Rounds, round summary and
+  health stay visible to legacy whole-account readers (operational health;
+  without it the dashboard could call an account synced while its edge unit
+  failed). For an edge unit, a caller whose whole-account grant does not
+  list all of that unit's families sees the unit's identity, state
+  (`ok`/`empty` collapsed to `succeeded`), error code and times, but
+  `items_seen`/`items_softdeleted` are `null`; Sync Runs lists such runs with
+  the same redaction; the health view collapses `ok`/`empty` likewise. Round
+  `coverage` and final unit counts are unchanged (they count units, not
+  assets).
+- **Resolver and scope summary:** `scope.Resolve` reads the new values like
+  any family; `GET /assets/scope` returns them in `families` only when
+  granted; the web maps network types to families independently
+  (`vpcs→network`, `firewalls→firewall`, `eips→eip`, `nat-gateways→nat_gateway`,
+  `routes→route_table`).
+- **Preview and effective grants** (`/system/data-policies` preview counts,
+  `…/effective`) count and list the new families through
+  `query.familySources` (one source map per new family, providers added by
+  their PR).
+- **Data-policy UI:** the family picker shows seven checkboxes in two groups
+  ("Compute and data": instance, database; "Network": VPCs and subnets,
+  firewalls, EIPs, NAT gateways, routes) with i18n
+  `data_policy.family.{eip,nat_gateway,route_table}` and help text stating
+  that no family implies another. Condition fields stay disabled unless only
+  instance/database are selected.
+- **Seed:** only a completely fresh install gets the admin "read on every
+  family of all accounts" policy, which then lists all seven families.
+  Upgrades, reruns and restores get nothing.
+- **Upgrade notes:** "Existing data policies do not grant EIPs, NAT gateways
+  or routes. To show them, edit each policy and add the families" plus the
+  IAM/RAM additions.
+- **Upgrade comparison gate (PR 4, dbtest):** seed pre-Phase-2 policies at
+  head 29 — role, group and direct subjects; one-account, all-accounts,
+  regional, name, tag and whole-account grants; action-only — migrate to 30
+  with edge rows, runs and changes present, and assert for every surface
+  (scope summary, lists, details, counts, search, overview, history,
+  related, runs, rounds, summary, health, account list/detail/`last_round`,
+  `include_deleted`, data-policy preview and effective grants) that legacy
+  results are byte-identical to head 29 and that edge families are absent,
+  `out_of_scope` or redacted. Then add the families to one policy and assert
+  that exactly those surfaces open for exactly that policy's accounts.
+
+### Available sources and intermediate heads
+
+(I8) `query.union` and every per-family source map iterate **installed
+sources only** (a provider whose tables are not yet migrated has no entry),
+so no SQL branch is ever empty or names a missing table. Each new family's
+list, search group and overview row carries `providers: [{provider,
+status: collected|not_collected_in_this_version}]`; an explicit `provider`
+filter for an uninstalled provider returns an empty page with
+`provider_unavailable: true`, and the UI says "Not collected for {provider}
+in this version" instead of an empty-state "no resources". At heads 30 and
+31 the gate runs unfiltered and explicit-provider search, preview, overview,
+history, runs, account cascades (region removal and deletion) and upgrade
+from the preceding head.
+
+### Unit isolation, scheduling and error codes
+
+(I11)
+
+- **Schedule:** plans list every legacy unit of the account first (all
+  regions), then the `network_edge` units in region order, then GCP `route`.
+  A slow new collection can therefore only consume the deadline of later
+  edge units; when the account deadline is reached the remaining planned
+  units are `omitted` (`stopped_deadline`) by the existing closure and the
+  round is `partial`.
+- **Bounded calls:** every new call uses the configured request timeout and
+  the existing page bounds; the 15-minute unit cap applies.
+- **Completeness:** every component listing, every page and every per-table
+  call (Aliyun route entries) of a unit completes before its one fenced
+  publish; any failure publishes nothing and prunes nothing; GCP `route`
+  settles independently of the regional units.
+- **Codes:** providers keep their typed mappings at the new boundary — AWS
+  denial `43103`, throttling `43105` and the other `43102`–`43107` codes; a
+  repeated AWS pagination token returns the typed
+  `ErrEC2PaginationTokenRepeated`, mapped deliberately to `43206` Partial at
+  the `network_edge` boundary (unit-tested, never the generic fallback);
+  Aliyun and GCP keep `43201`–`43210` (denial `43202`, malformed `43210`).
+- **Tests:** denial after earlier streams succeeded, timeout with later
+  regions pending, stale attempt (`43101`), expiry and settlement rollback;
+  each compares all three component tables, change rows, baseline and gap
+  fields, the child run result and the head's final counts. A `partial`
+  round is expected only when some planned unit succeeded.
 
 ### Migration 00030_create_aws_network_edge_assets.sql
 
 ```sql
 -- +goose Up
 -- Widen the shared value lists once for all providers (00031/00032 only add
--- tables). NOT VALID + VALIDATE avoids holding ACCESS EXCLUSIVE during the scan.
+-- tables). Runs inside the Goose transaction with all writers drained (see
+-- Migration safety): the swap holds ACCESS EXCLUSIVE on each table until
+-- commit, including the validation scan; its duration is measured.
 ALTER TABLE assets_sync_runs DROP CONSTRAINT ck_assets_sync_run_resource_type;
 ALTER TABLE assets_sync_runs ADD CONSTRAINT ck_assets_sync_run_resource_type CHECK (resource_type IN
-  ('instance','network','database','security_group','subnet','firewall','planning','network_edge','route')) NOT VALID;
-ALTER TABLE assets_sync_runs VALIDATE CONSTRAINT ck_assets_sync_run_resource_type;
+  ('instance','network','database','security_group','subnet','firewall','planning','network_edge','route'));
 ALTER TABLE assets_changes DROP CONSTRAINT ck_assets_changes_family;
 ALTER TABLE assets_changes ADD CONSTRAINT ck_assets_changes_family CHECK (family IN
-  ('instance','vpc','subnet','firewall','database','eip','nat_gateway','route_table')) NOT VALID;
-ALTER TABLE assets_changes VALIDATE CONSTRAINT ck_assets_changes_family;
+  ('instance','vpc','subnet','firewall','database','eip','nat_gateway','route_table'));
+-- Edge policy families (D1/C1). Re-created with the current 00025 body; only
+-- the family list and cardinality change. No row is rewritten.
+ALTER TABLE asset_access_policies DROP CONSTRAINT chk_aap_resource_read;
+ALTER TABLE asset_access_policies ADD CONSTRAINT chk_aap_resource_read CHECK (
+  kind <> 'resource_read' OR (
+    cardinality(families) BETWEEN 1 AND 7
+    AND families <@ ARRAY['database','eip','firewall','instance','nat_gateway','network','route_table']::TEXT[]
+    AND <remaining 00025 conditions, unchanged>));
+-- If the rounds-storage gate triggers, the deduplicated plan table is added
+-- here as well (see Rounds storage decision).
 
 CREATE TABLE aws_eips (
   id                   BIGSERIAL    PRIMARY KEY,
@@ -884,9 +1174,10 @@ CREATE INDEX idx_aws_route_tables_subnet_refs ON aws_route_tables USING GIN (sub
 CREATE INDEX idx_aws_route_tables_tags        ON aws_route_tables USING GIN (tags);
 
 -- +goose Down
-DELETE FROM assets_changes WHERE family IN ('eip','nat_gateway','route_table');
-DELETE FROM assets_sync_units WHERE resource_type IN ('network_edge','route');
-DELETE FROM assets_sync_runs WHERE resource_type IN ('network_edge','route');
+-- Refuses a populated downgrade (see Migration safety): raises when any edge
+-- row, edge change row, edge unit or run row, a planned_units element naming
+-- network_edge/ or route/, or a policy listing an edge family exists.
+SELECT assets_refuse_populated_edge_down();   -- a DO block in the real file
 DROP TABLE IF EXISTS aws_route_tables;
 DROP TABLE IF EXISTS aws_nat_gateways;
 DROP TABLE IF EXISTS aws_eips;
@@ -896,13 +1187,14 @@ ALTER TABLE assets_changes ADD CONSTRAINT ck_assets_changes_family CHECK (family
 ALTER TABLE assets_sync_runs DROP CONSTRAINT ck_assets_sync_run_resource_type;
 ALTER TABLE assets_sync_runs ADD CONSTRAINT ck_assets_sync_run_resource_type CHECK (resource_type IN
   ('instance','network','database','security_group','subnet','firewall','planning'));
+ALTER TABLE asset_access_policies DROP CONSTRAINT chk_aap_resource_read;
+ALTER TABLE asset_access_policies ADD CONSTRAINT chk_aap_resource_read CHECK (<00025 body>);
 ```
 
-The Down of 00030 is only valid after 00031 and 00032 are down (Goose order
-guarantees it). Down leaves `planned_units` elements naming `network_edge` on
-old heads (text, unconstrained); a downgraded binary treats such heads as
-foreign elements in display only. Counts: **44 tables incl. Goose (43
-business)**; head 30.
+Down runs only after 00031 and 00032 are down (Goose order) and only on an
+unpopulated edge schema, so it can never leave plans, final counts, fences or
+baselines that disagree with the remaining rows. Counts: **44 tables incl.
+Goose (43 business)**; head 30 — **45 / 44** if the plan table is added.
 
 **Shared JSON shapes** (Go structs in `resource/edge.go`, marshalled with
 empty arrays, never `null`):
@@ -913,30 +1205,44 @@ empty arrays, never `null`):
 - Route table `associations[]` (AWS): `{association_id, subnet_id, gateway_id,
   main, state}`.
 - `routes[]`: `{destination, destination_kind, next_hop_kind, next_hop_ref,
-  next_hop_native_type, state, origin, priority, name}`; `destination_kind`
-  is `ipv4|ipv6|prefix_list`; IPv4/IPv6 destinations are canonical prefixes
-  (`netip.Prefix.Masked`, IPv4-mapped unmapped); `priority`/`name` are GCP
-  only (`null`/`""` elsewhere).
+  next_hop_native_type, next_hop_secondary_ref, state, origin, type, weight,
+  priority, instance_tags, name, entry_id}`; `destination_kind` is
+  `ipv4|ipv6|prefix_list`; IPv4/IPv6 destinations are canonical prefixes
+  (`netip.Prefix.Masked`, IPv4-mapped unmapped). Provider-specific fields are
+  `null` (never `false` or `""`) where the provider has no such concept:
+  `weight` and `type` (Aliyun), `priority`, `instance_tags` (sorted, unique)
+  and `name` (GCP), `entry_id` (Aliyun entry ID, GCP route ID),
+  `next_hop_secondary_ref` (AWS network interface when the instance is the
+  primary target). A route without any target keeps
+  `next_hop_kind = "none"` (AWS blackholes, Aliyun entries without hops are
+  rejected, see PR 5).
 - `next_hop_kind` (normalized; unknown native types become `other` and keep
   `next_hop_native_type`): `local`, `internet_gateway`, `nat_gateway`,
   `instance`, `network_interface`, `vpn_gateway`, `vpn_tunnel`,
   `transit_gateway`, `transit_router`, `vpc_peering`, `egress_only_gateway`,
   `carrier_gateway`, `local_gateway`, `core_network`, `vpc_endpoint`,
   `ipv4_gateway`, `ipv6_gateway`, `havip`, `router_interface`, `cen`,
-  `ip`, `internal_load_balancer`, `ncc_hub`, `other`. The per-provider
-  mapping tables live in each collector with a fixture per native type.
-- `routes_digest`: lowercase hex SHA-256 of the canonical JSON array of
-  `{destination, next_hop_kind, next_hop_ref, state}` sorted by
-  `(destination, next_hop_kind, next_hop_ref, state)` (byte order), computed
-  in Go at collect time by `resource.RoutesDigest` and stored, so the change
-  pre-read never decodes route lists. Changing this canonical form requires a
-  new projection version.
+  `ip`, `internal_load_balancer`, `interconnect_attachment`, `ncc_hub`,
+  `none`, `other`. Mapping tables live in each collector with a fixture per
+  native type; an unseen native type maps to `other` without dropping the
+  route.
+- `routes_digest` (I13, frozen before v1 ships): lowercase hex SHA-256 of the
+  canonical JSON array of every route's `{destination, destination_kind,
+  next_hop_kind, next_hop_native_type, next_hop_ref, next_hop_secondary_ref,
+  state, origin, type, weight, priority, instance_tags}` (JSON `null`
+  distinct from `false`/`""`; sets sorted; multiplicity kept, so ECMP hops
+  and duplicate entries count), the array sorted by the canonical encoding
+  of each element (byte order). `name` and `entry_id` are excluded
+  (identity, not routing). Computed in Go at collect time by
+  `resource.RoutesDigest` and stored. Any change to this list requires a new
+  projection version.
 
 ### AWS collection (PR 4)
 
 Unit `network_edge/<region>`; one EC2 client from the existing factory;
-three calls, all pages before publish; repeated pagination token →
-`ErrEC2PaginationTokenRepeated` (existing mapping); IAM additions:
+three calls, all pages before publish; codes per
+[Unit isolation](#unit-isolation-scheduling-and-error-codes); a malformed or
+incomplete stream never publishes; IAM additions:
 **`ec2:DescribeAddresses`, `ec2:DescribeNatGateways`,
 `ec2:DescribeRouteTables`**.
 
@@ -944,7 +1250,7 @@ three calls, all pages before publish; repeated pagination token →
 |---|---|
 | `DescribeAddresses(ctx, &ec2.DescribeAddressesInput{})` (unpaginated, regional) | one row per `Address`; `AllocationId` required (missing → unexpected response, as EC2-Classic no longer exists); `PublicIp` required and valid; `InstanceId` set → `bound_kind = instance`, `bound_ref = InstanceId`; else `NetworkInterfaceId` set → `network_interface`; name from `Name` tag |
 | `ec2.NewDescribeNatGatewaysPaginator(c, &ec2.DescribeNatGatewaysInput{MaxResults: aws.Int32(1000)})` | rows for every state except `deleted` (a deleted gateway is returned for about an hour; it is treated as absent so it exits through `missing_sweep`); `eip_refs` = sorted non-empty `NatGatewayAddresses[].AllocationId` |
-| `ec2.NewDescribeRouteTablesPaginator(c, &ec2.DescribeRouteTablesInput{MaxResults: aws.Int32(100)})` | one row per table; `is_main` = any association with `Main`; `subnet_refs` from associations with `SubnetId`; routes from `Routes[]` (destination from `DestinationCidrBlock`, `DestinationIpv6CidrBlock` or `DestinationPrefixListId`; next hop from the one non-empty target field, `GatewayId` classified by prefix `igw-`/`vgw-`/`vpce-`/`local`); `PropagatingVgws[].GatewayId` |
+| `ec2.NewDescribeRouteTablesPaginator(c, &ec2.DescribeRouteTablesInput{MaxResults: aws.Int32(100)})` | one row per table; `is_main` = any association with `Main`; `subnet_refs` from associations with `SubnetId`; routes from `Routes[]` (destination from `DestinationCidrBlock`, `DestinationIpv6CidrBlock` or `DestinationPrefixListId`; next hop by fixed precedence `NatGatewayId`, `TransitGatewayId`, `VpcPeeringConnectionId`, `CarrierGatewayId`, `LocalGatewayId`, `CoreNetworkArn`, `EgressOnlyInternetGatewayId`, `InstanceId` (with `NetworkInterfaceId` kept as `next_hop_secondary_ref`), `NetworkInterfaceId`, `GatewayId` (classified by prefix `igw-`/`vgw-`/`vpce-`/`local`, else `other`); none set → `none`; prefix-list destinations and `blackhole` state kept); `PropagatingVgws[].GatewayId` |
 
 Tags inline (`Tags`), `TagsObserved = true` always.
 
@@ -1045,20 +1351,23 @@ CREATE INDEX idx_aliyun_route_tables_subnet_refs ON aliyun_route_tables USING GI
 CREATE INDEX idx_aliyun_route_tables_tags        ON aliyun_route_tables USING GIN (tags);
 
 -- +goose Down
-DELETE FROM assets_changes WHERE provider = 'aliyun' AND family IN ('eip','nat_gateway','route_table');
+SELECT assets_refuse_populated_edge_down('aliyun');   -- refuses a populated Down
 DROP TABLE IF EXISTS aliyun_route_tables;
 DROP TABLE IF EXISTS aliyun_nat_gateways;
 DROP TABLE IF EXISTS aliyun_eips;
 ```
 
-Counts: **47 tables incl. Goose (46 business)**; head 31.
+Counts: **47 tables incl. Goose (46 business)**; head 31 — **48 / 47** with
+the plan table.
 
 ### Aliyun collection (PR 5)
 
 Unit `network_edge/<region>`; one `vpc-20160428/v7` client from the existing
 `vpcClient`; page-number APIs use the existing `pages` guard (declared total,
 echoed size, no short middle page, unique IDs); token APIs reject repeated
-tokens and stop at 100 pages per table (`43210`). RAM additions:
+tokens, and a token still continuing at the 100-page cap is `43210` (never
+a silent stop). All four calls pass the SDK's third argument,
+`runtimeOptions()`, like the existing collectors. RAM additions:
 **`vpc:DescribeEipAddresses`, `vpc:DescribeNatGateways`,
 `vpc:DescribeRouteTableList`, `vpc:DescribeRouteEntryList`**.
 
@@ -1067,13 +1376,15 @@ tokens and stop at 100 pages per table (`43210`). RAM additions:
 | `DescribeEipAddressesWithContext(ctx, &vpc.DescribeEipAddressesRequest{RegionId, PageNumber, PageSize: 100})` | `AllocationId`, `IpAddress` (valid, required), `Status`, `InstanceType` → `bound_kind` (`EcsInstance` instance, `NetworkInterface` network_interface, `Nat` nat_gateway, `SlbInstance` load_balancer, `HaVip` havip, other non-empty → other), `InstanceId` → `bound_ref`, `InstanceRegionId` → `bound_region`, `PrivateIpAddress`, `Bandwidth`, `InternetChargeType`, `ISP`, `Name`; native details allowlist `{allocation_time, mode, resource_group_id}` |
 | `DescribeNatGatewaysWithContext(ctx, &vpc.DescribeNatGatewaysRequest{RegionId, PageNumber, PageSize: 50})` | `NatGatewayId`, `Name`, `Status`, `NatType`, `NetworkType`, `Spec`, `VpcId` → `network_ref`, `NatGatewayPrivateInfo.VswitchId` → `subnet_ref`, `IpLists.IpList[]` → `addresses` (`AllocationId`, `IpAddress`, `PrivateIpAddress`, `UsingStatus`), `eip_refs` |
 | `DescribeRouteTableListWithContext(ctx, &vpc.DescribeRouteTableListRequest{RegionId, PageNumber, PageSize: 50})` | `RouteTableId`, `RouteTableName`, `Status`, `VpcId`, `VRouterId`, `RouteTableType`, `AssociateType`, `VSwitchIds.VSwitchId[]` → `subnet_refs` |
-| `DescribeRouteEntryListWithContext(ctx, &vpc.DescribeRouteEntryListRequest{RegionId, RouteTableId, MaxResult: 100, NextToken})` per table | `DestinationCidrBlock`, `NextHops.NextHop[]` (`NextHopType`, `NextHopId`; ECMP entries become one route per next hop), `Status`, `Type` → `origin`; a foreign `RouteTableId` in the response → `43210` |
+| `DescribeRouteEntryListWithContext(ctx, &vpc.DescribeRouteEntryListRequest{RegionId, RouteTableId, MaxResult: 100, NextToken}, runtimeOptions())` per table | Before ECMP expansion: `TotalCount` stable across pages and equal to the entries received, `RouteEntryId` present and unique; then `DestinationCidrBlock`, `NextHops.NextHop[]` (`NextHopType`, `NextHopId`, `Weight`; ECMP entries become one route per hop, each with `entry_id`), `Status` → state, `Origin` → `origin` and `Type` → `type` kept separately; a missing `NextHops` set or an empty hop list → `43210`; a foreign `RouteTableId` → `43210` |
 
 **Tags:** EIP, NAT gateway and route table responses carry an inline `Tags`
 set; the PR 5 SDK fixtures must prove its presence in the pinned SDK version.
 If a set is absent from the pinned response model, that pair ships as
 `not_collected` in `tagcap.go` (no extra tag call in Phase 2) and the table
-keeps `tags = '{}'` with `tags_observed_at` NULL.
+keeps `tags = '{}'` with `tags_observed_at` NULL. Fixtures distinguish a
+missing tag set (no evidence: `tags_observed_at` NULL) from a present empty
+set (`{}` with evidence).
 
 ### Migration 00032_create_gcp_network_edge_assets.sql
 
@@ -1086,6 +1397,7 @@ CREATE TABLE gcp_addresses (
   name             TEXT        NOT NULL DEFAULT '',
   region           TEXT        NOT NULL,
   address          INET        NOT NULL,
+  prefix_length    INTEGER     NULL,       -- external IPv6 ranges; NULL for single IPv4
   native_status    TEXT        NOT NULL DEFAULT '',
   network_tier     TEXT        NOT NULL DEFAULT '',
   users            TEXT[]      NOT NULL DEFAULT '{}' CHECK (aap_valid_text_array(users, 512, true)),
@@ -1118,8 +1430,11 @@ CREATE TABLE gcp_nat_gateways (
   network_ref        TEXT        NOT NULL DEFAULT '',
   nat_type           TEXT        NOT NULL DEFAULT '',
   ip_allocate_option TEXT        NOT NULL DEFAULT '',
-  eip_refs           TEXT[]      NOT NULL DEFAULT '{}' CHECK (aap_valid_text_array(eip_refs, 512, true)),
+  eip_refs           TEXT[]      NOT NULL DEFAULT '{}' CHECK (aap_valid_text_array(eip_refs, 512, true)),       -- active natIps
+  drain_eip_refs     TEXT[]      NOT NULL DEFAULT '{}' CHECK (aap_valid_text_array(drain_eip_refs, 512, true)), -- drainNatIps
+  rules              JSONB       NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(rules) = 'array'),                     -- per-rule active/drain IP refs
   source_subnet_mode TEXT        NOT NULL DEFAULT '',
+  subnets            JSONB       NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(subnets) = 'array'),                   -- LIST_OF_SUBNETWORKS entries with their range options
   subnet_refs        TEXT[]      NOT NULL DEFAULT '{}' CHECK (aap_valid_text_array(subnet_refs, 512, true)),
   tags               JSONB       NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(tags) = 'object'),
   native_details     JSONB       NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(native_details) = 'object'),
@@ -1156,7 +1471,7 @@ CREATE INDEX idx_gcp_route_tables_live      ON gcp_route_tables(cloud_account_id
 CREATE INDEX idx_gcp_route_tables_last_seen ON gcp_route_tables(last_seen_at);
 
 -- +goose Down
-DELETE FROM assets_changes WHERE provider = 'gcp' AND family IN ('eip','nat_gateway','route_table');
+SELECT assets_refuse_populated_edge_down('gcp');   -- refuses a populated Down
 DROP TABLE IF EXISTS gcp_route_tables;
 DROP TABLE IF EXISTS gcp_nat_gateways;
 DROP TABLE IF EXISTS gcp_addresses;
@@ -1164,23 +1479,31 @@ DROP TABLE IF EXISTS gcp_addresses;
 
 GCP NAT and route tables have no `tags_observed_at` (capability
 `not_applicable`; projections emit `NULL`, like GCP networks). Counts: **50
-tables incl. Goose (49 business)**; head 32.
+tables incl. Goose (49 business)**; head 32 — **51 / 50** with the plan
+table.
 
 ### GCP collection (PR 6)
 
 Compute v1 (`google.golang.org/api/compute/v1`) through the existing
 `computeClient` with fixed endpoints; `MaxResults(500)`, the existing `pages`
-guard and `partialWarning` handling; refs through `canonicalRef` (new kinds
-`addresses`, `routers`, `routes`, `instances`, `forwardingRules`). IAM: all
-three list permissions are in **Compute Viewer** (already required):
-`compute.addresses.list`, `compute.routers.list`, `compute.routes.list`. No
-new role, no new API enablement.
+guard and `partialWarning` handling. `canonicalRef` is extended by
+resource path **and location**: zonal (`instances`), regional (`addresses`,
+`routers`, `forwardingRules`, `targetVpnGateways`, `vpnGateways`,
+`vpnTunnels`, `interconnectAttachments`, `subnetworks`) and global
+(`networks`, `globalForwardingRules`, `routes`) kinds each validate their
+segment count, location shape and project; any other valid
+`projects/…` path is accepted as kind `other` (validated generally, never
+dropped); malformed refs are `43210`. IAM: all three list permissions are in
+**Compute Viewer** (already required); the checklist also lists them for
+custom roles: `compute.addresses.list`, `compute.routers.list`,
+`compute.routes.list`. No new role, no new API enablement, no router-status
+requests.
 
 | Unit | Call | Mapping |
 |---|---|---|
-| `network_edge/<region>` | `client.Addresses.List(project, region)` | rows only for `addressType = EXTERNAL` (internal reservations are not EIPs and are skipped after the full listing; the listing stays authoritative); `Id` (numeric, required), `Name`, `Address` (valid, required), `Status`, `NetworkTier`, `Users[]` canonical and sorted; one user → `bound_kind` from its kind (`instances` instance, `routers` router, `forwardingRules`/`globalForwardingRules` load_balancer, else other) with `bound_ref` the canonical ref; several → `multiple`; `Labels` → tags (`TagsObserved = true`) |
-| `network_edge/<region>` | `client.Routers.List(project, region)` | one row per `Router.Nats[]`: `nat_gateway_id = <router Id>/<nat Name>` (nat names are unique per router), `router_ref`, `network_ref` (router `Network`), `Type` (`PUBLIC`/`PRIVATE`) → `nat_type`, `NatIpAllocateOption`, `NatIps[]` canonical address refs → `eip_refs`, `SourceSubnetworkIpRangesToNat` → `source_subnet_mode`, `Subnetworks[].Name` canonical → `subnet_refs`; native details `{min_ports_per_vm, enable_endpoint_independent_mapping, log_filter}`. Routers without NATs produce no row. Auto-allocated NAT IPs (`AUTO_ONLY`) are not addresses and would need `routers.getRouterStatus` per router: not collected |
-| `route/global` | `client.Routes.List(project)` | routes grouped by canonical `Network`; one row per network: `name` = network name, `routes[]` with `destination = DestRange`, next hop from the one set `NextHop*` field (`NextHopGateway` default internet gateway → internet_gateway, `NextHopInstance` instance with canonical ref, `NextHopIp` ip, `NextHopVpnTunnel` vpn_tunnel, `NextHopIlb` internal_load_balancer, `NextHopPeering` vpc_peering, `NextHopNetwork`/subnet routes → local, `NextHopHub` ncc_hub), `RouteStatus` → state, `RouteType` → origin, `Priority`, `Name`; route `Tags` (instance network tags the route applies to) are kept on the route object as `instance_tags` |
+| `network_edge/<region>` | `client.Addresses.List(project, region)` | rows only for `addressType = EXTERNAL` (internal reservations are not EIPs and are skipped after the full listing; the listing stays authoritative); `Id` (numeric, required), `Name`, `Address` (valid, required), `PrefixLength` (kept for external IPv6 ranges), `Status`, `NetworkTier`, `Users[]` canonical and sorted; one user → `bound_kind` from its kind (`instances` instance, `routers` router, `forwardingRules`/`globalForwardingRules` load_balancer, any other valid kind other) with `bound_ref` the canonical ref; several → `multiple`; `Labels` → tags (`TagsObserved = true`). Search: `ip` matches an address equal to, or for an IPv6 range contained in, `address/prefix_length`; `cidr` matches when that block is within the query |
+| `network_edge/<region>` | `client.Routers.List(project, region)` | one row per `Router.Nats[]`: `nat_gateway_id = <router Id>/<nat Name>` (nat names are unique per router), `router_ref`, `network_ref` (router `Network`), `Type` (`PUBLIC`/`PRIVATE`) → `nat_type`, `NatIpAllocateOption`, active `NatIps[]` → `eip_refs`, `DrainNatIps[]` → `drain_eip_refs`, `Rules[]` → `rules` (`{rule_number, match, active_ip_refs, drain_ip_refs}` from `Action.SourceNatActiveIps/SourceNatDrainIps`), `SourceSubnetworkIpRangesToNat` → `source_subnet_mode` (all three modes kept distinct: `ALL_SUBNETWORKS_ALL_IP_RANGES`, `ALL_SUBNETWORKS_ALL_PRIMARY_IP_RANGES`, `LIST_OF_SUBNETWORKS`), `Subnetworks[]` → `subnets` (`{ref, source_ip_ranges_to_nat, secondary_range_names}`) and `subnet_refs`; native details `{min_ports_per_vm, enable_endpoint_independent_mapping, log_filter}`. Routers without NATs produce no row. With `AUTO_ONLY` the NAT's IPs are automatic and not collected (would need `routers.getRouterStatus`); the UI says "Automatically allocated (not collected)", never "no IPs" |
+| `route/global` | `client.Routes.List(project)` | routes grouped by canonical `Network`; one row per network: `name` = network name, `routes[]` with `destination = DestRange`, next hop by fixed precedence over the `NextHop*` fields (`NextHopInstance` instance with canonical ref, `NextHopIlb` internal_load_balancer (IP or forwarding-rule ref), `NextHopVpnTunnel` vpn_tunnel, `NextHopInterconnectAttachment` interconnect_attachment, `NextHopPeering` vpc_peering, `NextHopHub` ncc_hub, `NextHopGateway` internet_gateway, `NextHopIp` ip, `NextHopNetwork` or subnet routes local, none → none, unknown → other); `RouteStatus` → state, `RouteType` → origin, `Priority`, `Name`, `Id` → `entry_id`, `Tags` → `instance_tags` (sorted). A network whose routes all vanish loses its route-set row through `missing_sweep` (M3) |
 
 Dynamic routes learned by Cloud Router (`routers.getRouterStatus`) and
 peering routes (`networks.listPeeringRoutes`) are not returned by
@@ -1194,26 +1517,35 @@ subnet routes only".
 | Family | Fields |
 |---|---|
 | eip | `public_ip` (canonical); `bound_kind`; `bound_ref` (`""` when unbound) |
-| nat_gateway | `status` (raw native: AWS `state`, Aliyun `native_status`, GCP `""`); `eip_refs` (sorted) |
-| route_table | `subnet_refs` (sorted; `[]` for GCP); `is_main` (AWS boolean; `null` for Aliyun and GCP); `route_count`; `routes_digest` |
+| nat_gateway | `status` (raw native: AWS `state`, Aliyun `native_status`, GCP `""`); `eip_refs` (sorted); `drain_eip_refs` (sorted; `[]` for AWS/Aliyun); `subnet_mode` (GCP `source_subnet_mode`; `null` elsewhere); `rules_digest` (GCP: SHA-256 of the canonical `rules` and `subnets`; `null` elsewhere) |
+| route_table | `subnet_refs` (sorted; `[]` for GCP); `is_main` (AWS boolean; `null` for Aliyun and GCP, distinct from `false`); `route_count`; `routes_digest` |
 
 EIP `native_status` (`Associating`, `InUse`, …) is excluded as transitional
-noise; the binding fields carry the meaningful change. Route tables are
-tracked by digest: an `updated` row says *that* routes changed (with
-`route_count` before/after), and the detail shows the current routes; the
-full route list is never copied into change rows. `changes.Raw` gains
-`PublicIP`, `BoundKind`, `BoundRef`, `EIPRefs`, `SubnetRefs`, `IsMain`,
-`RouteCount`, `RoutesDigest`; `rawColumnsFor` adds per (provider, family):
+noise; the binding fields carry the meaningful change. Route sets are
+tracked by digest (I13): an `updated` row states *that* the routing set
+changed — any change to a digest field, including GCP priority or instance
+tags and Aliyun weight — with `route_count` before/after; the History
+renderer says "Routes changed (N → M); current routes on the detail page" and
+never claims which route changed. The full route list is never copied into
+change rows. `changes.Raw` gains the fields above, and the change is wired
+end to end, not only in `rawColumnsFor`: the pre-read scanner destinations
+per family (`changes/capture.go`), the post-live projection, `Diff`, the
+history `field` filter list and the localized renderers.
+`rawColumnsFor` adds per (provider, family):
 
 | Provider | eip | nat_gateway | route_table |
 |---|---|---|---|
-| aws | `host(public_ip), bound_kind, bound_ref` | `state, eip_refs` | `subnet_refs, is_main, route_count, routes_digest` |
-| aliyun | `host(ip_address), bound_kind, bound_ref` | `native_status, eip_refs` | `subnet_refs, NULL::boolean, route_count, routes_digest` |
-| gcp | `host(address), bound_kind, bound_ref` | `''::text, eip_refs` | `'{}'::text[], NULL::boolean, route_count, routes_digest` |
+| aws | `host(public_ip), bound_kind, bound_ref` | `state, eip_refs, '{}'::text[], NULL, NULL` | `subnet_refs, is_main, route_count, routes_digest` |
+| aliyun | `host(ip_address), bound_kind, bound_ref` | `native_status, eip_refs, '{}'::text[], NULL, NULL` | `subnet_refs, NULL::boolean, route_count, routes_digest` |
+| gcp | `host(address), bound_kind, bound_ref` | `''::text, eip_refs, drain_eip_refs, source_subnet_mode, <rules digest expression or stored column>` | `'{}'::text[], NULL::boolean, route_count, routes_digest` |
 
-The pre-read memory model is unchanged (one projection per live row); the 1B
-heap budget is re-checked for the new unit at 5k rows (route tables) because
-the stored digest keeps the projection small.
+**Change gates (I13)** through the real publish path for each provider:
+reordered-equivalent routes (no change), priority-only, instance-tag-only
+and weight-only edits (one `updated`), EIP binding-only change, NAT drain
+change, unchanged second sweep (no row), empty-array round trips, `null`
+versus `false`; region removal versus GCP global route sets, disabled
+cascades, gap recovery and pruning; golden bytes of the existing families'
+projections are unchanged.
 
 ### Fencing, rounds, baselines, cascades
 
@@ -1226,7 +1558,11 @@ tables (GCP `gcp_route_tables` is global and skipped on region removal) and
 record one exit per live row. The neighbour-seeded binding dbtests and the
 `changematrix` gate cover every new provider × unit; `TestChangesSDKRecording`
 gains the new units per provider (empty baseline, populated, changed — EIP
-rebind, NAT EIP swap, one route added — empty round, populated again).
+rebind, NAT EIP swap, one route added — empty round, populated again). The
+GCP route-set lifecycle (M3) is tested for final-route removal (exit),
+recreation of a same-named network (same logical key, `reappeared` or a new
+row, described as the route set's lifecycle) and an incomplete listing (no
+publish).
 
 ### Tag capability and data policies
 
@@ -1236,12 +1572,12 @@ rebind, NAT EIP swap, one route added — empty round, populated again).
 | aliyun | supported (or `not_collected`, see PR 5) | supported (idem) | supported (idem) |
 | gcp | supported (labels) | not_applicable | not_applicable |
 
-No pair requires evidence (no rows existed before collection). The new
-families belong to policy family `network`, which allows no conditions, so
-grant predicates are `account`-only for them; `taglessProviders(network)` is
-recomputed from the table but is used only by tag conditions, which `network`
-grants cannot carry. Tag filters (`tag_key`, `tag_op`, `tag_value`) work on
-the three new lists exactly as on VPCs.
+No pair requires evidence (no rows existed before collection). Each new
+family is its own policy family ([Edge policy
+families](#edge-policy-families-pr-4-00030)), takes no conditions, and its
+predicate is account-only. Tag filters (`tag_key`, `tag_op`, `tag_value`)
+work on the three new lists exactly as on VPCs. Capability rows are added by
+the provider's PR.
 
 ### Lists, details, search
 
@@ -1250,8 +1586,9 @@ the three new lists exactly as on VPCs.
   `/assets/nat-gateways/:asset_key`, `/assets/route-tables`,
   `/assets/route-tables/:asset_key`, each with `/related` and `/changes`.
   Filters: provider, account, project, region, `q`, tags, `include_deleted`,
-  plus `network_ref` (NAT, route table), `bound_kind` and `unbound=true`
-  (EIP), `state` (NAT; raw native status equality).
+  plus `related_to`/`relation` drill-downs, `bound_kind` and `unbound=true`
+  (EIP), `state` (NAT; raw native status equality). References in facts
+  follow the [public reference contract](#public-reference-contract).
 - **Projections** (`query/eips.go`, `nat_gateways.go`, `route_tables.go`)
   follow `projection()`; facts expose the typed columns above; `routes` are
   returned only by the detail (lists return `route_count`).
@@ -1264,7 +1601,9 @@ the three new lists exactly as on VPCs.
   text, `ip` equality on public and private address, `cidr` within; NAT: text,
   `ip` equality on its `addresses` public/private IPs; route table: text only
   (`ip`/`cidr` never match, like firewalls). Search groups (EIPs, NAT
-  gateways, Routes) render for scopes containing `network`.
+  gateways, Routes) render for scopes containing `eip`, `nat_gateway` and
+  `route_table` respectively; an uninstalled provider is reported as not
+  collected ([Available sources](#available-sources-and-intermediate-heads)).
   `searchFamilies` gains the narrow relations; no index change.
 
 ### Network edge relationships
@@ -1273,17 +1612,51 @@ the three new lists exactly as on VPCs.
 |---|---|---|---|---|
 | R4 | instance → eip / eip → instance | `e.bound_kind = 'instance' AND e.bound_ref = i.instance_id` | `e.bound_kind = 'instance' AND e.bound_ref = i.instance_id AND e.bound_region = i.region` | `a.bound_kind = 'instance' AND a.bound_ref = 'projects/'‖project_id‖'/zones/'‖i.zone‖'/instances/'‖i.name` |
 | R10 | nat_gateway → vpc / vpc ← nat gateways | `n.vpc_id = v.vpc_id` | `n.network_ref = v.native_ref` | `n.network_ref = v.native_ref` |
-| R11 | nat_gateway → subnet / subnet ← nat gateways | `n.subnet_id = s.subnet_id` | `n.subnet_ref = vs.subnet_id` | `subnet ref ∈ n.subnet_refs` when `source_subnet_mode = LIST_OF_SUBNETWORKS`; otherwise the group shows the mode ("All subnetworks in region") and no list |
-| R12 | nat_gateway → eip / eip → nat gateway | `e.allocation_id ∈ n.eip_refs` | `e.allocation_id ∈ n.eip_refs` | `'projects/'‖project_id‖'/regions/'‖a.region‖'/addresses/'‖a.name ∈ n.eip_refs` |
+| R11 | nat_gateway → subnet / subnet ← nat gateways | `n.subnet_id = s.subnet_id` | `n.subnet_ref = vs.subnet_id` | `subnet ref ∈ n.subnet_refs` for `LIST_OF_SUBNETWORKS`; for the two "all subnetworks" modes the group shows the mode ("All subnetworks in region", "Primary ranges only") and no list |
+| R12 | nat_gateway → eip / eip → nat gateway | `e.allocation_id ∈ n.eip_refs` | `e.allocation_id ∈ n.eip_refs` | address ref ∈ `n.eip_refs` (active), `drain_eip_refs` (shown as "Draining") or a rule's IP refs (shown per rule) |
 | R13 | route_table → vpc / vpc ← route tables | `rt.vpc_id = v.vpc_id` | `rt.network_ref = v.native_ref` | `rt.network_ref = n.native_ref` |
 | R14 | route_table → subnet / subnet ← route tables | `s.subnet_id ∈ rt.subnet_refs` (the main table additionally reads "Main: applies to subnets without an explicit association", never a derived list) | `vs.subnet_id ∈ rt.subnet_refs` | not_applicable |
 | R15 | route_table → next hops (nat_gateway, instance) / nat gateway ← route tables | `routes[].next_hop_kind = 'nat_gateway'` joined on `nat_gateway_id`; `instance` on `instance_id` | `nat_gateway` on `nat_gateway_id`; `instance` on `instance_id` | `instance` on the canonical instance ref |
 
-Reverse R15 ("route tables pointing at this NAT gateway") uses
-`routes @> '[{"next_hop_kind":"nat_gateway","next_hop_ref":"…"}]'` on the
-account's route tables of the region (no extra index; route tables per
-region are few). The VPC Related card adds NAT gateways and route tables; the
-instance card adds EIPs.
+Reverse R15 uses `routes @> '[{"next_hop_kind":"nat_gateway","next_hop_ref":"…"}]'`
+on the account's route tables of the region. Each family's groups exist only
+once its policy family is in scope; otherwise `out_of_scope` with no SQL. The
+VPC and subnet Related cards add NAT gateways and route tables; the instance
+card adds EIPs.
+
+### Migration safety
+
+(I9) Applies to 00029–00032.
+
+- **Drained-writer upgrade.** Every migration in Phase 2 is applied with no
+  old binary running: stop every `optimus` process (API, workers and any
+  account editor), run `migrate`, then start the new binary. The upgrade
+  guide and release notes state this; the existing smoke path already does
+  it.
+- **Lock duration, not `NOT VALID`.** Inside the single Goose transaction a
+  `NOT VALID` + `VALIDATE` pair still holds `ACCESS EXCLUSIVE` until commit,
+  so the spec does not claim otherwise. PR 4 measures the CHECK swap on
+  `assets_sync_runs` and `assets_changes` at the 1B rounds model (≈ 3.5 M run
+  rows) and the 1B change volume; budget **≤ 10 s** total, run inside the
+  maintenance window. A breach moves the swap to a dedicated earlier
+  migration file with its own measurement before merge, never to an
+  online path.
+- **Refused populated downgrades.** 00029 Down (drop added columns and
+  indexes) is allowed. 00030, 00031 and 00032 Down first run a check that
+  raises (`RAISE EXCEPTION 'populated edge schema: restore from backup'`)
+  when any of these exists for that migration's providers: a row in a new
+  table, a change row of a new family, an `assets_sync_units` or
+  `assets_sync_runs` row of type `network_edge` or `route`, a
+  `planned_units` element starting with `network_edge/` or `route/`, and for
+  00030 a policy listing `eip`, `nat_gateway` or `route_table` (and a
+  non-empty plan table, if added). Otherwise Down drops the tables and
+  restores the CHECKs. Deleting rows during Down would leave head
+  `final_*` counts, coverage, fences and baselines inconsistent, so it is
+  not done; the documented rollback for a populated system is a restore from
+  the pre-upgrade backup.
+- **Tests:** Down/Up on an empty head; refusal after a successful, a failed
+  and an open round containing edge units; refusal with an edge-family
+  policy; Up after a refused Down leaves data intact.
 
 ## PR 7 design: host lookup
 
@@ -1317,118 +1690,147 @@ type InstanceMatch struct {
 MatchInstances(ctx context.Context, g datascope.Grants, p Purpose, hints []InstanceHint) ([]InstanceMatch, error)
 ```
 
-- **Tiers, first applicable wins:** a parseable provider ID is used **alone**
-  (no IP fallback, because private IPs repeat across networks and a fallback
-  could link a different instance); else private addresses; else public
-  addresses (instance NIC public addresses, which include associated EIPs;
-  EIP rows whose binding resolves to a readable instance count as that
-  instance). Several distinct readable instances in the deciding tier →
-  `ambiguous` with no instance; none → `not_found`. A hint with no provider ID
-  and no IP literal → `not_applicable`.
-- **Provider IDs:** AWS `aws:///<zone>/<instance-id>` (also `aws:///<instance-id>`)
-  → `aws_instances.instance_id` (and `availability_zone` when given);
-  GCP `gce://<project>/<zone>/<name>` → `gcp_instances` with that zone and
-  name on accounts whose `project_id` equals the project; Aliyun
-  `<region>.<instance-id>` (ACK) → `aliyun_instances` by region and
-  instance ID. Anything else is ignored (falls through to the IP tiers only
-  when no provider ID was given, never for an unparseable one: an
-  unparseable non-empty provider ID → `not_applicable`).
+(I1, D9.) **NIC-only**: Phase 2 reads only instance rows; EIP rows are
+never consulted, so PR 7 depends on no edge PR. An address that exists only
+as an unassociated or EIP-row binding is `not_found`.
+
+- **Tiers, first applicable decides:**
+  1. A non-empty provider ID is used **alone**. Parseable → match by ID;
+     malformed → terminal `not_applicable` (no IP fallback, because private
+     IPs repeat across networks and a fallback could link a different
+     instance).
+  2. Else, when any private address is given, the private tier decides
+     (matched, ambiguous or not_found); public addresses are not consulted.
+  3. Else, public addresses only.
+  4. No provider ID and no IP literal → `not_applicable`.
+  Several distinct readable instances in the deciding tier → `ambiguous`
+  with no instance.
+- **Address classes.** Private hints match only private NIC fields (AWS
+  `private_ip`; Aliyun/GCP NIC `private_ipv4`/`private_ipv6`); public hints
+  only public fields (AWS `public_ip`; NIC `public_ipv4`/`public_ipv6`).
+  A private literal never matches a public field and vice versa.
+- **Provider IDs:** AWS `aws:///<zone>/<instance-id>` (also
+  `aws:///<instance-id>`) → `aws_instances.instance_id` (+ zone when
+  given); GCP `gce://<project>/<zone>/<name>` → `gcp_instances` by zone and
+  name, only on accounts whose `project_id` equals the project **and that
+  the caller `ReadsAccountDetail`** (I3; otherwise the hint is `not_found`,
+  never a project probe); Aliyun ACK `<region>.<instance-id>` →
+  `aliyun_instances` by region and instance ID.
 - **Scope:** every tier runs over the instance projection with
   `Grants.Predicate(instance)` and the live-account join; hidden instances
-  never count toward ambiguity (the existing Consumer rule).
-- **Indexed paths:** IDs by `= ANY(…)` per provider; AWS private/public IPs by
-  `private_ip = ANY(?::inet[])` / `public_ip = ANY(…)` (existing btree on
-  `private_ip`; `public_ip` gets none — Docker host batches are ≤ 100);
-  Aliyun/GCP addresses by `network_interfaces @> '[{"private_ipv4": ["…"]}]'`
-  (existing `jsonb_ops` GIN) per hint, then verified in Go with the change
-  normaliser. **Gate:** a parity test asserts every collector writes NIC
-  addresses in `netip.Addr.String()` form, so the containment prefilter cannot
-  miss a stored spelling.
+  never count toward ambiguity. **Hidden equals absent**: fixtures compare
+  complete responses for a hidden, a soft-deleted and a nonexistent
+  instance, including cross-account duplicates.
+- **Indexed paths:** IDs by `= ANY(…)` per provider; AWS `private_ip =
+  ANY(?::inet[])` (existing btree), `public_ip` (no index; batches ≤ 100 Docker
+  or ≤ 500 K8s hints, measured). Aliyun/GCP **IPv4** by
+  `network_interfaces @> '[{"private_ipv4": ["…"]}]'` (existing GIN), verified
+  in Go; a stored-form parity test asserts every collector writes IPv4 in
+  `netip.Addr.String()` form. **IPv6** is not prefiltered by text
+  containment, because stored spellings from earlier releases are not
+  guaranteed canonical: it compares `inet` values extracted from the account's
+  NIC arrays, with its own budget.
 - Logs `assets.consumer.match` (debug: purpose, hint count, matched count,
-  duration). No audit rows (read path). The existing four methods keep their
-  contract.
+  duration). No audit rows. The existing four methods keep their contract.
 
 ### Docker and Kubernetes routes
 
-Composition root (`cmd/optimus/server.go`) passes the assets module's
-`Consumer` and its `ScopeMiddleware()` into the Docker and Kubernetes module
-constructors as an optional `CloudInstanceMatcher`; when nil (tests, or
-assets disabled) the routes are not mounted. Both modules import only
-`internal/modules/assets` (Consumer types) and `assets/scope` (Grants).
+(I14) The composition root passes the assets module's `Consumer` and its
+`ScopeMiddleware()` to the Docker and Kubernetes constructors as an optional
+`CloudInstanceMatcher`; when nil the routes are not mounted. Both modules
+import only `internal/modules/assets` (Consumer types) and `assets/scope`.
 
 | Route | Gates (nested groups) | Behaviour |
 |---|---|---|
-| `GET /docker/hosts/cloud-instances?ids=1,2,…` (≤ 100 ids) | `docker:environment:read` → `assets:resource:read` → asset scope middleware | Reads the host rows; `host` that is an IP literal becomes a private (RFC 1918/ULA/CGNAT) or public hint; hostnames → `not_applicable` (never resolved); unknown ids are omitted |
-| `GET /k8s/clusters/:id/nodes/cloud-instances[?name=…]` | `k8s:cluster_resource:read` → `assets:resource:read` → asset scope middleware | Lists nodes live (fresh client, read-only, `k8s/apierr` normalisation); the first 500 nodes in name order are matched and the response carries `truncated: true` beyond that; hint = `spec.providerID`, `InternalIP`, `ExternalIP` |
+| `GET /docker/host-instance-matches?ids=1,2,…` (≤ 100 ids) | `docker:environment:read` → `assets:resource:read` → asset scope middleware | Reads the host rows; an IP-literal `host` becomes a private (RFC 1918/ULA/CGNAT) or public hint; hostnames → `not_applicable` (never resolved); unknown ids are omitted |
+| `GET /k8s/clusters/:id/node-instance-matches?name=a&name=b…` (1–100 names) | `k8s:cluster_resource:read` → `assets:resource:read` → asset scope middleware | Lists nodes live (fresh client, read-only, `k8s/apierr`) with `limit=500`, following `continue` up to 20 pages (beyond → `truncated: true`); matches only the requested names; a missing name → `node_not_found`; each item carries node `name` and `uid` |
 
-Response: `{items: [{key, status, matched_by, instance: {asset_key, provider,
-name, native_id, state, region, zone, cloud_account_id, cloud_account_name}}]}`;
-`instance` is null unless `matched`; account identifiers are trimmed with
-`hideAccountIdentity` semantics (no `project_id` in this shape at all).
+The paths are new static segments that cannot collide with
+`/clusters/:id/nodes/:name` (a node named `cloud-instances`) or Docker
+`/hosts/:id`. Response: `{items: [{key, status, matched_by, instance:
+{asset_key, provider, name, native_id, state, region, zone,
+cloud_account_id, cloud_account_name}}], truncated?}`; `instance` is null
+unless `matched`; account identity trimmed with `hideAccountIdentity`
+semantics (no `project_id`).
 
 ### UI
 
 - **Docker › Hosts:** a "Cloud instance" column rendered only with
-  `v-permission="'assets:resource:read'"`; one batch request per page load
-  after the host list resolves (dropped on host-list reload, permission
-  change or unmount); cells: link to `/assets/instances/:key` with provider
-  icon and name, "Ambiguous" (tooltip: several visible instances share this
-  address), "—" for not found, "Hostname (not resolved)" for not applicable.
-  The host detail drawer shows the same row.
-- **Kubernetes › Nodes:** the same column and node-detail row, one batch per
-  node list load for the selected cluster (late responses dropped after
-  cluster change).
+  `v-permission="'assets:resource:read'"`, and the calling code itself also
+  checks the auth store before requesting (hidden is not enough); one batch
+  per page load after the host list resolves; late responses dropped on
+  reload, permission change or unmount. Cells: link to
+  `/assets/instances/:key`, "Ambiguous", "—" for not found, "Hostname (not
+  resolved)". The host detail drawer shows the same row.
+- **Kubernetes › Nodes:** the same column for the names of the loaded page
+  (≤ 100 per request) and the node-detail row; late responses dropped after
+  cluster or page change; rows are keyed by name + uid so a recreated node
+  never shows the old match.
 - No auto-selection, no background polling.
+- **Tests:** a node named `cloud-instances`; > 500 nodes; stale responses;
+  callers missing either code make no request and see no column.
 
 ## Scope rules (summary)
 
 | Read | Function codes | Row rule |
 |---|---|---|
-| Change list, timeline | `assets:resource:read` | Phase 2 read rule (current asset row via family detail with `include_deleted`; live account; deleted assets only for whole-account readers) |
-| Change `run_id`/`round_id`, `UnitCoverage` | + `assets:sync:read` | + whole-account read of the account |
-| `HistoryFacts` | `assets:resource:read` | global facts, no row |
-| Overview counts, tag gaps | `assets:resource:read` | `Grants.Predicate(policy family)` per family, live rows of live accounts |
-| Overview sync | + `assets:sync:read` | `WholeAccountReadPredicate` (round summary) |
-| Related | `assets:resource:read` | source: family detail (live only); each target group: `Predicate(target family)`; hidden = absent |
-| New family lists/details/search | `assets:resource:read` | `Predicate(network)` |
-| Host lookup | Docker/K8s read code + `assets:resource:read` | `Predicate(instance)`; hidden instances never count |
+| Change list, timeline | `assets:resource:read` | Phase 2 read rule (current asset row via family detail with `include_deleted`; live account; deleted assets only under `WholeAccountReadFor(policy family)`) |
+| Change `sync` facts, `UnitCoverage` | + both sync codes | + whole-account read of the account (edge units: `WholeAccountReadFor` all the unit's families) |
+| `HistoryFacts`, `earliest_retained_at` | `assets:resource:read` | configuration facts; oldest row of an asset already readable |
+| Overview counts, tag gaps | `assets:resource:read` | own policy-family predicate per family, live rows of live accounts, installed sources |
+| Overview `accounts.in_read_scope` | `assets:resource:read` | live accounts covered by `resource_read` grants |
+| Overview sync | + both sync codes | `WholeAccountReadPredicate`, named denominator |
+| Related | `assets:resource:read` | source: family detail (live only); target group: target policy family predicate first; hidden = absent; references per public contract |
+| EIP / NAT / route lists, details, search | `assets:resource:read` | `Predicate(eip|nat_gateway|route_table)`; `include_deleted` under `WholeAccountReadFor(family)` |
+| Edge unit item counts in runs, rounds, health | both sync codes | `WholeAccountReadFor` every family of the unit, else counts `null` and ok/empty collapsed |
+| Host lookup | Docker/K8s read code + `assets:resource:read` | `Predicate(instance)`; GCP provider IDs only on detail-readable accounts; hidden instances never count |
 
-The zero `Grants` value denies every read above; `scope.System()` is used
-only for the startup read of `available_since`.
+The zero `Grants` value denies every read above and issues no asset query.
+`scope.System()` is used only for the Goose-version read behind
+`schema_installed_at`.
 
 ## Permissions, menus and i18n
 
 - **No new permission codes** (D6); `codes.go`, `make dump-perms` and
-  `make perm-check` unchanged. The Permissions section of
-  `docs/architecture/inventory.md` states that `assets:resource:read` covers
-  every inventory family, change history, relationships and the overview.
-- **Menu matrix gate** (PR 2, extended in PR 4 for network types): none;
-  account only (Sync Center › Accounts only, no Overview); resource only
-  (Overview, Inventory all sections, no sync tile, no run links, no
-  coverage); sync only (nothing); sync + resource (Overview with sync tile,
-  run links and coverage for whole-account rows); account + sync without
-  resource (Sync Center › Accounts only); all. Each asserts sidebar, first
-  accessible section (`compute`), active menu, hidden single-section switcher,
-  network type switch, and no unauthorised requests (no `/overview` sync
-  branch call is made separately; it is one response).
-- **i18n keys** (zh-CN/en-US parity, `bun run i18n:check`):
-  `menu.assets.overview`, `menu.assets.compute`, `menu.assets.network`,
-  `menu.assets.changes`, `menu.assets.eips`, `menu.assets.nat_gateways`,
-  `menu.assets.routes`; `assets.changes.kind.*` (6), `assets.changes.evidence.*`
-  (2), `assets.changes.source.*` (3), `assets.changes.field.*` (all v1 fields),
+  `make perm-check` unchanged. `docs/architecture/inventory.md` states that
+  `assets:resource:read` covers every inventory family, change history,
+  relationships and the overview, while the data policy decides which
+  families.
+- **Menu matrix gate** (PR 2, extended in PR 4 for network types and edge
+  families): none; account only (Sync Center › Accounts; Dashboard account
+  card links there); resource only (Overview, Inventory, no sync tile, no run
+  links, no coverage); sync only (nothing); sync + resource (Overview with
+  sync tile, run links and coverage for whole-account rows); account + sync
+  without resource; all. Each asserts sidebar, Inventory root → `compute`,
+  network type landing per scope, active menu, Dashboard links, and no
+  unauthorised request, in both locales.
+- **i18n keys** (zh-CN/en-US parity, `bun run i18n:check`, plus rendered-label
+  tests): `menu.assets.overview`, `menu.assets.compute`,
+  `menu.assets.network`, `menu.assets.changes`, `menu.assets.eips`,
+  `menu.assets.nat_gateways`, `menu.assets.routes`; `assets.changes.kind.*`
+  (5 offered + `account_deleted` for rendering), `assets.changes.evidence.*`,
+  `assets.changes.source.*`, `assets.changes.field.*`,
   `assets.changes.window.*`, `assets.changes.empty.*`,
-  `assets.changes.coverage.*` (deployment, baseline, baseline_pending,
-  gap_open, gap_ended, retention, retention_disabled, oldest, hidden,
-  recording_disabled); `assets.overview.*` (tiles, cards, empty states);
-  `assets.related.*` (group names, `not_visible`, `not_collected`,
-  `not_collected_yet`, `not_applicable`, `out_of_scope`, `more_in_list`,
-  `targets_service_accounts`, `main_table_hint`, `all_subnetworks`);
-  `assets.eip.*`, `assets.nat_gateway.*`, `assets.route_table.*`
-  (incl. `next_hop_kind.*` for every normalized kind and `static_only`);
-  `assets.sync.resource_type.network_edge`, `.route`;
-  `assets.host_lookup.*` (matched, not_found, ambiguous, not_applicable,
-  hostname); `docker.hosts.cloud_instance`, `k8s.nodes.cloud_instance`;
-  data-policy help text for `network`.
+  `assets.changes.paging.*` (newer, older), `assets.changes.run_pruned`,
+  `assets.changes.coverage.*` (schema_installed, recording_note, baseline,
+  baseline_pending, unit_unknown, gap_open, gap_ended, retention,
+  retention_disabled, oldest, hidden, recording_disabled, caveat);
+  `assets.overview.*` (tiles, `accounts_in_scope`, `whole_account_none`,
+  `read_separately`, empty states, `provider_not_collected`);
+  `assets.subnet.*` (detail, `parent_unavailable`); `assets.related.*`
+  (group names, statuses incl. `partial_at_least`, `not_visible`,
+  `not_collected_yet`, `more`, `targets_service_accounts`,
+  `main_table_hint`, `all_subnetworks`, `primary_ranges_only`, `draining`);
+  `assets.eip.*`, `assets.nat_gateway.*` (incl. `auto_allocated`),
+  `assets.route_table.*` (incl. `next_hop_kind.*` for every normalized kind,
+  `static_only`, `routes_changed`); **`assets.sync.resource_types.network_edge`,
+  `.route`** (the plural namespace the dashboard and Sync Center use, M2);
+  `assets.host_lookup.*`; `docker.hosts.cloud_instance`,
+  `k8s.nodes.cloud_instance`; `data_policy.family.eip`, `.nat_gateway`,
+  `.route_table`, `data_policy.family_group.*` and the "no family implies
+  another" help text.
+- `make swag` and `make swagger-diff` in every PR that adds or changes routes
+  (1, 2, 3, 4, 5, 6, 7).
 
 ## Performance budgets and measurement method
 
@@ -1437,216 +1839,279 @@ only for the startup read of `available_since`.
 `OPTIMUS_PERF_OUT`), PostgreSQL `17-alpine` defaults, 4 CPU / 6 GiB Colima,
 warm buffers, each seed vacuumed, analysed and checkpointed before timing,
 30 iterations, p50 = 16th and p95 = 29th of 30 sorted samples, client time of
-the repository/service call through the dockertest port forward. The
-instrumentation-free run (`go test -tags dbtest -count=1 -timeout 3h
-./tests/perf/ -run '<PR tests>' -v`) decides every budget; `-race` project
-gate runs report timings only. Each read asserts its result (totals, page
-occupancy, edge counts) before timing. Every read runs under **three
-scopes**: `System()`, an all-accounts unconditional grant, and a one-account
-conditional instance grant (region + tag exact) combined with a one-account
-network grant, so predicate cost is measured, not only `TRUE`. Results go
-into `docs/architecture/inventory.md` beside the 1A/1B tables.
+the repository/service call. The instrumentation-free run decides every
+budget; `-race` runs report only. Each read asserts a **populated** result
+(totals, page occupancy, edge counts) before timing; denial and empty cases
+are timed separately and never stand in for a positive case. Every read runs
+under `System()`, an all-accounts unconditional grant, and a one-account
+conditional instance grant (region + tag exact) combined with one-account
+network and edge-family grants. Results go into
+`docs/architecture/inventory.md` beside the 1A/1B tables.
 
 **Models.**
 
 - *History model:* 20 AWS accounts × 5 regions; 50,000 live rows in each of
-  the five existing AWS families spread evenly; 180 days × 6,250 change rows
-  per day (the 1B churn model: 1,250 `updated`, 2,500 `first_seen`, 2,500
-  `missing_sweep`) with `observed_at` spread over the day = 1,125,000 rows;
-  plus 1,000 cascade exits on one account.
+  the five existing AWS families; 180 days × 6,250 change rows per day (the
+  1B churn model) = 1,125,000 rows; 1,000 cascade exits on one account; the
+  deleted assets of `missing_sweep` rows stay soft-deleted so a
+  whole-account reader's deep page is populated.
 - *Inventory model:* the 1A model at N = 5,000 and 50,000 rows per AWS
-  family table, all eight families (PR 4 adds the three new tables at
-  N/10, route tables with 20 routes each).
+  family table; **edge tables at the same N = 5,000 / 50,000** for search
+  and list gates, route tables at 5,000 × 20 routes for related and publish.
+- *Combined overview model:* inventory model plus the history model's change
+  rows and the 1B rounds model, so the one-transaction overview is measured
+  with every tile populated.
 - *Host model:* 50,000 instances per provider table (AWS, Aliyun, GCP),
-  Aliyun/GCP with 1–2 NICs and 2–4 addresses each.
+  Aliyun/GCP with 1–2 NICs and 2–4 addresses each, IPv4 and IPv6.
 
 | PR | Read / write | Budget (p95, instrumentation-free) |
 |---|---|---|
 | 1 | `GET /changes`, 7-day window, first page (50), each scope | ≤ 300 ms |
-| 1 | `GET /changes`, 31-day window, `kind=missing_sweep`, deep cursor (page 20) | ≤ 500 ms |
+| 1 | `GET /changes`, 31-day window, `kind=missing_sweep`, deep cursor (page 20), whole-account reader; conditional reader with `kind=updated` | ≤ 500 ms |
+| 1 | `GET /changes`, `direction=newer` from page 20 | ≤ 500 ms |
 | 1 | Asset timeline, first page (20), asset with 500 rows | ≤ 50 ms |
-| 1 | `UnitCoverage` (unit row + oldest-entry probe) | ≤ 20 ms |
-| 2 | `GET /overview`, inventory model N = 5,000 | ≤ 300 ms |
-| 2 | `GET /overview`, N = 50,000 | ≤ 1.5 s (gate); a breach triggers the decision below, not a relaxed budget |
-| 3 | `/related` instance (all groups), VPC with 1,000 instances (reverse groups) | ≤ 150 ms each, at N = 50,000 |
-| 3 | Instance and database publish with the new columns vs PR 2 baseline, 50k zero-change | ≤ max(10 % of off p95, 100 ms) |
-| 4 | `network_edge` publish, recording on, N = 1,000 / 5,000 rows across the three tables, zero-change and mass change (every EIP rebound, 10 % routes changed) | 5k mass change ≤ 2 s; heap high-water ≤ 32 MiB above off |
-| 4 | Rounds storage: 1B rounds model with 5 AWS types per region | `planned_units` ≤ 200 MB (see below) |
-| 4 | Search EIP `ip`, NAT text, at N = 50,000 | ≤ 1.5 s (the existing IP trigger) |
-| 7 | `MatchInstances`, 500 Kubernetes hints (provider IDs) and 100 Docker hints (IPs), host model | ≤ 300 ms each |
+| 1 | `UnitCoverage` + `earliest_retained_at`, for a sync reader and a resource-only reader | ≤ 20 ms |
+| 2 | `GET /overview`, combined model N = 5,000 | ≤ 300 ms |
+| 2 | `GET /overview`, combined model N = 50,000 | ≤ 1.5 s (gate); a breach triggers the per-family fallback, not a relaxed budget |
+| 3 | `/related` instance (all groups) and VPC with 1,000 instances, incl. unknown-candidate counts | ≤ 150 ms each, at N = 50,000 |
+| 3 | Instance and database publish and change capture with the new columns vs PR 2 baseline, 50k zero-change | ≤ max(10 % of off p95, 100 ms); 1B 50k heap budget re-checked |
+| 4 | Upgrade CHECK swap at the 1B rounds model | ≤ 10 s |
+| 4 | AWS `network_edge` publish, recording on, 1,000 / 5,000 rows, zero-change and mass change | 5k mass change ≤ 2 s; heap ≤ 32 MiB above off |
+| 4 | Rounds storage, both variants (below) | decision rule below |
+| 4 | Search EIP `ip`, NAT text, at N = 50,000 | ≤ 1.5 s |
+| 4 | Account deletion and region-removal cascade incl. edge tables, 1B cascade model | 1B cascade budgets |
+| 5 | Aliyun `network_edge` publish (as PR 4), search, related, cascades | as PR 4 |
+| 6 | GCP `network_edge` publish (as PR 4), GCP `route` global unit with 50 networks × 200 routes, search incl. IPv6 ranges, related, cascades | as PR 4; `route` publish ≤ 2 s |
+| 7 | `MatchInstances`, 500 K8s hints (provider IDs), 100 Docker hints (IPv4), 500 IP-only hints, 100 IPv6 hints | ≤ 300 ms each |
 
-**Overview breach decision (PR 2, before merge):** if the 50k budget fails,
-PR 2 splits `counts` into per-family requests issued by the UI in parallel
-(same scope rules) before considering any count cache; a cache or summary
-table is out of scope for Phase 2.
+### Rounds storage decision
 
-### Rounds storage re-measure
+(I15) 1B measured 150 MiB (157 MB) of `planned_units` at 20 units per round.
+Exact linear estimates for 25 units are **198,021,552 bytes** when
+failed-planning heads carry no plan (the 1B model) and **201,830,400 bytes**
+when every head is planned. The decision is taken early in PR 4, before
+any other PR 4 code, against the **fully planned** variant with the decimal
+threshold **200,000,000 bytes** (`sum(pg_column_size(planned_units))`); the
+estimate says it is likely triggered.
 
-1B measured `planned_units` at 150 MiB (157 MB) for 20 units per round; one
-more unit per region gives about 25 / 20 × 157 MB ≈ 196 MB, at the 200 MB
-threshold. PR 4 re-runs `TestPerfRoundsStorage` with five AWS types; if
-`sum(pg_column_size(planned_units))` exceeds 200 MB, **PR 4 adds the
-deduplicated plan table to 00030 before merge** (1B's documented fallback;
-table counts recalculated) instead of relaxing the threshold.
+- `TestPerfRoundsStorage` is parameterised: units per round (20 → 25),
+  child generation, stored final counts, cardinalities and the head-ID stride
+  (21 → 26), and asserts 25 distinct unit identities per head. Both variants
+  are run and recorded.
+- **If triggered, the deduplicated plan table ships in 00030:**
+  `assets_sync_plans(id BIGSERIAL PRIMARY KEY, plan_hash BYTEA UNIQUE,
+  units TEXT[] NOT NULL)` and nullable `plan_id` on planning heads;
+  backfill inside the migration (insert distinct plans, set `plan_id`,
+  clear `planned_units`) atomically; reads use `COALESCE(plan.units,
+  head.planned_units)` so legacy shapes still work; closure, reaper and
+  settlement join the plan; whole-round pruning deletes heads and then
+  unreferenced plans in the same transaction. Counts become 45/44 (30),
+  48/47 (31), 51/50 (32).
+- If not triggered, no table, and the threshold rationale and measured bytes
+  are recorded.
 
 ## IP search index decision
 
 The 1B decision named Phase 2 as owner. **Resolved: still deferred.** Phase 2
-edges join by native ID, not address; host lookup uses the existing AWS btree
-and the existing NIC GIN containment as indexed prefilters (with a stored-form
-parity gate), so no address relation is needed. EIP/NAT IP search reads small
-tables. The pull-forward triggers stay (> 50k rows in one family in a real
-installation, or IP search p95 > 1.5 s), now measured also for EIP search in
-PR 4.
+edges join by native ID, not address; host lookup uses the existing AWS
+btree and NIC GIN containment for IPv4 (with a stored-form parity gate) and a
+bounded `inet` comparison for IPv6. EIP/NAT IP search is measured at
+N = 50,000. The pull-forward triggers stay (> 50k rows in one family in a
+real installation, or IP search p95 > 1.5 s).
 
 ## Rollout and upgrade
 
 - **PR 1, 2, 7:** no migration. PR 2 needs `optimus seed` (adds
-  `assets.overview`, idempotent, IDs preserved); until seeded, `/assets/overview`
-  is reachable by URL only through the static route and the sidebar lacks it.
-- **PR 3 (00029):** additive nullable columns and indexes on the instance and
-  database tables (index builds take a write lock for their duration inside
-  the Goose transaction; at 50k rows per table this is sub-second). Existing
-  rows read `not_collected` until their unit's next successful sweep. Every
-  writer must run PR 3 code (a pre-00029 writer would leave refs NULL; it is
-  safe, only less complete). No IAM change.
-- **PR 4–6 (00030–00032):** new units are planned on the first round after
-  upgrade and start in baseline mode (no `first_seen` flood). **Operators
-  update IAM/RAM before upgrading** (AWS three EC2 actions, Aliyun four VPC
-  actions; GCP none). Without them the `network_edge` unit fails with
-  `43202` and the round is `partial`, which is the truthful outcome; existing
-  units are unaffected. The release notes list the actions and the
-  `network` policy family widening (D1). Recommended: release PR 4–6
-  together so no provider shows empty EIP/NAT/route lists while its
-  collector is missing; if released apart, the new lists' provider filter
-  offers only collected providers and an info line names them.
-- **Release checks per migration:** head and table counts in
-  `scripts/release/smoke.py`, `scripts/release/test_release.py`,
-  `cmd/optimus/migrate_test.go`, `migrations/embed_test.go` (names, expected
-  slice, count), the multicloud acceptance tests (business tables non-empty
-  before downgrade: the new tables are seeded there) — 41 → 41 (00029) → 44 →
-  47 → 50.
-- **Downgrade:** each Down is tested; 00030 Down deletes new-family change
-  rows, new-unit runs and unit rows before restoring the CHECKs.
+  `assets.overview`, idempotent, IDs preserved).
+- **PR 3 (00029):** additive nullable columns and indexes on instance and
+  database tables; drained-writer upgrade ([Migration safety](#migration-safety)).
+  Existing rows read `not_collected` until their unit's next successful
+  sweep. No IAM change.
+- **PR 4–6 (00030–00032):** fixed order AWS → Aliyun → GCP. New units are
+  planned after legacy units and start in baseline mode. **Operators update
+  IAM/RAM before upgrading** (AWS three EC2 actions, Aliyun four VPC actions;
+  GCP none for Compute Viewer). Without them the `network_edge` unit fails
+  with the provider's typed denial code and the round is `partial`; existing
+  units are unaffected. **Release notes state that no existing data policy
+  gains the new families** and how to add them (D1), and that downgrading a
+  populated edge schema requires a backup restore.
+- **Release arithmetic (table counts incl. Goose / business, head):**
+
+| Head | Migration | Without plan table | With plan table (if triggered in PR 4) |
+|---|---|---|---|
+| 28 (today) | — | 41 / 40 | — |
+| 29 | 00029 (columns only) | 41 / 40 | — |
+| 30 | 00030 (3 AWS tables, CHECKs, policy families) | 44 / 43 | 45 / 44 |
+| 31 | 00031 (3 Aliyun tables) | 47 / 46 | 48 / 47 |
+| 32 | 00032 (3 GCP tables) | 50 / 49 | 51 / 50 |
+
+  The policy-family change adds no table. PR 7 inherits whatever head is
+  current when it merges. Updated per migration: `scripts/release/smoke.py`,
+  `scripts/release/test_release.py`, `cmd/optimus/migrate_test.go`,
+  `migrations/embed_test.go`, the multicloud acceptance tests.
 
 ## Test strategy
 
 - **Unit:** relcap and tagcap tables; route canonicalization and digest
-  (stable across input order, sensitive to each field); next-hop mapping per
-  native type; EIP binding classification; provider-ID parser (AWS both
-  forms, GCP, ACK, malformed); IP literal classification; change cursor
-  encode/decode; window validation; `unitspec.UnitFor` inverse of every
-  descriptor.
-- **dbtest (`-tags dbtest`, migrated DB per test):** the read-rule gate
-  (change IDs equal detail-readable assets for every grant shape, including
-  deleted assets, region-removed assets, deleted accounts, Aliyun database
-  evidence and conditions evaluated on the current row after a tag change);
-  keyset paging completeness (no duplicates or gaps across pages with ties on
-  `observed_at`); coverage gating; overview counts equal the family list
-  totals for each scope; related groups never contain or count a target the
-  scope hides (swap-the-grant tests) and render identically for hidden and
-  nonexistent targets; neighbour-seeded binding tests for every new unit;
-  cascades over the new tables (region removal skips `gcp_route_tables`);
-  Consumer tiers, ambiguity with hidden duplicates, provider-ID precedence.
-- **SDK fixtures:** per provider, HTTP transport fixtures for every new call
-  (pagination, repeated tokens, malformed refs/IPs → `43210`, denial →
-  `43202`), `TestChangesSDKRecording` extended to the new units; Aliyun tag
-  presence fixture (PR 5).
-- **changematrix:** every new provider × unit through the real engine.
-- **Web (Vitest):** Changes URL state (Back, reload, cursor drop on filter
-  change, late responses), History tab empty states and coverage wording in
-  both locales, Overview tiles per permission combination, network type
-  switch and redirects (query and hash kept), Related card states, Docker and
-  Kubernetes cloud-instance columns hidden without `assets:resource:read` and
-  making no request, menu matrix.
-- **Manual (`docs/testing/inventory.md`, separate from fixtures):** real
-  provider acceptance for each new family, a Docker host on an EC2 instance,
-  an EKS/GKE/ACK node; recorded separately from CI evidence.
+  (stable across input order, sensitive to each frozen field, `null` vs
+  `false`, multiplicity); next-hop precedence per provider and native type;
+  EIP binding classification; GCP `canonicalRef` per kind and location;
+  provider-ID parser (AWS both forms, GCP, ACK, malformed); IP class
+  classification; bidirectional cursor; window validation;
+  `unitspec.UnitFor` inverse of every descriptor; family set and canonical
+  order of the seven policy families.
+- **dbtest:** read-rule gate (all grant shapes incl. edge families, tied
+  timestamps, both directions); coverage facts (disabled before first write,
+  reset with earlier events, recovery, overlapping open/previous gap,
+  retention 0, missing unit row); overview equalities (A/B grants, zero
+  grants, no sync code, expiry boundary, named denominator); related
+  equality per edge class, drill-down totals for 21+ rows, evidence
+  `partial`, reference contract (conditional reader, manager without
+  resource read, Shared VPC); upgrade comparison gate; intermediate heads
+  30 and 31; Migration safety refusals; unit isolation and error codes;
+  neighbour-seeded binding tests and cascades for every new unit; Consumer
+  tiers (hidden vs absent, malformed ID, address classes, IPv6).
+- **SDK fixtures:** per provider, every new call (pagination, repeated or
+  continuing tokens at the cap, Aliyun `TotalCount` drift and duplicate entry
+  IDs, missing vs empty hops and tags, malformed refs/IPs → `43210`,
+  denial with the typed code), `TestChangesSDKRecording` for the new units.
+- **changematrix:** every new provider × unit through the real engine,
+  including the I13 change gates.
+- **Web (Vitest):** Changes URL state (frozen window, both cursors, Back,
+  reload, filter change drops cursors, late responses), run link highlight
+  and pruned state, History states and coverage wording in both locales,
+  subnet detail, Overview tiles per permission combination and fallback
+  states, network type landing per scope, redirects, Dashboard links,
+  Related states, data-policy family picker, Docker and Kubernetes columns
+  (no request without either code), menu matrix.
+- **Manual (`docs/testing/inventory.md`):** real-provider acceptance per new
+  family, a Docker host on an EC2 instance, an EKS/GKE/ACK node, the
+  drained-writer upgrade on a copy of a populated database; recorded
+  separately from CI evidence.
 
 ## Acceptance criteria
 
 | Scenario | Must hold |
 |---|---|
-| Region-limited instance reader opens Changes | Only changes of instances in the granted regions, evaluated on the current rows; no VPC changes without `network`; deleted instances absent |
-| Whole-account reader | Sees deleted assets' history, run links (with sync codes) and coverage |
-| Account deleted | Its change rows disappear for everyone, including `account_deleted` rows |
+| Region-limited instance reader opens Changes | Only changes of instances in the granted regions, evaluated on current rows; no VPC changes without `network`; deleted instances absent |
+| Whole-account reader | Sees deleted assets' history of legacy families; with sync codes, run links and coverage |
+| Account deleted | Its change rows disappear for everyone; the UI offers no `account_deleted` filter |
 | Tag condition changes after the change happened | The change follows the current row's visibility |
-| Kill switch off | Changes page shows "Recording is disabled"; coverage shows the open gap |
-| Fresh install at head ≥ 28 | `available_since` = install migration time; no "history since" single date anywhere |
-| Overview with resource read only | No sync tile, no sync request; counts equal the list totals |
-| Instance reader without `network` | Related VPC group `out_of_scope`; the instance's own NIC refs still visible on the instance |
-| Network reader without `instance` | VPC Related has no instance group content and no instance count |
-| Instance referencing a hidden firewall | Item shows only the group ID from the instance row, `visible: false`, same as a deleted firewall |
-| Pre-sweep rows after 00029 | Related shows "Not collected yet" |
-| New unit denied by IAM | `network_edge` failed `43202`, round `partial`, other units success, nothing soft-deleted |
-| AWS NAT gateway deleted | Leaves via `missing_sweep` on the next complete sweep, never as a stored `deleted` row |
-| Route added to a table | One `updated` row with `route_count` and `routes_digest` changed |
-| K8s node with provider ID of a hidden instance | `not_found`, no IP fallback, even if another visible instance has the node IP |
-| Docker host with a hostname | `not_applicable`, no DNS query |
-| Two visible instances share the host's private IP | `ambiguous`, no link |
+| Kill switch off | "Recording is disabled"; no gap claimed until the first disabled publish |
+| Fresh install | `schema_installed_at` labelled as schema installation, never as recording start |
+| Overview with resource read only | No sync tile; counts equal list totals; accounts counted only with read grants |
+| Upgrade from head 29 with existing policies | Every legacy surface byte-identical; EIPs, NAT gateways, routes `out_of_scope` until a family is added |
+| Policy gains `eip` only | EIP lists and EIP related groups open for that policy's accounts only; NAT and routes stay closed |
+| Legacy whole-account reader, edge unit in a round | Unit state and error visible, item counts `null` |
+| Instance reader without `network` | Related VPC group `out_of_scope`; NIC refs on the instance unchanged |
+| Instance referencing a hidden firewall | Placeholder identical to a deleted firewall |
+| Pre-sweep rows after 00029 | "Not collected yet"; reverse groups `partial` while candidates are uncollected |
+| GCP instance read by a conditional reader | New reference fields carry no `projects/<id>/` prefix |
+| New unit denied by IAM | `network_edge` failed with the provider's denial code, round `partial`, other units success, nothing soft-deleted |
+| Head 30 (AWS only), Aliyun filter on EIPs | Empty page with "Not collected for Aliyun in this version" |
+| Populated edge schema, `migrate down` to 29 | Refused with the restore-from-backup message; data intact |
+| AWS NAT gateway deleted | Leaves via `missing_sweep` on the next complete sweep |
+| GCP route priority changed | One `updated` row ("Routes changed"), `route_count` unchanged |
+| K8s node with malformed provider ID | `not_applicable`, no IP fallback |
+| K8s node with provider ID of a hidden instance | `not_found`, identical to a nonexistent instance |
+| Docker host whose address is only an EIP-row binding | `not_found` (NIC-only) |
+| Node named `cloud-instances` | Node detail and match route both work |
 | User without `assets:resource:read` on Docker/Kubernetes pages | No column, no lookup request |
 
 ## Constraints kept
 
-Read-only cloud access (new calls are list/describe only); only authoritative,
-complete, successful, fenced sweeps soft-delete (filtered listings such as
-GCP EXTERNAL addresses and AWS non-deleted NAT gateways are complete over the
+Read-only cloud access (list/describe only); only authoritative, complete,
+successful, fenced sweeps soft-delete (filtered listings such as GCP
+EXTERNAL addresses and AWS non-deleted NAT gateways are complete over the
 whole listing); cron writes runs, fences and change rows, never audit rows;
 credentials only through `credentials.Consumer` with the sync purpose; no raw
 SDK payload logged or stored; append-only migrations 00029–00032; every new
 read takes `scope.Grants`, zero denies, grants evaluated one at a time;
-deleted accounts hidden; envelope and `apperr`; permissions only in
-`codes.go` (unchanged); menu, API and UI ship together; locale parity;
-lowercase kebab-case paths; list-page layout with the documented Changes
-paging exception; only approved list state retained; Kubernetes endpoints
-stay read-only with a fresh client per request.
+deleted accounts hidden; no grant widened on upgrade; envelope and `apperr`;
+permissions only in `codes.go` (unchanged); menu, API and UI ship together;
+locale parity; lowercase kebab-case paths; only approved list state
+retained; Kubernetes endpoints stay read-only with a fresh client per
+request.
 
 ## Resolved decisions
 
 | Question | Decision |
 |---|---|
-| New policy family for EIP/NAT/routes | No: map to `network` (D1) |
-| One unit per family or one shared unit | One `network_edge` per region, GCP `route` global (D2) |
-| Relationship table | No: stored refs + read-time joins (D3) |
-| Hidden related assets | Rendered exactly like missing ones (D4) |
-| Change list totals | No total; 31-day window, keyset (D5) |
-| Change permission code | None; coverage and run links need sync codes + whole-account read (D6) |
-| GCP route tables | One synthesized row per network (D7) |
-| Projection for new families | v1 extended; route lists by digest (D8) |
-| Host lookup fallback | Provider ID alone when present; IPs otherwise; ambiguity never resolved (D9) |
-| History start date | Goose apply time of 00028 plus separate coverage facts (D10) |
-| IP search index | Still deferred, triggers unchanged |
+| Policy family for EIP/NAT/routes | Own families `eip`, `nat_gateway`, `route_table`, never implied; admins opt in (D1, revised) |
+| Whole-account definition | Unchanged (four legacy families); edge data needs `WholeAccountReadFor(family)` |
+| One unit per family or one shared unit | One `network_edge` per region, GCP `route` global, scheduled after legacy units (D2) |
+| Relationship table | No: stored refs + read-time joins, with evidence status (D3) |
+| Hidden related assets | Same as missing; placeholders only for source-owned refs (D4) |
+| Change list totals | No total; 31-day absolute window; bidirectional keyset (D5) |
+| Change permission code | None (D6) |
+| GCP route tables | One synthesized row per non-empty network (D7) |
+| Projection for new families | v1 extended; frozen route digest; old bytes pinned (D8) |
+| Host lookup | NIC-only; provider ID alone; malformed → not_applicable; private before public (D9) |
+| History start date | "Change-record schema installed" plus coverage facts (D10) |
+| Provider order and migrations | AWS 00030 → Aliyun 00031 → GCP 00032 |
+| Populated downgrade | Refused; restore from backup |
+| IP search index | Still deferred |
 | Relationship fields in change records | Not in Phase 2 |
 | Storage section, load balancers | Phase 3 |
 
 ## Open decisions
 
-None blocking. Measured values (overview at 50k, rounds storage with five
-types, publish heap for `network_edge`) are recorded in the architecture
-document, and the named fallbacks apply (per-family overview requests;
-deduplicated plan table inside 00030).
+None blocking. Two measured outcomes pick between named variants: the
+rounds-storage decision (plan table in 00030 or not) and the overview breach
+fallback (per-family requests). Product owners may revisit two
+judgment calls recorded here: redacting edge-unit item counts for legacy
+whole-account readers, and NIC-only host lookup (EIP-only hosts read
+`not_found`).
 
 ## Left to the builder
 
-- Exact SQL shape of the change-list merge within the binding rules
-  (per-account keyset, predicate before limit, exact top-N).
-- Projection SQL for the new families and the related-group statements.
-- Native-details allowlists beyond the fields named here (additions need a
-  struct field and a fixture, never a pass-through map).
-- Whether the Docker host private/public classification uses
-  `netip.Addr.IsPrivate` plus CGNAT (`100.64.0.0/10`) or an explicit table
-  (it only decides tier order).
+- Exact SQL shape of the change-list merge within the binding rules.
+- Projection SQL for the new families and related-group statements.
+- Native-details allowlists beyond the fields named here.
+- Docker host private/public classification helper (`netip.Addr.IsPrivate`
+  plus CGNAT, or an explicit table).
 - Seed sort values and component file names.
+
+## Review resolution
+
+Codex review `tmp/specs/codex-p2-spec-review.md` and coordinator rulings
+`.superpowers/sdd/2026-12-29-assets-phase-2/decisions.md`.
+
+| Finding | Resolution | Section |
+|---|---|---|
+| C1 (D1 rejected) | Own policy families, schema/CHECK in 00030, resolver, preview, effective grants, scope summary, UI, seed, notes, upgrade gate, unit metadata, whole-account compatibility | [Edge policy families](#edge-policy-families-pr-4-00030), [Decisions](#decisions-with-rationale), [Scope rules](#scope-rules-summary) |
+| I1 | NIC-only, no PR 4–6 dependency; hidden = absent; malformed → not_applicable; address classes; IPv6 comparison | [PR 7](#pr-7-design-host-lookup), [Delivery](#delivery-seven-pull-requests-ruled) |
+| I2 | Edge classes; out_of_scope precedence; complete-response equality; inferred groups bounded | [Edge classes](#edge-classes) |
+| I3 | Public reference contract; drill-downs by asset key; GCP provider-ID tier guarded | [Public reference contract](#public-reference-contract) |
+| I4 | One-snapshot helpers; `in_read_scope`; named sync denominator; provider narrowing; fallback states | [PR 2 API](#pr-2-design-overview-and-inventory-restructure) |
+| I5 | Standalone subnet surface; exact `related_to` drill-down | [Subnet surface](#subnet-surface), [PR 3 API](#api-2) |
+| I6 | Bidirectional cursor, frozen window, PR 1 allowlist and return path, run highlight and pruned state | [PR 1 API and UI](#pr-1-design-history-reads) |
+| I7 | `schema_installed_at`, recording wording, independent oldest probe, sync-only trigger | [PR 1 API](#pr-1-design-history-reads) |
+| I8 | Fixed order and numbers; per-PR registration; installed-source iteration; unavailable vs empty | [Available sources](#available-sources-and-intermediate-heads), [Delivery](#delivery-seven-pull-requests-ruled) |
+| I9 | Drained-writer upgrade, measured lock, refused populated Down | [Migration safety](#migration-safety) |
+| I10 | Evidence status incl. `partial` and unknown candidates | [Evidence completeness](#evidence-completeness) |
+| I11 | Edge units after legacy units; bounded calls; typed codes; tests | [Unit isolation](#unit-isolation-scheduling-and-error-codes) |
+| I12 | Aliyun paging/hops/origin/type/weight/runtime options/tags; GCP NAT drain/rules/subnet modes, IPv6 prefix, `canonicalRef`; AWS target precedence | PR 4–6 collection sections |
+| I13 | Frozen digest fields; end-to-end capture wiring; change gates | [Projection v1 extension](#projection-v1-extension) |
+| I14 | Non-colliding routes; K8s name-bounded paging; guarded calls | [Docker and Kubernetes routes](#docker-and-kubernetes-routes) |
+| I15 | Early two-variant measurement, decimal threshold, plan-table contract, counts | [Rounds storage decision](#rounds-storage-decision) |
+| I16 | Per-provider budgets, edge N = 50k, populated positive cases, combined overview, IPv6/IP-only hints | [Performance](#performance-budgets-and-measurement-method) |
+| I17 | Dashboard account link, explicit compute default, scope-based network landing, matrix in both locales | [Menus](#menus-sections-and-routes), [Permissions](#permissions-menus-and-i18n) |
+| M1 | Scope inside a qualified derived projection; full join keys; predicates before limits | [Read rule implementation](#read-rule-implementation) |
+| M2 | Plural `resource_types` namespace; rendered-label tests; swag per API PR | [Permissions](#permissions-menus-and-i18n) |
+| M3 | Route-set lifecycle wording and tests | [GCP collection](#gcp-collection-pr-6), [Fencing](#fencing-rounds-baselines-cascades) |
+| M4 | D6 reworded; `account_deleted` not offered in the UI | [Decisions](#decisions-with-rationale), [PR 1 API](#pr-1-design-history-reads) |
+| Release arithmetic | Recomputed incl. policy families (no table) and optional plan table | [Rollout](#rollout-and-upgrade) |
 
 ## Self-review notes
 
-- Migration numbers and table counts: 00029 (41), 00030 (44), 00031 (47),
-  00032 (50); CHECK widening only in 00030; every Down reverses its Up.
-- Every new family is in: unitspec matrix and descriptors, CHECKs, asset key
-  parser, `FamilyOf`, `familySources`, projector `rawColumnsFor`, tagcap,
-  relcap, search, sync-run filters, Sync Center labels, webui allowlist,
-  i18n, release counts.
+- Migration numbers and table counts per the release table; CHECK widening
+  and policy families only in 00030; populated Downs refuse.
+- Every new family is in: unitspec matrix and descriptors (per PR), CHECKs,
+  policy families, asset key parser, `FamilyOf`, `familySources`, projector
+  `rawColumnsFor` and capture wiring, tagcap, relcap, search, sync-run
+  filters, Sync Center labels, webui allowlist, data-policy UI, i18n,
+  release counts.
 - Every new read names its scope rule in [Scope rules](#scope-rules-summary)
   and a budget in [Performance](#performance-budgets-and-measurement-method).
-- No new permission code, so no `make dump-perms` change; handlers and DTOs
-  run `make swag` and `make swagger-diff` in every PR that adds routes.
+- No new permission code; `make swag` and `make swagger-diff` per API PR.
