@@ -1,9 +1,41 @@
-import { describe, expect, it } from 'vitest'
+import { defineComponent, h } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { describe, expect, it, vi } from 'vitest'
 import en from '@/locales/en-US.json'
 import zh from '@/locales/zh-CN.json'
-import { accountIdentity, scalarFact } from './use-asset-list'
+import { useAssetFilters } from '@/hooks/use-asset-filters'
+import type { ListResponse } from '@/types/assets'
+import { accountIdentity, scalarFact, useListData } from './use-asset-list'
 import { detailSections } from './detail-fields'
 import { firewall, instance } from './__tests__/fixtures'
+
+vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+
+describe('useListData onResult', () => {
+  type Page = ListResponse<number> & { page: number }
+  function deferred() { let resolve!: (value: Page) => void; const promise = new Promise<Page>(yes => { resolve = yes }); return { promise, resolve } }
+  it('receives the full response of the current request only, before afterLoad', async () => {
+    const first = deferred(); const second = deferred()
+    const request = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const calls: string[] = []
+    const onResult = vi.fn((result: Page) => { calls.push(`result:${result.page}`) })
+    const afterLoad = vi.fn((loaded: boolean) => { calls.push(`after:${loaded}`) })
+    let reload!: () => Promise<void>
+    const wrapper = mount(defineComponent({ setup() {
+      const controller = useAssetFilters({ family: 'instance', canReadAccounts: () => false })
+      reload = useListData<number, Page>(controller, request, afterLoad, undefined, onResult).reload
+      return () => h('div')
+    } }))
+    void reload()
+    first.resolve({ items: [1], total: 1, page: 1 })
+    second.resolve({ items: [2], total: 1, page: 2 })
+    await flushPromises()
+    expect(onResult).toHaveBeenCalledTimes(1)
+    expect(onResult).toHaveBeenCalledWith({ items: [2], total: 1, page: 2 })
+    expect(calls).toEqual(['result:2', 'after:true'])
+    wrapper.unmount()
+  })
+})
 
 describe('resource scalar unavailable presentation', () => {
   for (const [locale, messages] of [['en-US', en], ['zh-CN', zh]] as const) {
