@@ -103,10 +103,33 @@ describe('asset history paging', () => {
       : page(PAGE_1, 'older-1', null)))
     const { wrapper } = setup({ family: 'instances', assetKey: 'aws:instance:1' }, getTimeline)
     await flushPromises()
+    expect(wrapper.find('[data-testid="history-first"]').exists()).toBe(false)
     await wrapper.get('[data-testid="history-older"]').trigger('click'); await flushPromises()
     expect(ids(wrapper)).toEqual([])
+    // The earlier page still exists: an empty seek makes no claim about the
+    // whole history.
+    expect(wrapper.get('[data-testid="history-empty"]').text()).toBe(enUS.assets.changes.empty.page)
     expect(wrapper.get('[data-testid="history-older"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-testid="history-newer"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('returns to the first page from an empty seek with no cursors left', async () => {
+    // Size 1 with only the exact cursor row left: both strict seeks are empty.
+    const getTimeline = vi.fn((_f: TimelineFamily, _k: unknown, params: TimelineParams = {}) => Promise.resolve(params.cursor
+      ? page([], null, null)
+      : page(PAGE_1, 'older-1', null)))
+    const { wrapper } = setup({ family: 'instances', assetKey: 'aws:instance:1' }, getTimeline)
+    await flushPromises()
+    await wrapper.get('[data-testid="history-older"]').trigger('click'); await flushPromises()
+    expect(wrapper.get('[data-testid="history-empty"]').text()).toBe(enUS.assets.changes.empty.page)
+    expect(wrapper.get('[data-testid="history-older"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="history-newer"]').attributes('disabled')).toBeDefined()
+    const first = wrapper.get('[data-testid="history-first"]')
+    expect(first.text()).toBe('First page')
+    await first.trigger('click'); await flushPromises()
+    expect(getTimeline).toHaveBeenLastCalledWith('instances', 'aws:instance:1', {})
+    expect(ids(wrapper)).toEqual(PAGE_1)
+    expect(wrapper.find('[data-testid="history-first"]').exists()).toBe(false)
   })
 
   it('keeps the visible page and shows the error when Older fails, and a retry pages on', async () => {
@@ -245,8 +268,14 @@ describe('asset history after losing sync read', () => {
 })
 
 const empty = {
-  'en-US': { since: (time: string) => `No recorded changes since ${time}`, noBaseline: 'Coverage not yet established for this unit', hidden: 'No coverage details visible' },
-  'zh-CN': { since: (time: string) => `自 ${time} 起没有已记录的变更`, noBaseline: '该同步单元尚未建立覆盖起点', hidden: '无可见的覆盖详情' },
+  'en-US': {
+    since: (time: string) => `No recorded changes since ${time}`, noBaseline: 'Coverage not yet established for this unit', hidden: 'No coverage details visible',
+    page: 'No recorded changes on this page; its entries may have been pruned since the previous page. Return to the first page to continue.', first: 'First page',
+  },
+  'zh-CN': {
+    since: (time: string) => `自 ${time} 起没有已记录的变更`, noBaseline: '该同步单元尚未建立覆盖起点', hidden: '无可见的覆盖详情',
+    page: '此页没有已记录的变更；自上一页以来其记录可能已被清理。请返回第一页继续查看。', first: '第一页',
+  },
 }
 const caveat = {
   'en-US': 'Entries are at most complete between the later of the coverage start and the previous gap end, and the open gap start; earlier resets and gaps are not visible.',
@@ -265,6 +294,18 @@ describe.each(['en-US', 'zh-CN'] as const)('asset history states (%s)', locale =
     expect(wrapper.get('[data-testid="history-empty"]').text()).toBe(empty[locale].since(formatDateTime(BASELINE, '—')))
     expect(wrapper.find('[data-testid="history-facts"]').exists()).toBe(true)
     expect(wrapper.text().toLowerCase()).not.toContain('no changes happened')
+  })
+
+  it('names only the page on an empty seek, with a first-page action', async () => {
+    const getTimeline = vi.fn((_f: TimelineFamily, _k: unknown, params: TimelineParams = {}) => Promise.resolve(params.cursor
+      ? page([], null, null)
+      : page(PAGE_1, 'older-1', null)))
+    const { wrapper } = setup({ family: 'instances', assetKey: 'aws:instance:1' }, getTimeline, locale)
+    await flushPromises()
+    await wrapper.get('[data-testid="history-older"]').trigger('click'); await flushPromises()
+    expect(wrapper.get('[data-testid="history-empty"]').text()).toBe(empty[locale].page)
+    expect(wrapper.text()).not.toContain(empty[locale].since(formatDateTime(BASELINE, '—')))
+    expect(wrapper.get('[data-testid="history-first"]').text()).toBe(empty[locale].first)
   })
 
   it('says coverage is not established when the baseline is null', async () => {

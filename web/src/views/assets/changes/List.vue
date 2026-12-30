@@ -71,7 +71,9 @@
 
     <a-alert v-if="error" data-testid="changes-error" type="error" show-icon :message="error" />
     <a-card v-else>
-      <a-empty v-if="loaded && !loading && items.length === 0" :description="t('assets.changes.empty.list')" />
+      <!-- An empty first page speaks for the window; an empty seek only for
+           its page, since earlier pages may still hold rows. -->
+      <a-empty v-if="loaded && !loading && items.length === 0" :description="t(seek ? 'assets.changes.empty.page' : 'assets.changes.empty.list')" />
       <a-table
         v-else
         :columns="columns" :data-source="items" :loading="loading" :pagination="false"
@@ -98,6 +100,7 @@
         </template>
       </a-table>
       <div class="changes-paging">
+        <a-button v-if="seek" data-testid="changes-first" :disabled="loading" @click="goFirst">{{ t('assets.changes.paging.first') }}</a-button>
         <a-button data-testid="changes-newer" :disabled="!newerCursor || loading" @click="goPage('newer')">{{ t('assets.changes.paging.newer') }}</a-button>
         <a-button data-testid="changes-older" :disabled="!olderCursor || loading" @click="goPage('older')">{{ t('assets.changes.paging.older') }}</a-button>
         <span class="changes-control changes-control--size">
@@ -241,12 +244,22 @@ const newerCursor = ref<string | null>(null)
 const facts = ref<Facts>()
 const loading = ref(false)
 const loaded = ref(false)
+// Whether the shown page answered a cursor request.
+const seek = ref(false)
 const error = ref<string>()
 
 function goPage(direction: PageDirection) {
   const cursor = direction === 'older' ? olderCursor.value : newerCursor.value
   if (!cursor) return
   const query: LocationQuery = { ...route.query, cursor, direction }
+  void router.push({ path: route.path, query })
+}
+// The first page of the same filters and frozen window: only the cursor
+// fields go. A stale cursor page (both seeks empty) always has this exit.
+function goFirst() {
+  const query: LocationQuery = { ...route.query }
+  delete query.cursor
+  delete query.direction
   void router.push({ path: route.path, query })
 }
 
@@ -268,6 +281,7 @@ async function load() {
     if (!current()) return
     serverOffset = Date.parse(result.as_of) - Date.now()
     items.value = result.items
+    seek.value = !!sent.cursor
     olderCursor.value = result.older_cursor
     newerCursor.value = result.newer_cursor
     facts.value = result.history

@@ -848,7 +848,8 @@
         "since": "No recorded changes since {time}",
         "no_baseline": "Coverage not yet established for this unit",
         "hidden": "No coverage details visible",
-        "list": "No recorded changes match these filters in this window"
+        "list": "No recorded changes match these filters in this window",
+        "page": "No recorded changes on this page; its entries may have been pruned since the previous page. Return to the first page to continue."
       },
       "run_pruned": "This run is not available",
       "deleted": "Deleted",
@@ -891,7 +892,8 @@
       },
       "paging": {
         "newer": "Newer",
-        "older": "Older"
+        "older": "Older",
+        "first": "First page"
       },
       "columns": {
         "observed_at": "Observed at",

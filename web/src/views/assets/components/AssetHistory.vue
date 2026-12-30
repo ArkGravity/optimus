@@ -30,6 +30,9 @@
              what the coverage facts can prove. -->
         <a-empty v-else :description="emptyText" />
         <div class="asset-history__paging">
+          <!-- A cursor page can go stale (retention prunes what it continued
+               from); the first page is always one step away. -->
+          <a-button v-if="seek" data-testid="history-first" :disabled="loading" @click="load({})">{{ t('assets.changes.paging.first') }}</a-button>
           <a-button data-testid="history-newer" :disabled="!timeline.newer_cursor || loading" @click="goPage('newer')">{{ t('assets.changes.paging.newer') }}</a-button>
           <a-button data-testid="history-older" :disabled="!timeline.older_cursor || loading" @click="goPage('older')">{{ t('assets.changes.paging.older') }}</a-button>
         </div>
@@ -65,6 +68,8 @@ const api = inject<AssetsHistoryApi>('assetsHistoryApi')!
 // The visible page is always exactly one server page: Older and Newer
 // replace it, so rows are never duplicated or appended.
 const timeline = shallowRef<TimelineResponse>()
+// Whether the visible page answered a cursor request (Older or Newer).
+const seek = ref(false)
 const loading = ref(false)
 const error = ref('')
 let generation = 0
@@ -79,12 +84,12 @@ async function load(params: TimelineParams) {
   const current = () => alive && token === generation
   try {
     const result = await api.getTimeline(props.family, props.assetKey, params)
-    if (current()) timeline.value = result
+    if (current()) { timeline.value = result; seek.value = !!params.cursor }
   } catch (cause) {
     if (!current()) return
     // A failed first page has nothing to show; a failed Older or Newer keeps
     // the visible page and its cursors, so the step can be retried.
-    if (!params.cursor) timeline.value = undefined
+    if (!params.cursor) { timeline.value = undefined; seek.value = false }
     error.value = isBizError(cause) ? cause.message : t('network.error')
   } finally {
     if (current()) loading.value = false
@@ -101,6 +106,7 @@ function goPage(direction: PageDirection) {
 // earlier response is invalidated before the reload (if resource read stays).
 watch([() => props.family, () => props.assetKey, canRead, canSync, identity], () => {
   timeline.value = undefined
+  seek.value = false
   void load({})
 }, { immediate: true, flush: 'sync' })
 onBeforeUnmount(() => { alive = false; generation += 1; timeline.value = undefined })
@@ -125,7 +131,10 @@ function customRow(record: ChangeItem) {
   return beforeBaseline(record) ? { 'data-before-baseline': 'true' } : {}
 }
 
+// An empty first page is described by what coverage can prove; an empty
+// seek describes only that page, since earlier pages may still hold rows.
 const emptyText = computed(() => {
+  if (seek.value) return t('assets.changes.empty.page')
   const facts = coverage.value
   if (!facts) return t('assets.changes.empty.hidden')
   if (!facts.baseline_at) return t('assets.changes.empty.no_baseline')

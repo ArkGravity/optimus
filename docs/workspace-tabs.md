@@ -113,8 +113,12 @@ Assets / 资产管理 has two built-in sidebar children:
   a later visit re-request the same absolute window and never re-resolve a
   preset. Filter, window and size changes replace the URL and drop both
   cursor fields (a family change also drops `field`); Older and Newer push
-  the returned cursor and direction, so Back walks the pages. There is no
-  total. One generation token drops late responses. The UI never offers
+  the returned cursor and direction, so Back walks the pages. A cursor page
+  also offers First page, which pushes the same filters and frozen window
+  without the cursor fields; an empty cursor page says only that this page
+  has no entries (retention may have pruned what it continued from), never
+  that the window matches nothing, so a stale bookmark always has a way
+  back. There is no total. One generation token drops late responses. The UI never offers
   `account_deleted` or `account_delete`; `field` is enabled only for a
   family with Projection v1 fields. Account readers pick the account from
   a selector, a resource-only reader types an account ID and no accounts
@@ -166,7 +170,8 @@ render only while `assets:sync:read` is held. Older and Newer **replace** the vi
 server page (a deliberate reading of the spec's paging labels: no appended
 or duplicated rows); the paging position is not kept in the URL. A failed
 Older or Newer keeps the visible page and its cursors and shows the error,
-so the step can be retried. Legacy list URLs `/assets/vpcs`, `/assets/firewalls`,
+so the step can be retried. A cursor page also offers First page, and an
+empty cursor page names only that page, never the whole history. Legacy list URLs `/assets/vpcs`, `/assets/firewalls`,
 `/assets/instances`, `/assets/databases` and `/assets/security-groups` check the
 same permissions as the section they open, then replace the address with the
 matching inventory section and keep the query and hash. The moved sections

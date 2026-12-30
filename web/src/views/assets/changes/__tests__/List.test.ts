@@ -272,6 +272,33 @@ describe('changes list: window and filters', () => {
     expect(router.currentRoute.value.query).toEqual({ ...frozen, provider: 'gcp', size: '100' })
   })
 
+  // A cursor page answers only for itself: retention may have pruned what it
+  // continued from while earlier pages still hold rows.
+  function staleSeek(reverse: string | null) {
+    return vi.fn((params: ChangeListParams) => Promise.resolve(params.cursor
+      ? response(params, { items: [], older_cursor: null, newer_cursor: reverse })
+      : response(params, { items: [item(1)], older_cursor: 'C2' })))
+  }
+  it.each([
+    ['without a reverse cursor', null],
+    ['with a reverse cursor', 'BACK'],
+  ])('recovers from a stale bookmarked cursor page %s through the first page', async (_name, reverse) => {
+    const listChanges = staleSeek(reverse)
+    const { wrapper, router } = await setup({ query: { ...frozen, provider: 'aws', cursor: 'STALE', direction: 'older' }, listChanges })
+    expect(wrapper.get('[data-testid="changes-empty"]').text()).toBe(enUS.assets.changes.empty.page)
+    expect(wrapper.get('[data-testid="changes-older"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="changes-newer"]').attributes('disabled') === undefined).toBe(reverse !== null)
+    const first = wrapper.get('[data-testid="changes-first"]')
+    expect(first.text().replace(/\s/g, '')).toBe('Firstpage')
+    await first.trigger('click')
+    await flushPromises()
+    // Filters and the frozen bounds stay; only the cursor fields go.
+    expect(router.currentRoute.value.query).toEqual({ ...frozen, provider: 'aws' })
+    expect(sent(listChanges).at(-1)).toEqual({ ...frozen, provider: 'aws' })
+    expect(rows(wrapper)).toEqual(['1'])
+    expect(wrapper.find('[data-testid="changes-first"]').exists()).toBe(false)
+  })
+
   it('disables paging without cursors', async () => {
     const { wrapper } = await setup({ query: frozen })
     expect(wrapper.get('[data-testid="changes-older"]').attributes('disabled')).toBeDefined()
@@ -353,11 +380,13 @@ describe.each(['en-US', 'zh-CN'] as const)('changes list rendering (%s)', (local
     'en-US': {
       columns: ['Observed at', 'Kind', 'Asset', 'Family', 'Provider', 'Account', 'Region', 'Change', 'Evidence / Source', 'Run'],
       disabled: 'Recording is disabled', deleted: 'Deleted', empty: 'No recorded changes match these filters in this window',
+      page: 'No recorded changes on this page; its entries may have been pruned since the previous page. Return to the first page to continue.',
       kind: 'Updated', family: 'Instance', evidence: 'Sweep / Sync', change: 'Status: running → stopped', older: 'Older', newer: 'Newer',
     },
     'zh-CN': {
       columns: ['观测时间', '类型', '资产', '资源类别', '云厂商', '云账号', '区域', '变更内容', '依据 / 来源', '同步运行'],
       disabled: '变更记录已停用', deleted: '已删除', empty: '此时间范围内没有符合筛选条件的已记录变更',
+      page: '此页没有已记录的变更；自上一页以来其记录可能已被清理。请返回第一页继续查看。',
       kind: zhCN.assets.changes.kind.updated, family: '实例', evidence: `${zhCN.assets.changes.evidence.sweep} / ${zhCN.assets.changes.source.sync}`,
       change: `${zhCN.assets.changes.field.status}：running → stopped`, older: '较早', newer: '较新',
     },
@@ -407,5 +436,13 @@ describe.each(['en-US', 'zh-CN'] as const)('changes list rendering (%s)', (local
     const listChanges = vi.fn((params: ChangeListParams) => Promise.resolve(response(params, { items: [] })))
     const { wrapper } = await setup({ query: frozen, locale, listChanges })
     expect(wrapper.get('[data-testid="changes-empty"]').text()).toBe(copy.empty)
+    expect(wrapper.find('[data-testid="changes-first"]').exists()).toBe(false)
+  })
+
+  it('names only the page on an empty seek', async () => {
+    const listChanges = vi.fn((params: ChangeListParams) => Promise.resolve(response(params, { items: [] })))
+    const { wrapper } = await setup({ query: { ...frozen, cursor: 'STALE', direction: 'newer' }, locale, listChanges })
+    expect(wrapper.get('[data-testid="changes-empty"]').text()).toBe(copy.page)
+    expect(wrapper.text()).not.toContain(copy.empty)
   })
 })
