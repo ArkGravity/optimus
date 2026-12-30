@@ -4,7 +4,7 @@
     <a-spin :spinning="loading">
       <template v-if="timeline">
         <HistoryFacts
-          mode="timeline" :history="timeline.history" :coverage="timeline.coverage"
+          mode="timeline" :history="timeline.history" :coverage="coverage"
           :earliest-retained-at="timeline.earliest_retained_at" :omit-caveat="hasRowsBeforeBaseline"
         />
         <!-- Rows observed before the coverage start (from before a reset, or
@@ -21,7 +21,7 @@
             <template v-else-if="column.key === 'change'"><ChangeDiff :item="record" /></template>
             <template v-else-if="column.key === 'evidence_source'">{{ t(`assets.changes.evidence.${record.evidence}`) }} / {{ t(`assets.changes.source.${record.source}`) }}</template>
             <template v-else-if="column.key === 'run'">
-              <RouterLink v-if="record.sync" :to="runLink(record.sync)">#{{ record.sync.run_id }}</RouterLink>
+              <RouterLink v-if="record.sync && canSync" :to="runLink(record.sync)">#{{ record.sync.run_id }}</RouterLink>
               <template v-else>—</template>
             </template>
           </template>
@@ -44,6 +44,7 @@ import { RouterLink } from 'vue-router'
 import type { AssetsHistoryApi, PageDirection, TimelineParams } from '@/api/assets/history'
 import { useI18n } from '@/hooks/useI18n'
 import { usePermission } from '@/hooks/usePermission'
+import { useAuthStore } from '@/stores/auth'
 import type { AssetKey, ChangeItem, ChangeSyncRef, TimelineFamily, TimelineResponse } from '@/types/assets'
 import { formatDateTime } from '@/utils/date-time'
 import { isBizError } from '@/utils/http-error'
@@ -53,7 +54,12 @@ import HistoryFacts from './HistoryFacts.vue'
 const props = defineProps<{ family: TimelineFamily; assetKey: AssetKey | number }>()
 const { t } = useI18n()
 const { has } = usePermission()
+const auth = useAuthStore()
 const canRead = computed(() => has('assets:resource:read'))
+// Coverage and run links are sync-only facts; they are rendered only while
+// the current permissions still allow them.
+const canSync = computed(() => has('assets:sync:read'))
+const identity = computed(() => auth.user?.id ?? null)
 const api = inject<AssetsHistoryApi>('assetsHistoryApi')!
 
 // The visible page is always exactly one server page: Older and Newer
@@ -86,8 +92,10 @@ function goPage(direction: PageDirection) {
   if (cursor) void load({ cursor, direction })
 }
 
-// A new asset, family or permission state starts over at the first page.
-watch([() => props.family, () => props.assetKey, canRead], () => {
+// A new asset, family, user or either permission starts over at the first
+// page: the visible page and its cursors are dropped synchronously and every
+// earlier response is invalidated before the reload (if resource read stays).
+watch([() => props.family, () => props.assetKey, canRead, canSync, identity], () => {
   timeline.value = undefined
   void load({})
 }, { immediate: true, flush: 'sync' })
@@ -100,8 +108,9 @@ function micros(at: string): number {
   if (!match) return Date.parse(at) * 1000
   return Date.parse(`${match[1]}${match[3]}`) * 1000 + Number((match[2] ?? '').padEnd(6, '0').slice(0, 6))
 }
+const coverage = computed(() => (canSync.value ? timeline.value?.coverage ?? null : null))
 const baselineMicros = computed(() => {
-  const at = timeline.value?.coverage?.baseline_at
+  const at = coverage.value?.baseline_at
   return at ? micros(at) : undefined
 })
 function beforeBaseline(item: ChangeItem) {
@@ -113,10 +122,10 @@ function customRow(record: ChangeItem) {
 }
 
 const emptyText = computed(() => {
-  const coverage = timeline.value?.coverage
-  if (!coverage) return t('assets.changes.empty.hidden')
-  if (!coverage.baseline_at) return t('assets.changes.empty.no_baseline')
-  return t('assets.changes.empty.since', { time: formatDateTime(coverage.baseline_at, '—') })
+  const facts = coverage.value
+  if (!facts) return t('assets.changes.empty.hidden')
+  if (!facts.baseline_at) return t('assets.changes.empty.no_baseline')
+  return t('assets.changes.empty.since', { time: formatDateTime(facts.baseline_at, '—') })
 })
 
 function runLink(sync: ChangeSyncRef) {

@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AssetDetail from './AssetDetail.vue'
 import { database, firewall, instance, rule, vpc } from './__tests__/fixtures'
@@ -50,7 +51,7 @@ const timeline: TimelineResponse = {
   as_of: '2026-12-30T10:00:00.000000Z', asset: { asset_key: 'aws:instance:1', name: 'web-1', deleted: false }, items: [], older_cursor: null, newer_cursor: null,
   history: { schema_installed_on: null, recording_enabled: true, retention_days: 0, retention_horizon: null }, earliest_retained_at: null, coverage: null,
 }
-beforeEach(() => { permission.allowed = true; push.mockReset(); replace.mockClear(); routerHistory.state = {}; fakeRoute.query = {}; routing.real = false; i18n.translate = undefined })
+beforeEach(() => { setActivePinia(createPinia()); permission.allowed = true; push.mockReset(); replace.mockClear(); routerHistory.state = {}; fakeRoute.query = {}; routing.real = false; i18n.translate = undefined })
 describe('shared asset details', () => {
   it.each([
     ['instance', '/assets/inventory/instances'],

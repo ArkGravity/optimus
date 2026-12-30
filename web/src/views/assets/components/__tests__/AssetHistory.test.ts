@@ -1,18 +1,24 @@
-import { reactive } from 'vue'
+import { nextTick, reactive } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import enUS from '@/locales/en-US.json'
 import zhCN from '@/locales/zh-CN.json'
 import type { TimelineParams } from '@/api/assets/history'
 import type { AssetKey, ChangeItem, TimelineFamily, TimelineResponse, UnitCoverage } from '@/types/assets'
+import { useAuthStore } from '@/stores/auth'
 import { formatDateTime } from '@/utils/date-time'
 import AssetHistory from '../AssetHistory.vue'
 import { listStubs, pending } from './resource-list-contract'
 
 type Locale = 'en-US' | 'zh-CN'
-const permission = reactive({ allowed: true })
-vi.mock('@/hooks/usePermission', () => ({ usePermission: () => ({ has: () => permission.allowed }) }))
+// Each code is granted independently, so a test can drop sync read while
+// resource read stays.
+const RESOURCE = 'assets:resource:read'
+const SYNC = 'assets:sync:read'
+const permission = reactive({ codes: [RESOURCE, SYNC] as string[] })
+vi.mock('@/hooks/usePermission', () => ({ usePermission: () => ({ has: (code: string) => permission.codes.includes(code) }) }))
 
 const BASELINE = '2026-12-20T00:00:00.000000Z'
 
@@ -70,7 +76,7 @@ function setup(props: { family: TimelineFamily; assetKey: AssetKey | number }, g
 }
 const ids = (wrapper: VueWrapper) => wrapper.findAll('[data-row]').map(row => Number(row.attributes('data-row')))
 
-beforeEach(() => { permission.allowed = true })
+beforeEach(() => { permission.codes = [RESOURCE, SYNC]; setActivePinia(createPinia()) })
 afterEach(() => { mounted.splice(0).forEach(wrapper => wrapper.unmount()) })
 
 describe('asset history paging', () => {
@@ -134,11 +140,11 @@ describe('asset history paging', () => {
 
     await older()
     const calls = getTimeline.mock.calls.length
-    permission.allowed = false; await flushPromises()
+    permission.codes = []; await flushPromises()
     expect(ids(wrapper)).toEqual([])
     expect(getTimeline).toHaveBeenCalledTimes(calls)
     expect(wrapper.find('[data-testid="history-facts"]').exists()).toBe(false)
-    permission.allowed = true; await flushPromises()
+    permission.codes = [RESOURCE, SYNC]; await flushPromises()
     expect(getTimeline).toHaveBeenLastCalledWith('databases', 'aws:database:9', {})
     expect(ids(wrapper)).toEqual(PAGE_1)
   })
@@ -146,9 +152,78 @@ describe('asset history paging', () => {
   it('drops a response that resolves after the permission is revoked', async () => {
     const late = pending<TimelineResponse>()
     const { wrapper } = setup({ family: 'instances', assetKey: 'aws:instance:1' }, vi.fn().mockReturnValue(late.promise))
-    permission.allowed = false; await flushPromises()
+    permission.codes = []; await flushPromises()
     late.resolve(page(PAGE_1, null, null)); await flushPromises()
     expect(ids(wrapper)).toEqual([])
+  })
+})
+
+// A sync-only page: coverage plus a run link on every row.
+function syncPage(ids: number[], older: string | null, newer: string | null): TimelineResponse {
+  const response = page(ids, older, newer)
+  response.items = ids.map(id => item(id, { sync: { trigger: 'cron', run_id: 900 + id, round_id: 800 } }))
+  return response
+}
+// What the server answers once sync read is gone: no coverage, no sync refs.
+function resourcePage(ids: number[]): TimelineResponse {
+  return page(ids, 'older-r', null, { coverage: null })
+}
+const runLinks = (wrapper: VueWrapper) => wrapper.findAll('[data-column="run"] a').length
+const coverageStart = (wrapper: VueWrapper) => wrapper.get('[data-testid="history-facts"]').text().includes('Coverage start')
+
+describe('asset history after losing sync read', () => {
+  it('clears sync-only data from page two at once and reloads page one', async () => {
+    const getTimeline = vi.fn((_f: TimelineFamily, _k: unknown, params: TimelineParams = {}) => {
+      if (!permission.codes.includes(SYNC)) return Promise.resolve(resourcePage(PAGE_1))
+      return Promise.resolve(params.cursor ? syncPage(PAGE_2, 'older-2', 'newer-2') : syncPage(PAGE_1, 'older-1', null))
+    })
+    const { wrapper } = setup({ family: 'instances', assetKey: 'aws:instance:1' }, getTimeline)
+    await flushPromises()
+    await wrapper.get('[data-testid="history-older"]').trigger('click'); await flushPromises()
+    expect(ids(wrapper)).toEqual(PAGE_2)
+    expect(runLinks(wrapper)).toBe(PAGE_2.length)
+    expect(coverageStart(wrapper)).toBe(true)
+
+    permission.codes = [RESOURCE]
+    await nextTick()
+    // Before any response: the old page, its cursors and coverage are gone.
+    expect(ids(wrapper)).toEqual([])
+    expect(runLinks(wrapper)).toBe(0)
+    expect(wrapper.find('[data-testid="history-facts"]').exists()).toBe(false)
+    expect(getTimeline).toHaveBeenLastCalledWith('instances', 'aws:instance:1', {})
+
+    await flushPromises()
+    expect(ids(wrapper)).toEqual(PAGE_1)
+    expect(runLinks(wrapper)).toBe(0)
+    expect(coverageStart(wrapper)).toBe(false)
+    expect(wrapper.get('[data-testid="history-newer"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('drops a pending response that carries coverage and run links', async () => {
+    const late = pending<TimelineResponse>()
+    const getTimeline = vi.fn().mockReturnValueOnce(late.promise).mockResolvedValueOnce(resourcePage([3, 2]))
+    const { wrapper } = setup({ family: 'instances', assetKey: 'aws:instance:1' }, getTimeline)
+    permission.codes = [RESOURCE]
+    await flushPromises()
+    expect(getTimeline).toHaveBeenCalledTimes(2)
+    late.resolve(syncPage(PAGE_1, 'older-1', null)); await flushPromises()
+    expect(ids(wrapper)).toEqual([3, 2])
+    expect(runLinks(wrapper)).toBe(0)
+    expect(coverageStart(wrapper)).toBe(false)
+  })
+
+  it('starts over when the signed-in user changes', async () => {
+    const getTimeline = pagedTimeline()
+    const { wrapper } = setup({ family: 'instances', assetKey: 'aws:instance:1' }, getTimeline)
+    await flushPromises()
+    await wrapper.get('[data-testid="history-older"]').trigger('click'); await flushPromises()
+    expect(ids(wrapper)).toEqual(PAGE_2)
+    useAuthStore().setUser({ id: 2 } as never)
+    await nextTick()
+    expect(ids(wrapper)).toEqual([])
+    await flushPromises()
+    expect(getTimeline).toHaveBeenLastCalledWith('instances', 'aws:instance:1', {})
+    expect(ids(wrapper)).toEqual(PAGE_1)
   })
 })
 
