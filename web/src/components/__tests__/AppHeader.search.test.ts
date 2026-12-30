@@ -18,9 +18,10 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-async function mountHeader(permissions: string[], width = 1280) {
+async function mountHeader(permissions: string[], width = 1280, resizeObserver?: unknown) {
   window.innerWidth = width
   vi.stubGlobal('fetch', vi.fn(async () => ({ json: async () => ({ db: 'ok', version: '' }) })))
+  if (resizeObserver) vi.stubGlobal('ResizeObserver', resizeObserver)
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuthStore().setPermissions(permissions)
@@ -102,6 +103,32 @@ describe('header asset search', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="header-search-input"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="header-search-toggle"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('header compaction by available width', () => {
+  // jsdom has no layout: capture the header's ResizeObserver and report the
+  // width the browser measured (800 px viewport, English sidebar expanded).
+  it('collapses the search and the tool labels so the section tabs keep room', async () => {
+    const observers: Array<(entries: Array<{ contentRect: { width: number } }>) => void> = []
+    const stub = class { constructor(callback: (entries: Array<{ contentRect: { width: number } }>) => void) { observers.push(callback) } observe() {} disconnect() {} }
+    const { wrapper } = await mountHeader(['assets:resource:read'], 1280, stub)
+    expect(wrapper.find('[data-testid="header-search-input"]').exists()).toBe(true)
+    expect(wrapper.classes()).not.toContain('is-compact')
+    observers.forEach(callback => callback([{ contentRect: { width: 496 } }]))
+    await flushPromises()
+    expect(wrapper.find('[data-testid="header-search-input"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="header-search-toggle"]').exists()).toBe(true)
+    expect(wrapper.classes()).toContain('is-compact')
+    // Wider again (sidebar collapsed): labels stay hidden, search returns.
+    observers.forEach(callback => callback([{ contentRect: { width: 690 } }]))
+    await flushPromises()
+    expect(wrapper.find('[data-testid="header-search-input"]').exists()).toBe(true)
+    expect(wrapper.classes()).toContain('is-compact')
+    observers.forEach(callback => callback([{ contentRect: { width: 1150 } }]))
+    await flushPromises()
+    expect(wrapper.classes()).not.toContain('is-compact')
     wrapper.unmount()
   })
 })

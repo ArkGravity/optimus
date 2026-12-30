@@ -1,5 +1,5 @@
 <template>
-  <div class="app-header">
+  <div ref="root" class="app-header" :class="{ 'is-compact': compaction.compactTools }">
     <!-- In the asset workspaces a single readable section needs no switcher
          and the page name stands in; Kubernetes and Docker keep one tab. -->
     <nav v-if="group && available.length > minTabs" ref="tabsNav" class="section-tabs" :aria-label="t(group.label)">
@@ -45,7 +45,7 @@
         </label>
       </div>
       <span v-if="version" class="version" :title="$t('common.version')">{{ version }}</span>
-      <a class="header-link" :href="DOCS_URL" target="_blank" rel="noopener noreferrer">
+      <a class="header-link" :href="DOCS_URL" target="_blank" rel="noopener noreferrer" :title="$t('common.docs')">
         <ReadOutlined />
         <span class="header-link-text">{{ $t('common.docs') }}</span>
       </a>
@@ -64,7 +64,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { GithubOutlined, ReadOutlined, SearchOutlined } from '@ant-design/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from '@/hooks/useI18n'
@@ -72,6 +72,7 @@ import { useActiveMenu } from '@/hooks/useActiveMenu'
 import { useSectionNav } from '@/hooks/useSectionNav'
 import { useAppVersion } from '@/hooks/useAppVersion'
 import { DOCS_URL, ISSUES_URL } from '@/theme/brand'
+import { headerCompaction } from './header-layout'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -88,10 +89,24 @@ const NARROW_WIDTH = 768
 const searchText = ref('')
 const searchOpen = ref(false)
 const searchInput = ref<HTMLInputElement>()
-const narrow = ref(window.innerWidth < NARROW_WIDTH)
-function onResize() { narrow.value = window.innerWidth < NARROW_WIDTH }
+const narrowWindow = ref(window.innerWidth < NARROW_WIDTH)
+function onResize() { narrowWindow.value = window.innerWidth < NARROW_WIDTH }
 window.addEventListener('resize', onResize)
 onBeforeUnmount(() => window.removeEventListener('resize', onResize))
+
+// The header's own content width (the sidebar takes the rest) decides how
+// far the tools give way, so at least the active section tab stays usable.
+const root = ref<HTMLElement>()
+const headerWidth = ref<number>()
+let observer: ResizeObserver | undefined
+onMounted(() => {
+  if (typeof ResizeObserver === 'undefined' || !root.value) return
+  observer = new ResizeObserver(entries => { headerWidth.value = entries[0]?.contentRect.width })
+  observer.observe(root.value)
+})
+onBeforeUnmount(() => observer?.disconnect())
+const compaction = computed(() => headerCompaction(headerWidth.value))
+const narrow = computed(() => narrowWindow.value || compaction.value.collapseSearch)
 
 async function openSearch() {
   searchOpen.value = true
@@ -283,6 +298,12 @@ const title = computed(() => {
   }
 }
 
+.is-compact {
+  .header-link-text,
+  .version {
+    display: none;
+  }
+}
 @media (max-width: 768px) {
   .header-link-text,
   .version {
