@@ -87,13 +87,22 @@ async function load(params: TimelineParams) {
     if (current()) { timeline.value = result; seek.value = !!params.cursor }
   } catch (cause) {
     if (!current()) return
-    // A failed first page has nothing to show; a failed Older or Newer keeps
-    // the visible page and its cursors, so the step can be retried.
-    if (!params.cursor) { timeline.value = undefined; seek.value = false }
+    // A failed first page has nothing to show. A failed Older or Newer keeps
+    // the visible page and its cursors only when the failure is retryable;
+    // a definitive answer (hidden or absent, denied) withdraws what was shown.
+    if (!params.cursor || !retryable(cause)) { timeline.value = undefined; seek.value = false }
     error.value = isBizError(cause) ? cause.message : t('network.error')
   } finally {
     if (current()) loading.value = false
   }
+}
+
+// Network failures and server-side (1xxxx, 5xxxx) or rate-limit errors may
+// pass on retry; every other business error is the server's answer about
+// this asset for this caller.
+function retryable(cause: unknown): boolean {
+  if (!isBizError(cause)) return true
+  return cause.code < 40000 || cause.code >= 50000 || cause.code === 42901
 }
 
 function goPage(direction: PageDirection) {

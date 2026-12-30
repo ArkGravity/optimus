@@ -176,8 +176,11 @@ at once and earlier responses are dropped, and coverage lines and Run links
 render only while `assets:sync:read` is held. Older and Newer **replace** the visible page with exactly one
 server page (a deliberate reading of the spec's paging labels: no appended
 or duplicated rows); the paging position is not kept in the URL. A failed
-Older or Newer keeps the visible page and its cursors and shows the error,
-so the step can be retried. A cursor page also offers First page, and an
+Older or Newer keeps the visible page and its cursors and shows the error
+only when the failure is retryable (network, server-side or rate-limited),
+so the step can be retried; a definitive answer (hidden and absent alike as
+`40401`, or a denial such as `40302`) clears the page, its facts, Run links
+and cursors. A cursor page also offers First page, and an
 empty cursor page names only that page, never the whole history. Legacy list URLs `/assets/vpcs`, `/assets/firewalls`,
 `/assets/instances`, `/assets/databases` and `/assets/security-groups` check the
 same permissions as the section they open, then replace the address with the

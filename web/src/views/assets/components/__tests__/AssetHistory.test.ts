@@ -9,6 +9,7 @@ import type { TimelineParams } from '@/api/assets/history'
 import type { AssetKey, ChangeItem, TimelineFamily, TimelineResponse, UnitCoverage } from '@/types/assets'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateTime } from '@/utils/date-time'
+import { BizError } from '@/utils/http-error'
 import AssetHistory from '../AssetHistory.vue'
 import { listStubs, pending } from './resource-list-contract'
 
@@ -281,6 +282,45 @@ const caveat = {
   'en-US': 'Entries are at most complete between the later of the coverage start and the previous gap end, and the open gap start; earlier resets and gaps are not visible.',
   'zh-CN': '记录最多在覆盖起点与上一个缺口结束时间中较晚者，到未关闭缺口开始时间之间是完整的；更早的重置与缺口不可见。',
 }
+
+// A definitive answer (hidden and absent are one 40401; a function-code
+// denial is 40302) while the browser's permissions stay unchanged.
+describe.each([
+  ['hidden or absent', 40401],
+  ['permission denied', 40302],
+] as const)('asset history paging after a definitive %s answer', (_name, code) => {
+  const denied = () => Promise.reject(new BizError(code, 'not visible'))
+  function sequence(step: 'older' | 'newer') {
+    return vi.fn((_f: TimelineFamily, _k: unknown, params: TimelineParams = {}) => {
+      if (!params.cursor) return Promise.resolve(syncPage(PAGE_1, 'older-1', null))
+      if (step === 'older' || params.direction === 'newer') return denied()
+      return Promise.resolve(syncPage(PAGE_2, 'older-2', 'newer-2'))
+    })
+  }
+  async function assertCleared(wrapper: VueWrapper) {
+    expect(wrapper.get('[role="alert"]').text()).toBe('not visible')
+    expect(ids(wrapper)).toEqual([])
+    expect(runLinks(wrapper)).toBe(0)
+    expect(wrapper.find('[data-testid="history-facts"]').exists()).toBe(false)
+    for (const testid of ['history-older', 'history-newer', 'history-first']) expect(wrapper.find(`[data-testid="${testid}"]`).exists()).toBe(false)
+  }
+
+  it.each(['older', 'newer'] as const)('clears the page, facts, run links and cursors when %s is refused', async (step) => {
+    const getTimeline = sequence(step)
+    const { wrapper } = setup({ family: 'instances', assetKey: 'aws:instance:1' }, getTimeline)
+    await flushPromises()
+    if (step === 'newer') {
+      await wrapper.get('[data-testid="history-older"]').trigger('click'); await flushPromises()
+      expect(ids(wrapper)).toEqual(PAGE_2)
+    }
+    expect(runLinks(wrapper)).toBeGreaterThan(0)
+    await wrapper.get(`[data-testid="history-${step}"]`).trigger('click'); await flushPromises()
+    expect(getTimeline).toHaveBeenLastCalledWith('instances', 'aws:instance:1', step === 'older'
+      ? { cursor: 'older-1', direction: 'older' }
+      : { cursor: 'newer-2', direction: 'newer' })
+    await assertCleared(wrapper)
+  })
+})
 
 describe.each(['en-US', 'zh-CN'] as const)('asset history states (%s)', locale => {
   async function render(response: TimelineResponse) {
