@@ -51,7 +51,23 @@ func NewEnv(t *testing.T, provider string, regions ...string) *Env {
 	t.Helper()
 	gdb, teardown := db.StartTestPostgres(t, migrationsDir())
 	t.Cleanup(teardown)
-	key := &models.CredentialCloudKey{Name: "assetstest-key", Provider: provider}
+	e := &Env{DB: gdb, Runs: runs.NewRepo(gdb)}
+	e.Account = e.createAccount(t, "assetstest-key", "assetstest-account", provider, regions)
+	return e
+}
+
+// AddAccount seeds another enabled account of provider, with its own cloud
+// key, in the Env's database. GCP accounts get project GCPProjectID.
+func (e *Env) AddAccount(t *testing.T, provider string, regions ...string) *models.CloudAccount {
+	t.Helper()
+	var n int64
+	require.NoError(t, e.DB.Model(&models.CloudAccount{}).Count(&n).Error)
+	return e.createAccount(t, fmt.Sprintf("assetstest-key-%d", n+1), fmt.Sprintf("assetstest-account-%d", n+1), provider, regions)
+}
+
+func (e *Env) createAccount(t *testing.T, keyName, accountName, provider string, regions []string) *models.CloudAccount {
+	t.Helper()
+	key := &models.CredentialCloudKey{Name: keyName, Provider: provider}
 	switch provider {
 	case "aws", "aliyun":
 		key.AccessKeyIDEnc, key.SecretAccessKeyEnc = []byte("sealed-ak"), []byte("sealed-sk")
@@ -63,13 +79,13 @@ func NewEnv(t *testing.T, provider string, regions ...string) *Env {
 	default:
 		t.Fatalf("assetstest: unknown provider %q", provider)
 	}
-	require.NoError(t, gdb.Create(key).Error)
-	acc := &models.CloudAccount{Name: "assetstest-account", Provider: provider, CloudKeyID: key.ID, Enabled: true, EnabledRegions: models.StringArray(regions)}
+	require.NoError(t, e.DB.Create(key).Error)
+	acc := &models.CloudAccount{Name: accountName, Provider: provider, CloudKeyID: key.ID, Enabled: true, EnabledRegions: models.StringArray(regions)}
 	if provider == "gcp" {
 		acc.ProjectID = GCPProjectID
 	}
-	require.NoError(t, gdb.Create(acc).Error)
-	return &Env{DB: gdb, Account: acc, Runs: runs.NewRepo(gdb)}
+	require.NoError(t, e.DB.Create(acc).Error)
+	return acc
 }
 
 func migrationsDir() string {
@@ -150,6 +166,12 @@ func zeroLiteral(dataType string) (string, bool) {
 // Seed inserts the rows for e.Account and returns them with their IDs.
 func (e *Env) Seed(t *testing.T, rows ...Row) []Row {
 	t.Helper()
+	return e.SeedFor(t, e.Account.ID, rows...)
+}
+
+// SeedFor is Seed for another account of the Env's database.
+func (e *Env) SeedFor(t *testing.T, accountID uint64, rows ...Row) []Row {
+	t.Helper()
 	out := make([]Row, 0, len(rows))
 	for _, r := range rows {
 		d, ok := descriptorFor(r.Table)
@@ -157,7 +179,7 @@ func (e *Env) Seed(t *testing.T, rows ...Row) []Row {
 		cols := e.columns(t, r.Table)
 		names := []string{"cloud_account_id", d.NativeIDColumn, "region"}
 		values := []string{"?", "?", "?"}
-		args := []any{e.Account.ID, r.NativeID, r.Region}
+		args := []any{accountID, r.NativeID, r.Region}
 		add := func(name, value string, arg ...any) {
 			names, values, args = append(names, name), append(values, value), append(args, arg...)
 		}
@@ -202,6 +224,26 @@ func (e *Env) Seed(t *testing.T, rows ...Row) []Row {
 		out = append(out, r)
 	}
 	return out
+}
+
+// InsertChange writes one change row exactly as given and returns it with
+// its ID. It fails the test when the row violates a 00028 constraint; it
+// never repairs the row.
+func (e *Env) InsertChange(t *testing.T, c models.AssetsChange) models.AssetsChange {
+	t.Helper()
+	out, err := e.TryInsertChange(c)
+	require.NoError(t, err, "assetstest: invalid change row")
+	return out
+}
+
+// TryInsertChange is InsertChange returning the insert error instead of
+// failing the test.
+func (e *Env) TryInsertChange(c models.AssetsChange) (models.AssetsChange, error) {
+	c.ID = 0
+	if err := e.DB.Create(&c).Error; err != nil {
+		return models.AssetsChange{}, err
+	}
+	return c, nil
 }
 
 // SeedUnit writes (or overwrites the recording state of) the unit row for

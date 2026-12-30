@@ -207,3 +207,52 @@ func TestFailChangeInsertsAndCaptureLogs(t *testing.T) {
 	require.Equal(t, a.RunID, recs[0].Attrs["run_id"])
 	require.EqualValues(t, 3, recs[0].Attrs["counts.seen"])
 }
+
+func TestAddAccountSameDB(t *testing.T) {
+	env := assetstest.NewEnv(t, "aws", region)
+	b := env.AddAccount(t, "aliyun", "cn-hangzhou", "cn-shanghai")
+	g := env.AddAccount(t, "gcp", "europe-west1")
+	require.NotEqual(t, env.Account.ID, b.ID)
+	require.Equal(t, "aliyun", b.Provider)
+	require.Equal(t, models.StringArray{"cn-hangzhou", "cn-shanghai"}, b.EnabledRegions)
+	require.Equal(t, assetstest.GCPProjectID, g.ProjectID)
+
+	var accounts []models.CloudAccount
+	require.NoError(t, env.DB.Order("id").Find(&accounts).Error)
+	require.Len(t, accounts, 3, "every account lives in the Env's single database")
+	keys := map[uint64]bool{}
+	for _, a := range accounts {
+		keys[a.CloudKeyID] = true
+	}
+	require.Len(t, keys, 3, "each account has its own cloud key")
+
+	rows := env.SeedFor(t, b.ID, assetstest.Row{Table: "aliyun_vpcs", ID: 7, NativeID: "vpc-b", Region: "cn-hangzhou"})
+	env.Seed(t, assetstest.Row{Table: "aws_vpcs", ID: 7, NativeID: "vpc-a", Region: region})
+	require.EqualValues(t, 7, rows[0].ID)
+	var owner uint64
+	require.NoError(t, env.DB.Raw("SELECT cloud_account_id FROM aliyun_vpcs WHERE id = 7").Scan(&owner).Error)
+	require.Equal(t, b.ID, owner)
+	require.NoError(t, env.DB.Raw("SELECT cloud_account_id FROM aws_vpcs WHERE id = 7").Scan(&owner).Error)
+	require.Equal(t, env.Account.ID, owner)
+}
+
+func TestInsertChangeRejectsInvalidShape(t *testing.T) {
+	env := assetstest.NewEnv(t, "aws", region)
+	at := time.Date(2026, 12, 1, 10, 0, 0, 123456000, time.UTC)
+	run, round, trigger := uint64(11), uint64(10), "cron"
+	valid := models.AssetsChange{CloudAccountID: env.Account.ID, Provider: "aws", Family: "instance", AssetRowID: 1, NativeID: "i-1", Region: region,
+		Kind: "updated", Evidence: "sweep", ChangedFields: models.StringArray{"status"}, ProjectionVersion: 1, ObservedAt: at,
+		Source: "sync", ScopeRevision: 1, RunID: &run, RoundID: &round, Trigger: &trigger}
+	got := env.InsertChange(t, valid)
+	require.NotZero(t, got.ID)
+	require.True(t, got.ObservedAt.Equal(at))
+
+	invalid := valid
+	invalid.ChangedFields = models.StringArray{}
+	_, err := env.TryInsertChange(invalid)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "ck_assets_changes_updated")
+	var stored int64
+	require.NoError(t, env.DB.Raw("SELECT count(*) FROM assets_changes").Scan(&stored).Error)
+	require.EqualValues(t, 1, stored, "the helper never repairs an invalid row")
+}

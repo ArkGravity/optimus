@@ -2,13 +2,13 @@ package runs
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strings"
 	"time"
 
 	"gorm.io/gorm"
 
+	"github.com/ArkGravity/optimus/internal/infra/db"
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/internal/modules/assets/unitspec"
@@ -400,16 +400,10 @@ func (h roundHeadRow) item() RoundItem {
 	return it
 }
 
+// readTx runs fn in one read-only REPEATABLE READ transaction whose first
+// statement captures as_of, bound into every query of the response.
 func (r *Repo) readTx(ctx context.Context, fn func(tx *gorm.DB, asOf time.Time) error) (time.Time, error) {
-	var asOf time.Time
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// as_of is captured first and bound into every query of the response.
-		if err := tx.Raw(`SELECT clock_timestamp()`).Scan(&asOf).Error; err != nil {
-			return err
-		}
-		return fn(tx, asOf)
-	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	return asOf, err
+	return db.SnapshotTx(ctx, r.db, false, fn)
 }
 
 // roundsJITOff disables JIT for the rest of the current transaction. Rounds
@@ -421,12 +415,7 @@ const roundsJITOff = `SET LOCAL jit = off`
 
 // roundsReadTx is readTx with JIT disabled for the transaction.
 func (r *Repo) roundsReadTx(ctx context.Context, fn func(tx *gorm.DB, asOf time.Time) error) (time.Time, error) {
-	return r.readTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
-		if err := tx.Exec(roundsJITOff).Error; err != nil {
-			return err
-		}
-		return fn(tx, asOf)
-	})
+	return db.SnapshotTx(ctx, r.db, true, fn)
 }
 
 // Rounds lists round heads of live accounts that g reads whole, in one
