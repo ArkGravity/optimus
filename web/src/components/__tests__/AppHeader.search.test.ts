@@ -7,7 +7,12 @@ import { useAuthStore } from '@/stores/auth'
 import { resetAppVersion } from '@/hooks/useAppVersion'
 import AppHeader from '../AppHeader.vue'
 
-vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: { value: 'en-US' } }) }))
+// The locale is a real ref, as from vue-i18n, so components can watch it.
+vi.mock('@/hooks/useI18n', async () => {
+  const { ref } = await import('vue')
+  const locale = ref('en-US')
+  return { useI18n: () => ({ t: (key: string) => key, locale }) }
+})
 
 const initialWidth = window.innerWidth
 

@@ -27,7 +27,12 @@ import { inventorySections, syncSections } from '@/views/assets/sections'
 import AppHeader from '../AppHeader.vue'
 import AppSidebar from '../AppSidebar.vue'
 
-vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key, te: () => false, locale: { value: 'en-US' } }) }))
+// The locale is a real ref, as from vue-i18n, so components can watch it.
+vi.mock('@/hooks/useI18n', async () => {
+  const { ref } = await import('vue')
+  const locale = ref('en-US')
+  return { useI18n: () => ({ t: (key: string) => key, te: () => false, locale }) }
+})
 
 const ACCOUNT = 'assets:account:read'
 const RESOURCE = 'assets:resource:read'

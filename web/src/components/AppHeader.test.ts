@@ -10,7 +10,12 @@ import { staticRoutes } from '@/router/static-routes'
 import AppHeader from './AppHeader.vue'
 
 vi.mock('@/views/assets/components/AssetDetail.vue', () => ({ default: { template: '<div />' } }))
-vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: { value: 'en-US' } }) }))
+// The locale is a real ref, as from vue-i18n, so components can watch it.
+vi.mock('@/hooks/useI18n', async () => {
+  const { ref } = await import('vue')
+  const locale = ref('en-US')
+  return { useI18n: () => ({ t: (key: string) => key, locale }) }
+})
 
 afterEach(() => {
   resetAppVersion()

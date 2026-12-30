@@ -20,7 +20,7 @@ describe('Day.js locale follows the app locale', () => {
     await router.push('/')
     const app = useAppStore()
     app.setLocale('en-US')
-    const wrapper = mount(App, { global: { plugins: [pinia, router, i18n], stubs: { DefaultLayout: true, BlankLayout: true, AppTheme: true, 'router-view': true } } })
+    const wrapper = mount(App, { global: { plugins: [pinia, router, i18n], stubs: { 'a-config-provider': { template: '<div><slot /></div>' }, DefaultLayout: true, BlankLayout: true, AppTheme: true, 'router-view': true } } })
     expect(dayjs.locale()).toBe('en')
     app.setLocale('zh-CN')
     await wrapper.vm.$nextTick()
