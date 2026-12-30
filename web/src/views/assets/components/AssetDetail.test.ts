@@ -1,5 +1,7 @@
 import { reactive } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { useAuthStore } from '@/stores/auth'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AssetDetail from './AssetDetail.vue'
 import { database, firewall, instance, rule, vpc } from './__tests__/fixtures'
@@ -7,28 +9,58 @@ import type { AssetsResourceApi } from '@/api/assets/resource'
 import type { InstanceSummary } from '@/types/assets'
 import { pageStateKey } from '@/hooks/usePageState'
 import { BizError } from '@/utils/http-error'
+import { createI18n } from 'vue-i18n'
+import enUS from '@/locales/en-US.json'
+import zhCN from '@/locales/zh-CN.json'
+import type { SubnetDetail, TimelineResponse } from '@/types/assets'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import type * as VueRouterModule from 'vue-router'
+import { makeAssetsHistoryApi } from '@/api/assets/history'
 
-vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+// Keys render as themselves unless a test selects a real locale.
+const i18n = vi.hoisted(() => ({ translate: undefined as undefined | ((key: string) => string) }))
+vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => i18n.translate ? i18n.translate(key) : key }) }))
 const permission = reactive({ allowed: true })
 vi.mock('@/hooks/usePermission', () => ({ usePermission: () => ({ has: () => permission.allowed }) }))
 const push = vi.fn()
 const routerHistory: { state: Record<string, unknown> } = { state: {} }
-vi.mock('vue-router', () => ({ useRouter: () => ({ push, options: { history: routerHistory } }) }))
-const stubs = { 'a-card': { template: '<section><slot/></section>' }, 'a-spin': { template: '<div><slot/></div>' }, 'a-alert': { props: ['message'], template: '<p role="alert">{{ message }}</p>' }, 'a-button': { template: '<button v-bind="$attrs"><slot/></button>' }, PageHeader: { props: ['title'], template: '<header>{{ title }}<slot/></header>' } }
+// Most tests use this fake route; the real-router tests switch to vue-router.
+const fakeRoute = reactive({ path: '/assets/instances/x', query: {} as Record<string, string> })
+const replace = vi.fn((location: { query: Record<string, string> }) => { fakeRoute.query = location.query; return Promise.resolve() })
+type VueRouter = typeof VueRouterModule
+const routing = vi.hoisted(() => ({ real: false }))
+vi.mock('vue-router', async importOriginal => {
+  const actual = await importOriginal<VueRouter>()
+  return {
+    ...actual,
+    useRouter: () => routing.real ? actual.useRouter() : { push, replace, options: { history: routerHistory } },
+    useRoute: () => routing.real ? actual.useRoute() : fakeRoute,
+    RouterLink: { props: ['to'], template: '<a :href="to" data-router-link><slot/></a>' },
+  }
+})
+const ATabs = { name: 'ATabs', props: ['activeKey'], emits: ['change'], template: '<div data-testid="asset-detail-tabs" :data-active="activeKey"><slot/></div>' }
+const stubs = { 'a-card': { template: '<section><slot/></section>' }, 'a-spin': { template: '<div><slot/></div>' }, 'a-alert': { props: ['message'], template: '<p role="alert">{{ message }}</p>' }, 'a-button': { template: '<button v-bind="$attrs"><slot/></button>' }, PageHeader: { props: ['title'], template: '<header>{{ title }}<slot/></header>' }, 'a-tabs': ATabs, 'a-tab-pane': { props: ['tab'], template: '<div><slot/></div>' }, 'a-table': { props: ['dataSource'], template: '<div data-testid="history-rows">{{ dataSource.length }}</div>' }, 'a-empty': { template: '<p />' } }
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (reason: Error) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
-function setup(props: { family: 'instance' | 'vpc' | 'database' | 'firewall'; assetKey: string | number; open?: boolean }, api: Partial<AssetsResourceApi> = {}) {
-  const resourceApi = { getInstance: vi.fn().mockResolvedValue(instance), getVPC: vi.fn().mockResolvedValue(vpc), getDatabase: vi.fn().mockResolvedValue(database), getFirewall: vi.fn().mockResolvedValue(firewall), listSubnets: vi.fn().mockResolvedValue({ items: [], total: 0 }), ...api }
+function setup(props: { family: 'instance' | 'vpc' | 'database' | 'firewall' | 'subnet'; assetKey: string | number; open?: boolean }, api: Partial<AssetsResourceApi> = {}) {
+  const resourceApi = { getInstance: vi.fn().mockResolvedValue(instance), getVPC: vi.fn().mockResolvedValue(vpc), getDatabase: vi.fn().mockResolvedValue(database), getFirewall: vi.fn().mockResolvedValue(firewall), getSubnet: vi.fn().mockResolvedValue(subnet), listSubnets: vi.fn().mockResolvedValue({ items: [], total: 0 }), ...api }
   const state = { values: {}, scrollTop: 0, scrollLeft: 0 }
-  const wrapper = mount(AssetDetail, { props, global: { provide: { assetsResourceApi: resourceApi, [pageStateKey as symbol]: state }, stubs } })
-  return { wrapper, api: resourceApi, state }
+  const historyApi = { getTimeline: vi.fn().mockResolvedValue(timeline) }
+  const wrapper = mount(AssetDetail, { props, global: { provide: { assetsResourceApi: resourceApi, assetsHistoryApi: historyApi, [pageStateKey as symbol]: state }, stubs } })
+  return { wrapper, api: resourceApi, historyApi, state }
 }
-beforeEach(() => { permission.allowed = true; push.mockReset(); routerHistory.state = {} })
+const timeline: TimelineResponse = {
+  as_of: '2026-12-30T10:00:00.000000Z', asset: { asset_key: 'aws:instance:1', name: 'web-1', deleted: false }, items: [], older_cursor: null, newer_cursor: null,
+  history: { schema_installed_on: null, recording_enabled: true, retention_days: 0, retention_horizon: null }, earliest_retained_at: null, coverage: null,
+}
+beforeEach(() => { setActivePinia(createPinia()); useAuthStore().setUser({ id: 1 } as never); permission.allowed = true; push.mockReset(); replace.mockClear(); routerHistory.state = {}; fakeRoute.query = {}; routing.real = false; i18n.translate = undefined })
 describe('shared asset details', () => {
   it.each([
     ['instance', '/assets/inventory/instances'],
     ['vpc', '/assets/inventory/vpcs'],
     ['database', '/assets/inventory/databases'],
     ['firewall', '/assets/inventory/firewalls'],
+    // PR 1 has no subnet list: a subnet returns to the VPC list.
+    ['subnet', '/assets/inventory/vpcs'],
   ] as const)('offers a Back action to the %s inventory list', async (family, path) => {
     const { wrapper } = setup({ family, assetKey: `${family === 'vpc' ? 'gcp:vpc:1' : `gcp:${family}:42`}` })
     await flushPromises()
@@ -207,12 +239,189 @@ describe('shared asset details', () => {
     expect(push).toHaveBeenCalledWith('/assets/inventory/search?q=10.0.0.1&instance_page=2')
     wrapper.unmount()
   })
-  it.each(['https://evil.example/assets/inventory/search?q=x', '//evil.example/assets/inventory/search', '/\\evil.example/assets/inventory/search', '/assets/inventory/instances?q=x', 'javascript:alert(1)', 42])('falls back to the family list for a recorded source %s', async (from) => {
+  it('returns to the changes list that opened the detail', async () => {
+    routerHistory.state = { assetsSearchFrom: '/assets/inventory/changes?kind=updated' }
+    const { wrapper } = setup({ family: 'instance', assetKey: 'gcp:instance:42' })
+    await flushPromises()
+    await wrapper.get('[data-testid="asset-detail-back"]').trigger('click')
+    expect(push).toHaveBeenCalledWith('/assets/inventory/changes?kind=updated')
+    wrapper.unmount()
+  })
+  it.each(['https://evil.example/assets/inventory/search?q=x', '//evil.example/assets/inventory/search', '//evil/assets/inventory/changes', '/assets/inventory/changes/extra', '/\\evil.example/assets/inventory/search', '/assets/inventory/instances?q=x', 'javascript:alert(1)', 42])('falls back to the family list for a recorded source %s', async (from) => {
     routerHistory.state = { assetsSearchFrom: from }
     const { wrapper } = setup({ family: 'instance', assetKey: 'gcp:instance:42' })
     await flushPromises()
     await wrapper.get('[data-testid="asset-detail-back"]').trigger('click')
     expect(push).toHaveBeenCalledWith('/assets/inventory/instances')
+    wrapper.unmount()
+  })
+})
+
+const subnet: SubnetDetail = {
+  // AWS projects the subnet zone from availability_zone, so both carry it.
+  id: 5, asset_key: 'aws:subnet:5', provider: 'aws', cloud_account_id: 7, cloud_account_name: 'account-a', project_id: '', location_type: 'region', location: 'eu-west-1', region: 'eu-west-1', zone: 'eu-west-1b',
+  native_id: 'subnet-0abc', native_status: 'available', tags_observed_at: null, tag_status: 'observed', network_ref: 'vpc-0parent', cidr_blocks: ['10.2.0.0/24', '2001:db8:2::/64'],
+  native_details: { available_ip_count: 0, purpose: '', private_ip_google_access: false }, subnet_id: 'subnet-0abc', vpc_id: 'vpc-0parent', name: 'subnet-five', availability_zone: 'eu-west-1b',
+  tags: {}, last_seen_at: '2026-12-29T00:00:00Z', deleted: false, parent: { asset_key: 'aws:vpc:2' },
+}
+function translator(locale: 'en-US' | 'zh-CN') {
+  const instance = createI18n({ legacy: false, locale, fallbackLocale: 'en-US', messages: { 'en-US': enUS, 'zh-CN': zhCN } })
+  return (key: string) => instance.global.t(key)
+}
+describe('subnet details', () => {
+  it('reads the subnet with deleted rows and renders its network facts and parent link', async () => {
+    const { wrapper, api } = setup({ family: 'subnet', assetKey: 'aws:subnet:5' })
+    await flushPromises()
+    expect(api.getSubnet).toHaveBeenCalledWith('aws:subnet:5', { include_deleted: true })
+    expect(api.getSubnet).toHaveBeenCalledOnce()
+    expect(api.listSubnets).not.toHaveBeenCalled()
+    const section = wrapper.get('[data-section="subnet"]')
+    for (const value of ['vpc-0parent', '10.2.0.0/24', '2001:db8:2::/64']) expect(section.text()).toContain(value)
+    expect(wrapper.get('[data-section="common"] [data-field="zone"] dd').text()).toBe('eu-west-1b')
+    expect(section.get('[data-field="available_ip_count"] dd').text()).toBe('0')
+    const parent = wrapper.get('[data-testid="subnet-parent"]')
+    expect(parent.text()).toContain('assets.subnet.parent')
+    const links = parent.findAll('a')
+    expect(links).toHaveLength(1)
+    expect(links[0]!.attributes('href')).toBe('/assets/vpcs/aws:vpc:2')
+    expect(links[0]!.text()).toBe('aws:vpc:2')
+    expect(parent.text()).not.toContain('assets.subnet.parent_unavailable')
+    wrapper.unmount()
+  })
+  it.each([
+    ['en-US', 'Parent network', 'Parent network unavailable'],
+    ['zh-CN', '所属网络', '所属网络不可用'],
+  ] as const)('shows one neutral unavailable parent state without a link in %s', async (locale, label, text) => {
+    i18n.translate = translator(locale)
+    const { wrapper } = setup({ family: 'subnet', assetKey: 'aws:subnet:5' }, { getSubnet: vi.fn().mockResolvedValue({ ...subnet, parent: { status: 'unavailable' } }) })
+    await flushPromises()
+    const parent = wrapper.get('[data-testid="subnet-parent"]')
+    expect(parent.get('dt').text()).toBe(label)
+    expect(parent.get('dd').text()).toBe(text)
+    expect(parent.find('a').exists()).toBe(false)
+    expect(wrapper.find('[data-router-link]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it.each([
+    ['en-US', 'Zone'],
+    ['zh-CN', '可用区'],
+  ] as const)('labels the subnet zone once in %s', async (locale, label) => {
+    i18n.translate = translator(locale)
+    const { wrapper } = setup({ family: 'subnet', assetKey: 'aws:subnet:5' })
+    await flushPromises()
+    const labels = wrapper.findAll('[data-section] dt').map(node => node.text())
+    expect(labels.filter(text => text === label)).toHaveLength(1)
+    expect(labels.filter(text => /zone|可用区/i.test(text))).toEqual([label])
+    expect(wrapper.text().split('eu-west-1b').length - 1).toBe(1)
+    wrapper.unmount()
+  })
+  it('shows the forbidden state without a request when resource read is revoked', async () => {
+    permission.allowed = false
+    const { wrapper, api } = setup({ family: 'subnet', assetKey: 'aws:subnet:5' })
+    await flushPromises()
+    expect(api.getSubnet).not.toHaveBeenCalled()
+    expect(wrapper.find('[role="alert"]').text()).toBe('assets.detail.forbidden')
+    expect(wrapper.find('[data-testid="subnet-parent"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it('clears a loaded subnet when resource read is revoked and refuses other families\' keys', async () => {
+    const { wrapper, api } = setup({ family: 'subnet', assetKey: 'aws:subnet:5' })
+    await flushPromises()
+    expect(wrapper.text()).toContain('subnet-five')
+    permission.allowed = false; await flushPromises()
+    expect(wrapper.text()).not.toContain('subnet-five')
+    expect(wrapper.find('[data-testid="subnet-parent"]').exists()).toBe(false)
+    expect(api.getSubnet).toHaveBeenCalledOnce()
+    wrapper.unmount()
+    permission.allowed = true
+    const invalid = setup({ family: 'subnet', assetKey: 'aws:vpc:5' }); await flushPromises()
+    expect(invalid.api.getSubnet).not.toHaveBeenCalled()
+    expect(invalid.wrapper.text()).toContain('assets.detail.invalid_key')
+    invalid.wrapper.unmount()
+  })
+})
+
+describe('history tab', () => {
+  const families = [
+    ['instance', 'aws:instance:1', 'instances'],
+    ['vpc', 'aws:vpc:1', 'vpcs'],
+    ['subnet', 'aws:subnet:1', 'subnets'],
+    ['firewall', 'aws:firewall:1', 'firewalls'],
+    ['database', 'aws:database:1', 'databases'],
+  ] as const
+  it.each(families)('loads the %s timeline only once History is activated', async (family, key, plural) => {
+    routerHistory.state = { assetsSearchFrom: '/assets/inventory/changes?kind=updated' }
+    const { wrapper, historyApi } = setup({ family, assetKey: key })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="asset-detail-tabs"]').attributes('data-active')).toBe('details')
+    expect(historyApi.getTimeline).not.toHaveBeenCalled()
+    wrapper.getComponent(ATabs).vm.$emit('change', 'history'); await flushPromises()
+    expect(replace).toHaveBeenCalledWith({ query: { tab: 'history' }, state: { assetsSearchFrom: '/assets/inventory/changes?kind=updated' } })
+    expect(wrapper.get('[data-testid="asset-detail-tabs"]').attributes('data-active')).toBe('history')
+    expect(historyApi.getTimeline).toHaveBeenCalledOnce()
+    expect(historyApi.getTimeline).toHaveBeenCalledWith(plural, key, {})
+    expect(wrapper.find('[data-testid="history-facts"]').exists()).toBe(true)
+    // Returning to Details drops the tab parameter, again by replace.
+    wrapper.getComponent(ATabs).vm.$emit('change', 'details'); await flushPromises()
+    expect(replace).toHaveBeenLastCalledWith({ query: {}, state: { assetsSearchFrom: '/assets/inventory/changes?kind=updated' } })
+    expect(wrapper.find('[data-testid="history-facts"]').exists()).toBe(false)
+    expect(push).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+  it('requests no timeline for an invalid key or without resource read', async () => {
+    fakeRoute.query = { tab: 'history' }
+    const invalid = setup({ family: 'instance', assetKey: 'aws:vpc:1' }); await flushPromises()
+    expect(invalid.historyApi.getTimeline).not.toHaveBeenCalled()
+    invalid.wrapper.unmount()
+    permission.allowed = false
+    const denied = setup({ family: 'instance', assetKey: 'aws:instance:1' }); await flushPromises()
+    expect(denied.historyApi.getTimeline).not.toHaveBeenCalled()
+    denied.wrapper.unmount()
+  })
+
+  function realRouter() {
+    routing.real = true
+    return createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/assets/inventory/changes', component: { template: '<div />' } },
+      { path: '/assets/instances/:id', component: AssetDetail, props: route => ({ family: 'instance', assetKey: route.params.id }) },
+    ] })
+  }
+  function appClient() {
+    const get = vi.fn().mockResolvedValue({ data: { code: 0, data: timeline, message: 'ok' } })
+    return { get, api: makeAssetsHistoryApi({ get } as never) }
+  }
+  async function mountAt(router: ReturnType<typeof realRouter>, historyApi: unknown) {
+    const { RouterView } = await vi.importActual<VueRouter>('vue-router')
+    const resourceApi = { getInstance: vi.fn().mockResolvedValue({ ...instance, asset_key: 'aws:instance:1' }) }
+    const wrapper = mount(RouterView, { global: { plugins: [router], provide: { assetsResourceApi: resourceApi, assetsHistoryApi: historyApi }, stubs } })
+    await flushPromises()
+    return wrapper
+  }
+  it('keeps the recorded return target when the tab is written to the URL', async () => {
+    const router = realRouter()
+    await router.push('/assets/inventory/changes?kind=updated')
+    await router.push({ path: '/assets/instances/aws:instance:1', state: { assetsSearchFrom: '/assets/inventory/changes?kind=updated' } })
+    const { get, api } = appClient()
+    const wrapper = await mountAt(router, api)
+    expect(get).not.toHaveBeenCalled()
+    wrapper.getComponent(ATabs).vm.$emit('change', 'history'); await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/assets/instances/aws:instance:1?tab=history')
+    expect(router.options.history.state.assetsSearchFrom).toBe('/assets/inventory/changes?kind=updated')
+    expect(get).toHaveBeenCalledOnce()
+    // Replacement, not a new entry: Back leaves the detail for the list.
+    router.back(); await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/assets/inventory/changes')
+    wrapper.unmount()
+  })
+  it('opens History directly on reload through the app-provided client', async () => {
+    const router = realRouter()
+    await router.push('/assets/instances/aws:instance:1?tab=history')
+    const { get, api } = appClient()
+    const wrapper = await mountAt(router, api)
+    expect(wrapper.get('[data-testid="asset-detail-tabs"]').attributes('data-active')).toBe('history')
+    expect(get).toHaveBeenCalledOnce()
+    expect(get).toHaveBeenCalledWith('/assets/instances/aws%3Ainstance%3A1/changes', { params: {} })
+    expect(wrapper.find('[data-testid="history-facts"]').exists()).toBe(true)
     wrapper.unmount()
   })
 })

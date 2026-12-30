@@ -7,6 +7,7 @@ import type {
   DatabaseSummary,
   InstanceSummary,
   ListResponse,
+  SubnetDetail,
   SubnetSummary,
   VPCSummary,
   AssetKey,
@@ -72,6 +73,12 @@ export function makeAssetsResourceApi(client: AxiosInstance) {
     getInstance: (key: AssetKey | number, params?: ResourceDetailParams) => get<InstanceSummary>('instances', key, params),
     getVPC: (key: AssetKey | number, params?: ResourceDetailParams) => get<VPCSummary>('vpcs', key, params),
     getDatabase: (key: AssetKey | number, params?: ResourceDetailParams) => get<DatabaseSummary>('databases', key, params),
+    getSubnet: (key: AssetKey | number, params?: ResourceDetailParams) => get<SubnetDetail>('subnets', key, params),
+    // Every subnet, orphans included; account_id=0 means all accounts here.
+    listStandaloneSubnets: async (params: ResourceListParams & TagFilterParams = {}) => {
+      const response = await client.get<Envelope<ListResponse<SubnetSummary>>>('/assets/subnets', { params })
+      return response.data.data
+    },
     getFirewall: (key: AssetKey | number, params?: ResourceDetailParams) => get<FirewallDetail>('firewalls', key, params),
     listFirewalls: async (params: FirewallListParams = {}) => {
       const response = await client.get<Envelope<ListResponse<FirewallSummary>>>('/assets/firewalls', { params })

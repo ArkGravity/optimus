@@ -22,7 +22,14 @@ export interface SectionGroup {
 
 const under = (base: string) => (path: string) => path === base || path.startsWith(`${base}/`)
 
-const assetDetail = /^\/assets\/(vpcs|instances|databases|firewalls)\//
+const assetDetail = /^\/assets\/(vpcs|subnets|instances|databases|firewalls)\//
+// Families without their own section highlight the section they return to:
+// PR 1 has no subnet list, so a subnet detail keeps the VPC tab.
+const detailSection: Partial<Record<string, string>> = { subnets: 'vpcs' }
+function detailSectionOf(path: string): string | undefined {
+  const family = path.match(assetDetail)?.[1]
+  return family ? detailSection[family] ?? family : undefined
+}
 
 export const sectionGroups: Record<SectionGroup['key'], SectionGroup> = {
   inventory: {
@@ -32,7 +39,7 @@ export const sectionGroups: Record<SectionGroup['key'], SectionGroup> = {
     sections: inventorySections,
     owns: highlightsInventory,
     // Asset detail pages keep their family's section highlighted.
-    requested: route => (route.meta.assetsSection as string | undefined) ?? route.path.match(assetDetail)?.[1],
+    requested: route => (route.meta.assetsSection as string | undefined) ?? detailSectionOf(route.path),
   },
   sync: {
     key: 'sync',

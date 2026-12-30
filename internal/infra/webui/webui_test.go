@@ -109,14 +109,15 @@ func assetPagePaths() []string {
 		"/assets/inventory",
 		"/assets/inventory/accounts", "/assets/inventory/vpcs", "/assets/inventory/firewalls",
 		"/assets/inventory/instances", "/assets/inventory/databases", "/assets/inventory/sync-runs",
-		"/assets/inventory/search",
+		"/assets/inventory/search", "/assets/inventory/changes",
 		"/assets/cloud-accounts", "/assets/vpcs", "/assets/firewalls",
 		"/assets/instances", "/assets/databases", "/assets/sync-runs",
 		"/assets/security-groups",
 		"/assets/sync", "/assets/sync/accounts", "/assets/sync/rounds", "/assets/sync/runs",
 		"/assets/vpcs/gcp%3Avpc%3A42", "/assets/instances/aws%3Ainstance%3A9223372036854775807",
+		"/assets/subnets/aws:subnet:5", "/assets/subnets/5",
 	}
-	for _, family := range []string{"instance", "vpc", "database", "firewall"} {
+	for _, family := range []string{"instance", "vpc", "database", "firewall", "subnet"} {
 		for _, id := range []string{"1", "9223372036854775807"} {
 			paths = append(paths, fmt.Sprintf("/assets/%ss/%s", family, id))
 			for _, provider := range []string{"aws", "aliyun", "gcp"} {
@@ -132,7 +133,7 @@ func TestKnownAssetsPage(t *testing.T) {
 		"/assets/sync": true, "/assets/sync/accounts": true, "/assets/sync/rounds": true, "/assets/sync/runs": true,
 		"/assets/sync/x": false, "/assets/sync/runs/1": false, "/assets/sync/rounds/7": false, "/assets/sync/accounts/extra": false,
 		// Inventory sections and legacy deep links stay valid.
-		"/assets/inventory/search": true, "/assets/inventory/accounts": true,
+		"/assets/inventory/search": true, "/assets/inventory/accounts": true, "/assets/inventory/changes": true,
 		"/assets/cloud-accounts": true, "/assets/sync-runs": true,
 	} {
 		t.Run(p, func(t *testing.T) {
@@ -216,9 +217,11 @@ func TestUnknownAssetsPathsRemainNotFound(t *testing.T) {
 		"/assets/instances/42.js", "/assets/instances/42.js.map",
 		"/assets/instances/42/extra", "/assets/instances/gcp:instance:42/index.js",
 		"/assets/inventory/nope", "/assets/inventory/accounts/extra", "/assets/inventory/search/extra", "/assets/inventory/aws:instance:1",
+		"/assets/inventory/changes/extra",
 		"/assets/sync/x", "/assets/sync/runs/1", "/assets/sync/accounts/extra",
 		"/assets/cloud-accounts/new", "/assets/cloud-accounts/42", "/assets/sync-runs/42",
-		"/assets/security-groups/42", "/assets/subnets/42",
+		"/assets/security-groups/42",
+		"/assets/subnets", "/assets/subnets/", "/assets/subnets/aws:vpc:5", "/assets/subnets/5/x", "/assets/subnets/gcp:subnet:0",
 		"/assets/instances/aws:vpc:42", "/assets/vpcs/gcp:instance:42",
 		"/assets/databases/azure:database:42", "/assets/firewalls/GCP:firewall:42",
 		"/assets/instances/0", "/assets/instances/01", "/assets/instances/+1",

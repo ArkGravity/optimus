@@ -227,6 +227,34 @@ func TestAccountVisiblePredicate(t *testing.T) {
 	require.Equal(t, "TRUE", sql)
 }
 
+func TestReadAccountPredicate(t *testing.T) {
+	actionOnly := Grants{Actions: []ActionGrant{{PolicyID: 1, AllAccounts: true, Action: ActionManage}}}
+	sql, args := actionOnly.ReadAccountPredicate("cloud_account_id")
+	require.Equal(t, "FALSE", sql, "action grants never imply read")
+	require.Empty(t, args)
+
+	sql, args = Grants{}.ReadAccountPredicate("cloud_account_id")
+	require.Equal(t, "FALSE", sql)
+	require.Empty(t, args)
+
+	one := Grants{
+		Read:    []ReadGrant{{PolicyID: 2, AccountID: 3, Families: []Family{FamilyInstance}, Regions: []string{"r"}}},
+		Actions: []ActionGrant{{PolicyID: 3, AccountID: 4, Action: ActionManage}},
+	}
+	sql, args = one.ReadAccountPredicate("cloud_account_id")
+	require.Equal(t, "cloud_account_id IN (?)", sql)
+	require.Equal(t, []any{uint64(3)}, args)
+
+	all := Grants{Read: []ReadGrant{one.Read[0], {PolicyID: 4, AllAccounts: true, Families: []Family{FamilyDatabase}, NamePattern: "x*"}}}
+	sql, args = all.ReadAccountPredicate("cloud_account_id")
+	require.Equal(t, "TRUE", sql)
+	require.Empty(t, args)
+
+	sql, args = System().ReadAccountPredicate("cloud_account_id")
+	require.Equal(t, "TRUE", sql)
+	require.Empty(t, args)
+}
+
 func TestReadFamiliesAndFamilyOf(t *testing.T) {
 	g := Grants{Read: []ReadGrant{
 		{PolicyID: 1, AccountID: acctA, Families: []Family{FamilyNetwork, FamilyDatabase}},

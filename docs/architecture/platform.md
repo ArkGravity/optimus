@@ -231,7 +231,10 @@ Feature areas are described in the other [architecture](README.md) documents.
   Streams (pod logs) use `fetch` + `ReadableStream`, never `EventSource`, so
   the token stays in the `Authorization` header; logout aborts them.
 - Locales are `zh-CN` and `en-US` with enforced key parity
-  (`bun run i18n:check`). Frontend paths are lowercase kebab-case.
+  (`bun run i18n:check`). The app locale also selects the Ant Design locale
+  and the Day.js locale (`zh-cn` or `en`, `applyDayjsLocale`), which the
+  date pickers use for month and weekday names. Frontend paths are
+  lowercase kebab-case.
 - Theme (light/dark/system) and language are switched from the sidebar account
   menu. The jade palette lives in `web/src/theme/brand.ts`; custom surfaces use
   Ant Design tokens. Absolute timestamps use a 24-hour clock
@@ -243,7 +246,16 @@ Feature areas are described in the other [architecture](README.md) documents.
   issue. Users with `assets:resource:read` (via `v-permission`) get an asset
   search box before the version: Enter opens
   `/assets/inventory/search?q=<trimmed>`, an empty box does nothing, and below
-  768 px it collapses to an icon that expands the input.
+  768 px it collapses to an icon that expands the input. The tools also give
+  way to the header's measured content width (the sidebar takes the rest,
+  `web/src/components/header-layout.ts`): below 900 px the version and link
+  labels are hidden, below 640 px the search box collapses to its icon, so
+  the section tabs keep room for at least the active tab in both languages
+  and sidebar states. The tab strip scrolls with a hidden scrollbar; after
+  any layout change (strip resize, language, tool compaction or search
+  expansion) or section change it moves by the minimum delta, once per
+  frame, to keep the active tab fully visible, and never reacts to manual
+  scrolling.
   `web/public/optimus-logo.svg` serves the sidebar, login and favicon
   ([branding](../branding.md)). In section areas list cards have no title,
   create actions sit in the filter row and resource-type switches sit above

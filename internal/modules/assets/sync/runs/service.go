@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strconv"
 	"time"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
@@ -38,7 +39,7 @@ func (s *Service) List(ctx context.Context, query ListQuery) (*ListResponse, err
 	if err != nil {
 		return nil, apperr.Wrap(err, apperr.CodeDBError, "common.database_error", "database operation failed")
 	}
-	resp := &ListResponse{Items: page.Items, Total: page.Total, AsOf: page.AsOf}
+	resp := &ListResponse{Items: page.Items, Total: page.Total, AsOf: page.AsOf, Page: page.Page, Focused: page.Focused}
 	if resp.Items == nil {
 		resp.Items = []Summary{}
 	}
@@ -216,6 +217,13 @@ func validateListQuery(query ListQuery) (ListFilter, error) {
 	}
 	if query.RoundID != nil {
 		filter.RoundID, filter.HasRoundID = *query.RoundID, true
+	}
+	if query.FocusRun != nil {
+		id, err := strconv.ParseUint(*query.FocusRun, 10, 64)
+		if err != nil || id == 0 || id > math.MaxInt64 {
+			return ListFilter{}, validationError("focus_run must be a run id between 1 and 9223372036854775807")
+		}
+		filter.FocusRun, filter.HasFocus = id, true
 	}
 	if query.StartedAfter != "" {
 		startedAfter, err := time.Parse(time.RFC3339, query.StartedAfter)

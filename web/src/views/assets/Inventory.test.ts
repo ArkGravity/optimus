@@ -20,7 +20,7 @@ async function setup(permissions: string[] = ['assets:resource:read']) {
   const wrapper = mount(Inventory, { global: {
     plugins: [pinia, router], mocks: { $t: (key: string) => key },
     provide: { assetsScopeApi: { get: () => Promise.resolve({ has_read_grant: true, families: ['database', 'firewall', 'instance', 'network'], can_create_account: false }) } },
-    stubs: { VPCs: true, Firewalls: true, Instances: true, Databases: true, Search: true, 'a-empty': true },
+    stubs: { VPCs: true, Firewalls: true, Instances: true, Databases: true, Search: true, Changes: true, 'a-empty': true },
   } })
   return { wrapper, router, auth }
 }
@@ -36,9 +36,9 @@ describe('inventory page sections', () => {
     wrapper.unmount()
   })
 
-  it('lists the five resource sections and keeps search after databases', async () => {
+  it('lists the six sections and keeps search and changes after databases', async () => {
     // Accounts and sync runs live in the Sync Center.
-    expect(inventorySections.map(section => section.key)).toEqual(['vpcs', 'firewalls', 'instances', 'databases', 'search'])
+    expect(inventorySections.map(section => section.key)).toEqual(['vpcs', 'firewalls', 'instances', 'databases', 'search', 'changes'])
     for (const section of inventorySections) expect(section.permissions).toEqual(['assets:resource:read'])
     const { wrapper, router } = await setup(['assets:resource:read'])
     // The first readable section stays VPCs, not search.
@@ -47,6 +47,10 @@ describe('inventory page sections', () => {
     await router.push('/assets/inventory/search')
     await flushPromises()
     expect(wrapper.findComponent({ name: 'Search' }).exists()).toBe(true)
+    await router.push('/assets/inventory/changes')
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'Changes' }).exists()).toBe(true)
+    expect(wrapper.find('[data-testid="no-family-scope"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

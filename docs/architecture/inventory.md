@@ -1,7 +1,7 @@
 # Inventory
 
 Read-only discovery of AWS, Aliyun and GCP resources under Assets > Inventory
-(VPCs, Firewalls, Instances, Databases, Search) and Assets > Sync Center
+(VPCs, Firewalls, Instances, Databases, Search, Changes) and Assets > Sync Center
 (Cloud Accounts, Sync Rounds, Sync Runs). Optimus never creates, changes or deletes cloud resources.
 
 | Family | AWS | Aliyun | GCP |
@@ -233,10 +233,14 @@ Read-only discovery of AWS, Aliyun and GCP resources under Assets > Inventory
 ## Permissions
 
 `assets:account:read|write|delete` (write also triggers sync and lists region
-options), `assets:resource:read` for all resource families and
-`assets:sync:read` for sync runs. Cloud keys use `credentials:cloud_key:*`.
-Function permissions decide *what* a user may do; data policies (below) decide
-*which* accounts and rows. Both must hold.
+options), `assets:resource:read` for every inventory family, change
+history (the change list and the asset timelines) and the standalone subnet
+surface, and `assets:sync:read` for sync runs. Cloud keys use
+`credentials:cloud_key:*`. Function permissions decide *what* a user may do;
+data policies (below) decide *which* accounts, families and rows. Both must
+hold. History adds no permission code: sync metadata on change rows and
+timeline coverage additionally need `assets:sync:read` and a whole-account
+read, exactly like Sync Runs ([Reads](#reads)).
 
 ## Data scope
 
@@ -348,6 +352,34 @@ nothing. Role grants apply even when that role carries no asset function code.
   one independently paged group per family in the scope summary (VPCs and
   Subnets both need `network`); see
   [workspace state](../workspace-tabs.md).
+- **Standalone subnets** (module `assets/subnet`, policy family
+  `network`). `GET /assets/subnets` binds the VPC `ListQuery` into the
+  shared `query.Filter`: provider, account, project, region, zone, `q`, the
+  tag trio, `include_deleted`, `page` (default 1) and `size` (default 20,
+  max 200). Unlike the change list it is not presence-aware: `account_id=0`
+  means all accounts there, as on the other lists. It includes orphaned
+  subnets (parent VPC absent, deleted or hidden); the nested
+  `/vpcs/:asset_key/subnets` is unchanged. `GET /assets/subnets/:asset_key`
+  (canonical or positive numeric AWS key, optional `include_deleted`)
+  returns the subnet plus `parent`: `{"asset_key": "…"}` only when the
+  subnet has a non-empty network reference and the parent is a **live**,
+  network-readable VPC of the same provider and live account, matched by
+  its full identity (AWS `vpc_id` and region, Aliyun `native_ref =
+  network_ref` and region, GCP exact global `native_ref = network_ref`);
+  otherwise the single state `{"status": "unavailable"}`, which covers
+  hidden, absent, not collected, deleted, other-region and GCP Shared VPC
+  host parents alike, and an AWS or Aliyun subnet with a blank region
+  (never matched across regions). A malformed or wrong-family key is `40002`; a hidden
+  or missing subnet is one `40401` envelope (as the subnet timeline).
+  Grants without a `network` branch get an empty list or not found without
+  SQL. Search and nested VPC subnet rows link to this detail.
+- **Change history** (`assets:resource:read`): the change list and the
+  five timelines apply the read rule above to the **current** asset row
+  ([Reads](#reads)), so a region-, name- or tag-limited reader sees the
+  changes of exactly the assets it reads now, soft-deleted assets only
+  under a whole-account read, and nothing of deleted accounts. Run
+  references and unit coverage need the Sync Runs codes and a
+  whole-account read of the row's account.
 - **UI states.** Without any read grant the resource sections show "no asset
   scope" (the account list stays, with limited rows, for action-only users).
   A resource section whose family the summary leaves out shows "scope does
@@ -397,7 +429,17 @@ nothing. Role grants apply even when that role carries no asset function code.
   derived `state` (`running|interrupted|success|failed|skipped`;
   `interrupted` = running past the expiry boundary at `as_of`, or failed with
   `43211`). `round_id` must name a visible planning head (otherwise an empty
-  page) and keeps the head and its children.
+  page) and keeps the head and its children; `round_id=0` semantics are
+  unchanged. `focus_run=<id>` (presence-aware: explicit empty, `0` or
+  malformed is `40002`) asks for the page holding that run under the
+  caller's scope, the filters and `started_at DESC, id DESC`: inside the
+  list's read transaction the server counts the rows ahead of it and
+  returns that page with `focused: true`. A run that is purged, out of
+  scope, filtered out or in another round gives page 1 with `focused:
+  false`, including for callers who take the no-whole-account early
+  return. `page` is always in the response (without `focus_run` it echoes
+  the validated requested page on both paths); `focused` is present only
+  when `focus_run` was requested.
 - **Sync health** (`GET /assets/sync-health`, same codes and whole-account
   predicate as sync runs) is computed on read from `assets_sync_runs`; there
   is no health table. A unit is (account, resource type, location type,
@@ -507,8 +549,10 @@ Deliberate exceptions to the scope:
 
 Migration 00028 adds `assets_changes`: one row per asset entry, governed
 field update or exit, written in the same transaction as the publish or
-account cascade that caused it. **Change records are write-only in 1B**:
-no API, menu, permission or UI reads them; operators inspect them with the
+account cascade that caused it. Phase 1B only wrote them; Phase 2 PR 1
+adds the scoped change list and per-asset timelines ([Reads](#reads)),
+with no new permission code, menu or migration. Operators can still
+inspect the table with the
 [operator SQL](../testing/inventory.md#change-records). Package
 `internal/modules/assets/changes` (projection, address normaliser, diff,
 projector registry, capture, cascade writer, pruner) works on scalar
@@ -677,12 +721,17 @@ context only and never imports `account`, `sync`, `query` or `scope`
   falsified counts, insert failures, settlement expiry, cascades) live only
   in the scripted matrix and the `changes`, `sync` and `account` dbtests;
   they are not repeated at the SDK level.
-- **Phase 2 read rule** (documented now, implemented in Phase 2): a change
-  row is readable exactly when its asset row is readable through the
-  family detail with `include_deleted`. That means a live account join,
-  `Grants.Predicate(family)` on the current asset row (`network` covers
-  `vpc`/`subnet`), and soft-deleted assets only for whole-account readers.
-  The zero value denies, and `System()` is for background work only.
+- **Read rule**: a change row is readable exactly when its asset row is
+  readable through the family detail with `include_deleted=true`, that is
+  when `query.Find<Family>(g, provider:family:asset_row_id, true)` would
+  succeed. That means a live account join, `Grants.Predicate(family)` on
+  the **current** asset row (`network` covers `vpc`/`subnet`), and
+  soft-deleted assets only for whole-account readers. Visibility therefore
+  follows the asset as it is now: a caller who can read an asset today
+  also sees its earlier changes, including those from before a tag or name
+  made it readable, and loses them when the row leaves the scope. The zero
+  value denies, deleted accounts are hidden for everyone (`System()`
+  included), and `System()` is for background work only.
 - **History coverage** is reported as separate facts, never as one
   "history since" date, and none of them promises uninterrupted entries:
   1. *Deployment date*: the release containing 00028; its release record
@@ -722,6 +771,136 @@ context only and never imports `account`, `sync`, `query` or `scope`
   between the later of the coverage start and the last completed gap end
   and the open gap start, if any. Earlier resets and gaps are not visible
   on the unit row at all.
+
+### Reads
+
+Package `internal/modules/assets/history` (`dto.go` → `repo.go` /
+`timeline.go` → `service.go` → `handler.go`) serves the reads. Every
+route is under `/api/v1/assets`, behind `scope.Middleware`, in a nested
+`Group("", RequirePermission(assets:resource:read))`, and returns the
+envelope. No read writes an audit row, and there are no new error codes.
+
+- **Routes.** `GET /assets/changes` is the change list.
+  `GET /assets/{instances|vpcs|subnets|firewalls|databases}/:asset_key/changes`
+  are the five asset timelines; the subnet timeline is mounted by
+  `history`, beside the standalone subnet routes.
+- **One snapshot.** Each request runs in one read-only `REPEATABLE READ`
+  transaction (`db.SnapshotTx`, shared with sync runs). Its first
+  statement captures `as_of = clock_timestamp()`, then `SET LOCAL jit =
+  off`. The window, page, probe, facts and coverage all read that snapshot,
+  and `as_of` is returned.
+- **Presence-aware parameters.** `ListQuery` and `TimelineQuery` bind every
+  field as `*string`. An absent parameter takes its default; an explicit
+  empty value, `account_id=0`, `size=0`, a negative or overflowing number
+  or any malformed value is `40002` (`common.validation`), never "absent".
+  The client therefore omits empty parameters. Parameters are parsed before
+  the transaction opens; the window is completed inside it, at `as_of`.
+- **List parameters.** `since`/`until` are RFC 3339, normalized to UTC and
+  truncated to microseconds. A missing `until` is `as_of`; a missing
+  `since` is the effective `until − 7 days`. The window must satisfy
+  `since < until`, `until − since ≤ 31 days` and `until ≤ as_of + 5 min`,
+  and is inclusive at both ends; the response echoes it as `window`.
+  `provider` is `aws|aliyun|gcp`; `account_id` is 1..MaxInt64; `family` is
+  `instance|vpc|subnet|firewall|database`; `kind` is a comma list of the six
+  kinds, deduplicated and put in canonical order (unknown or empty elements
+  are `40002`); `source` is `sync|scope_change|account_delete`. The values
+  `account_deleted` and `account_delete` are accepted but never match,
+  because deletion rows are hidden with their account. `region` matches
+  exactly and `region=global` matches `''`. `field` requires `family`, must
+  be one of `changes.Fields(family)` and matches only `kind = 'updated' AND
+  changed_fields @> ARRAY[field]`. `size` is 1..100 (default 50 for the
+  list, 20 for a timeline).
+- **Keyset.** Display order is `observed_at DESC, id DESC`. `cursor` is
+  unpadded base64url of `"<unix micros>.<id>"` (micros within 0001-01-01 ..
+  9999-12-31 UTC, id 1..MaxInt64); `direction` is `older` (default) or
+  `newer`. `older` seeks `(observed_at, id) < cursor` descending; `newer`
+  seeks `> cursor` ascending and reverses the rows; both fetch `size + 1`.
+  The first page (no cursor) always seeks older from the newest row, even
+  with `direction=newer`, and its `newer_cursor` is null. A cursor page also
+  runs one fully scoped and filtered `LIMIT 1` probe in the other direction
+  from the displayed boundary (from the request cursor when the page is
+  empty). `older_cursor` is the last displayed tuple and `newer_cursor` the
+  first, each set only when a readable row exists beyond it inside the
+  window; an empty cursor page hands the request cursor back for a set flag,
+  so the UI can always step back. A cursor outside `[since, until]` returns
+  an empty page with null cursors and runs no data statement; a pruned
+  cursor tuple inside the window is still a valid seek point. There is no
+  total (D5).
+- **Read rule as implemented (list).** Each public family contributes one
+  branch, `query.ScopedFamilyRelation(g, family, provider)`, the same
+  scoped relation as the family lists and details; a family whose
+  predicate is `FALSE`, or that the `family` or `provider` filter excludes,
+  builds no branch. Candidate accounts are the live accounts that any read
+  grant covers (`Grants.ReadAccountPredicate`), intersected with
+  `account_id`. Zero grants, or grants that leave no branch or no account,
+  return an empty page without any data statement: only the clock,
+  `SET LOCAL` and the Goose read of the facts run.
+- **Filters before limits.** `provider`, `account_id`, `family` and every
+  other client filter apply **before** the per-account limits. The page
+  and its probe share one relation: per candidate account, a `LATERAL`
+  keyset over `idx_assets_changes_account` (window, filters and seek on the
+  change row), in which each change row probes its current asset row in
+  the branch relation through a `LATERAL … LIMIT 1` on account, provider
+  and row ID; each branch stops after `size + 1` readable rows, the branches
+  are merged and cut per account, then merged across accounts on
+  `(observed_at, id)` and cut to `size + 1`. Provider and row ID identify
+  at most one row, so the probe is the read rule itself; the plain join it
+  replaced was measured too slow ([measurements](#phase-2-pr-1-measurements)).
+- **Timeline resolution.** The asset is resolved on the same transaction
+  exactly as the family detail with `include_deleted=true`
+  (`query.Find<Family>`; subnets through `FindSubnet`, which is the
+  standalone subnet detail). Canonical keys and positive numeric AWS keys
+  are accepted. A malformed or wrong-family key keeps the typed `40002` of
+  `resource.ParseAssetKey` and `query`. A valid key that is hidden and a
+  valid key that does not exist return the same `40401`
+  (`common.not_found`) envelope on all five timelines, VPC included; the
+  VPC detail itself keeps `43009`. Every timeline statement is then bound
+  to the resolved account, provider, family and row ID
+  (`idx_assets_changes_asset`); a denied caller runs no data statement.
+  `earliest_retained_at` is the oldest retained `observed_at` of the asset
+  (one index probe) and is returned for every resolved asset.
+- **Items.** `name`, `asset_deleted` and `cloud_account_name` come from the
+  current asset and account rows; every other field comes from the change
+  row. `changed_fields` is never null; `before`/`after` are JSON or null.
+  `triggered_by_user_id` and `scope_revision` are never returned. All
+  instants are UTC with six fractional digits.
+- **The `sync`/`coverage` gate.** The handler resolves the caller's codes
+  once per request from the shared permission cache (a failed lookup
+  counts as neither code and is logged at warn level without its error
+  text). The unit-facts test passes when the caller holds both
+  `assets:sync:read` and `assets:resource:read` and one single grant reads
+  the row's account whole (`g.WholeAccountRead`); for the legacy units of
+  PR 1 that is the whole test. `sync {trigger, run_id, round_id}` is set
+  only on `source = 'sync'` rows with a complete run reference that pass
+  it; otherwise it is null. A timeline's `coverage` is read only for
+  callers who pass it for the asset's account; otherwise it is null and no
+  `assets_sync_units` statement runs. The unit is
+  `unitspec.UnitFor(provider, table, region, zone)` of the current asset
+  row (regional units carry the canonical empty zone); a unit without a
+  row is `unit_known: false` with null facts, and `baseline_at`,
+  `baseline_run_id`, `gap_open_since` and `previous_gap_ended_at` map
+  `change_baseline_at`, `change_baseline_run_id`, `change_gap_started_at`
+  and `change_gap_ended_at`. An asset whose unit cannot be derived fails the
+  request with a generic database error; the cause is logged, never
+  returned. `run_id` and `round_id` may name a purged run (they carry no
+  foreign key); the UI's focused run link then reports the run as not
+  available.
+- **`HistoryFacts`** (`history` on both responses) reveal no row and take no
+  grant. `schema_installed_on` is the `YYYY-MM-DD` date of the newest
+  `is_applied` `goose_db_version` row with `version_id = 28`, formatted
+  without timezone conversion (Goose stores a timezone-free timestamp in the
+  migrating session's zone), or null when there is no such row.
+  `recording_enabled` is `assets.change_records_enabled` and
+  `retention_days` is `assets.change_retention_days`, both the current
+  configuration; `retention_horizon` is `as_of − retention_days`, or null
+  when retention is 0. Turning recording off opens no gap by itself.
+- **UI.** The Inventory **Changes** section (`/assets/inventory/changes`)
+  renders the list with the configuration facts above it; each asset
+  detail has a **History** tab (`?tab=history`) with the timeline, its
+  facts and coverage lines, and replace-style Older/Newer paging. Run links
+  open Sync Runs focused on the run (`focus_run`, see [Data
+  scope](#data-scope)). URL state is in [workspace
+  state](../workspace-tabs.md).
 
 ## Query measurements
 
@@ -1074,6 +1253,116 @@ them, but 2 GB is not a ceiling for every event kind: a mass region removal
 adds one row per live asset (about 375 B/row with indexes, from the cascade
 table above).
 
+### Phase 2 PR 1 measurements
+
+Recorded on 2026-12-30 with `TestPerfHistory` in `tests/perf`
+(`OPTIMUS_PERF=1`, Markdown results and plans to `OPTIMUS_PERF_OUT`; plain
+run `-timeout 2h`, `-race` run `-timeout 3h`, separate output directories).
+The environment is unchanged: PostgreSQL `17-alpine` defaults, 4 CPU / 6 GiB
+Colima, warm buffers, 30 iterations, p50 the 16th and p95 the 29th of 30
+sorted samples. The timed unit is the client time of the full production
+`Service.List` or `Service.Timeline` call: read transaction, facts, asset
+resolution and cursor probes. `AssetFactsTx` is timed as the repository call
+on an open read transaction. The plain run enforces the budgets, and the
+`-race` run reports only.
+
+**History model.** The model has 20 AWS accounts × 5 regions:
+
+- **Assets.** Every AWS family table has 50,000 live rows and 90,000
+  soft-deleted rows; the deleted rows are the `missing_sweep` exits.
+- **Churn.** There are 1,125,000 churn rows: 180 days × 6,250 rows per day,
+  13.824 s apart, each with a sub-millisecond part. Each day has 1,000
+  status and 250 address `updated` rows on live instances, 2,500
+  `first_seen` rows and 2,500 `missing_sweep` rows.
+- **Cascade exits.** 1,000 `scope_removed` exits sit on one account.
+- **Conditional data.** Account A1, region R1 instances are tagged
+  `env=prod`. The last 31 days hold 1,775 readable `updated` rows for the
+  conditional reader, with the per-day totals unchanged.
+- **Timeline asset.** A live A1/R1 `env=prod` instance has 500 rows. Its
+  unit carries an exact baseline time, run ID and gap end.
+
+The seed is vacuumed, analysed and checkpointed. Before timing, the harness
+asserts:
+
+- the live counts, the counts by kind and the per-day totals;
+- every list page's occupancy, and the exact IDs of each first page, of
+  page 20 and of its newer neighbour, against a plain-SQL oracle of the
+  read rule;
+- the timeline IDs, plus coverage set or null per scope.
+
+The scopes are:
+
+- `System()`;
+- an all-accounts unconditional grant, with both codes and again without
+  `assets:sync:read`;
+- an A1 instance grant (R1 + `env=prod`) plus an A1 network grant. This
+  scope sees coverage null.
+
+| Case (budget) | Scope | Plain p50 / p95 | `-race` p50 / p95 |
+| --- | --- | --- | --- |
+| 7-day first page, 50 rows (≤ 300 ms) | `System()` | 8.4 / 14.0 ms | 12.8 / 16.5 ms |
+| | all accounts, both codes | 7.6 / 10.3 ms | 14.2 / 19.1 ms |
+| | all accounts, resource only | 7.8 / 9.9 ms | 13.8 / 20.6 ms |
+| | A1 conditional | 5.5 / 8.8 ms | 10.4 / 14.1 ms |
+| 31-day `kind=missing_sweep` page 20 (≤ 500 ms) | `System()` | 13.7 / 22.8 ms | 22.7 / 26.7 ms |
+| | all accounts, both codes | 14.1 / 16.6 ms | 22.1 / 27.9 ms |
+| | all accounts, resource only | 14.0 / 18.9 ms | 21.8 / 25.9 ms |
+| 31-day `kind=updated` page 20 (≤ 500 ms) | A1 conditional | 9.5 / 15.6 ms | 20.1 / 24.5 ms |
+| `direction=newer` from the page-20 cursor (≤ 500 ms) | `System()` | 13.9 / 21.4 ms | 21.1 / 29.3 ms |
+| | all accounts, both codes | 13.6 / 17.3 ms | 22.5 / 33.6 ms |
+| | all accounts, resource only | 13.5 / 19.2 ms | 20.3 / 25.0 ms |
+| | A1 conditional | 11.2 / 18.2 ms | 20.2 / 26.3 ms |
+| Timeline first page, 20 rows of the 500-row asset (≤ 50 ms) | `System()` | 5.9 / 8.4 ms | 8.0 / 10.6 ms |
+| | all accounts, both codes | 5.4 / 13.7 ms | 11.6 / 24.9 ms |
+| | all accounts, resource only | 4.8 / 6.4 ms | 7.0 / 8.5 ms |
+| | A1 conditional | 5.0 / 5.9 ms | 7.5 / 9.3 ms |
+| `AssetFactsTx`, sync reader with coverage set (≤ 20 ms) | `System()` | 2.3 / 2.6 ms | 3.3 / 3.9 ms |
+| | all accounts, both codes | 2.2 / 2.6 ms | 3.0 / 3.8 ms |
+| `AssetFactsTx`, resource-only reader with coverage null and oldest set (≤ 20 ms) | all accounts, resource only | 2.0 / 2.4 ms | 2.4 / 2.8 ms |
+| | A1 conditional | 1.9 / 2.5 ms | 3.0 / 5.3 ms |
+
+Every case is within budget in both runs. With its read transaction,
+`AssetFactsTx` stays below 7 ms p95 plain.
+
+The denied and empty cases are reported apart and never count as positive
+results. Plain p95:
+
+- zero grants, list: 3.4 ms, running only the Goose read;
+- zero grants, timeline: 1.7 ms, a 40401 with no data statement;
+- 31-day `kind=reappeared` under `System()`: 255 ms. No such rows exist, so
+  every account's window is walked to its end.
+- the timeline of a live VPC without rows: 10.5 ms.
+
+**Plans.** Each call's statements are captured from GORM's raw, query and
+row callbacks, as bound SQL with typed arguments. They are replayed
+directly on the connection of a fresh `ReadTx`, which is
+`REPEATABLE READ`, read-only and JIT off. On the replay:
+
+- the page IDs match the service result for a cursor with a
+  sub-millisecond part;
+- every data statement is explained with `EXPLAIN (ANALYZE, BUFFERS)`,
+  68 plans per run;
+- the timeline page uses `idx_assets_changes_asset` (asserted on the
+  plan); the oldest-entry read was observed on the same index, and the
+  change-list pages and probes were observed walking
+  `idx_assets_changes_account`, in the recorded plans but not asserted.
+
+The first recording breached every whole-reader list budget, at 1.4–2.5 s
+p95 and up to 4.2 s for `newer`. The conditional reader was within budget.
+Each branch joined the scoped family relation with a plain `JOIN`. The
+planner misestimated the join at one row, so it bitmap-scanned every asset
+row of the account through the whole heap, sorted them, merge-joined them
+with the window's change rows and sorted again.
+
+The fix stays within the bound merge strategy. The branch now probes the
+current asset row with `CROSS JOIN LATERAL (… WHERE s.cloud_account_id =
+c.cloud_account_id AND s.provider = c.provider AND s.id = c.asset_row_id
+LIMIT 1)`. Provider and ID identify at most one row of the relation, so
+the read rule is unchanged. Each branch now walks the account index in
+keyset order, probes the family's primary key (the provider arms reduce to
+one-time filters) and stops after `size + 1` readable rows. The Task 2–4
+suites pass unchanged.
+
 ## Decisions
 
 - **Provider-native tables plus unified projections** instead of one generic
@@ -1121,11 +1410,29 @@ table above).
   database exposure and engine version; database status excluded) and
   versioned by `projection_version`, so a later projection never
   reinterprets old rows.
-- **Write-only history in 1B**: capture ships before any reader, and the
-  Phase 2 read rule (family detail with `include_deleted`) is fixed now so
-  history never widens what a caller can see. History coverage is reported
-  as deployment date, per-unit coverage start, the independent gap fields
-  and the retention horizon, never as one date.
+- **Write-only history in 1B**: capture shipped before any reader, and the
+  read rule (family detail with `include_deleted`) was fixed then and is
+  what Phase 2 PR 1 implements, so history never widens what a caller can
+  see. History coverage is reported as deployment date, per-unit coverage
+  start, the independent gap fields and the retention horizon, never as one
+  date.
+- **Change list: keyset paging in both directions inside a bounded,
+  URL-frozen window, without a total** (Phase 2 D5). `since`/`until`
+  default to the last 7 days, are at most 31 days apart and are stored in
+  the URL as the absolute, normalized bounds the server echoes; pages are
+  `size` ≤ 100 with `older`/`newer` cursors. The read rule joins every
+  candidate change row to its current asset row, so an exact total over 180
+  days would scan up to 1.1 M joined rows per request. This is a documented
+  exception to numbered pagination; the asset timeline pages independently.
+- **Coverage facts are labelled by what proves them** (Phase 2 D10). The
+  Goose apply time of version 28 is shown as "change-record schema
+  installed", as a date only and never as the start of recording: the
+  schema can precede the writer deployment, recording can be disabled, and
+  the migrating session's zone cannot be established afterwards. The
+  per-environment deployment date stays in the release record. Per-unit
+  facts come from `assets_sync_units`, the retention horizon is computed at
+  the response's `as_of`, and all instants are UTC RFC 3339 with
+  microseconds, rendered in local 24-hour time.
 - **IP search index deferred to Phase 2** (owner: the Phase 2
   relationships / `assets.Consumer` design): a stored address array would
   need a column on the six instance/database tables, every publisher and a

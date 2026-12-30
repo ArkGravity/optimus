@@ -243,3 +243,58 @@ func TestDescriptorByTable(t *testing.T) {
 		require.Equal(t, table, d.Table)
 	}
 }
+
+// UnitFor inverts every descriptor. Regional rows also carry a non-empty
+// zone, which a regional unit must drop to stay canonical.
+func TestUnitForInvertsEveryDescriptor(t *testing.T) {
+	const region, zone = "r1-x", "r1-x-a"
+	checked := 0
+	for _, p := range allProviders {
+		for _, rt := range allResourceTypes {
+			for _, d := range Descriptors(p, rt) {
+				table, ok := TableOf(p, d.Family)
+				require.True(t, ok, "%s/%s", p, d.Family)
+				require.Equal(t, d.Table, table)
+
+				u, err := UnitFor(p, d.Table, region, zone)
+				require.NoError(t, err, d.Table)
+				require.Equal(t, p, u.Provider)
+				require.Equal(t, rt, u.ResourceType, d.Table)
+				require.NoError(t, Validate(u), d.Table)
+				_, _, err = LocationPredicate(d, 1, u)
+				require.NoError(t, err, d.Table)
+				switch u.LocationType {
+				case "global":
+					require.Equal(t, Unit{Provider: p, ResourceType: rt, LocationType: "global", Location: "global"}, u, d.Table)
+				case "region":
+					require.Equal(t, Unit{Provider: p, ResourceType: rt, LocationType: "region", Location: region, Region: region}, u, d.Table)
+				case "zone":
+					require.Equal(t, Unit{Provider: p, ResourceType: rt, LocationType: "zone", Location: zone, Region: region, Zone: zone}, u, d.Table)
+				default:
+					t.Fatalf("unexpected location type %q", u.LocationType)
+				}
+				checked++
+			}
+		}
+	}
+	require.Equal(t, len(Tables()), checked)
+}
+
+func TestUnitForRejects(t *testing.T) {
+	for name, c := range map[string][4]string{
+		"unknown table":           {"aws", "aws_route_tables", "r1-x", ""},
+		"table of other provider": {"gcp", "aws_instances", "r1-x", ""},
+		"zone table without zone": {"gcp", "gcp_instances", "r1-x", ""},
+		"regional without region": {"aws", "aws_instances", "", ""},
+	} {
+		_, err := UnitFor(c[0], c[1], c[2], c[3])
+		require.ErrorIs(t, err, ErrInvalid, name)
+	}
+}
+
+func TestTableOfUnknown(t *testing.T) {
+	_, ok := TableOf("aws", "route_table")
+	require.False(t, ok)
+	_, ok = TableOf("azure", "instance")
+	require.False(t, ok)
+}

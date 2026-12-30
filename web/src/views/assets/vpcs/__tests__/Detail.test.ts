@@ -12,7 +12,7 @@ const { showError } = vi.hoisted(() => ({ showError: vi.fn() }))
 vi.mock('ant-design-vue', () => ({ message: { error: showError } }))
 let routeID: string | string[] = '12'
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { get id() { return routeID } } }),
+  useRoute: () => ({ params: { get id() { return routeID } }, query: {} }),
   useRouter: () => ({ back: vi.fn() }),
 }))
 
@@ -25,6 +25,7 @@ const stubs = {
   'a-spin': { template: '<div><slot/></div>' },
   'a-alert': { props: ['message'], template: '<p role="alert">{{ message }}</p>' },
   PageHeader: true,
+  'a-tabs': { template: '<div><slot/></div>' }, 'a-tab-pane': { template: '<div><slot/></div>' },
 }
 
 describe('Assets VPC detail', () => {

@@ -6,7 +6,7 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, provide, ref } from 'vue'
-import { pageStateKey } from '@/hooks/usePageState'
+import { pageScrollKey, pageStateKey } from '@/hooks/usePageState'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const props = defineProps<{ pageKey?: string }>()
@@ -22,7 +22,8 @@ function saveScroll() {
   state.scrollLeft = element.value.scrollLeft
 }
 function restoreScroll() {
-  if (!element.value || !state) return
+  // A callback already queued when restoration stopped must not apply.
+  if (!element.value || !state || !restoring) return
   element.value.scrollTop = state.scrollTop
   element.value.scrollLeft = state.scrollLeft
 }
@@ -30,6 +31,8 @@ function stopRestoring() {
   restoring = false
   observer?.disconnect()
 }
+// An explicit scroll (see useScrollClaim) takes precedence over restoration.
+provide(pageScrollKey, { claim: stopRestoring })
 onMounted(() => {
   restoreScroll()
   // Lists load asynchronously; retry when their content grows, until the user

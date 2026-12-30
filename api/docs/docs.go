@@ -784,6 +784,169 @@ const docTemplate = `{
                 }
             }
         },
+        "/assets/changes": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "A change row is returned exactly when its asset (provider:family:asset_row_id) is readable by the family detail with include_deleted=true: the account is live, the caller's data scope admits the current asset row (region, name and tag conditions on the current row), and soft-deleted assets only under a whole-account read. Display order is observed_at DESC, id DESC; the window [since, until] is inclusive. sync is set only for sync rows when the caller holds assets:sync:read and assets:resource:read and has a whole-account read of the row's account. A cursor outside the window returns an empty page with null cursors. Explicit empty values are refused. No audit rows are written.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "List asset change records",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "window start, RFC 3339 (default: until - 7 days)",
+                        "name": "since",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "window end, RFC 3339 (default: as_of; at most as_of + 5 minutes; until - since at most 31 days)",
+                        "name": "until",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "aws",
+                            "aliyun",
+                            "gcp"
+                        ],
+                        "type": "string",
+                        "description": "cloud provider",
+                        "name": "provider",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "cloud account ID (1..MaxInt64)",
+                        "name": "account_id",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "instance",
+                            "vpc",
+                            "subnet",
+                            "firewall",
+                            "database"
+                        ],
+                        "type": "string",
+                        "description": "asset family",
+                        "name": "family",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "comma list of change kinds: first_seen, updated, missing_sweep, reappeared, scope_removed, account_deleted (account_deleted never matches)",
+                        "name": "kind",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "sync",
+                            "scope_change",
+                            "account_delete"
+                        ],
+                        "type": "string",
+                        "description": "change source (account_delete never matches)",
+                        "name": "source",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "exact region; global matches rows without a region",
+                        "name": "region",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Projection v1 field of the selected family (requires family); matches updated rows that changed it",
+                        "name": "field",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "opaque keyset cursor from older_cursor or newer_cursor",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "older",
+                            "newer"
+                        ],
+                        "type": "string",
+                        "default": "older",
+                        "description": "seek direction relative to cursor",
+                        "name": "direction",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "page size",
+                        "name": "size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_history.ListResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
         "/assets/cloud-accounts": {
             "get": {
                 "security": [
@@ -1631,6 +1794,108 @@ const docTemplate = `{
                 }
             }
         },
+        "/assets/databases/{asset_key}/changes": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The database is resolved exactly as its detail with include_deleted=true; a hidden and an absent database both return 40401. earliest_retained_at is the oldest retained entry of this asset; coverage is set only for callers holding assets:sync:read and assets:resource:read with a whole-account read of the asset's account. No audit rows are written.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "Database change timeline",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "canonical asset key or positive numeric AWS row ID",
+                        "name": "asset_key",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "opaque keyset cursor from older_cursor or newer_cursor",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "older",
+                            "newer"
+                        ],
+                        "type": "string",
+                        "default": "older",
+                        "description": "seek direction relative to cursor",
+                        "name": "direction",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 20,
+                        "description": "page size",
+                        "name": "size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_history.TimelineResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
         "/assets/firewalls": {
             "get": {
                 "security": [
@@ -1829,6 +2094,108 @@ const docTemplate = `{
                                     "properties": {
                                         "data": {
                                             "$ref": "#/definitions/internal_modules_assets_firewall.Detail"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/assets/firewalls/{asset_key}/changes": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The firewall is resolved exactly as its detail with include_deleted=true; a hidden and an absent firewall both return 40401. earliest_retained_at is the oldest retained entry of this asset; coverage is set only for callers holding assets:sync:read and assets:resource:read with a whole-account read of the asset's account. No audit rows are written.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "Firewall change timeline",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "canonical asset key or positive numeric AWS row ID",
+                        "name": "asset_key",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "opaque keyset cursor from older_cursor or newer_cursor",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "older",
+                            "newer"
+                        ],
+                        "type": "string",
+                        "default": "older",
+                        "description": "seek direction relative to cursor",
+                        "name": "direction",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 20,
+                        "description": "page size",
+                        "name": "size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_history.TimelineResponse"
                                         }
                                     }
                                 }
@@ -2078,6 +2445,108 @@ const docTemplate = `{
                                     "properties": {
                                         "data": {
                                             "$ref": "#/definitions/internal_modules_assets_instance.Summary"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/assets/instances/{asset_key}/changes": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The instance is resolved exactly as its detail with include_deleted=true; a hidden and an absent instance both return 40401. earliest_retained_at is the oldest retained entry of this asset; coverage is set only for callers holding assets:sync:read and assets:resource:read with a whole-account read of the asset's account. No audit rows are written.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "Instance change timeline",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "canonical asset key or positive numeric AWS row ID",
+                        "name": "asset_key",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "opaque keyset cursor from older_cursor or newer_cursor",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "older",
+                            "newer"
+                        ],
+                        "type": "string",
+                        "default": "older",
+                        "description": "seek direction relative to cursor",
+                        "name": "direction",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 20,
+                        "description": "page size",
+                        "name": "size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_history.TimelineResponse"
                                         }
                                     }
                                 }
@@ -2509,6 +2978,342 @@ const docTemplate = `{
                 }
             }
         },
+        "/assets/subnets": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Standalone subnet list under the network data scope. Unlike the nested VPC subnet list it includes subnets whose parent VPC is absent, deleted or hidden, and it accepts the tag filters. project_id filters only accounts the caller reads in detail and is blank otherwise; include_deleted reveals deleted rows only on accounts the caller reads whole.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "List subnets",
+                "parameters": [
+                    {
+                        "enum": [
+                            "aws",
+                            "aliyun",
+                            "gcp"
+                        ],
+                        "type": "string",
+                        "description": "cloud provider",
+                        "name": "provider",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "filter by cloud account",
+                        "name": "account_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "GCP project",
+                        "name": "project_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "filter by region",
+                        "name": "region",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "zone",
+                        "name": "zone",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "match subnet name or native ID",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag key",
+                        "name": "tag_key",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "exists",
+                            "equals",
+                            "empty",
+                            "missing"
+                        ],
+                        "type": "string",
+                        "description": "tag operator; absent keeps legacy matching (empty value tests key existence). empty and missing match only rows whose tags were observed",
+                        "name": "tag_op",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag value (requires tag_key; required by equals, refused by exists, empty and missing)",
+                        "name": "tag_value",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "include soft-deleted snapshots",
+                        "name": "include_deleted",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 1,
+                        "description": "page",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 20,
+                        "description": "page size",
+                        "name": "size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_subnet.ListResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/assets/subnets/{asset_key}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The subnet projection plus parent: {\"asset_key\"} only when the parent VPC is live, network-readable and matched by full identity (same provider and live account; AWS vpc_id and region, Aliyun native_ref and region, GCP exact global native_ref), else {\"status\":\"unavailable\"} (hidden, absent, deleted, another region or account, Shared VPC host). A malformed or wrong-family key is 40002; a hidden or missing subnet is 40401.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "Get subnet",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Canonical asset key or legacy AWS row ID",
+                        "name": "asset_key",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "include a soft-deleted snapshot",
+                        "name": "include_deleted",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_subnet.Detail"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/assets/subnets/{asset_key}/changes": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The subnet is resolved exactly as the standalone subnet detail with include_deleted=true; a hidden and an absent subnet both return 40401. earliest_retained_at is the oldest retained entry of this asset; coverage is set only for callers holding assets:sync:read and assets:resource:read with a whole-account read of the asset's account. No audit rows are written.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "Subnet change timeline",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "canonical asset key or positive numeric AWS row ID",
+                        "name": "asset_key",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "opaque keyset cursor from older_cursor or newer_cursor",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "older",
+                            "newer"
+                        ],
+                        "type": "string",
+                        "default": "older",
+                        "description": "seek direction relative to cursor",
+                        "name": "direction",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 20,
+                        "description": "page size",
+                        "name": "size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_history.TimelineResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
         "/assets/sync-health": {
             "get": {
                 "security": [
@@ -2873,7 +3678,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Lists only runs of accounts the caller reads whole (every family, region, name and tag); runs of soft-deleted accounts are never listed. Each item carries the stored status and a state derived at the returned as_of: running|interrupted|success|failed|skipped (interrupted = running past its expiry, or failed with 43211). round_id keeps a visible planning head and its children; any other id, 0 included, yields an empty page.",
+                "description": "Lists only runs of accounts the caller reads whole (every family, region, name and tag); runs of soft-deleted accounts are never listed. Each item carries the stored status and a state derived at the returned as_of: running|interrupted|success|failed|skipped (interrupted = running past its expiry, or failed with 43211). round_id keeps a visible planning head and its children; any other id, 0 included, yields an empty page. page is the page returned. focus_run returns the page holding that run under the same scope, filters and order (started_at DESC, id DESC), ignoring the requested page, with focused=true; a run that is purged, out of scope, filtered out or in another round gives page 1 with focused=false. focused is present only when focus_run is given.",
                 "produces": [
                     "application/json"
                 ],
@@ -2928,6 +3733,13 @@ const docTemplate = `{
                         "type": "integer",
                         "description": "planning head id: the head and its children",
                         "name": "round_id",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "run id whose page to return (ignores page)",
+                        "name": "focus_run",
                         "in": "query"
                     },
                     {
@@ -3183,6 +3995,108 @@ const docTemplate = `{
                                     "properties": {
                                         "data": {
                                             "$ref": "#/definitions/internal_modules_assets_vpc.Summary"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/assets/vpcs/{asset_key}/changes": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The VPC is resolved exactly as its detail with include_deleted=true; a hidden and an absent VPC both return 40401 (the VPC detail keeps 43009). earliest_retained_at is the oldest retained entry of this asset; coverage is set only for callers holding assets:sync:read and assets:resource:read with a whole-account read of the asset's account. No audit rows are written.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "VPC change timeline",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "canonical asset key or positive numeric AWS row ID",
+                        "name": "asset_key",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "opaque keyset cursor from older_cursor or newer_cursor",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "older",
+                            "newer"
+                        ],
+                        "type": "string",
+                        "default": "older",
+                        "description": "seek direction relative to cursor",
+                        "name": "direction",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 20,
+                        "description": "page size",
+                        "name": "size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_history.TimelineResponse"
                                         }
                                     }
                                 }
@@ -9106,6 +10020,100 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_ArkGravity_optimus_internal_modules_assets_vpc.SubnetSummary": {
+            "type": "object",
+            "properties": {
+                "asset_key": {
+                    "type": "string"
+                },
+                "availability_zone": {
+                    "type": "string"
+                },
+                "cidr_block": {
+                    "type": "string"
+                },
+                "cidr_blocks": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "cloud_account_id": {
+                    "type": "integer"
+                },
+                "cloud_account_name": {
+                    "type": "string"
+                },
+                "deleted": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "last_seen_at": {
+                    "type": "string"
+                },
+                "location": {
+                    "type": "string"
+                },
+                "location_type": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "native_details": {
+                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_query.SubnetNativeDetails"
+                },
+                "native_id": {
+                    "type": "string"
+                },
+                "native_status": {
+                    "type": "string"
+                },
+                "network_ref": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "region": {
+                    "type": "string"
+                },
+                "subnet_id": {
+                    "type": "string"
+                },
+                "tag_status": {
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
+                "tags": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "vpc_id": {
+                    "type": "string"
+                },
+                "zone": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_modules_apps_application.CreateRequest": {
             "type": "object",
             "required": [
@@ -9935,6 +10943,271 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_modules_assets_history.ChangeItem": {
+            "type": "object",
+            "properties": {
+                "after": {
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "asset_deleted": {
+                    "type": "boolean"
+                },
+                "asset_deleted_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "asset_key": {
+                    "type": "string"
+                },
+                "before": {
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "changed_fields": {
+                    "description": "never null",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "cloud_account_id": {
+                    "type": "integer"
+                },
+                "cloud_account_name": {
+                    "type": "string"
+                },
+                "evidence": {
+                    "type": "string"
+                },
+                "family": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "native_id": {
+                    "type": "string"
+                },
+                "observed_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "previous_observed_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "projection_version": {
+                    "type": "integer"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "region": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "sync": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_modules_assets_history.SyncRef"
+                        }
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "internal_modules_assets_history.HistoryFacts": {
+            "type": "object",
+            "properties": {
+                "recording_enabled": {
+                    "type": "boolean"
+                },
+                "retention_days": {
+                    "type": "integer"
+                },
+                "retention_horizon": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "schema_installed_on": {
+                    "type": "string",
+                    "format": "date",
+                    "x-nullable": true
+                }
+            }
+        },
+        "internal_modules_assets_history.ListResponse": {
+            "type": "object",
+            "properties": {
+                "as_of": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "history": {
+                    "$ref": "#/definitions/internal_modules_assets_history.HistoryFacts"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_modules_assets_history.ChangeItem"
+                    }
+                },
+                "newer_cursor": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "older_cursor": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "window": {
+                    "$ref": "#/definitions/internal_modules_assets_history.Window"
+                }
+            }
+        },
+        "internal_modules_assets_history.SyncRef": {
+            "type": "object",
+            "properties": {
+                "round_id": {
+                    "type": "integer"
+                },
+                "run_id": {
+                    "type": "integer"
+                },
+                "trigger": {
+                    "type": "string",
+                    "enum": [
+                        "cron",
+                        "manual"
+                    ]
+                }
+            }
+        },
+        "internal_modules_assets_history.TimelineAsset": {
+            "type": "object",
+            "properties": {
+                "asset_key": {
+                    "type": "string"
+                },
+                "deleted": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_modules_assets_history.TimelineResponse": {
+            "type": "object",
+            "properties": {
+                "as_of": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "asset": {
+                    "$ref": "#/definitions/internal_modules_assets_history.TimelineAsset"
+                },
+                "coverage": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_modules_assets_history.UnitCoverage"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "earliest_retained_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "history": {
+                    "$ref": "#/definitions/internal_modules_assets_history.HistoryFacts"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_modules_assets_history.ChangeItem"
+                    }
+                },
+                "newer_cursor": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "older_cursor": {
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "internal_modules_assets_history.UnitCoverage": {
+            "type": "object",
+            "properties": {
+                "baseline_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "baseline_run_id": {
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "gap_open_since": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "previous_gap_ended_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "unit": {
+                    "$ref": "#/definitions/internal_modules_assets_history.UnitRef"
+                },
+                "unit_known": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "internal_modules_assets_history.UnitRef": {
+            "type": "object",
+            "properties": {
+                "location": {
+                    "type": "string"
+                },
+                "location_type": {
+                    "type": "string"
+                },
+                "resource_type": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_modules_assets_history.Window": {
+            "type": "object",
+            "properties": {
+                "since": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "until": {
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
         "internal_modules_assets_instance.ListResponse": {
             "type": "object",
             "properties": {
@@ -10289,6 +11562,131 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_modules_assets_subnet.Detail": {
+            "type": "object",
+            "properties": {
+                "asset_key": {
+                    "type": "string"
+                },
+                "availability_zone": {
+                    "type": "string"
+                },
+                "cidr_block": {
+                    "type": "string"
+                },
+                "cidr_blocks": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "cloud_account_id": {
+                    "type": "integer"
+                },
+                "cloud_account_name": {
+                    "type": "string"
+                },
+                "deleted": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "last_seen_at": {
+                    "type": "string"
+                },
+                "location": {
+                    "type": "string"
+                },
+                "location_type": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "native_details": {
+                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_query.SubnetNativeDetails"
+                },
+                "native_id": {
+                    "type": "string"
+                },
+                "native_status": {
+                    "type": "string"
+                },
+                "network_ref": {
+                    "type": "string"
+                },
+                "parent": {
+                    "$ref": "#/definitions/internal_modules_assets_subnet.Parent"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "region": {
+                    "type": "string"
+                },
+                "subnet_id": {
+                    "type": "string"
+                },
+                "tag_status": {
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
+                "tags": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "vpc_id": {
+                    "type": "string"
+                },
+                "zone": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_modules_assets_subnet.ListResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_vpc.SubnetSummary"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "internal_modules_assets_subnet.Parent": {
+            "type": "object",
+            "properties": {
+                "asset_key": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "unavailable"
+                    ]
+                }
+            }
+        },
         "internal_modules_assets_sync_runs.HealthAttempt": {
             "type": "object",
             "properties": {
@@ -10393,11 +11791,18 @@ const docTemplate = `{
                 "as_of": {
                     "type": "string"
                 },
+                "focused": {
+                    "type": "boolean",
+                    "x-nullable": true
+                },
                 "items": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/internal_modules_assets_sync_runs.Summary"
                     }
+                },
+                "page": {
+                    "type": "integer"
                 },
                 "total": {
                     "type": "integer"

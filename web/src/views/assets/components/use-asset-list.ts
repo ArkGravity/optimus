@@ -34,8 +34,9 @@ export function tagFilterIncomplete(filters: Pick<AssetFilterState, 'tag_key' | 
 // The controller owns request generations. Rows and totals are never workspace state.
 // afterLoad runs only for the current request: after it succeeds (true) or
 // fails (false). A superseded request never calls it. While ready() is
-// false no request is sent and the table stays empty.
-export function useListData<T>(controller: AssetFiltersController, request: () => Promise<ListResponse<T>>, afterLoad?: (loaded: boolean, total: number) => void, ready: () => boolean = () => true) {
+// false no request is sent and the table stays empty. onResult receives the
+// full response of the current request only, before afterLoad.
+export function useListData<T, R extends ListResponse<T> = ListResponse<T>>(controller: AssetFiltersController, request: () => Promise<R>, afterLoad?: (loaded: boolean, total: number) => void, ready: () => boolean = () => true, onResult?: (result: R) => void) {
   const items = shallowRef<T[]>([])
   const total = ref(0)
   const { t } = useI18n()
@@ -51,8 +52,10 @@ export function useListData<T>(controller: AssetFiltersController, request: () =
     let loaded: boolean
     try {
       // false: the request was superseded and its result discarded.
-      loaded = await controller.runRequest(request, result => { items.value = result.items; total.value = result.total })
+      let current: R | undefined
+      loaded = await controller.runRequest(request, result => { items.value = result.items; total.value = result.total; current = result })
       if (!loaded) return
+      if (current) onResult?.(current)
     } catch {
       // runRequest rethrows only the current request's failure; it is rendered locally.
       loaded = false

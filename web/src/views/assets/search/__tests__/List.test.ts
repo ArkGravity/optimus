@@ -55,7 +55,7 @@ async function setup(options: {
   const accountApi = { list: options.accountList ?? vi.fn().mockResolvedValue({ items: [{ id: 7, name: 'account-seven' }], total: 1 }) }
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: searchPath, component: { template: '<div />' } },
-    ...['instances', 'databases', 'vpcs', 'firewalls'].map(path => ({ path: `/assets/${path}/:id`, name: `assets.${path}.detail`, component: { template: '<div />' } })),
+    ...['instances', 'databases', 'vpcs', 'subnets', 'firewalls'].map(path => ({ path: `/assets/${path}/:id`, name: `assets.${path}.detail`, component: { template: '<div />' } })),
   ] })
   await router.push({ path: searchPath, query: options.query ?? {} })
   await router.isReady()
@@ -215,17 +215,18 @@ describe('asset search page', () => {
     expect(search).toHaveBeenLastCalledWith({ family: 'instance', q: '10.0.0.1', q_mode: 'text', page: 1, size: 10 })
   })
 
-  it('links rows through named detail routes; subnets show network_ref without a link', async () => {
+  it('links rows, subnets included, through named detail routes; subnets also show network_ref', async () => {
     const search = vi.fn((params: SearchParams) => Promise.resolve(response(params.family, [row(params.family, 9, params.family === 'subnet' ? { network_ref: 'projects/p/global/networks/shared' } : {})])))
     const { wrapper } = await setup({ query: { q: 'web' }, search })
-    const routes: Record<string, string> = { instance: 'assets.instances.detail', database: 'assets.databases.detail', vpc: 'assets.vpcs.detail', firewall: 'assets.firewalls.detail' }
+    const routes: Record<string, string> = { instance: 'assets.instances.detail', database: 'assets.databases.detail', vpc: 'assets.vpcs.detail', subnet: 'assets.subnets.detail', firewall: 'assets.firewalls.detail' }
     for (const [family, name] of Object.entries(routes)) {
       const link = wrapper.get(`[data-testid="group-${family}"] [data-row="gcp:${family}:9"] a`)
       // The link records this search (query and paging) for the detail's Back.
       expect(JSON.parse(link.attributes('data-to')!)).toEqual({ name, params: { id: `gcp:${family}:9` }, state: { assetsSearchFrom: '/assets/inventory/search?q=web' } })
     }
     const subnet = wrapper.get('[data-testid="group-subnet"] [data-row="gcp:subnet:9"]')
-    expect(subnet.find('a').exists()).toBe(false)
+    expect(subnet.findAll('a')).toHaveLength(1)
+    expect(subnet.get('a').text()).toBe('subnet-native-9')
     expect(subnet.text()).toContain('projects/p/global/networks/shared')
   })
 

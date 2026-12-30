@@ -1,5 +1,5 @@
 <template>
-  <a-card>
+  <a-card ref="card">
     <div class="filter-row u-mb-16">
       <!-- A round opened from the rounds page narrows the runs to its head
            and children until the chip is cleared. -->
@@ -20,6 +20,7 @@
       <a-button data-testid="reset-filters" @click="resetFilters">{{ t('common.reset') }}</a-button>
     </div>
     <a-alert v-if="errorMessage" type="error" :message="errorMessage" show-icon class="u-mb-16" />
+    <a-alert v-else-if="focusUnavailable" data-testid="focus-unavailable" type="info" :message="t('assets.changes.run_pruned')" show-icon class="u-mb-16" />
 
     <a-table
       :columns="columns"
@@ -27,13 +28,17 @@
       :loading="controller.loading.value"
       :pagination="false"
       row-key="id"
+      :custom-row="focusedRow"
       :scroll="{ x: 'max-content' }"
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'provider'">{{ providerLabel(record.provider) }}</template>
         <template v-else-if="column.key === 'account'">{{ record.cloud_account_name || record.cloud_account_id }}</template>
         <template v-else-if="column.key === 'location'">{{ locationLabel(record, t) }}</template>
-        <template v-else-if="column.key === 'started_at'">{{ formatTime(record.started_at) }}</template>
+        <template v-else-if="column.key === 'started_at'">
+          {{ formatTime(record.started_at) }}
+          <a-tag v-if="record.id === highlightedRun" color="blue" class="focused-tag">{{ t('assets.sync_runs.focused') }}</a-tag>
+        </template>
         <template v-else-if="column.key === 'finished_at'">{{ record.finished_at ? formatTime(record.finished_at) : '—' }}</template>
         <template v-else-if="column.key === 'duration'">{{ formatDuration(record) }}</template>
         <template v-else-if="column.key === 'resource_type'">{{ t(`assets.sync.resource_types.${record.resource_type}`) }}</template>
@@ -60,22 +65,22 @@
       :page-size="controller.pageSize.value"
       :total="total"
       show-size-changer
-      @change="onPageChange"
+      @change="changePage"
     />
   </a-card>
 </template>
 
 <script setup lang="ts">
-import { computed, inject, ref, watch } from 'vue'
+import { computed, inject, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import { CloseOutlined } from '@ant-design/icons-vue'
-import type { AssetsSyncApi, SyncRunListParams } from '@/api/assets/sync'
+import type { AssetsSyncApi, SyncRunListParams, SyncRunsPage } from '@/api/assets/sync'
 import type { AssetsAccountApi } from '@/api/assets/account'
 import { useI18n } from '@/hooks/useI18n'
 import { usePermission } from '@/hooks/usePermission'
 import { useAssetFilters } from '@/hooks/use-asset-filters'
-import { usePageState } from '@/hooks/usePageState'
+import { usePageState, useScrollClaim } from '@/hooks/usePageState'
 import type { LocationType, Provider, SyncRunResourceType, SyncRunState, SyncRunStatus, SyncRunSummary } from '@/types/assets'
 import { useListData, locationLabel } from '../components/use-asset-list'
 import { providerLabel, providerOptions } from '@/utils/cloud-provider'
@@ -108,25 +113,90 @@ function parseRoundId(value: unknown): number | undefined {
   return /^(0|[1-9]\d{0,15})$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : undefined
 }
 const roundId = computed(() => parseRoundId(route.query.round_id))
+// focus_run (a Run link from Changes or History) lives only in the URL, never
+// in sync-filters state. The view keeps its own copy so that dropping the
+// focus takes effect on the very next request, before the URL replacement
+// lands.
+function parseFocusRun(value: unknown): number | undefined {
+  const id = parseRoundId(value)
+  return id !== undefined && id > 0 ? id : undefined
+}
+const routeFocusRun = computed(() => parseFocusRun(route.query.focus_run))
+const focusRun = ref(routeFocusRun.value)
+const highlightedRun = ref<number>()
+const focusUnavailable = ref(false)
+const card = ref<{ $el?: Element } | null>(null)
+// The linked run's scroll takes precedence over the page's scroll restore.
+const claimScroll = useScrollClaim()
 function resetForRound() { controller.resetFilters(); filters.value = {} }
-if (roundId.value !== undefined) resetForRound()
+if (roundId.value !== undefined || focusRun.value !== undefined) resetForRound()
 const startedAfterInput = computed(() => filters.value.started_after ? dayjs(filters.value.started_after) : null)
 watch(filters, () => { controller.page.value = 1; controller.invalidateRequests() }, { deep: true, flush: 'sync' })
-const { items, total, errorMessage, reload, onPageChange } = useListData<SyncRunSummary>(controller, () => {
-  const params: SyncRunListParams = { ...filters.value, page: controller.page.value, size: controller.pageSize.value }
+// The focus the current request was built with.
+let requestedFocus: number | undefined
+const { items, total, errorMessage, reload, onPageChange } = useListData<SyncRunSummary, SyncRunsPage>(controller, () => {
+  requestedFocus = focusRun.value
+  highlightedRun.value = undefined
+  focusUnavailable.value = false
+  const params: SyncRunListParams = { ...filters.value, size: controller.pageSize.value }
+  // The server ignores page while focusing and answers with the run's page.
+  if (requestedFocus === undefined) params.page = controller.page.value
   const { provider, account_id } = controller.filters.value
   if (provider) params.provider = provider
   if (account_id !== undefined) params.account_id = account_id
   if (roundId.value !== undefined) params.round_id = roundId.value
+  if (requestedFocus !== undefined) params.focus_run = requestedFocus
   return api.listRuns(params)
+}, undefined, undefined, result => {
+  // Called only for the current request; a focus cleared since then is ignored.
+  if (requestedFocus === undefined || requestedFocus !== focusRun.value) return
+  if (Number.isSafeInteger(result.page) && result.page > 0) controller.page.value = result.page
+  if (result.focused) {
+    highlightedRun.value = requestedFocus
+    void nextTick(() => {
+      const target = card.value?.$el?.querySelector?.('[data-testid="focused-run"]')
+      if (!target) return
+      claimScroll()
+      target.scrollIntoView({ block: 'center' })
+    })
+  } else if (result.focused === false) {
+    focusUnavailable.value = true
+  }
 })
-watch(roundId, id => {
-  if (id !== undefined) resetForRound()
+function focusedRow(record: SyncRunSummary) {
+  return record.id === highlightedRun.value ? { 'data-testid': 'focused-run', class: 'focused-run', 'aria-current': 'true' } : {}
+}
+watch([roundId, routeFocusRun], ([id, focus], [previousId]) => {
+  const roundChanged = id !== previousId
+  // The view's own focus replacement: nothing else changed.
+  if (!roundChanged && focus === focusRun.value) return
+  focusRun.value = focus
+  // Another round is another list: it starts from its first page.
+  if (roundChanged) controller.page.value = 1
+  if ((roundChanged && id !== undefined) || focus !== undefined) resetForRound()
   void reload()
 })
+// dropFocus removes focus_run from the URL by replacement and supersedes any
+// focused request still in flight. Every round, filter, page or size change
+// calls it first.
+function dropFocus() {
+  highlightedRun.value = undefined
+  focusUnavailable.value = false
+  if (focusRun.value === undefined && route.query.focus_run === undefined) return
+  focusRun.value = undefined
+  controller.invalidateRequests()
+  const query = { ...route.query }
+  delete query.focus_run
+  void router.replace({ path: route.path, query })
+}
+function changePage(page: number, size: number) {
+  dropFocus()
+  onPageChange(page, size)
+}
 function clearRound() {
   const query = { ...route.query }
   delete query.round_id
+  delete query.focus_run
   void router.push({ path: route.path, query })
 }
 const locationOptions = computed(() => (['global', 'region', 'zone'] as const).map(value => ({ value, label: t(`assets.filters.location.${value}`) })))
@@ -151,18 +221,21 @@ const columns = computed(() => [
 function updateFilters(patch: Partial<SyncFilters>) {
   const next = { ...filters.value, ...patch }
   for (const key of Object.keys(next) as Array<keyof SyncFilters>) if (next[key] === undefined || next[key] === '') delete next[key]
+  dropFocus()
   filters.value = next
   void reload()
 }
 function resetScope() { const next = { ...filters.value }; delete next.location_type; delete next.location; filters.value = next }
 function resetFilters() {
+  dropFocus()
   controller.resetFilters()
   filters.value = {}
   void reload()
 }
-function onProviderChange(provider: Provider | undefined) { controller.setFilters({ provider }); resetScope(); void reload() }
+function onProviderChange(provider: Provider | undefined) { dropFocus(); controller.setFilters({ provider }); resetScope(); void reload() }
 function onAccountChange(value: number | string | null | undefined) {
   const id = value == null || value === '' ? undefined : Number(value)
+  dropFocus()
   controller.setFilters({ account_id: id !== undefined && Number.isSafeInteger(id) && id > 0 ? id : undefined })
   resetScope(); void reload()
 }
@@ -190,6 +263,8 @@ function formatDuration(run: SyncRunSummary) {
 <style scoped lang="scss">
 .filter-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .filter-row > :deep(.ant-select), .filter-row > :deep(.ant-input-affix-wrapper), .filter-row > :deep(.ant-input-number) { width: 180px; }
+.focused-tag { margin-inline-start: 8px; }
+:deep(.focused-run) > td { background: var(--ant-color-primary-bg); }
 .round-chip { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 0; }
 .round-chip-clear {
   display: inline-flex;

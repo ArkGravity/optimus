@@ -331,6 +331,21 @@ func (g Grants) AccountVisiblePredicate(col string) (string, []any) {
 	return idPredicate(col, all, ids)
 }
 
+// ReadAccountPredicate matches accounts covered by any read grant. Action
+// grants never count: an account action does not imply data read.
+func (g Grants) ReadAccountPredicate(col string) (string, []any) {
+	ids := map[uint64]struct{}{}
+	all := g.system
+	for _, r := range g.Read {
+		if r.AllAccounts {
+			all = true
+		} else if r.AccountID != 0 {
+			ids[r.AccountID] = struct{}{}
+		}
+	}
+	return idPredicate(col, all, ids)
+}
+
 // WholeAccountReadPredicate matches accounts covered by a single read grant
 // with all four families and no conditions.
 func (g Grants) WholeAccountReadPredicate(col string) (string, []any) {

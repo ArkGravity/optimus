@@ -39,6 +39,7 @@ import { makeAssetsScopeApi } from '@/api/assets/scope'
 import { makeUserGroupApi } from '@/api/user-group'
 import { makeDataPolicyApi } from '@/api/data-policy'
 import { makeAssetsResourceApi } from '@/api/assets/resource'
+import { makeAssetsHistoryApi } from '@/api/assets/history'
 import { makeAssetsSyncApi } from '@/api/assets/sync'
 import { makeAssetsSearchApi } from '@/api/assets/search'
 import { makeDockerHostApi } from '@/api/docker/host'
@@ -102,6 +103,7 @@ app.provide('appsApplicationApi', makeAppsApplicationApi(client))
 app.provide('appsReleaseApi', makeAppsReleaseApi(client))
 app.provide('assetsAccountApi', makeAssetsAccountApi(client))
 app.provide('assetsResourceApi', makeAssetsResourceApi(client))
+app.provide('assetsHistoryApi', makeAssetsHistoryApi(client))
 app.provide('assetsSyncApi', makeAssetsSyncApi(client))
 app.provide('assetsScopeApi', makeAssetsScopeApi(client))
 app.provide('assetsSearchApi', makeAssetsSearchApi(client))

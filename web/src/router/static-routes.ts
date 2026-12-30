@@ -150,12 +150,12 @@ export const staticRoutes: RouteRecordRaw[] = [
         component: () => import('@/views/assets/vpcs/Detail.vue'),
         meta: { permission: 'assets:resource:read' }
       },
-      ...(['instances', 'databases', 'firewalls'] as const).map(path => ({
+      ...(['instances', 'databases', 'firewalls', 'subnets'] as const).map(path => ({
         path: `assets/${path}/:id`,
         name: `assets.${path}.detail`,
         component: () => import('@/views/assets/components/AssetDetail.vue'),
         props: (route: RouteLocationNormalized) => ({
-          family: { instances: 'instance', databases: 'database', firewalls: 'firewall' }[path],
+          family: { instances: 'instance', databases: 'database', firewalls: 'firewall', subnets: 'subnet' }[path],
           assetKey: typeof route.params.id === 'string' ? route.params.id : undefined,
         }),
         meta: { permission: 'assets:resource:read' },

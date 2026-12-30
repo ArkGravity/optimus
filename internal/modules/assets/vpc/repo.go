@@ -115,11 +115,15 @@ func subnetResults(rows []query.Subnet, total int64, err error) ([]SubnetSummary
 	}
 	items := make([]SubnetSummary, len(rows))
 	for i, row := range rows {
-		items[i] = subnetFromProjection(row)
+		items[i] = SubnetFromProjection(row)
 	}
 	return items, total, nil
 }
-func subnetFromProjection(row query.Subnet) SubnetSummary {
+
+// SubnetFromProjection maps a subnet projection row to the API summary. It is
+// the one subnet mapper (nested and standalone lists, subnet detail), so the
+// identity redaction and tag evidence of the projection carry over unchanged.
+func SubnetFromProjection(row query.Subnet) SubnetSummary {
 	return SubnetSummary{
 		CloudAccountName: row.CloudAccountName,
 		AssetKey:         row.AssetKey,

@@ -13,6 +13,8 @@ export interface SyncRunListParams {
   started_after?: string
   // A visible planning head: the head and its child runs.
   round_id?: number
+  // A run to locate: the server returns the page holding it and ignores page.
+  focus_run?: number
   page?: number
   size?: number
 }
@@ -37,7 +39,9 @@ export interface SyncRoundListParams {
 }
 
 // List responses carry the as_of every derived state was computed at.
-export type SyncRunsPage = ListResponse<SyncRunSummary> & { as_of: string }
+// page is the page returned; focused is present only for a focus_run request:
+// true when the run is in items, false when it is unavailable and page 1 is returned.
+export type SyncRunsPage = ListResponse<SyncRunSummary> & { as_of: string; page: number; focused?: boolean }
 export type SyncRoundsPage = ListResponse<SyncRound> & { as_of: string }
 
 export function makeAssetsSyncApi(client: AxiosInstance) {

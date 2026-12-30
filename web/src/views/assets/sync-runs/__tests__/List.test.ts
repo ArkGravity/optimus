@@ -6,7 +6,8 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import List from '../Runs.vue'
 import { choose, ListTable, listStubs, pending, permission } from '../../components/__tests__/resource-list-contract'
 import enUS from '@/locales/en-US.json'
-import { pageStateKey } from '@/hooks/usePageState'
+import zhCN from '@/locales/zh-CN.json'
+import { pageScrollKey, pageStateKey, type PageScroll } from '@/hooks/usePageState'
 import type { PageState } from '@/stores/workspace'
 import type { SyncRunSummary } from '@/types/assets'
 vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string, args?: Record<string, unknown>) => args ? `${key}:${JSON.stringify(args)}` : key, te: (key: string) => key === 'error.43210' }) }))
@@ -20,10 +21,10 @@ describe('multi-cloud sync run inventory', () => {
   function makeRouter(): Router {
     return createRouter({ history: createMemoryHistory(), routes: [{ path: '/assets/sync/runs', component: { template: '<div />' } }] })
   }
-  function setup(load = vi.fn().mockResolvedValue({ items: [row], total: 200 }), options: { router?: Router; state?: PageState } = {}) {
+  function setup(load = vi.fn().mockResolvedValue({ items: [row], total: 200 }), options: { router?: Router; state?: PageState; scroll?: PageScroll } = {}) {
     const accountApi = { list: vi.fn().mockResolvedValue({ items: [{ id: 9, name: 'account-nine' }], total: 1 }) }
     const router = options.router ?? makeRouter()
-    const wrapper = mount(List, { attachTo: document.body, global: { plugins: [router], provide: { assetsSyncApi: { listRuns: load }, assetsAccountApi: accountApi, ...(options.state ? { [pageStateKey as symbol]: options.state } : {}) }, components: { AInput: Input, AInputNumber: InputNumber, ASelect: Select, APagination: Pagination }, stubs: { ...listStubs, 'a-date-picker': datePicker, 'a-tooltip': { props: ['title'], template: '<span class="tooltip" :data-title="title"><slot/></span>' } } } })
+    const wrapper = mount(List, { attachTo: document.body, global: { plugins: [router], provide: { assetsSyncApi: { listRuns: load }, assetsAccountApi: accountApi, ...(options.state ? { [pageStateKey as symbol]: options.state } : {}), ...(options.scroll ? { [pageScrollKey as symbol]: options.scroll } : {}) }, components: { AInput: Input, AInputNumber: InputNumber, ASelect: Select, APagination: Pagination }, stubs: { ...listStubs, 'a-date-picker': datePicker, 'a-tooltip': { props: ['title'], template: '<span class="tooltip" :data-title="title"><slot/></span>' } } } })
     mounted.push(wrapper); return { wrapper, load, accountApi, router }
   }
   it('renders provider, truthful global scope, deleted-account numeric fallback, statuses and fixed error codes', async () => {
@@ -149,6 +150,131 @@ describe('multi-cloud sync run inventory', () => {
       await flushPromises()
       expect(wrapper.find('[data-testid="round-chip"]').exists()).toBe(false)
       expect(load).toHaveBeenLastCalledWith({ page: 3, size: 20, status: 'failed' })
+    })
+  })
+
+  describe('focus_run from the URL', () => {
+    type Page = { items: SyncRunSummary[]; total: number; as_of: string; page: number; focused?: boolean }
+    const children = (ids: number[]) => ids.map(id => ({ ...row, id, parent_run_id: 990 }))
+    const focused = (ids: number[], page = 2): Page => ({ items: children(ids), total: 60, as_of: '2026-07-15T12:00:00Z', page, focused: true })
+    let scrolled: Element[] = []
+    beforeEach(() => {
+      scrolled = []
+      Element.prototype.scrollIntoView = vi.fn(function (this: Element) { scrolled.push(this) })
+    })
+    afterEach(() => { delete (Element.prototype as Partial<Element>).scrollIntoView })
+    async function open(query: string, load: ReturnType<typeof vi.fn>, state?: PageState, scroll?: PageScroll) {
+      const router = makeRouter()
+      await router.push(`/assets/sync/runs?${query}`); await router.isReady()
+      const result = setup(load, { router, state, scroll })
+      await flushPromises()
+      return result
+    }
+    function activePage(wrapper: VueWrapper) { return wrapper.get('.ant-pagination-item-active').text() }
+    it('sends round and focus, moves to the returned page, then highlights and scrolls to the run', async () => {
+      const { wrapper, load } = await open('round_id=990&focus_run=991', vi.fn().mockResolvedValue(focused([989, 991, 993])))
+      expect(load).toHaveBeenCalledTimes(1)
+      expect(load).toHaveBeenLastCalledWith({ size: 20, round_id: 990, focus_run: 991 })
+      expect(activePage(wrapper)).toBe('2')
+      const highlighted = wrapper.findAll('[data-testid="focused-run"]')
+      expect(highlighted).toHaveLength(1)
+      const target = wrapper.get('[data-testid="focused-run"]')
+      expect(target.attributes('data-row')).toBe('991')
+      expect(target.text()).toContain('assets.sync_runs.focused')
+      expect(enUS.assets.sync_runs.focused).toBe('Linked run')
+      expect(zhCN.assets.sync_runs.focused).toBe('关联的运行记录')
+      expect(scrolled).toEqual([target.element])
+    })
+    it('claims the page scroll before scrolling to the run, so restoration cannot undo it', async () => {
+      const order: string[] = []
+      Element.prototype.scrollIntoView = vi.fn(() => { order.push('scroll') })
+      const claim = vi.fn(() => { order.push('claim') })
+      await open('round_id=990&focus_run=991', vi.fn().mockResolvedValue(focused([989, 991, 993])), undefined, { claim })
+      expect(order).toEqual(['claim', 'scroll'])
+    })
+    it('shows the unavailable notice on page 1 when the run is not focused', async () => {
+      const { wrapper } = await open('round_id=990&focus_run=991', vi.fn().mockResolvedValue({ items: children([989]), total: 1, as_of: '2026-07-15T12:00:00Z', page: 1, focused: false }))
+      expect(activePage(wrapper)).toBe('1')
+      expect(wrapper.find('[data-testid="focused-run"]').exists()).toBe(false)
+      expect(wrapper.get('[data-testid="focus-unavailable"]').text()).toBe('assets.changes.run_pruned')
+      expect(enUS.assets.changes.run_pruned).toBe('This run is not available')
+      expect(zhCN.assets.changes.run_pruned).toBe('该运行记录不可用')
+      expect(scrolled).toEqual([])
+    })
+    it('drops focus_run on a round chip change', async () => {
+      const { wrapper, load, router } = await open('round_id=990&focus_run=991', vi.fn().mockResolvedValue(focused([991])))
+      await wrapper.get('[data-testid="round-chip-clear"]').trigger('click'); await flushPromises()
+      expect(router.currentRoute.value.query).toEqual({})
+      expect(load).toHaveBeenLastCalledWith({ page: 1, size: 20 })
+      expect(wrapper.find('[data-testid="focused-run"]').exists()).toBe(false)
+    })
+    it('drops focus_run by replacement on a filter change', async () => {
+      const { wrapper, load, router } = await open('round_id=990&focus_run=991', vi.fn().mockResolvedValue(focused([991])))
+      const replace = vi.spyOn(router, 'replace')
+      await choose(wrapper, 'status', 'assets.sync.run_status.failed'); await flushPromises()
+      expect(replace).toHaveBeenCalled()
+      expect(router.currentRoute.value.query).toEqual({ round_id: '990' })
+      expect(load).toHaveBeenCalledTimes(2)
+      expect(load).toHaveBeenLastCalledWith({ page: 1, size: 20, status: 'failed', round_id: 990 })
+      expect(wrapper.find('[data-testid="focused-run"]').exists()).toBe(false)
+    })
+    it('drops focus_run by replacement on a page change', async () => {
+      const { wrapper, load, router } = await open('round_id=990&focus_run=991', vi.fn().mockResolvedValue(focused([991])))
+      const replace = vi.spyOn(router, 'replace')
+      await wrapper.get('.ant-pagination-item-3').trigger('click'); await flushPromises()
+      expect(replace).toHaveBeenCalled()
+      expect(router.currentRoute.value.query).toEqual({ round_id: '990' })
+      expect(load).toHaveBeenCalledTimes(2)
+      expect(load).toHaveBeenLastCalledWith({ page: 3, size: 20, round_id: 990 })
+      expect(wrapper.find('[data-testid="focused-run"]').exists()).toBe(false)
+    })
+    it('drops focus_run by replacement on a size change', async () => {
+      const { wrapper, load, router } = await open('round_id=990&focus_run=991', vi.fn().mockResolvedValue(focused([991])))
+      const replace = vi.spyOn(router, 'replace')
+      await wrapper.get('.ant-pagination-options .ant-select-selector').trigger('mousedown'); await flushPromises()
+      const option = [...document.body.querySelectorAll<HTMLElement>('.ant-select-item-option')].find(node => node.textContent?.includes('50'))
+      option!.click(); await flushPromises()
+      expect(replace).toHaveBeenCalled()
+      expect(router.currentRoute.value.query).toEqual({ round_id: '990' })
+      expect(load).toHaveBeenCalledTimes(2)
+      expect(load).toHaveBeenLastCalledWith({ page: 1, size: 50, round_id: 990 })
+    })
+    it('ignores a late focused response that arrives after focus_run was cleared', async () => {
+      const late = pending<Page>()
+      const { wrapper, router } = await open('round_id=990&focus_run=991', vi.fn().mockReturnValueOnce(late.promise).mockResolvedValue({ items: children([989, 991]), total: 60, as_of: '2026-07-15T12:00:00Z', page: 1 }))
+      await choose(wrapper, 'status', 'assets.sync.run_status.failed'); await flushPromises()
+      expect(router.currentRoute.value.query).toEqual({ round_id: '990' })
+      late.resolve(focused([991], 2)); await flushPromises()
+      expect(activePage(wrapper)).toBe('1')
+      expect(wrapper.findAll('[data-row]').map(node => node.attributes('data-row'))).toEqual(['989', '991'])
+      expect(wrapper.find('[data-testid="focused-run"]').exists()).toBe(false)
+      expect(scrolled).toEqual([])
+    })
+    it('reloads and highlights a different child of the same round on Back', async () => {
+      const load = vi.fn().mockImplementation((params: { focus_run?: number }) => Promise.resolve(params.focus_run === 995 ? focused([993, 995], 1) : focused([991])))
+      const router = makeRouter()
+      await router.push('/assets/sync/runs?round_id=990&focus_run=995'); await router.push('/assets/sync/runs?round_id=990&focus_run=991'); await router.isReady()
+      const { wrapper } = setup(load, { router })
+      await flushPromises()
+      expect(wrapper.get('[data-testid="focused-run"]').attributes('data-row')).toBe('991')
+      router.back(); await flushPromises(); await new Promise(resolve => setTimeout(resolve, 0)); await flushPromises()
+      expect(router.currentRoute.value.query).toEqual({ round_id: '990', focus_run: '995' })
+      expect(load).toHaveBeenCalledTimes(2)
+      expect(load).toHaveBeenLastCalledWith({ size: 20, round_id: 990, focus_run: 995 })
+      expect(activePage(wrapper)).toBe('1')
+      expect(wrapper.get('[data-testid="focused-run"]').attributes('data-row')).toBe('995')
+    })
+    it('never retains focus_run in the sync-filters page state', async () => {
+      const state: PageState = { values: { 'sync-filters.filters': { status: 'failed' } }, scrollTop: 0, scrollLeft: 0 }
+      const { wrapper } = await open('round_id=990&focus_run=991', vi.fn().mockResolvedValue(focused([991])), state)
+      expect(state.values['sync-filters.filters']).toEqual({})
+      await choose(wrapper, 'resource-type', 'assets.sync.resource_types.subnet'); await flushPromises()
+      expect(state.values['sync-filters.filters']).toEqual({ resource_type: 'subnet' })
+      expect(JSON.stringify(state.values)).not.toContain('focus')
+    })
+    it('never sends a malformed focus_run', async () => {
+      const { load } = await open('round_id=990&focus_run=abc', vi.fn().mockResolvedValue(focused([991], 1)))
+      expect(load).toHaveBeenLastCalledWith({ page: 1, size: 20, round_id: 990 })
     })
   })
 })

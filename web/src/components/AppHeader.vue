@@ -1,5 +1,5 @@
 <template>
-  <div class="app-header">
+  <div ref="root" class="app-header" :class="{ 'is-compact': compaction.compactTools }">
     <!-- In the asset workspaces a single readable section needs no switcher
          and the page name stands in; Kubernetes and Docker keep one tab. -->
     <nav v-if="group && available.length > minTabs" ref="tabsNav" class="section-tabs" :aria-label="t(group.label)">
@@ -45,7 +45,7 @@
         </label>
       </div>
       <span v-if="version" class="version" :title="$t('common.version')">{{ version }}</span>
-      <a class="header-link" :href="DOCS_URL" target="_blank" rel="noopener noreferrer">
+      <a class="header-link" :href="DOCS_URL" target="_blank" rel="noopener noreferrer" :title="$t('common.docs')">
         <ReadOutlined />
         <span class="header-link-text">{{ $t('common.docs') }}</span>
       </a>
@@ -64,7 +64,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { GithubOutlined, ReadOutlined, SearchOutlined } from '@ant-design/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from '@/hooks/useI18n'
@@ -72,8 +72,9 @@ import { useActiveMenu } from '@/hooks/useActiveMenu'
 import { useSectionNav } from '@/hooks/useSectionNav'
 import { useAppVersion } from '@/hooks/useAppVersion'
 import { DOCS_URL, ISSUES_URL } from '@/theme/brand'
+import { headerCompaction, revealDelta } from './header-layout'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const route = useRoute()
 const { trail } = useActiveMenu()
 const version = useAppVersion()
@@ -88,10 +89,24 @@ const NARROW_WIDTH = 768
 const searchText = ref('')
 const searchOpen = ref(false)
 const searchInput = ref<HTMLInputElement>()
-const narrow = ref(window.innerWidth < NARROW_WIDTH)
-function onResize() { narrow.value = window.innerWidth < NARROW_WIDTH }
+const narrowWindow = ref(window.innerWidth < NARROW_WIDTH)
+function onResize() { narrowWindow.value = window.innerWidth < NARROW_WIDTH }
 window.addEventListener('resize', onResize)
 onBeforeUnmount(() => window.removeEventListener('resize', onResize))
+
+// The header's own content width (the sidebar takes the rest) decides how
+// far the tools give way, so at least the active section tab stays usable.
+const root = ref<HTMLElement>()
+const headerWidth = ref<number>()
+let observer: ResizeObserver | undefined
+onMounted(() => {
+  if (typeof ResizeObserver === 'undefined' || !root.value) return
+  observer = new ResizeObserver(entries => { headerWidth.value = entries[0]?.contentRect.width })
+  observer.observe(root.value)
+})
+onBeforeUnmount(() => observer?.disconnect())
+const compaction = computed(() => headerCompaction(headerWidth.value))
+const narrow = computed(() => narrowWindow.value || compaction.value.collapseSearch)
 
 async function openSearch() {
   searchOpen.value = true
@@ -118,11 +133,42 @@ function submitSearch() {
   void router.push({ path: '/assets/inventory/search', query: { q } })
 }
 
-// On narrow screens the tab row scrolls; keep the active tab in view.
-watch([active, tabsNav], async () => {
+// On narrow screens the tab row scrolls with a hidden scrollbar, so the
+// active tab must stay in view whenever the layout changes: the strip's own
+// width (sidebar, window, tools), the labels (language) or the tools
+// (compaction, search expansion), and on every section change. The check
+// runs once per frame after layout settles and moves only the strip, by the
+// minimum delta; manual scrolling triggers nothing, so it is never undone.
+let revealFrame: number | undefined
+function revealActive() {
+  revealFrame = undefined
+  const nav = tabsNav.value
+  const link = nav?.querySelector<HTMLElement>('.is-active')
+  if (!nav || !link) return
+  const delta = revealDelta(nav.getBoundingClientRect(), link.getBoundingClientRect())
+  if (delta !== 0) nav.scrollLeft += delta
+}
+function scheduleReveal() {
+  if (revealFrame !== undefined) return
+  revealFrame = requestAnimationFrame(revealActive)
+}
+let stripObserver: ResizeObserver | undefined
+watch(tabsNav, nav => {
+  stripObserver?.disconnect()
+  stripObserver = undefined
+  if (nav && typeof ResizeObserver !== 'undefined') {
+    stripObserver = new ResizeObserver(scheduleReveal)
+    stripObserver.observe(nav)
+  }
+})
+watch([active, tabsNav, locale, available, compaction, narrow, searchOpen], async () => {
   await nextTick()
-  tabsNav.value?.querySelector<HTMLElement>('.is-active')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-}, { immediate: true })
+  scheduleReveal()
+}, { immediate: true, deep: true })
+onBeforeUnmount(() => {
+  stripObserver?.disconnect()
+  if (revealFrame !== undefined) cancelAnimationFrame(revealFrame)
+})
 
 // Pages without sections show their menu entry's name; detail pages resolve
 // to the closest menu entry, and pages outside the menu use known titles.
@@ -283,6 +329,12 @@ const title = computed(() => {
   }
 }
 
+.is-compact {
+  .header-link-text,
+  .version {
+    display: none;
+  }
+}
 @media (max-width: 768px) {
   .header-link-text,
   .version {

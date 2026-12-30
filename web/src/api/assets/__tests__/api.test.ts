@@ -6,6 +6,7 @@ import { makeAssetsResourceApi } from '../resource'
 import { makeAssetsScopeApi } from '../scope'
 import { makeAssetsSyncApi } from '../sync'
 import { makeAssetsSearchApi } from '../search'
+import { makeAssetsHistoryApi } from '../history'
 import { canViewSyncHistory, type CloudAccountSummary } from '@/types/assets'
 
 function envelope<T>(data: T) {
@@ -185,5 +186,31 @@ describe('account sync history flag', () => {
     const full = { id: 2, name: 'b', provider: 'gcp', limited: false, can_sync: false, can_manage: false, can_view_sync_history: true } as CloudAccountSummary
     expect(canViewSyncHistory(full)).toBe(true)
     expect(canViewSyncHistory({ ...full, can_view_sync_history: false } as CloudAccountSummary)).toBe(false)
+  })
+
+  it('omits empty history parameters and encodes timeline keys', async () => {
+    const { methods, client } = makeClient()
+    methods.get.mockResolvedValue(envelope({ items: [] }))
+    const api = makeAssetsHistoryApi(client)
+    await api.listChanges({ since: '2026-12-23T00:00:00Z', until: '', provider: undefined, account_id: '9223372036854775807', family: 'instance', kind: 'updated,first_seen', region: '', field: 'status', cursor: undefined, direction: 'older', size: 50 })
+    expect(methods.get).toHaveBeenLastCalledWith('/assets/changes', { params: { since: '2026-12-23T00:00:00Z', account_id: '9223372036854775807', family: 'instance', kind: 'updated,first_seen', field: 'status', direction: 'older', size: 50 } })
+    await api.listChanges({})
+    expect(methods.get).toHaveBeenLastCalledWith('/assets/changes', { params: {} })
+    await api.getTimeline('subnets', 'gcp:subnet:9007199254740993', { cursor: 'MTIz', direction: 'newer', size: 20 })
+    expect(methods.get).toHaveBeenLastCalledWith('/assets/subnets/gcp%3Asubnet%3A9007199254740993/changes', { params: { cursor: 'MTIz', direction: 'newer', size: 20 } })
+    await api.getTimeline('instances', 42)
+    expect(methods.get).toHaveBeenLastCalledWith('/assets/instances/42/changes', { params: {} })
+  })
+
+  it('reads the standalone subnet list and detail', async () => {
+    const { methods, client } = makeClient()
+    methods.get.mockResolvedValue(envelope({}))
+    const api = makeAssetsResourceApi(client)
+    await api.getSubnet('aws:subnet:4')
+    expect(methods.get).toHaveBeenLastCalledWith('/assets/subnets/aws%3Asubnet%3A4')
+    await api.getSubnet('aws:subnet:4', { include_deleted: true })
+    expect(methods.get).toHaveBeenLastCalledWith('/assets/subnets/aws%3Asubnet%3A4', { params: { include_deleted: true } })
+    await api.listStandaloneSubnets({ provider: 'aws', account_id: 7, tag_key: 'env', tag_op: 'exists', page: 2, size: 50 })
+    expect(methods.get).toHaveBeenLastCalledWith('/assets/subnets', { params: { provider: 'aws', account_id: 7, tag_key: 'env', tag_op: 'exists', page: 2, size: 50 } })
   })
 })

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
 	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
@@ -98,4 +99,42 @@ func (r *Repo) FindSubnet(ctx context.Context, g scope.Grants, key string, inclu
 	}
 	item, err := subnetFrom(*row)
 	return &item, err
+}
+
+// FindSubnetParent returns the key of the live, network-readable parent VPC
+// of s, matched by its full identity: a non-empty reference, the same
+// provider and live account, and AWS vpc_id + region, Aliyun native_ref +
+// region or the GCP exact global native_ref. A deleted subnet is matched
+// against live parents too. ok is false for every other case (hidden,
+// absent, deleted, another region or account, a Shared VPC host network,
+// a blank AWS or Aliyun region): callers render one unavailable state.
+func (r *Repo) FindSubnetParent(ctx context.Context, g scope.Grants, s Subnet) (key string, ok bool, err error) {
+	if s.NetworkRef == "" || s.CloudAccountID == 0 {
+		return "", false, nil
+	}
+	if _, known := vpcSources[s.Provider]; !known {
+		return "", false, nil
+	}
+	f := Filter{Provider: s.Provider, AccountID: s.CloudAccountID}
+	if s.Provider != "gcp" {
+		// GCP networks are global; AWS and Aliyun parents share the region.
+		// A regionless regional snapshot is malformed: an empty region would
+		// drop the region filter, so it never names a parent.
+		if s.Region == "" {
+			return "", false, nil
+		}
+		f.Region = s.Region
+	}
+	where, args, scoped := scopedWhere(g, scope.FamilyNetwork, f, "facts->>'network_ref' = ?", []any{s.NetworkRef})
+	if !scoped {
+		return "", false, nil
+	}
+	var ids []uint64
+	err = r.db.WithContext(ctx).
+		Raw("SELECT id FROM ("+union(vpcSources, s.Provider)+") assets WHERE "+where+" ORDER BY "+stableOrder+" LIMIT 1", args...).
+		Scan(&ids).Error
+	if err != nil || len(ids) == 0 {
+		return "", false, err
+	}
+	return resource.AssetKey{Provider: s.Provider, Family: "vpc", ID: ids[0]}.String(), true, nil
 }

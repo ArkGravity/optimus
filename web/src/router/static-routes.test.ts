@@ -58,6 +58,14 @@ describe('static asset routes', () => {
     expect(route.meta.permissionsAny).toEqual(['assets:resource:read'])
     expect(route.meta.assetsSection).toBe('search')
   })
+  it('gates the inventory changes section with resource read and keeps the vpcs landing', () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })
+    const route = router.resolve('/assets/inventory/changes')
+    expect(route.name).toBe('assets.inventory.changes')
+    expect(route.meta.permissionsAny).toEqual(['assets:resource:read'])
+    expect(route.meta.assetsSection).toBe('changes')
+    expect(router.resolve('/assets/inventory/vpcs').meta.assetsSection).toBe('vpcs')
+  })
   it('resolves encoded server keys and legacy numeric IDs under each resource menu', () => {
     const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })
     for (const [path, family] of [['instances', 'instance'], ['vpcs', 'vpc'], ['databases', 'database'], ['firewalls', 'firewall']]) {
@@ -73,6 +81,19 @@ describe('static asset routes', () => {
           if (typeof props === 'function') expect(props({ ...route, name: route.name ?? undefined })).toEqual({ family, assetKey: key })
         }
       }
+    }
+  })
+
+  it('resolves the subnet detail to the shared asset detail with resource read', () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })
+    for (const key of ['aws:subnet:5', '5']) {
+      const route = router.resolve(`/assets/subnets/${key}`)
+      expect(route.name).toBe('assets.subnets.detail')
+      expect(route.meta.permission).toBe('assets:resource:read')
+      expect(route.meta.menuName).toBeUndefined()
+      const props = route.matched.at(-1)?.props.default
+      expect(typeof props).toBe('function')
+      if (typeof props === 'function') expect(props({ ...route, name: route.name ?? undefined })).toEqual({ family: 'subnet', assetKey: key })
     }
   })
 

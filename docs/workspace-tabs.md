@@ -6,7 +6,10 @@ Only one page is mounted at a time. There is no close-tab or empty-workspace flo
 
 Safe filter, pagination and scroll controls remain in memory per route. They
 are cleared on logout or changes to permissions/menus; a reload starts a fresh
-workspace. Pages fetch current data on each visit. API responses, form drafts,
+workspace. The saved scroll offset is re-applied while a visit's content
+grows, until the user interacts or the page claims the scroll for an
+explicit target (`useScrollClaim`, used by the Sync Runs focused run), which
+then wins over the restore. Pages fetch current data on each visit. API responses, form drafts,
 credentials, Secret data and active streams are never saved in page state.
 Installation, upgrade and profile forms retain their unsaved-change guards.
 
@@ -54,8 +57,9 @@ Docker HTTP APIs are under `/api/v1/docker`.
 Assets / 资产管理 has two built-in sidebar children:
 
 - Inventory / 资产清单: `/assets/inventory`, with permission-filtered header tabs for
-  VPCs, Firewalls, Instances, Databases and Search, each needing
-  `assets:resource:read` (also the seeded menu code). Each section has a
+  VPCs, Firewalls, Instances, Databases, Search and Changes, each needing
+  `assets:resource:read` (also the seeded menu code); VPCs stays the
+  default section. Each section has a
   direct URL under `/assets/inventory/<section>`. Lists stay cross-account and
   keep the existing provider and account filters.
 - Sync Center / 同步中心: `/assets/sync`, with sections Cloud Accounts
@@ -92,10 +96,51 @@ Assets / 资产管理 has two built-in sidebar children:
   reported once above the groups. A group whose total shrinks below its URL
   page is moved (URL replace) to its last valid page and re-requested. Rows
   link to the named detail routes and record the search location in the
-  history entry's state, so the detail's in-page Back returns to that search
-  (only an internal `/assets/inventory/search` location is honoured; a
-  detail opened any other way returns to its family list). Subnets show
-  their network reference without a link. The header search box opens this section.
+  history entry's state (`assetsSearchFrom`), so the detail's in-page Back
+  returns to that search (only an internal `/assets/inventory/search` or
+  `/assets/inventory/changes` location is honoured; a detail opened any
+  other way returns to its family list). Subnet rows link to the subnet
+  detail like the other families and keep their network reference column.
+  The header search box opens this section.
+- Changes (`/assets/inventory/changes`, `assets:resource:read`) is appended
+  after Search. All of its state lives in the URL, not in page state: the
+  window (`since`, `until`), `provider`, `account_id`, `family`, `kind`
+  (canonical order), `source`, `region`, `field`, `size`, and the paging
+  `cursor` and `direction`. Empty values are never written or sent. The
+  range picker always shows the frozen bounds themselves (never a preset
+  label inferred from their span, so a historical or bookmarked window is
+  not presented as a recent one) and edits them as a custom range; a custom
+  range over 31 days or with the end not after the start shows an error and
+  sends nothing. The last 24 hours, 7 days and 31 days buttons are actions:
+  each click, including the one that produced the current window, counts
+  back from the server clock (the last `as_of` plus the elapsed client time)
+  and drops both cursor fields. The
+  window is frozen: when a current response echoes bounds that differ from
+  the URL (missing, preset or non-canonical), the URL is **replaced** once
+  with the server's strings, without a second request, so reload, Back and
+  a later visit re-request the same absolute window and never re-resolve a
+  preset. Filter, window and size changes replace the URL and drop both
+  cursor fields (a family change also drops `field`); Older and Newer push
+  the returned cursor and direction, so Back walks the pages. A cursor page
+  also offers First page, which pushes the same filters and frozen window
+  without the cursor fields; an empty cursor page says only that this page
+  has no entries (retention may have pruned what it continued from), never
+  that the window matches nothing, so a stale bookmark always has a way
+  back. There is no total. One generation token drops late responses. The UI never offers
+  `account_deleted` or `account_delete`; `field` is enabled only for a
+  family with Projection v1 fields. Account readers pick the account from
+  a selector, a resource-only reader types an account ID and no accounts
+  request is sent. The typed ID is raw text (numeric input mode) committed on
+  Enter or blur and stays a decimal string from the input to the URL and
+  the request (1 to 9223372036854775807, never rounded or coerced); any
+  other text, such as `0`, `-2` or `7.6`, shows an error and leaves the
+  filter unchanged. The selector's options carry string IDs, so a
+  bookmarked ID that matches no option is shown verbatim and a rounded
+  numeric value is refused. Asset cells link to the family detail with the list's
+  location in `assetsSearchFrom`, so the detail's Back returns to the same
+  window, filters and page; deleted assets keep the link and a "Deleted"
+  tag. The Run cell (only when the row carries `sync`) links to
+  `/assets/sync/runs?round_id=<round>&focus_run=<run>`.
 - Sync Rounds (`/assets/sync/rounds`) keeps all of its state in the URL:
   `account_id`, `provider`, `state`, `latest=true`, non-default `page` and
   `size`, and `round=<id>` for the open round drawer. Filter changes return to
@@ -109,7 +154,17 @@ Assets / 资产管理 has two built-in sidebar children:
   in-memory filters, except that a `round_id` in the URL resets the restored
   filters and page to their defaults and shows a removable "Round #id" chip;
   the round combines with later filters, and clearing the chip removes
-  `round_id` from the URL (Back and reload restore it). The status column
+  `round_id` from the URL (Back and reload restore it) and returns to page
+  one. A `focus_run` in the URL (from a change row's Run link) resets the
+  restored filters and page the same way and requests the run's page; the
+  focused run is highlighted with a "Linked run" tag and scrolled into view
+  (on initial load, reload and Back alike; the focus wins over the page's
+  scroll restore),
+  and a run the server cannot focus (purged, out of scope, filtered out or
+  in another round) shows "This run is not available" on page one.
+  `focus_run` is never retained in page state. Any filter, reset, page or
+  size change drops it (URL replace) and discards a late focused response;
+  clearing the round chip drops it too. The status column
   shows the derived `state`, so an expired or reaped run reads "Interrupted";
   the status filter still matches the stored status. Health (`?view=health`) keeps its account, provider,
   resource type, state and paging filters in the URL, so the Cloud Accounts
@@ -117,8 +172,26 @@ Assets / 资产管理 has two built-in sidebar children:
   Switching views drops the other view's URL filters.
 
 Detail URLs stay at `/assets/vpcs/:id`, `/assets/instances/:id`,
-`/assets/databases/:id` and `/assets/firewalls/:id`. Opening one keeps the
-Inventory menu selected. Legacy list URLs `/assets/vpcs`, `/assets/firewalls`,
+`/assets/databases/:id` and `/assets/firewalls/:id`; subnets have
+`/assets/subnets/:id`, which keeps the VPCs tab highlighted. Opening one keeps the
+Inventory menu selected. Each detail has Details and History tabs once the
+detail has loaded. History is `?tab=history`, written by replace (other
+query keys and the `assetsSearchFrom` return path are kept, so the tab
+adds no history entry), and a reload opens it directly. The timeline loads
+only while History is active and starts at its first page on every
+activation and whenever the asset, the signed-in user, `assets:resource:read`
+or `assets:sync:read` changes: the visible page and its cursors are cleared
+at once and earlier responses are dropped (without a signed-in user, as
+during sign-out, nothing is requested), and coverage lines and Run links
+render only while `assets:sync:read` is held. Older and Newer **replace** the visible page with exactly one
+server page (a deliberate reading of the spec's paging labels: no appended
+or duplicated rows); the paging position is not kept in the URL. A failed
+Older, Newer or First page keeps the visible page and its cursors and shows the error
+only when the failure is retryable (network, server-side or rate-limited),
+so the step can be retried; a definitive answer (hidden and absent alike as
+`40401`, or a denial such as `40302`) clears the page, its facts, Run links
+and cursors. A cursor page also offers First page, and an
+empty cursor page names only that page, never the whole history. Legacy list URLs `/assets/vpcs`, `/assets/firewalls`,
 `/assets/instances`, `/assets/databases` and `/assets/security-groups` check the
 same permissions as the section they open, then replace the address with the
 matching inventory section and keep the query and hash. The moved sections

@@ -30,6 +30,12 @@ func NewRepo(db *gorm.DB) *Repo { return &Repo{db: db} }
 // as as_of without any data query. Otherwise the count and the page are read
 // in one read-only REPEATABLE READ transaction with one bound as_of, so the
 // total matches the page and every derived state uses the same instant.
+//
+// Both paths return the requested page with Focused unset. A requested focus
+// replaces it: the focused run's page with Focused true, or page 1 with
+// Focused false when the run is not in the scoped, filtered list (purged,
+// out of scope, filtered out, in another round). The early return never
+// finds the run, so it answers page 1 and false without any run SQL.
 func (r *Repo) List(ctx context.Context, g scope.Grants, filter ListFilter) (*ListPage, error) {
 	readable, readableArgs := g.WholeAccountReadPredicate("r.cloud_account_id")
 	if readable == "FALSE" {
@@ -37,12 +43,16 @@ func (r *Repo) List(ctx context.Context, g scope.Grants, filter ListFilter) (*Li
 		if err != nil {
 			return nil, err
 		}
-		return &ListPage{Items: []Summary{}, AsOf: now}, nil
+		page := &ListPage{Items: []Summary{}, AsOf: now, Page: filter.Page}
+		if filter.HasFocus {
+			page.Page, page.Focused = 1, new(bool)
+		}
+		return page, nil
 	}
-	page := &ListPage{Items: []Summary{}}
+	var page *ListPage
 	asOf, err := r.readTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
 		var err error
-		page.Items, page.Total, err = r.list(tx, readable, readableArgs, filter, atValue(asOf))
+		page, err = r.list(tx, readable, readableArgs, filter, atValue(asOf))
 		return err
 	})
 	if err != nil {
@@ -52,7 +62,9 @@ func (r *Repo) List(ctx context.Context, g scope.Grants, filter ListFilter) (*Li
 	return page, nil
 }
 
-func (r *Repo) list(db *gorm.DB, readable string, readableArgs []any, filter ListFilter, at sqlAt) ([]Summary, int64, error) {
+// listBase is the scoped, filtered relation every list statement starts
+// from; each call builds a fresh statement on db.
+func listBase(db *gorm.DB, readable string, readableArgs []any, filter ListFilter) *gorm.DB {
 	query := db.Table("assets_sync_runs AS r").
 		Joins("JOIN cloud_accounts ON cloud_accounts.id = r.cloud_account_id AND cloud_accounts.deleted_at IS NULL").
 		Where(readable, readableArgs...)
@@ -84,29 +96,60 @@ func (r *Repo) list(db *gorm.DB, readable string, readableArgs []any, filter Lis
   SELECT 1 FROM assets_sync_runs h WHERE h.id = ? AND h.resource_type = 'planning'
     AND h.parent_run_id IS NULL AND h.cloud_account_id = r.cloud_account_id)`, filter.RoundID, filter.RoundID, filter.RoundID)
 	}
+	return query
+}
 
-	var total int64
-	if err := query.Count(&total).Error; err != nil {
-		return nil, 0, err
+// focusTarget is the display-order key of a focused run.
+type focusTarget struct {
+	StartedAt time.Time `gorm:"column:started_at"`
+	ID        uint64    `gorm:"column:id"`
+}
+
+// list reads the total, the focus position when requested, and the page, as
+// independent statements over listBase inside the caller's transaction.
+// Display order is started_at DESC, id DESC, so the rows ahead of a run are
+// those with a greater (started_at, id).
+func (r *Repo) list(db *gorm.DB, readable string, readableArgs []any, filter ListFilter, at sqlAt) (*ListPage, error) {
+	base := func() *gorm.DB { return listBase(db, readable, readableArgs, filter) }
+	page := &ListPage{Items: []Summary{}, Page: filter.Page}
+
+	if err := base().Count(&page.Total).Error; err != nil {
+		return nil, err
+	}
+
+	if filter.HasFocus {
+		var targets []focusTarget
+		if err := base().Select("r.started_at, r.id").Where("r.id = ?", filter.FocusRun).Limit(1).Scan(&targets).Error; err != nil {
+			return nil, err
+		}
+		found := len(targets) == 1
+		page.Page, page.Focused = 1, &found
+		if found {
+			var ahead int64
+			if err := base().Where("(r.started_at, r.id) > (?, ?)", targets[0].StartedAt, targets[0].ID).Count(&ahead).Error; err != nil {
+				return nil, err
+			}
+			page.Page = int(ahead/int64(filter.Size)) + 1
+		}
 	}
 
 	state, stateArgs := r.runStateSQL("r", at)
 	var rows []runRow
-	err := query.
+	err := base().
 		Select("r.*, cloud_accounts.name AS cloud_account_name, "+state+" AS state", stateArgs...).
 		Order("r.started_at DESC, r.id DESC").
-		Offset((filter.Page - 1) * filter.Size).
+		Offset((page.Page - 1) * filter.Size).
 		Limit(filter.Size).
 		Scan(&rows).Error
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 
-	items := make([]Summary, len(rows))
+	page.Items = make([]Summary, len(rows))
 	for i := range rows {
-		items[i] = rows[i].summary()
+		page.Items[i] = rows[i].summary()
 	}
-	return items, total, nil
+	return page, nil
 }
 
 // runRow is a run as scanned with its account name and derived state.

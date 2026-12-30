@@ -585,3 +585,123 @@ export interface SearchResponse {
   total: number
   match: SearchMatch
 }
+
+// Change history mirrors GET /assets/changes and the five asset timelines
+// (history/dto.go). Every instant is UTC with six fractional digits.
+export type ChangeFamily = 'instance' | 'vpc' | 'subnet' | 'firewall' | 'database'
+// account_deleted is rendered but never offered as a filter.
+export type ChangeKind = 'first_seen' | 'updated' | 'missing_sweep' | 'reappeared' | 'scope_removed' | 'account_deleted'
+export type ChangeEvidence = 'sweep' | 'local_scope'
+// account_delete is rendered but never offered as a filter.
+export type ChangeSource = 'sync' | 'scope_change' | 'account_delete'
+// Projection v1 fields; vpc, subnet and firewall are lifecycle only.
+export type ChangeField = 'status' | 'addresses' | 'publicly_accessible' | 'engine_version'
+// Timeline route segments, one per change family.
+export type TimelineFamily = 'instances' | 'vpcs' | 'subnets' | 'firewalls' | 'databases'
+
+// A stored projection; a null value means the provider did not report it.
+export interface ChangeProjection {
+  status?: string
+  addresses?: string[]
+  publicly_accessible?: boolean | null
+  engine_version?: string
+}
+
+// Sync-only facts: present for sync rows when the caller may read the unit.
+export interface ChangeSyncRef {
+  trigger: 'cron' | 'manual'
+  run_id: number
+  round_id: number
+}
+
+export interface ChangeItem {
+  id: number
+  asset_key: AssetKey
+  provider: Provider
+  family: ChangeFamily
+  native_id: string
+  // name, asset_deleted and cloud_account_name come from the current rows.
+  name: string
+  cloud_account_id: number
+  cloud_account_name: string
+  region: string
+  kind: ChangeKind
+  evidence: ChangeEvidence
+  source: ChangeSource
+  changed_fields: string[]
+  before: ChangeProjection | null
+  after: ChangeProjection | null
+  projection_version: number
+  observed_at: string
+  previous_observed_at: string | null
+  asset_deleted_at: string | null
+  asset_deleted: boolean
+  sync: ChangeSyncRef | null
+}
+
+// Configuration and installation facts that reveal no row.
+export interface HistoryFacts {
+  // YYYY-MM-DD in database server time, rendered as given.
+  schema_installed_on: string | null
+  recording_enabled: boolean
+  // 0 disables retention; the horizon is then null.
+  retention_days: number
+  retention_horizon: string | null
+}
+
+export interface ChangeWindow {
+  since: string
+  until: string
+}
+
+export interface ChangeListResponse {
+  as_of: string
+  window: ChangeWindow
+  items: ChangeItem[]
+  older_cursor: string | null
+  newer_cursor: string | null
+  history: HistoryFacts
+}
+
+export interface SyncUnitRef {
+  resource_type: string
+  location_type: LocationType
+  location: string
+}
+
+// Coverage of the asset's sync unit; facts are null while the unit is unknown.
+export interface UnitCoverage {
+  unit: SyncUnitRef
+  unit_known: boolean
+  baseline_at: string | null
+  baseline_run_id: number | null
+  gap_open_since: string | null
+  previous_gap_ended_at: string | null
+}
+
+export interface TimelineAsset {
+  asset_key: AssetKey
+  name: string
+  deleted: boolean
+}
+
+export interface TimelineResponse {
+  as_of: string
+  asset: TimelineAsset
+  items: ChangeItem[]
+  older_cursor: string | null
+  newer_cursor: string | null
+  history: HistoryFacts
+  earliest_retained_at: string | null
+  // Null when the caller may not read the unit's sync history.
+  coverage: UnitCoverage | null
+}
+
+// The parent VPC is linked only when it is live and readable; every other
+// state is the single unavailable status.
+export interface SubnetParent {
+  asset_key?: AssetKey
+  status?: 'unavailable'
+}
+
+export type SubnetDetail = SubnetSummary & { parent: SubnetParent }

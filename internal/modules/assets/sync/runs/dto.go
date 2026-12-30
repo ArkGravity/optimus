@@ -39,8 +39,11 @@ type ListQuery struct {
 	// RoundID is a pointer so an explicit round_id=0 (no head) is told from
 	// an omitted one.
 	RoundID *uint64 `form:"round_id"`
-	Page    int     `form:"page,default=1" binding:"min=1"`
-	Size    int     `form:"size,default=20" binding:"min=1,max=200"`
+	// FocusRun is presence-aware: an explicit empty, zero or malformed value
+	// is a validation error, never treated as absent.
+	FocusRun *string `form:"focus_run"`
+	Page     int     `form:"page,default=1" binding:"min=1"`
+	Size     int     `form:"size,default=20" binding:"min=1,max=200"`
 }
 
 // ListFilter is the validated repository input. StartedAfter is parsed once by
@@ -57,21 +60,34 @@ type ListFilter struct {
 	// children; any other id, zero included, yields an empty page.
 	RoundID    uint64
 	HasRoundID bool
-	Page       int
-	Size       int
+	// FocusRun, when HasFocus, asks for the page holding that run under the
+	// same scope and filters; the requested Page is then ignored.
+	FocusRun uint64
+	HasFocus bool
+	Page     int
+	Size     int
 }
 
-// ListPage is a page of runs derived at AsOf.
+// ListPage is a page of runs derived at AsOf. Page is the page returned:
+// the requested one, or with a focus the focused run's page (page 1 when the
+// run is unavailable). Focused is set only when a focus was requested.
 type ListPage struct {
-	Items []Summary
-	Total int64
-	AsOf  time.Time
+	Items   []Summary
+	Total   int64
+	AsOf    time.Time
+	Page    int
+	Focused *bool
 }
 
+// ListResponse is the sync-runs page. page is always present; focused only
+// when focus_run was requested: true when the run is on the returned page,
+// false when it is purged, out of scope, filtered out or in another round.
 type ListResponse struct {
-	Items []Summary `json:"items"`
-	Total int64     `json:"total"`
-	AsOf  time.Time `json:"as_of"`
+	Items   []Summary `json:"items"`
+	Total   int64     `json:"total"`
+	AsOf    time.Time `json:"as_of"`
+	Page    int       `json:"page"`
+	Focused *bool     `json:"focused,omitempty" extensions:"x-nullable"`
 }
 
 // HealthQuery is the sync health request. resource_type excludes planning,

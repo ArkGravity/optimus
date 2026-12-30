@@ -1,15 +1,18 @@
-import type { AssetKey, DatabaseSummary, FirewallDetail, InstanceSummary, SubnetSummary, TagStatus, VPCSummary } from '@/types/assets'
+import type { RouteLocationRaw } from 'vue-router'
+import type { AssetKey, DatabaseSummary, FirewallDetail, InstanceSummary, SubnetDetail, SubnetSummary, TagStatus, VPCSummary } from '@/types/assets'
 import { providerLabel } from '@/utils/cloud-provider'
 import { accountIdentity } from './use-asset-list'
 
-export type DetailFamily = 'instance' | 'vpc' | 'database' | 'firewall'
-export type DetailRecord = { family: 'instance'; data: InstanceSummary } | { family: 'vpc'; data: VPCSummary } | { family: 'database'; data: DatabaseSummary } | { family: 'firewall'; data: FirewallDetail }
+export type DetailFamily = 'instance' | 'vpc' | 'subnet' | 'database' | 'firewall'
+export type DetailRecord = { family: 'instance'; data: InstanceSummary } | { family: 'vpc'; data: VPCSummary } | { family: 'subnet'; data: SubnetDetail } | { family: 'database'; data: DatabaseSummary } | { family: 'firewall'; data: FirewallDetail }
 type FieldValue = string | number | boolean | null | undefined
 // Resource tags keep their evidence status so details render them like list cells.
 export interface TagsFieldValue { kind: 'tags'; tags: Record<string, string>; status: TagStatus }
 export interface DetailField { label: string; value: FieldValue | string[] | TagsFieldValue }
 export function isTagsValue(value: DetailField['value']): value is TagsFieldValue { return typeof value === 'object' && value !== null && !Array.isArray(value) && value.kind === 'tags' }
-export interface DetailSection { key: string; title: string; fields: DetailField[] }
+// An optional link in the section heading opens the item's own detail page.
+export interface DetailSectionLink { to: RouteLocationRaw; label: string }
+export interface DetailSection { key: string; title: string; fields: DetailField[]; link?: DetailSectionLink }
 const field = (label: string, value: DetailField['value']): DetailField => ({ label, value })
 const section = (key: string, title: string, fields: DetailField[]): DetailSection => ({ key, title, fields })
 const tagsField = (data: { provider: string; tags: Record<string, string> | undefined; tag_status: TagStatus }) => field(data.provider === 'gcp' ? 'labels' : 'tags', { kind: 'tags', tags: data.tags ?? {}, status: data.tag_status })
@@ -52,6 +55,11 @@ export function detailSections(detail: DetailRecord): DetailSection[] {
   } else if (detail.family === 'vpc') {
     const data = detail.data
     sections.push(section('vpc', 'vpc', [field('network_ref', data.network_ref), field('cidr_blocks', data.cidr_blocks), field('is_default', data.is_default), field('state', data.state), field('mtu', data.native_details.mtu), field('routing_mode', data.native_details.routing_mode), field('auto_create_subnetworks', data.native_details.auto_create_subnetworks)]))
+  } else if (detail.family === 'subnet') {
+    const data = detail.data
+    // The zone is shown once, in the common section (AWS projects it from
+    // availability_zone; Aliyun and GCP carry no separate fact).
+    sections.push(section('subnet', 'subnet', [field('network_ref', data.network_ref), field('cidr_blocks', data.cidr_blocks), field('available_ip_count', data.native_details.available_ip_count), field('purpose', data.native_details.purpose), field('private_ip_google_access', data.native_details.private_ip_google_access)]))
   } else if (detail.family === 'database') {
     const data = detail.data; const native = data.native_details
     sections.push(section('database', 'database', [field('product', data.product), field('engine', data.engine), field('engine_version', data.engine_version), field('instance_class', data.instance_class), field('status', data.status), field('ha_mode', data.ha_mode), field('multi_az', data.multi_az), field('publicly_accessible', data.publicly_accessible), field('storage_gb', data.storage_gb)]))
@@ -68,6 +76,8 @@ export function detailSections(detail: DetailRecord): DetailSection[] {
   return sections
 }
 
+// Nested subnet rows link to the standalone subnet detail.
 export function subnetSection(data: SubnetSummary): DetailSection {
-  return section(data.asset_key, 'subnet', [field('asset_key', data.asset_key), field('native_id', data.native_id), field('name', data.name), field('provider', providerLabel(data.provider)), field('account', data.cloud_account_name || data.cloud_account_id), field('project_id', accountIdentity(data.provider, 'project_id', data.project_id)), field('location_type', data.location_type), field('location', data.location), field('region', data.region), field('zone', data.zone), field('network_ref', data.network_ref), field('cidr_blocks', data.cidr_blocks), field('available_ip_count', data.native_details.available_ip_count), field('purpose', data.native_details.purpose), field('private_ip_google_access', data.native_details.private_ip_google_access), tagsField(data), field('last_seen_at', data.last_seen_at), field('deleted', data.deleted)])
+  const link = { to: { name: 'assets.subnets.detail', params: { id: data.asset_key } }, label: data.native_id }
+  return { link, ...section(data.asset_key, 'subnet', [field('asset_key', data.asset_key), field('native_id', data.native_id), field('name', data.name), field('provider', providerLabel(data.provider)), field('account', data.cloud_account_name || data.cloud_account_id), field('project_id', accountIdentity(data.provider, 'project_id', data.project_id)), field('location_type', data.location_type), field('location', data.location), field('region', data.region), field('zone', data.zone), field('network_ref', data.network_ref), field('cidr_blocks', data.cidr_blocks), field('available_ip_count', data.native_details.available_ip_count), field('purpose', data.native_details.purpose), field('private_ip_google_access', data.native_details.private_ip_google_access), tagsField(data), field('last_seen_at', data.last_seen_at), field('deleted', data.deleted)]) }
 }

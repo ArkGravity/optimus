@@ -176,7 +176,8 @@
       "search": "搜索",
       "sync_runs": "同步运行记录",
       "security_groups": "安全组",
-      "firewalls": "防火墙"
+      "firewalls": "防火墙",
+      "changes": "变更"
     },
     "observability_group": "可观测中心",
     "observability": {
@@ -584,6 +585,7 @@
         "location": "位置",
         "region": "区域",
         "zone": "可用区",
+        "availability_zone": "可用区",
         "last_seen_at": "最近发现",
         "deleted": "已删除",
         "labels": "标签（Labels）",
@@ -674,6 +676,10 @@
         "available_ip_count": "可用 IP 地址数",
         "purpose": "用途",
         "private_ip_google_access": "Google 私有访问"
+      },
+      "tabs": {
+        "details": "详情",
+        "history": "历史"
       }
     },
     "scope": {
@@ -820,6 +826,112 @@
           "unknown": "原因未知"
         }
       }
+    },
+    "changes": {
+      "coverage": {
+        "schema_installed": "变更记录表结构安装于 {date}（数据库服务器时间）",
+        "schema_unknown": "变更记录表结构安装日期未知",
+        "recording_note": "记录从包含该功能的版本的合格写入（同步发布与账号级联）开始；本环境的部署日期请查看发布记录",
+        "recording_disabled": "变更记录已停用",
+        "baseline": "覆盖起点：{time}",
+        "baseline_pending": "尚未建立覆盖起点",
+        "unit_unknown": "尚无该同步单元的同步记录",
+        "gap_open": "自 {time} 起存在未关闭的缺口",
+        "gap_ended": "上一个缺口结束于 {time}；此前的记录可能不完整",
+        "retention": "保留期限：{time}（早于此时间的记录每日清理）",
+        "retention_disabled": "保留已停用：记录永久保留",
+        "oldest": "最早保留的记录：{time}",
+        "hidden": "查看覆盖详情需要同步历史访问权限",
+        "caveat": "记录最多在覆盖起点与上一个缺口结束时间中较晚者，到未关闭缺口开始时间之间是完整的；更早的重置与缺口不可见。"
+      },
+      "empty": {
+        "since": "自 {time} 起没有已记录的变更",
+        "no_baseline": "该同步单元尚未建立覆盖起点",
+        "hidden": "无可见的覆盖详情",
+        "list": "此时间范围内没有符合筛选条件的已记录变更",
+        "page": "此页没有已记录的变更；自上一页以来其记录可能已被清理。请返回第一页继续查看。"
+      },
+      "account_invalid": "请输入 1 到 9223372036854775807 之间的云账号 ID",
+      "run_pruned": "该运行记录不可用",
+      "deleted": "已删除",
+      "kind": {
+        "first_seen": "首次发现",
+        "updated": "已更新",
+        "missing_sweep": "扫描中缺失",
+        "reappeared": "重新出现",
+        "scope_removed": "移出范围",
+        "account_deleted": "账号已删除"
+      },
+      "evidence": {
+        "sweep": "全量扫描",
+        "local_scope": "本地范围"
+      },
+      "source": {
+        "sync": "同步",
+        "scope_change": "范围变更",
+        "account_delete": "账号删除"
+      },
+      "field": {
+        "status": "状态",
+        "addresses": "地址",
+        "publicly_accessible": "公网访问",
+        "engine_version": "引擎版本"
+      },
+      "value": {
+        "unknown": "未知"
+      },
+      "diff": {
+        "update": "{field}：{before} → {after}",
+        "value": "{field}：{value}"
+      },
+      "window": {
+        "24h": "最近 24 小时",
+        "7d": "最近 7 天",
+        "31d": "最近 31 天",
+        "custom": "自定义范围",
+        "too_long": "时间范围不能超过 31 天",
+        "not_positive": "结束时间必须晚于开始时间"
+      },
+      "paging": {
+        "newer": "较新",
+        "older": "较早",
+        "first": "第一页"
+      },
+      "columns": {
+        "observed_at": "观测时间",
+        "kind": "类型",
+        "asset": "资产",
+        "family": "资源类别",
+        "provider": "云厂商",
+        "account": "云账号",
+        "region": "区域",
+        "change": "变更内容",
+        "evidence_source": "依据 / 来源",
+        "run": "同步运行"
+      },
+      "filters": {
+        "window": "时间范围",
+        "family": "资源类别",
+        "kind": "变更类型",
+        "source": "来源",
+        "field": "变更字段"
+      },
+      "family": {
+        "instance": "实例",
+        "vpc": "VPC",
+        "subnet": "子网",
+        "firewall": "防火墙",
+        "database": "数据库"
+      },
+      "page_size": "每页条数"
+    },
+    "subnet": {
+      "detail": "子网详情",
+      "parent": "所属网络",
+      "parent_unavailable": "所属网络不可用"
+    },
+    "sync_runs": {
+      "focused": "关联的运行记录"
     }
   },
   "form": {

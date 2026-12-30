@@ -142,7 +142,7 @@ const groups: GroupSpec[] = [
   { family: 'instance', scope: 'instance', label: 'assets.search.groups.instance', route: 'assets.instances.detail' },
   { family: 'database', scope: 'database', label: 'assets.search.groups.database', route: 'assets.databases.detail' },
   { family: 'vpc', scope: 'network', label: 'assets.search.groups.vpc', route: 'assets.vpcs.detail' },
-  { family: 'subnet', scope: 'network', label: 'assets.search.groups.subnet' },
+  { family: 'subnet', scope: 'network', label: 'assets.search.groups.subnet', route: 'assets.subnets.detail' },
   { family: 'firewall', scope: 'firewall', label: 'assets.search.groups.firewall', route: 'assets.firewalls.detail' },
 ]
 const DEFAULT_SIZE = 10

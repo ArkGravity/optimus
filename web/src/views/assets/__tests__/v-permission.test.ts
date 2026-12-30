@@ -22,8 +22,12 @@ const expectedGates: Record<string, string[]> = {
   'components/AssetDetail.vue': [],
   'components/DetailSections.vue': [],
   'components/FirewallRules.vue': [],
+  'components/AssetHistory.vue': [],
+  'components/ChangeDiff.vue': [],
+  'components/HistoryFacts.vue': [],
   'components/TagsCell.vue': [],
   'components/VPCSubnets.vue': [],
+  'changes/List.vue': [],
   'cloud-accounts/List.vue': [
     'assets:account:write',
     'assets:account:write',
@@ -45,6 +49,7 @@ const expectedGates: Record<string, string[]> = {
 }
 
 const expectedOperations: Record<string, Array<{ testID: string; permission: string }>> = {
+  'changes/List.vue': [],
   'cloud-accounts/List.vue': [
     { testID: 'data-testid="create-account"', permission: 'assets:account:write' },
     { testID: ':data-testid="`sync-${record.id}`"', permission: 'assets:account:write' },
