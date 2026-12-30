@@ -802,12 +802,13 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(string) g
     because it imports the composition module. It uses the real
     `module.Wire` and `MountRoutes` with a real `rbac.PermissionCache` and
     the JWT and active-user chain, on the Task 2 world.
-    - `TestRoutesParameterPresence` covers both the list and a timeline:
-      - an omitted `size` returns 50 or 20 items, and `size=0` is `400`
-        with `40002`;
-      - an omitted `account_id` means no filter, and `account_id=0` is
-        `400` with `40002`;
-      - `size=100` is OK and `size=101` is `40002`.
+    - `TestRoutesParameterPresence`:
+      - on the list and on a timeline, an omitted `size` returns 50 or 20
+        items, `size=0` is `400` with `40002`, `size=100` is OK and
+        `size=101` is `40002`;
+      - on the list only, an omitted `account_id` means no filter, and
+        `account_id=0` is `400` with `40002`. Timelines accept only
+        `cursor`, `direction` and `size`.
     - `TestRoutesPreEpochCursorEmpty`: the cursor `"-1.5"`, encoded, is
       outside the window. It returns `200` with empty `items` and both
       cursors `null`.
@@ -912,7 +913,6 @@ func (s *Service) FindByKey(ctx context.Context, key string, includeDeleted bool
       others, `{"status":"unavailable"}`:
       - a VPC with the same `vpc_id` in **another region**;
       - an empty reference;
-      - a hidden VPC (a network grant whose name glob excludes the VPC);
       - an absent VPC;
       - a deleted VPC, for a live subnet and for a deleted one read by a
         whole reader;
@@ -1390,21 +1390,29 @@ export function useListData<T, R extends ListResponse<T> = ListResponse<T>>(cont
   Report the denied cases (zero grants) and the empty cases separately.
   They never count as positive results.
 - [ ] **Step 4: Capture actual plans.**
-  - Register a GORM callback (`Callback().Raw()` and `Query()` `After`)
-    that records `stmt.SQL.String()` and the **typed** `stmt.Vars` before
-    interpolation. Never use the logger's rendered SQL, which formats
-    `time.Time` to milliseconds.
+  - Register GORM callbacks after `Callback().Raw()`, `Query()` and
+    `Row().After("gorm:row")`. The last covers the raw `Scan` path. Each
+    callback copies `stmt.SQL.String()` and the **typed** `stmt.Vars`
+    before GORM resets the statement. Never use the logger's rendered SQL,
+    which formats `time.Time` to milliseconds.
+  - Disable capture during replay.
+  - Before checking IDs or the index, require that the expected page,
+    probe and asset-lookup statements were all captured.
   - Keep only data statements that start with `SELECT` or `WITH`, following
     `dataStatements` (`tests/perf/rounds_perf_dbtest_test.go:224-235`).
     Drop `SELECT clock_timestamp()`, `SET LOCAL`, `SAVEPOINT` and
     `RELEASE`.
   - Replay each kept statement with its original typed arguments (window,
     cursor tuple, `as_of`) inside `repo.ReadTx`, so the settings are
-    `REPEATABLE READ`, read-only and JIT off.
+    `REPEATABLE READ`, read-only and JIT off. Pass the bound SQL and
+    arguments directly to `tx.Statement.ConnPool.QueryContext`, for both
+    the plain run and the `EXPLAIN` run. Do not go through GORM `Raw`: the
+    `@>` operator breaks its `$n` rebinding.
   - Before taking the plan, run the replayed page statement plainly in
     that transaction. Its IDs must equal the service result for a cursor
     with a non-millisecond microsecond part (for example `.123456`).
-  - Then run `explainTx`. Assert that the timeline statement uses
+  - Then run `explainTx`, which takes the same direct `QueryContext`
+    path. Assert that the timeline statement uses
     `idx_assets_changes_asset` on this analyzed data.
   - The timing budgets are unchanged.
 - [ ] **Step 5: Run both variants.** They write to distinct output
