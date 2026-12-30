@@ -3,6 +3,7 @@ package docs
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -174,4 +175,101 @@ func TestSwaggerHistorySchema(t *testing.T) {
 			require.NotContains(t, doc.Definitions[name].Properties, "total", name)
 		}
 	}
+}
+
+const subnetDef = "internal_modules_assets_subnet."
+
+// TestSwaggerSubnetSchema pins the standalone subnet list and detail (Task 5).
+func TestSwaggerSubnetSchema(t *testing.T) {
+	doc := loadSwagger(t)
+	dataRef := func(op swaggerOp) string {
+		for _, part := range op.Responses["200"].Schema.AllOf {
+			if d, ok := part.Properties["data"]; ok {
+				return d.Ref
+			}
+		}
+		return ""
+	}
+	params := func(op swaggerOp) map[string]swaggerParam {
+		out := map[string]swaggerParam{}
+		for _, p := range op.Parameters {
+			out[p.Name] = p
+		}
+		return out
+	}
+	refOf := func(s swaggerSchema) string {
+		if s.Ref != "" {
+			return s.Ref
+		}
+		for _, part := range s.AllOf {
+			if part.Ref != "" {
+				return part.Ref
+			}
+		}
+		return ""
+	}
+
+	list, ok := doc.Paths["/assets/subnets"]["get"]
+	require.True(t, ok, "/assets/subnets is documented")
+	lp := params(list)
+	var names []string
+	for name := range lp {
+		names = append(names, name)
+	}
+	require.ElementsMatch(t, []string{"provider", "account_id", "project_id", "region", "zone", "q", "tag_key", "tag_op", "tag_value", "include_deleted", "page", "size"}, names)
+	require.Equal(t, []string{"aws", "aliyun", "gcp"}, lp["provider"].Enum)
+	require.Equal(t, []string{"exists", "equals", "empty", "missing"}, lp["tag_op"].Enum)
+	require.Equal(t, "boolean", lp["include_deleted"].Type)
+	require.Equal(t, "integer", lp["size"].Type)
+	require.EqualValues(t, 200, *lp["size"].Maximum)
+	require.EqualValues(t, 1, *lp["size"].Minimum)
+	require.EqualValues(t, 20, lp["size"].Default)
+	require.EqualValues(t, 1, lp["page"].Default)
+	require.Equal(t, "#/definitions/"+subnetDef+"ListResponse", dataRef(list))
+
+	detail, ok := doc.Paths["/assets/subnets/{asset_key}"]["get"]
+	require.True(t, ok, "/assets/subnets/{asset_key} is documented")
+	dp := params(detail)
+	require.Len(t, dp, 2)
+	require.Equal(t, "path", dp["asset_key"].In)
+	require.Equal(t, "boolean", dp["include_deleted"].Type)
+	require.Equal(t, "#/definitions/"+subnetDef+"Detail", dataRef(detail))
+	for _, code := range []string{"400", "403", "404"} {
+		require.Contains(t, detail.Responses, code)
+	}
+	// The subnet timeline stays a separate route.
+	require.Contains(t, doc.Paths, "/assets/subnets/{asset_key}/changes")
+
+	def := func(name string) swaggerSchema {
+		s, ok := doc.Definitions[name]
+		require.True(t, ok, name)
+		return s
+	}
+	resp := def(subnetDef + "ListResponse")
+	require.Equal(t, "integer", resp.Properties["total"].Type)
+	require.Equal(t, "array", resp.Properties["items"].Type)
+	// swag names the cross-package summary by its module path; it is the
+	// same vpc.SubnetSummary the nested list returns.
+	require.Equal(t, "#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_vpc.SubnetSummary", resp.Properties["items"].Items.Ref)
+	require.Equal(t, keys(def("internal_modules_assets_vpc.SubnetSummary").Properties), keys(def("github_com_ArkGravity_optimus_internal_modules_assets_vpc.SubnetSummary").Properties))
+
+	// Detail flattens the subnet summary next to parent.
+	d := def(subnetDef + "Detail")
+	for _, prop := range []string{"asset_key", "network_ref", "cidr_blocks", "tags", "tag_status", "deleted"} {
+		require.Contains(t, d.Properties, prop)
+	}
+	require.True(t, d.Properties["tags_observed_at"].Nullable)
+	require.Equal(t, "#/definitions/"+subnetDef+"Parent", refOf(d.Properties["parent"]))
+	parent := def(subnetDef + "Parent")
+	require.ElementsMatch(t, []string{"asset_key", "status"}, keys(parent.Properties))
+	require.Equal(t, []string{"unavailable"}, parent.Properties["status"].Enum)
+}
+
+func keys(m map[string]swaggerSchema) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
 }

@@ -2976,6 +2976,240 @@
                 }
             }
         },
+        "/assets/subnets": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Standalone subnet list under the network data scope. Unlike the nested VPC subnet list it includes subnets whose parent VPC is absent, deleted or hidden, and it accepts the tag filters. project_id filters only accounts the caller reads in detail and is blank otherwise; include_deleted reveals deleted rows only on accounts the caller reads whole.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "List subnets",
+                "parameters": [
+                    {
+                        "enum": [
+                            "aws",
+                            "aliyun",
+                            "gcp"
+                        ],
+                        "type": "string",
+                        "description": "cloud provider",
+                        "name": "provider",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "filter by cloud account",
+                        "name": "account_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "GCP project",
+                        "name": "project_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "filter by region",
+                        "name": "region",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "zone",
+                        "name": "zone",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "match subnet name or native ID",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag key",
+                        "name": "tag_key",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "exists",
+                            "equals",
+                            "empty",
+                            "missing"
+                        ],
+                        "type": "string",
+                        "description": "tag operator; absent keeps legacy matching (empty value tests key existence). empty and missing match only rows whose tags were observed",
+                        "name": "tag_op",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "tag value (requires tag_key; required by equals, refused by exists, empty and missing)",
+                        "name": "tag_value",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "include soft-deleted snapshots",
+                        "name": "include_deleted",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 1,
+                        "description": "page",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 20,
+                        "description": "page size",
+                        "name": "size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_subnet.ListResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/assets/subnets/{asset_key}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The subnet projection plus parent: {\"asset_key\"} only when the parent VPC is live, network-readable and matched by full identity (same provider and live account; AWS vpc_id and region, Aliyun native_ref and region, GCP exact global native_ref), else {\"status\":\"unavailable\"} (hidden, absent, deleted, another region or account, Shared VPC host). A malformed or wrong-family key is 40002; a hidden or missing subnet is 40401.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "Get subnet",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Canonical asset key or legacy AWS row ID",
+                        "name": "asset_key",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "include a soft-deleted snapshot",
+                        "name": "include_deleted",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_subnet.Detail"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
         "/assets/subnets/{asset_key}/changes": {
             "get": {
                 "security": [
@@ -9777,6 +10011,100 @@
                 }
             }
         },
+        "github_com_ArkGravity_optimus_internal_modules_assets_vpc.SubnetSummary": {
+            "type": "object",
+            "properties": {
+                "asset_key": {
+                    "type": "string"
+                },
+                "availability_zone": {
+                    "type": "string"
+                },
+                "cidr_block": {
+                    "type": "string"
+                },
+                "cidr_blocks": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "cloud_account_id": {
+                    "type": "integer"
+                },
+                "cloud_account_name": {
+                    "type": "string"
+                },
+                "deleted": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "last_seen_at": {
+                    "type": "string"
+                },
+                "location": {
+                    "type": "string"
+                },
+                "location_type": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "native_details": {
+                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_query.SubnetNativeDetails"
+                },
+                "native_id": {
+                    "type": "string"
+                },
+                "native_status": {
+                    "type": "string"
+                },
+                "network_ref": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "region": {
+                    "type": "string"
+                },
+                "subnet_id": {
+                    "type": "string"
+                },
+                "tag_status": {
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
+                "tags": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "vpc_id": {
+                    "type": "string"
+                },
+                "zone": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_modules_apps_application.CreateRequest": {
             "type": "object",
             "required": [
@@ -11222,6 +11550,131 @@
                 },
                 "vpc_id": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_modules_assets_subnet.Detail": {
+            "type": "object",
+            "properties": {
+                "asset_key": {
+                    "type": "string"
+                },
+                "availability_zone": {
+                    "type": "string"
+                },
+                "cidr_block": {
+                    "type": "string"
+                },
+                "cidr_blocks": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "cloud_account_id": {
+                    "type": "integer"
+                },
+                "cloud_account_name": {
+                    "type": "string"
+                },
+                "deleted": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "last_seen_at": {
+                    "type": "string"
+                },
+                "location": {
+                    "type": "string"
+                },
+                "location_type": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "native_details": {
+                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_query.SubnetNativeDetails"
+                },
+                "native_id": {
+                    "type": "string"
+                },
+                "native_status": {
+                    "type": "string"
+                },
+                "network_ref": {
+                    "type": "string"
+                },
+                "parent": {
+                    "$ref": "#/definitions/internal_modules_assets_subnet.Parent"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "region": {
+                    "type": "string"
+                },
+                "subnet_id": {
+                    "type": "string"
+                },
+                "tag_status": {
+                    "type": "string",
+                    "enum": [
+                        "observed",
+                        "unknown",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
+                "tags": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "tags_observed_at": {
+                    "description": "When the collector last read this row's tags; null means no tag evidence for the current snapshot (stored tags may be historical).",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "vpc_id": {
+                    "type": "string"
+                },
+                "zone": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_modules_assets_subnet.ListResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_vpc.SubnetSummary"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "internal_modules_assets_subnet.Parent": {
+            "type": "object",
+            "properties": {
+                "asset_key": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "unavailable"
+                    ]
                 }
             }
         },

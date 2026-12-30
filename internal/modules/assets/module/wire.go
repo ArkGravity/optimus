@@ -30,6 +30,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/internal/modules/assets/search"
 	"github.com/ArkGravity/optimus/internal/modules/assets/securitygroup"
+	"github.com/ArkGravity/optimus/internal/modules/assets/subnet"
 	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
 	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/vpc"
@@ -62,6 +63,7 @@ type Module struct {
 	instanceHandler      *instance.Handler
 	firewallHandler      *firewall.Handler
 	vpcHandler           *vpc.Handler
+	subnetHandler        *subnet.Handler
 	securityGroupHandler *securitygroup.Handler
 	databaseHandler      *assetdatabase.Handler
 	runsHandler          *runs.Handler
@@ -107,6 +109,7 @@ func Wire(rootCtx context.Context, in Input) *Module {
 		Engine:               engine,
 		instanceHandler:      instance.NewHandler(instance.NewService(instance.NewRepo(in.DB))),
 		vpcHandler:           vpc.NewHandler(vpc.NewService(vpc.NewRepo(in.DB))),
+		subnetHandler:        subnet.NewHandler(subnet.NewService(subnet.NewRepo(in.DB))),
 		securityGroupHandler: securitygroup.NewHandler(securitygroup.NewService(securitygroup.NewRepo(in.DB))),
 		databaseHandler:      assetdatabase.NewHandler(assetdatabase.NewService(assetdatabase.NewRepo(in.DB))),
 		runsHandler:          runs.NewHandler(runs.NewService(runsRepo).WithHealth(runsRepo).WithRounds(runsRepo)),
@@ -224,6 +227,7 @@ func (m *Module) MountRoutes(protected *gin.RouterGroup, cache *rbac.PermissionC
 	m.instanceHandler.Mount(group, requirePermission)
 	m.firewallHandler.Mount(group, requirePermission)
 	m.vpcHandler.Mount(group, requirePermission)
+	m.subnetHandler.Mount(group, requirePermission)
 	m.securityGroupHandler.Mount(group, requirePermission)
 	m.databaseHandler.Mount(group, requirePermission)
 	m.runsHandler.Mount(group, requirePermission)

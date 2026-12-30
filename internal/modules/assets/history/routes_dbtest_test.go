@@ -416,7 +416,9 @@ func TestTimelineKeyParityWithDetail(t *testing.T) {
 	u := e.user("parity", []string{permissions.PermAssetsResourceRead}, e.wholeA(), e.partialB())
 	const missing = "922337203685477"
 	var notFound []reply
-	for _, fam := range []string{"instance", "vpc", "firewall", "database"} {
+	// The subnet detail answers hidden and missing keys with the same 40401
+	// envelope as the timelines (Task 5, ruling X2).
+	for _, fam := range []string{"instance", "vpc", "subnet", "firewall", "database"} {
 		t.Run(fam, func(t *testing.T) {
 			plural := plurals[fam]
 			detail := func(key string) reply { return e.get(u, "/"+plural+"/"+key+"?include_deleted=true") }
@@ -455,6 +457,9 @@ func TestTimelineKeyParityWithDetail(t *testing.T) {
 				} else {
 					require.Equal(t, http.StatusNotFound, tl.Status, "%s: %s", a.Name, tl.Body)
 					notFound = append(notFound, tl)
+					if fam == "subnet" {
+						notFound = append(notFound, d)
+					}
 				}
 			}
 			require.Equal(t, http.StatusOK, timeline(assets[0].Key()).Status)
@@ -463,8 +468,12 @@ func TestTimelineKeyParityWithDetail(t *testing.T) {
 
 			// Missing keys, canonical and numeric.
 			for _, key := range []string{"aws:" + fam + ":" + missing, missing} {
-				require.Equal(t, http.StatusNotFound, detail(key).Status, key)
+				d := detail(key)
+				require.Equal(t, http.StatusNotFound, d.Status, key)
 				notFound = append(notFound, timeline(key))
+				if fam == "subnet" {
+					notFound = append(notFound, d)
+				}
 			}
 
 			// Malformed and wrong-family keys are 40002.
@@ -474,6 +483,9 @@ func TestTimelineKeyParityWithDetail(t *testing.T) {
 			}
 			for _, key := range []string{other, "aws:" + fam + ":0", "0", "-1", "abc", "aws:" + fam + ":x", "azure:" + fam + ":1"} {
 				requireValidation400(t, timeline(url.PathEscape(key)), fam+" "+key)
+				if fam == "subnet" {
+					requireValidation400(t, detail(url.PathEscape(key)), "subnet detail "+key)
+				}
 			}
 		})
 	}

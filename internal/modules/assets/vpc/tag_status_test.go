@@ -30,6 +30,6 @@ func TestSummaryCarriesTagStatus(t *testing.T) {
 	now := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
 	assertTagEvidence(t, fromProjection(query.VPC{Base: query.Base{Provider: "aws", TagsObservedAt: &now, TagStatus: "observed"}}), "observed", true)
 	assertTagEvidence(t, fromProjection(query.VPC{Base: query.Base{Provider: "gcp", TagStatus: "not_applicable"}}), "not_applicable", false)
-	assertTagEvidence(t, subnetFromProjection(query.Subnet{Base: query.Base{Provider: "aws", TagsObservedAt: &now, TagStatus: "observed"}}), "observed", true)
-	assertTagEvidence(t, subnetFromProjection(query.Subnet{Base: query.Base{Provider: "gcp", TagStatus: "not_applicable"}}), "not_applicable", false)
+	assertTagEvidence(t, SubnetFromProjection(query.Subnet{Base: query.Base{Provider: "aws", TagsObservedAt: &now, TagStatus: "observed"}}), "observed", true)
+	assertTagEvidence(t, SubnetFromProjection(query.Subnet{Base: query.Base{Provider: "gcp", TagStatus: "not_applicable"}}), "not_applicable", false)
 }

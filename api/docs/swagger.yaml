@@ -402,6 +402,71 @@ definitions:
       to_port:
         type: integer
     type: object
+  github_com_ArkGravity_optimus_internal_modules_assets_vpc.SubnetSummary:
+    properties:
+      asset_key:
+        type: string
+      availability_zone:
+        type: string
+      cidr_block:
+        type: string
+      cidr_blocks:
+        items:
+          type: string
+        type: array
+      cloud_account_id:
+        type: integer
+      cloud_account_name:
+        type: string
+      deleted:
+        type: boolean
+      id:
+        type: integer
+      last_seen_at:
+        type: string
+      location:
+        type: string
+      location_type:
+        type: string
+      name:
+        type: string
+      native_details:
+        $ref: '#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_query.SubnetNativeDetails'
+      native_id:
+        type: string
+      native_status:
+        type: string
+      network_ref:
+        type: string
+      project_id:
+        type: string
+      provider:
+        type: string
+      region:
+        type: string
+      subnet_id:
+        type: string
+      tag_status:
+        enum:
+        - observed
+        - unknown
+        - not_collected
+        - not_applicable
+        type: string
+      tags:
+        additionalProperties:
+          type: string
+        type: object
+      tags_observed_at:
+        description: When the collector last read this row's tags; null means no tag
+          evidence for the current snapshot (stored tags may be historical).
+        type: string
+        x-nullable: true
+      vpc_id:
+        type: string
+      zone:
+        type: string
+    type: object
   internal_modules_apps_application.CreateRequest:
     properties:
       chart_name:
@@ -1407,6 +1472,91 @@ definitions:
         type: string
         x-nullable: true
       vpc_id:
+        type: string
+    type: object
+  internal_modules_assets_subnet.Detail:
+    properties:
+      asset_key:
+        type: string
+      availability_zone:
+        type: string
+      cidr_block:
+        type: string
+      cidr_blocks:
+        items:
+          type: string
+        type: array
+      cloud_account_id:
+        type: integer
+      cloud_account_name:
+        type: string
+      deleted:
+        type: boolean
+      id:
+        type: integer
+      last_seen_at:
+        type: string
+      location:
+        type: string
+      location_type:
+        type: string
+      name:
+        type: string
+      native_details:
+        $ref: '#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_query.SubnetNativeDetails'
+      native_id:
+        type: string
+      native_status:
+        type: string
+      network_ref:
+        type: string
+      parent:
+        $ref: '#/definitions/internal_modules_assets_subnet.Parent'
+      project_id:
+        type: string
+      provider:
+        type: string
+      region:
+        type: string
+      subnet_id:
+        type: string
+      tag_status:
+        enum:
+        - observed
+        - unknown
+        - not_collected
+        - not_applicable
+        type: string
+      tags:
+        additionalProperties:
+          type: string
+        type: object
+      tags_observed_at:
+        description: When the collector last read this row's tags; null means no tag
+          evidence for the current snapshot (stored tags may be historical).
+        type: string
+        x-nullable: true
+      vpc_id:
+        type: string
+      zone:
+        type: string
+    type: object
+  internal_modules_assets_subnet.ListResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_vpc.SubnetSummary'
+        type: array
+      total:
+        type: integer
+    type: object
+  internal_modules_assets_subnet.Parent:
+    properties:
+      asset_key:
+        type: string
+      status:
+        enum:
+        - unavailable
         type: string
     type: object
   internal_modules_assets_sync_runs.HealthAttempt:
@@ -5037,6 +5187,167 @@ paths:
       security:
       - BearerAuth: []
       summary: Get security group rules
+      tags:
+      - assets
+  /assets/subnets:
+    get:
+      description: Standalone subnet list under the network data scope. Unlike the
+        nested VPC subnet list it includes subnets whose parent VPC is absent, deleted
+        or hidden, and it accepts the tag filters. project_id filters only accounts
+        the caller reads in detail and is blank otherwise; include_deleted reveals
+        deleted rows only on accounts the caller reads whole.
+      parameters:
+      - description: cloud provider
+        enum:
+        - aws
+        - aliyun
+        - gcp
+        in: query
+        name: provider
+        type: string
+      - description: filter by cloud account
+        in: query
+        name: account_id
+        type: integer
+      - description: GCP project
+        in: query
+        name: project_id
+        type: string
+      - description: filter by region
+        in: query
+        name: region
+        type: string
+      - description: zone
+        in: query
+        name: zone
+        type: string
+      - description: match subnet name or native ID
+        in: query
+        name: q
+        type: string
+      - description: tag key
+        in: query
+        name: tag_key
+        type: string
+      - description: tag operator; absent keeps legacy matching (empty value tests
+          key existence). empty and missing match only rows whose tags were observed
+        enum:
+        - exists
+        - equals
+        - empty
+        - missing
+        in: query
+        name: tag_op
+        type: string
+      - description: tag value (requires tag_key; required by equals, refused by exists,
+          empty and missing)
+        in: query
+        name: tag_value
+        type: string
+      - description: include soft-deleted snapshots
+        in: query
+        name: include_deleted
+        type: boolean
+      - default: 1
+        description: page
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 20
+        description: page size
+        in: query
+        maximum: 200
+        minimum: 1
+        name: size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_subnet.ListResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: List subnets
+      tags:
+      - assets
+  /assets/subnets/{asset_key}:
+    get:
+      description: 'The subnet projection plus parent: {"asset_key"} only when the
+        parent VPC is live, network-readable and matched by full identity (same provider
+        and live account; AWS vpc_id and region, Aliyun native_ref and region, GCP
+        exact global native_ref), else {"status":"unavailable"} (hidden, absent, deleted,
+        another region or account, Shared VPC host). A malformed or wrong-family key
+        is 40002; a hidden or missing subnet is 40401.'
+      parameters:
+      - description: Canonical asset key or legacy AWS row ID
+        in: path
+        name: asset_key
+        required: true
+        type: string
+      - default: false
+        description: include a soft-deleted snapshot
+        in: query
+        name: include_deleted
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_subnet.Detail'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Get subnet
       tags:
       - assets
   /assets/subnets/{asset_key}/changes:
