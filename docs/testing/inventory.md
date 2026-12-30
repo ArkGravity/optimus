@@ -558,7 +558,8 @@ row with the operator SQL above or the admin's view.
    Remove the tag and sync again: they disappear again.
 5. **Kill switch off.** Set `assets.change_records_enabled: false`,
    restart, and open Changes and a History tab before any sync. Expect:
-   "Recording is disabled" shown once in the facts above the table, and no
+   "Recording is disabled" shown once in the facts above the table, after
+   the unchanged "Recording begins with eligible writes …" line, and no
    gap line in the coverage yet (switching off opens no gap by itself). Sync
    once: the asset's History tab shows "Open gap since <time>" for its unit,
    and no new rows were recorded. Set it back to `true`, restart and sync:

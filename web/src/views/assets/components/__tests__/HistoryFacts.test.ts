@@ -99,18 +99,26 @@ describe.each(['en-US', 'zh-CN'] as const)('HistoryFacts (%s)', locale => {
     expect(text).not.toContain(time(horizon))
   })
 
+  it('keeps the explanation and adds the disabled warning once in list mode', () => {
+    const text = render(locale, { history: facts({ recording_enabled: false }), mode: 'list' })
+    expect(text).toContain(c.schema_installed('2026-12-30'))
+    expect(text).toContain(c.recording_note())
+    expect(text.split(c.recording_disabled()).length - 1).toBe(1)
+  })
+
   it('renders an unknown schema installation date', () => {
     const text = render(locale, { history: facts({ schema_installed_on: null }), mode: 'list' })
     expect(text).toContain(c.schema_unknown())
     expect(text).not.toContain(c.schema_installed('2026-12-30'))
   })
 
-  it('renders disabled recording without an open gap line', () => {
+  it('renders disabled recording beside the eligible-writes explanation, without an open gap line', () => {
     const text = render(locale, {
       history: facts({ recording_enabled: false }), coverage: coverage({ gap_open_since: null, previous_gap_ended_at: null }), mode: 'timeline',
     })
-    expect(text).toContain(c.recording_disabled())
-    expect(text).not.toContain(c.recording_note())
+    // Installation and the start of capture still differ for retained rows.
+    expect(text).toContain(c.recording_note())
+    expect(text.split(c.recording_disabled()).length - 1).toBe(1)
     expect(text).not.toContain(c.gap_open(time(gapOpen)))
     expect(text).not.toContain(c.gap_ended(time(gapEnded)))
   })

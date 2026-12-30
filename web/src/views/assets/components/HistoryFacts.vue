@@ -31,9 +31,10 @@ const lines = computed<Line[]>(() => {
   out.push(h.schema_installed_on
     ? { key: 'schema', text: t('assets.changes.coverage.schema_installed', { date: h.schema_installed_on }) }
     : { key: 'schema', text: t('assets.changes.coverage.schema_unknown') })
-  out.push(h.recording_enabled
-    ? { key: 'recording', text: t('assets.changes.coverage.recording_note') }
-    : { key: 'recording', text: t('assets.changes.coverage.recording_disabled'), warning: true })
+  // The explanation holds for retained rows whatever the current setting;
+  // a disabled configuration adds its warning once.
+  out.push({ key: 'recording', text: t('assets.changes.coverage.recording_note') })
+  if (!h.recording_enabled) out.push({ key: 'recording-disabled', text: t('assets.changes.coverage.recording_disabled'), warning: true })
   if (props.mode === 'timeline') out.push(...coverageLines(props.coverage ?? null))
   if (h.retention_days === 0) out.push({ key: 'retention', text: t('assets.changes.coverage.retention_disabled') })
   else if (h.retention_horizon) out.push({ key: 'retention', text: t('assets.changes.coverage.retention', { time: time(h.retention_horizon) }) })
