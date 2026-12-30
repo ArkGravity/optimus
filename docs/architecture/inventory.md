@@ -368,7 +368,8 @@ nothing. Role grants apply even when that role carries no asset function code.
   network_ref` and region, GCP exact global `native_ref = network_ref`);
   otherwise the single state `{"status": "unavailable"}`, which covers
   hidden, absent, not collected, deleted, other-region and GCP Shared VPC
-  host parents alike. A malformed or wrong-family key is `40002`; a hidden
+  host parents alike, and an AWS or Aliyun subnet with a blank region
+  (never matched across regions). A malformed or wrong-family key is `40002`; a hidden
   or missing subnet is one `40401` envelope (as the subnet timeline).
   Grants without a `network` branch get an empty list or not found without
   SQL. Search and nested VPC subnet rows link to this detail.

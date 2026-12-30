@@ -337,6 +337,10 @@ func TestSubnetParentStates(t *testing.T) {
 		"gcp shared vpc host":         {gcpSubnet("sn-shared", gcpShared), ""},
 		"gcp empty ref":               {gcpSubnet("sn-gcp-empty", ""), ""},
 		"aliyun other region":         {aliyunSubnet("vsw-2", "cn-shanghai"), ""},
+		// A malformed regionless regional snapshot never links to a
+		// readable parent in some region.
+		"aws blank region":    {awsSubnet("sn-noregion", "", "vpc-live", false), ""},
+		"aliyun blank region": {aliyunSubnet("vsw-noregion", ""), ""},
 	}
 	whole := scope.Grants{Read: []scope.ReadGrant{{PolicyID: 1, AllAccounts: true, Families: allFamilies}}}
 	svc := subnet.NewService(subnet.NewRepo(env.DB))
@@ -352,7 +356,7 @@ func TestSubnetParentStates(t *testing.T) {
 		}
 		unavailable = append(unavailable, got)
 	}
-	require.Len(t, unavailable, 9)
+	require.Len(t, unavailable, 11)
 	for _, got := range unavailable {
 		require.Equal(t, `{"status":"unavailable"}`, got)
 	}

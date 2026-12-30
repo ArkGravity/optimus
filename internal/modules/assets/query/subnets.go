@@ -106,8 +106,8 @@ func (r *Repo) FindSubnet(ctx context.Context, g scope.Grants, key string, inclu
 // provider and live account, and AWS vpc_id + region, Aliyun native_ref +
 // region or the GCP exact global native_ref. A deleted subnet is matched
 // against live parents too. ok is false for every other case (hidden,
-// absent, deleted, another region or account, a Shared VPC host network):
-// callers render one unavailable state.
+// absent, deleted, another region or account, a Shared VPC host network,
+// a blank AWS or Aliyun region): callers render one unavailable state.
 func (r *Repo) FindSubnetParent(ctx context.Context, g scope.Grants, s Subnet) (key string, ok bool, err error) {
 	if s.NetworkRef == "" || s.CloudAccountID == 0 {
 		return "", false, nil
@@ -118,6 +118,11 @@ func (r *Repo) FindSubnetParent(ctx context.Context, g scope.Grants, s Subnet) (
 	f := Filter{Provider: s.Provider, AccountID: s.CloudAccountID}
 	if s.Provider != "gcp" {
 		// GCP networks are global; AWS and Aliyun parents share the region.
+		// A regionless regional snapshot is malformed: an empty region would
+		// drop the region filter, so it never names a parent.
+		if s.Region == "" {
+			return "", false, nil
+		}
 		f.Region = s.Region
 	}
 	where, args, scoped := scopedWhere(g, scope.FamilyNetwork, f, "facts->>'network_ref' = ?", []any{s.NetworkRef})
