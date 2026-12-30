@@ -178,6 +178,26 @@ func explain(t *testing.T, gdb *gorm.DB, sql string, args ...any) string {
 	return strings.Join(plan, "\n")
 }
 
+// explainTx returns EXPLAIN (ANALYZE, BUFFERS) of sql run on the supplied
+// transaction, which must be the read transaction the statement ran in (its
+// isolation, read-only mode, JIT setting and as_of). The bound SQL and its
+// typed arguments go straight to the transaction's connection, bypassing
+// GORM's placeholder rewriting, so a captured statement replays exactly.
+func explainTx(t *testing.T, tx *gorm.DB, sql string, args ...any) string {
+	t.Helper()
+	rows, err := tx.Statement.ConnPool.QueryContext(bg, "EXPLAIN (ANALYZE, BUFFERS) "+sql, args...)
+	require.NoError(t, err)
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var line string
+		require.NoError(t, rows.Scan(&line))
+		plan = append(plan, line)
+	}
+	require.NoError(t, rows.Err())
+	return strings.Join(plan, "\n")
+}
+
 // report collects one test's Markdown output.
 type report struct {
 	t    *testing.T

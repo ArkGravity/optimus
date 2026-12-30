@@ -1074,6 +1074,115 @@ them, but 2 GB is not a ceiling for every event kind: a mass region removal
 adds one row per live asset (about 375 B/row with indexes, from the cascade
 table above).
 
+### Phase 2 PR 1 measurements
+
+Recorded on 2026-12-30 with `TestPerfHistory` in `tests/perf`
+(`OPTIMUS_PERF=1`, Markdown results and plans to `OPTIMUS_PERF_OUT`; plain
+run `-timeout 2h`, `-race` run `-timeout 3h`, separate output directories).
+The environment is unchanged: PostgreSQL `17-alpine` defaults, 4 CPU / 6 GiB
+Colima, warm buffers, 30 iterations, p50 the 16th and p95 the 29th of 30
+sorted samples. The timed unit is the client time of the full production
+`Service.List` or `Service.Timeline` call: read transaction, facts, asset
+resolution and cursor probes. `AssetFactsTx` is timed as the repository call
+on an open read transaction. The plain run enforces the budgets, and the
+`-race` run reports only.
+
+**History model.** The model has 20 AWS accounts × 5 regions:
+
+- **Assets.** Every AWS family table has 50,000 live rows and 90,000
+  soft-deleted rows; the deleted rows are the `missing_sweep` exits.
+- **Churn.** There are 1,125,000 churn rows: 180 days × 6,250 rows per day,
+  13.824 s apart, each with a sub-millisecond part. Each day has 1,000
+  status and 250 address `updated` rows on live instances, 2,500
+  `first_seen` rows and 2,500 `missing_sweep` rows.
+- **Cascade exits.** 1,000 `scope_removed` exits sit on one account.
+- **Conditional data.** Account A1, region R1 instances are tagged
+  `env=prod`. The last 31 days hold 1,775 readable `updated` rows for the
+  conditional reader, with the per-day totals unchanged.
+- **Timeline asset.** A live A1/R1 `env=prod` instance has 500 rows. Its
+  unit carries an exact baseline time, run ID and gap end.
+
+The seed is vacuumed, analysed and checkpointed. Before timing, the harness
+asserts:
+
+- the live counts, the counts by kind and the per-day totals;
+- every list page's occupancy, and the exact IDs of each first page, of
+  page 20 and of its newer neighbour, against a plain-SQL oracle of the
+  read rule;
+- the timeline IDs, plus coverage set or null per scope.
+
+The scopes are:
+
+- `System()`;
+- an all-accounts unconditional grant, with both codes and again without
+  `assets:sync:read`;
+- an A1 instance grant (R1 + `env=prod`) plus an A1 network grant. This
+  scope sees coverage null.
+
+| Case (budget) | Scope | Plain p50 / p95 | `-race` p50 / p95 |
+| --- | --- | --- | --- |
+| 7-day first page, 50 rows (≤ 300 ms) | `System()` | 8.4 / 14.0 ms | 12.8 / 16.5 ms |
+| | all accounts, both codes | 7.6 / 10.3 ms | 14.2 / 19.1 ms |
+| | all accounts, resource only | 7.8 / 9.9 ms | 13.8 / 20.6 ms |
+| | A1 conditional | 5.5 / 8.8 ms | 10.4 / 14.1 ms |
+| 31-day `kind=missing_sweep` page 20 (≤ 500 ms) | `System()` | 13.7 / 22.8 ms | 22.7 / 26.7 ms |
+| | all accounts, both codes | 14.1 / 16.6 ms | 22.1 / 27.9 ms |
+| | all accounts, resource only | 14.0 / 18.9 ms | 21.8 / 25.9 ms |
+| 31-day `kind=updated` page 20 (≤ 500 ms) | A1 conditional | 9.5 / 15.6 ms | 20.1 / 24.5 ms |
+| `direction=newer` from the page-20 cursor (≤ 500 ms) | `System()` | 13.9 / 21.4 ms | 21.1 / 29.3 ms |
+| | all accounts, both codes | 13.6 / 17.3 ms | 22.5 / 33.6 ms |
+| | all accounts, resource only | 13.5 / 19.2 ms | 20.3 / 25.0 ms |
+| | A1 conditional | 11.2 / 18.2 ms | 20.2 / 26.3 ms |
+| Timeline first page, 20 rows of the 500-row asset (≤ 50 ms) | `System()` | 5.9 / 8.4 ms | 8.0 / 10.6 ms |
+| | all accounts, both codes | 5.4 / 13.7 ms | 11.6 / 24.9 ms |
+| | all accounts, resource only | 4.8 / 6.4 ms | 7.0 / 8.5 ms |
+| | A1 conditional | 5.0 / 5.9 ms | 7.5 / 9.3 ms |
+| `AssetFactsTx`, sync reader with coverage set (≤ 20 ms) | `System()` | 2.3 / 2.6 ms | 3.3 / 3.9 ms |
+| | all accounts, both codes | 2.2 / 2.6 ms | 3.0 / 3.8 ms |
+| `AssetFactsTx`, resource-only reader with coverage null and oldest set (≤ 20 ms) | all accounts, resource only | 2.0 / 2.4 ms | 2.4 / 2.8 ms |
+| | A1 conditional | 1.9 / 2.5 ms | 3.0 / 5.3 ms |
+
+Every case is within budget in both runs. With its read transaction,
+`AssetFactsTx` stays below 7 ms p95 plain.
+
+The denied and empty cases are reported apart and never count as positive
+results. Plain p95:
+
+- zero grants, list: 3.4 ms, running only the Goose read;
+- zero grants, timeline: 1.7 ms, a 40401 with no data statement;
+- 31-day `kind=reappeared` under `System()`: 255 ms. No such rows exist, so
+  every account's window is walked to its end.
+- the timeline of a live VPC without rows: 10.5 ms.
+
+**Plans.** Each call's statements are captured from GORM's raw, query and
+row callbacks, as bound SQL with typed arguments. They are replayed
+directly on the connection of a fresh `ReadTx`, which is
+`REPEATABLE READ`, read-only and JIT off. On the replay:
+
+- the page IDs match the service result for a cursor with a
+  sub-millisecond part;
+- every data statement is explained with `EXPLAIN (ANALYZE, BUFFERS)`,
+  68 plans per run;
+- the change-list pages and probes walk `idx_assets_changes_account`, and
+  the timeline page and oldest-entry read use `idx_assets_changes_asset`
+  (asserted).
+
+The first recording breached every whole-reader list budget, at 1.4–2.5 s
+p95 and up to 4.2 s for `newer`. The conditional reader was within budget.
+Each branch joined the scoped family relation with a plain `JOIN`. The
+planner misestimated the join at one row, so it bitmap-scanned every asset
+row of the account through the whole heap, sorted them, merge-joined them
+with the window's change rows and sorted again.
+
+The fix stays within the bound merge strategy. The branch now probes the
+current asset row with `CROSS JOIN LATERAL (… WHERE s.cloud_account_id =
+c.cloud_account_id AND s.provider = c.provider AND s.id = c.asset_row_id
+LIMIT 1)`. Provider and ID identify at most one row of the relation, so
+the read rule is unchanged. Each branch now walks the account index in
+keyset order, probes the family's primary key (the provider arms reduce to
+one-time filters) and stops after `size + 1` readable rows. The Task 2–4
+suites pass unchanged.
+
 ## Decisions
 
 - **Provider-native tables plus unified projections** instead of one generic

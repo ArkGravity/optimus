@@ -163,9 +163,15 @@ func (rel changeRelation) statement(cursor *Cursor, older bool, limit int) (stri
 		if i > 0 {
 			b.WriteString(" UNION ALL ")
 		}
-		// The family is a static literal from query.PublicFamilies.
-		b.WriteString("(SELECT " + changeColumns + " FROM assets_changes c JOIN (" + br.sql + ") r" +
-			" ON r.cloud_account_id = c.cloud_account_id AND r.provider = c.provider AND r.id = c.asset_row_id" +
+		// The family is a static literal from query.PublicFamilies. Each
+		// change row probes its current asset row through a LATERAL LIMIT 1
+		// (provider and id identify at most one row of the relation), so
+		// the branch walks idx_assets_changes_account in keyset order and
+		// stops after limit readable rows; a plain join lets the planner
+		// read and sort every asset row of the account instead.
+		b.WriteString("(SELECT " + changeColumns + " FROM assets_changes c CROSS JOIN LATERAL (SELECT s.name, s.deleted_at," +
+			" s.cloud_account_name, s.zone FROM (" + br.sql + ") s WHERE s.cloud_account_id = c.cloud_account_id" +
+			" AND s.provider = c.provider AND s.id = c.asset_row_id LIMIT 1) r" +
 			" WHERE c.cloud_account_id = a.id AND c.family = '" + br.family + "' AND " + rel.filters)
 		args = append(args, br.args...)
 		args = append(args, rel.filterArgs...)
