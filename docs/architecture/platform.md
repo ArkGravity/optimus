@@ -231,7 +231,10 @@ Feature areas are described in the other [architecture](README.md) documents.
   Streams (pod logs) use `fetch` + `ReadableStream`, never `EventSource`, so
   the token stays in the `Authorization` header; logout aborts them.
 - Locales are `zh-CN` and `en-US` with enforced key parity
-  (`bun run i18n:check`). Frontend paths are lowercase kebab-case.
+  (`bun run i18n:check`). The app locale also selects the Ant Design locale
+  and the Day.js locale (`zh-cn` or `en`, `applyDayjsLocale`), which the
+  date pickers use for month and weekday names. Frontend paths are
+  lowercase kebab-case.
 - Theme (light/dark/system) and language are switched from the sidebar account
   menu. The jade palette lives in `web/src/theme/brand.ts`; custom surfaces use
   Ant Design tokens. Absolute timestamps use a 24-hour clock

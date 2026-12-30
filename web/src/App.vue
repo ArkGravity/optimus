@@ -13,7 +13,7 @@ import { computed, watch, type Component } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { useI18n } from '@/hooks/useI18n'
-import { antdLocale } from '@/locales'
+import { antdLocale, applyDayjsLocale } from '@/locales'
 import DefaultLayout from '@/layouts/DefaultLayout.vue'
 import BlankLayout from '@/layouts/BlankLayout.vue'
 import AppTheme from '@/components/AppTheme.vue'
@@ -34,6 +34,7 @@ watch(
   () => app.locale,
   l => {
     locale.value = l
+    applyDayjsLocale(l)
   },
   { immediate: true }
 )
