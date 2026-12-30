@@ -7,6 +7,7 @@ import (
 
 	"gorm.io/gorm"
 
+	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/modules/assets/query"
 	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/internal/modules/assets/unitspec"
@@ -193,11 +194,11 @@ func assetFactsTx(ctx context.Context, tx *gorm.DB, g scope.Grants, codes Caller
 func coverageTx(ctx context.Context, tx *gorm.DB, a timelineAsset) (*UnitCoverage, error) {
 	table, ok := unitspec.TableOf(a.Provider, a.family)
 	if !ok {
-		return nil, fmt.Errorf("history: no table for %s %s", a.Provider, a.family)
+		return nil, unitUnavailable(fmt.Errorf("history: no table for %s %s", a.Provider, a.family))
 	}
 	u, err := unitspec.UnitFor(a.Provider, table, a.Region, a.Zone)
 	if err != nil {
-		return nil, fmt.Errorf("history: unit of %s: %w", a.AssetKey, err)
+		return nil, unitUnavailable(fmt.Errorf("history: unit of %s: %w", a.AssetKey, err))
 	}
 	cov := &UnitCoverage{Unit: UnitRef{ResourceType: u.ResourceType, LocationType: u.LocationType, Location: u.Location}}
 	var rows []struct {
@@ -221,4 +222,10 @@ FROM assets_sync_units WHERE cloud_account_id = ? AND resource_type = ? AND loca
 	cov.GapOpenSince = instantPtr(row.ChangeGapStartedAt)
 	cov.PreviousGapEndedAt = instantPtr(row.ChangeGapEndedAt)
 	return cov, nil
+}
+
+// unitUnavailable is the typed error of an asset whose sync unit cannot be
+// derived; the cause stays for logs and never reaches a response.
+func unitUnavailable(cause error) error {
+	return apperr.Wrap(cause, apperr.CodeInternal, "common.internal_error", "sync unit unavailable")
 }

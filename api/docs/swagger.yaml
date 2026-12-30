@@ -982,6 +982,187 @@ definitions:
       zone:
         type: string
     type: object
+  internal_modules_assets_history.ChangeItem:
+    properties:
+      after:
+        type: object
+        x-nullable: true
+      asset_deleted:
+        type: boolean
+      asset_deleted_at:
+        format: date-time
+        type: string
+        x-nullable: true
+      asset_key:
+        type: string
+      before:
+        type: object
+        x-nullable: true
+      changed_fields:
+        description: never null
+        items:
+          type: string
+        type: array
+      cloud_account_id:
+        type: integer
+      cloud_account_name:
+        type: string
+      evidence:
+        type: string
+      family:
+        type: string
+      id:
+        type: integer
+      kind:
+        type: string
+      name:
+        type: string
+      native_id:
+        type: string
+      observed_at:
+        format: date-time
+        type: string
+      previous_observed_at:
+        format: date-time
+        type: string
+        x-nullable: true
+      projection_version:
+        type: integer
+      provider:
+        type: string
+      region:
+        type: string
+      source:
+        type: string
+      sync:
+        allOf:
+        - $ref: '#/definitions/internal_modules_assets_history.SyncRef'
+        x-nullable: true
+    type: object
+  internal_modules_assets_history.HistoryFacts:
+    properties:
+      recording_enabled:
+        type: boolean
+      retention_days:
+        type: integer
+      retention_horizon:
+        format: date-time
+        type: string
+        x-nullable: true
+      schema_installed_on:
+        format: date
+        type: string
+        x-nullable: true
+    type: object
+  internal_modules_assets_history.ListResponse:
+    properties:
+      as_of:
+        format: date-time
+        type: string
+      history:
+        $ref: '#/definitions/internal_modules_assets_history.HistoryFacts'
+      items:
+        items:
+          $ref: '#/definitions/internal_modules_assets_history.ChangeItem'
+        type: array
+      newer_cursor:
+        type: string
+        x-nullable: true
+      older_cursor:
+        type: string
+        x-nullable: true
+      window:
+        $ref: '#/definitions/internal_modules_assets_history.Window'
+    type: object
+  internal_modules_assets_history.SyncRef:
+    properties:
+      round_id:
+        type: integer
+      run_id:
+        type: integer
+      trigger:
+        enum:
+        - cron
+        - manual
+        type: string
+    type: object
+  internal_modules_assets_history.TimelineAsset:
+    properties:
+      asset_key:
+        type: string
+      deleted:
+        type: boolean
+      name:
+        type: string
+    type: object
+  internal_modules_assets_history.TimelineResponse:
+    properties:
+      as_of:
+        format: date-time
+        type: string
+      asset:
+        $ref: '#/definitions/internal_modules_assets_history.TimelineAsset'
+      coverage:
+        allOf:
+        - $ref: '#/definitions/internal_modules_assets_history.UnitCoverage'
+        x-nullable: true
+      earliest_retained_at:
+        format: date-time
+        type: string
+        x-nullable: true
+      history:
+        $ref: '#/definitions/internal_modules_assets_history.HistoryFacts'
+      items:
+        items:
+          $ref: '#/definitions/internal_modules_assets_history.ChangeItem'
+        type: array
+      newer_cursor:
+        type: string
+        x-nullable: true
+      older_cursor:
+        type: string
+        x-nullable: true
+    type: object
+  internal_modules_assets_history.UnitCoverage:
+    properties:
+      baseline_at:
+        format: date-time
+        type: string
+        x-nullable: true
+      baseline_run_id:
+        type: integer
+        x-nullable: true
+      gap_open_since:
+        format: date-time
+        type: string
+        x-nullable: true
+      previous_gap_ended_at:
+        format: date-time
+        type: string
+        x-nullable: true
+      unit:
+        $ref: '#/definitions/internal_modules_assets_history.UnitRef'
+      unit_known:
+        type: boolean
+    type: object
+  internal_modules_assets_history.UnitRef:
+    properties:
+      location:
+        type: string
+      location_type:
+        type: string
+      resource_type:
+        type: string
+    type: object
+  internal_modules_assets_history.Window:
+    properties:
+      since:
+        format: date-time
+        type: string
+      until:
+        format: date-time
+        type: string
+    type: object
   internal_modules_assets_instance.ListResponse:
     properties:
       items:
@@ -3419,6 +3600,126 @@ paths:
       summary: Get default values.yaml for a chart version
       tags:
       - apps
+  /assets/changes:
+    get:
+      description: 'A change row is returned exactly when its asset (provider:family:asset_row_id)
+        is readable by the family detail with include_deleted=true: the account is
+        live, the caller''s data scope admits the current asset row (region, name
+        and tag conditions on the current row), and soft-deleted assets only under
+        a whole-account read. Display order is observed_at DESC, id DESC; the window
+        [since, until] is inclusive. sync is set only for sync rows when the caller
+        holds assets:sync:read and assets:resource:read and has a whole-account read
+        of the row''s account. A cursor outside the window returns an empty page with
+        null cursors. Explicit empty values are refused. No audit rows are written.'
+      parameters:
+      - description: 'window start, RFC 3339 (default: until - 7 days)'
+        format: date-time
+        in: query
+        name: since
+        type: string
+      - description: 'window end, RFC 3339 (default: as_of; at most as_of + 5 minutes;
+          until - since at most 31 days)'
+        format: date-time
+        in: query
+        name: until
+        type: string
+      - description: cloud provider
+        enum:
+        - aws
+        - aliyun
+        - gcp
+        in: query
+        name: provider
+        type: string
+      - description: cloud account ID (1..MaxInt64)
+        in: query
+        minimum: 1
+        name: account_id
+        type: integer
+      - description: asset family
+        enum:
+        - instance
+        - vpc
+        - subnet
+        - firewall
+        - database
+        in: query
+        name: family
+        type: string
+      - description: 'comma list of change kinds: first_seen, updated, missing_sweep,
+          reappeared, scope_removed, account_deleted (account_deleted never matches)'
+        in: query
+        name: kind
+        type: string
+      - description: change source (account_delete never matches)
+        enum:
+        - sync
+        - scope_change
+        - account_delete
+        in: query
+        name: source
+        type: string
+      - description: exact region; global matches rows without a region
+        in: query
+        name: region
+        type: string
+      - description: Projection v1 field of the selected family (requires family);
+          matches updated rows that changed it
+        in: query
+        name: field
+        type: string
+      - description: opaque keyset cursor from older_cursor or newer_cursor
+        in: query
+        name: cursor
+        type: string
+      - default: older
+        description: seek direction relative to cursor
+        enum:
+        - older
+        - newer
+        in: query
+        name: direction
+        type: string
+      - default: 50
+        description: page size
+        in: query
+        maximum: 100
+        minimum: 1
+        name: size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_history.ListResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: List asset change records
+      tags:
+      - assets
   /assets/cloud-accounts:
     get:
       description: 'Lists accounts the caller has any grant on; soft-deleted accounts
@@ -3962,6 +4263,75 @@ paths:
       summary: Get database
       tags:
       - assets
+  /assets/databases/{asset_key}/changes:
+    get:
+      description: The database is resolved exactly as its detail with include_deleted=true;
+        a hidden and an absent database both return 40401. earliest_retained_at is
+        the oldest retained entry of this asset; coverage is set only for callers
+        holding assets:sync:read and assets:resource:read with a whole-account read
+        of the asset's account. No audit rows are written.
+      parameters:
+      - description: canonical asset key or positive numeric AWS row ID
+        in: path
+        name: asset_key
+        required: true
+        type: string
+      - description: opaque keyset cursor from older_cursor or newer_cursor
+        in: query
+        name: cursor
+        type: string
+      - default: older
+        description: seek direction relative to cursor
+        enum:
+        - older
+        - newer
+        in: query
+        name: direction
+        type: string
+      - default: 20
+        description: page size
+        in: query
+        maximum: 100
+        minimum: 1
+        name: size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_history.TimelineResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Database change timeline
+      tags:
+      - assets
   /assets/firewalls:
     get:
       parameters:
@@ -4113,6 +4483,75 @@ paths:
       security:
       - BearerAuth: []
       summary: Get firewall
+      tags:
+      - assets
+  /assets/firewalls/{asset_key}/changes:
+    get:
+      description: The firewall is resolved exactly as its detail with include_deleted=true;
+        a hidden and an absent firewall both return 40401. earliest_retained_at is
+        the oldest retained entry of this asset; coverage is set only for callers
+        holding assets:sync:read and assets:resource:read with a whole-account read
+        of the asset's account. No audit rows are written.
+      parameters:
+      - description: canonical asset key or positive numeric AWS row ID
+        in: path
+        name: asset_key
+        required: true
+        type: string
+      - description: opaque keyset cursor from older_cursor or newer_cursor
+        in: query
+        name: cursor
+        type: string
+      - default: older
+        description: seek direction relative to cursor
+        enum:
+        - older
+        - newer
+        in: query
+        name: direction
+        type: string
+      - default: 20
+        description: page size
+        in: query
+        maximum: 100
+        minimum: 1
+        name: size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_history.TimelineResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Firewall change timeline
       tags:
       - assets
   /assets/instances:
@@ -4274,6 +4713,75 @@ paths:
       security:
       - BearerAuth: []
       summary: Get instance
+      tags:
+      - assets
+  /assets/instances/{asset_key}/changes:
+    get:
+      description: The instance is resolved exactly as its detail with include_deleted=true;
+        a hidden and an absent instance both return 40401. earliest_retained_at is
+        the oldest retained entry of this asset; coverage is set only for callers
+        holding assets:sync:read and assets:resource:read with a whole-account read
+        of the asset's account. No audit rows are written.
+      parameters:
+      - description: canonical asset key or positive numeric AWS row ID
+        in: path
+        name: asset_key
+        required: true
+        type: string
+      - description: opaque keyset cursor from older_cursor or newer_cursor
+        in: query
+        name: cursor
+        type: string
+      - default: older
+        description: seek direction relative to cursor
+        enum:
+        - older
+        - newer
+        in: query
+        name: direction
+        type: string
+      - default: 20
+        description: page size
+        in: query
+        maximum: 100
+        minimum: 1
+        name: size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_history.TimelineResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Instance change timeline
       tags:
       - assets
   /assets/scope:
@@ -4529,6 +5037,75 @@ paths:
       security:
       - BearerAuth: []
       summary: Get security group rules
+      tags:
+      - assets
+  /assets/subnets/{asset_key}/changes:
+    get:
+      description: The subnet is resolved exactly as the standalone subnet detail
+        with include_deleted=true; a hidden and an absent subnet both return 40401.
+        earliest_retained_at is the oldest retained entry of this asset; coverage
+        is set only for callers holding assets:sync:read and assets:resource:read
+        with a whole-account read of the asset's account. No audit rows are written.
+      parameters:
+      - description: canonical asset key or positive numeric AWS row ID
+        in: path
+        name: asset_key
+        required: true
+        type: string
+      - description: opaque keyset cursor from older_cursor or newer_cursor
+        in: query
+        name: cursor
+        type: string
+      - default: older
+        description: seek direction relative to cursor
+        enum:
+        - older
+        - newer
+        in: query
+        name: direction
+        type: string
+      - default: 20
+        description: page size
+        in: query
+        maximum: 100
+        minimum: 1
+        name: size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_history.TimelineResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Subnet change timeline
       tags:
       - assets
   /assets/sync-health:
@@ -5006,6 +5583,75 @@ paths:
       security:
       - BearerAuth: []
       summary: Get VPC
+      tags:
+      - assets
+  /assets/vpcs/{asset_key}/changes:
+    get:
+      description: The VPC is resolved exactly as its detail with include_deleted=true;
+        a hidden and an absent VPC both return 40401 (the VPC detail keeps 43009).
+        earliest_retained_at is the oldest retained entry of this asset; coverage
+        is set only for callers holding assets:sync:read and assets:resource:read
+        with a whole-account read of the asset's account. No audit rows are written.
+      parameters:
+      - description: canonical asset key or positive numeric AWS row ID
+        in: path
+        name: asset_key
+        required: true
+        type: string
+      - description: opaque keyset cursor from older_cursor or newer_cursor
+        in: query
+        name: cursor
+        type: string
+      - default: older
+        description: seek direction relative to cursor
+        enum:
+        - older
+        - newer
+        in: query
+        name: direction
+        type: string
+      - default: 20
+        description: page size
+        in: query
+        maximum: 100
+        minimum: 1
+        name: size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_history.TimelineResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: VPC change timeline
       tags:
       - assets
   /assets/vpcs/{asset_key}/subnets:

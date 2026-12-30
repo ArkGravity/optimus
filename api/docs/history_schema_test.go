@@ -1,0 +1,177 @@
+package docs
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// swaggerDoc is the subset of the generated spec the schema tests read.
+type swaggerDoc struct {
+	Paths       map[string]map[string]swaggerOp `json:"paths"`
+	Definitions map[string]swaggerSchema        `json:"definitions"`
+}
+
+type swaggerOp struct {
+	Parameters []swaggerParam `json:"parameters"`
+	Responses  map[string]struct {
+		Schema struct {
+			AllOf []struct {
+				Properties map[string]swaggerSchema `json:"properties"`
+			} `json:"allOf"`
+		} `json:"schema"`
+	} `json:"responses"`
+}
+
+type swaggerParam struct {
+	Name    string   `json:"name"`
+	In      string   `json:"in"`
+	Type    string   `json:"type"`
+	Format  string   `json:"format"`
+	Enum    []string `json:"enum"`
+	Minimum *float64 `json:"minimum"`
+	Maximum *float64 `json:"maximum"`
+	Default any      `json:"default"`
+}
+
+type swaggerSchema struct {
+	Ref        string                   `json:"$ref"`
+	Type       string                   `json:"type"`
+	Format     string                   `json:"format"`
+	Nullable   bool                     `json:"x-nullable"`
+	Enum       []string                 `json:"enum"`
+	Properties map[string]swaggerSchema `json:"properties"`
+	AllOf      []swaggerSchema          `json:"allOf"`
+	Items      *swaggerSchema           `json:"items"`
+}
+
+func loadSwagger(t *testing.T) swaggerDoc {
+	t.Helper()
+	raw, err := os.ReadFile("../../docs/api/swagger.json")
+	require.NoError(t, err)
+	var doc swaggerDoc
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	return doc
+}
+
+const historyDef = "internal_modules_assets_history."
+
+func TestSwaggerHistorySchema(t *testing.T) {
+	doc := loadSwagger(t)
+	listParams := []string{"since", "until", "provider", "account_id", "family", "kind", "source", "region", "field", "cursor", "direction", "size"}
+	timelineParams := []string{"asset_key", "cursor", "direction", "size"}
+	paths := map[string]struct {
+		params      []string
+		data        string
+		defaultSize float64
+	}{
+		"/assets/changes":                       {listParams, "ListResponse", 50},
+		"/assets/instances/{asset_key}/changes": {timelineParams, "TimelineResponse", 20},
+		"/assets/vpcs/{asset_key}/changes":      {timelineParams, "TimelineResponse", 20},
+		"/assets/subnets/{asset_key}/changes":   {timelineParams, "TimelineResponse", 20},
+		"/assets/firewalls/{asset_key}/changes": {timelineParams, "TimelineResponse", 20},
+		"/assets/databases/{asset_key}/changes": {timelineParams, "TimelineResponse", 20},
+	}
+	for path, want := range paths {
+		op, ok := doc.Paths[path]["get"]
+		require.True(t, ok, "%s is documented", path)
+		byName := map[string]swaggerParam{}
+		var names []string
+		for _, p := range op.Parameters {
+			byName[p.Name] = p
+			names = append(names, p.Name)
+		}
+		require.ElementsMatch(t, want.params, names, path)
+		size := byName["size"]
+		require.Equal(t, "integer", size.Type, path)
+		require.NotNil(t, size.Maximum, path)
+		require.EqualValues(t, 100, *size.Maximum, path)
+		require.NotNil(t, size.Minimum, path)
+		require.EqualValues(t, 1, *size.Minimum, path)
+		require.EqualValues(t, want.defaultSize, size.Default, path)
+		require.Equal(t, []string{"older", "newer"}, byName["direction"].Enum, path)
+		require.Equal(t, "older", byName["direction"].Default, path)
+
+		ok200, has := op.Responses["200"]
+		require.True(t, has, path)
+		var dataRef string
+		for _, part := range ok200.Schema.AllOf {
+			if d, ok := part.Properties["data"]; ok {
+				dataRef = d.Ref
+			}
+		}
+		require.Equal(t, "#/definitions/"+historyDef+want.data, dataRef, path)
+	}
+	list := doc.Paths["/assets/changes"]["get"]
+	listByName := map[string]swaggerParam{}
+	for _, p := range list.Parameters {
+		listByName[p.Name] = p
+	}
+	require.Equal(t, []string{"aws", "aliyun", "gcp"}, listByName["provider"].Enum)
+	require.Equal(t, []string{"instance", "vpc", "subnet", "firewall", "database"}, listByName["family"].Enum)
+	require.Equal(t, []string{"sync", "scope_change", "account_delete"}, listByName["source"].Enum)
+	require.EqualValues(t, 1, *listByName["account_id"].Minimum)
+	for _, name := range []string{"since", "until"} {
+		require.Equal(t, "date-time", listByName[name].Format, name)
+	}
+
+	def := func(name string) swaggerSchema {
+		s, ok := doc.Definitions[historyDef+name]
+		require.True(t, ok, name)
+		return s
+	}
+	instants := map[string][]string{
+		"ListResponse":     {"as_of"},
+		"TimelineResponse": {"as_of", "earliest_retained_at"},
+		"Window":           {"since", "until"},
+		"ChangeItem":       {"observed_at", "previous_observed_at", "asset_deleted_at"},
+		"HistoryFacts":     {"retention_horizon"},
+		"UnitCoverage":     {"baseline_at", "gap_open_since", "previous_gap_ended_at"},
+	}
+	for name, props := range instants {
+		for _, prop := range props {
+			p := def(name).Properties[prop]
+			require.Equal(t, "string", p.Type, "%s.%s", name, prop)
+			require.Equal(t, "date-time", p.Format, "%s.%s", name, prop)
+		}
+	}
+	installed := def("HistoryFacts").Properties["schema_installed_on"]
+	require.Equal(t, "string", installed.Type)
+	require.Equal(t, "date", installed.Format)
+
+	nullable := map[string][]string{
+		"ListResponse":     {"older_cursor", "newer_cursor"},
+		"TimelineResponse": {"older_cursor", "newer_cursor", "earliest_retained_at", "coverage"},
+		"ChangeItem":       {"before", "after", "previous_observed_at", "asset_deleted_at", "sync"},
+		"HistoryFacts":     {"schema_installed_on", "retention_horizon"},
+		"UnitCoverage":     {"baseline_at", "baseline_run_id", "gap_open_since", "previous_gap_ended_at"},
+	}
+	for name, props := range nullable {
+		for _, prop := range props {
+			require.True(t, def(name).Properties[prop].Nullable, "%s.%s carries x-nullable", name, prop)
+		}
+	}
+	// Always-present values are not nullable.
+	for _, prop := range []string{"changed_fields", "observed_at", "name", "asset_key"} {
+		require.False(t, def("ChangeItem").Properties[prop].Nullable, prop)
+	}
+	require.Equal(t, "array", def("ChangeItem").Properties["changed_fields"].Type)
+
+	// History pages are keyset pages: no total, and no internal columns.
+	for _, name := range []string{"ListResponse", "TimelineResponse"} {
+		require.NotContains(t, def(name).Properties, "total", name)
+		require.NotContains(t, def(name).Properties, "page", name)
+	}
+	for _, prop := range []string{"triggered_by_user_id", "scope_revision"} {
+		require.NotContains(t, def("ChangeItem").Properties, prop)
+	}
+	require.Equal(t, []string{"cron", "manual"}, def("SyncRef").Properties["trigger"].Enum)
+	for name := range doc.Definitions {
+		if strings.HasPrefix(name, historyDef) {
+			require.NotContains(t, doc.Definitions[name].Properties, "total", name)
+		}
+	}
+}

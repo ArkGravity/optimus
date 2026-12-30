@@ -21,6 +21,7 @@ import (
 	assetdatabase "github.com/ArkGravity/optimus/internal/modules/assets/database"
 	asseterrs "github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/firewall"
+	"github.com/ArkGravity/optimus/internal/modules/assets/history"
 	"github.com/ArkGravity/optimus/internal/modules/assets/instance"
 	aliyunprovider "github.com/ArkGravity/optimus/internal/modules/assets/providers/aliyun"
 	awsprovider "github.com/ArkGravity/optimus/internal/modules/assets/providers/aws"
@@ -65,6 +66,7 @@ type Module struct {
 	databaseHandler      *assetdatabase.Handler
 	runsHandler          *runs.Handler
 	searchHandler        *search.Handler
+	historyHandler       *history.Handler
 	scopeResolver        *scope.Resolver
 	cancel               context.CancelFunc
 	workers              workerGroup
@@ -109,10 +111,16 @@ func Wire(rootCtx context.Context, in Input) *Module {
 		databaseHandler:      assetdatabase.NewHandler(assetdatabase.NewService(assetdatabase.NewRepo(in.DB))),
 		runsHandler:          runs.NewHandler(runs.NewService(runsRepo).WithHealth(runsRepo).WithRounds(runsRepo)),
 		searchHandler:        search.NewHandler(search.NewService(query.NewRepo(in.DB))),
-		scopeResolver:        scope.NewResolver(in.DB),
-		cancel:               cancel,
+		historyHandler: history.NewHandler(history.NewService(history.NewRepo(in.DB), history.FactsConfig{
+			RecordingEnabled: in.Config.ChangeRecordsEnabled,
+			RetentionDays:    in.Config.ChangeRetentionDays,
+		})),
+		scopeResolver: scope.NewResolver(in.DB),
+		cancel:        cancel,
 	}
 	module.accountHandler = account.NewHandler(accountService)
+	// A nil logger falls back to slog.Default().
+	module.historyHandler.SetLogger(in.Logger)
 	module.accountHandler.SetTriggerSync(newManualSyncTrigger(moduleCtx, accountService, engine, in.Logger, &module.workers, accountTimeout))
 	// The reaper runs at start (asynchronously, never blocking startup) and
 	// every ReapInterval; shutdown waits for it with the other workers.
@@ -220,6 +228,9 @@ func (m *Module) MountRoutes(protected *gin.RouterGroup, cache *rbac.PermissionC
 	m.databaseHandler.Mount(group, requirePermission)
 	m.runsHandler.Mount(group, requirePermission)
 	m.searchHandler.Mount(group, requirePermission)
+	// History reads resolve the sync-only facts gate from the same cache.
+	m.historyHandler.SetPermissionLookup(cache.Get)
+	m.historyHandler.Mount(group, requirePermission)
 }
 
 // ScopeSummary tells the UI which asset surfaces the caller's data scope

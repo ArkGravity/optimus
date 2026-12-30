@@ -1,10 +1,13 @@
 package history
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/modules/assets/query"
 	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
@@ -41,5 +44,22 @@ func TestUnitFactsReadable(t *testing.T) {
 		{"unknown family", whole, both, 7, "eip", false},
 	} {
 		require.Equal(t, c.want, unitFactsReadable(c.g, c.codes, c.account, c.family), c.name)
+	}
+}
+
+func TestCoverageUnitMappingErrorIsTyped(t *testing.T) {
+	// A GCP instance row without a zone has no unit: the mapping fails before
+	// any statement, with a typed error that carries no raw text.
+	for _, a := range []timelineAsset{
+		{family: "instance", Base: query.Base{Provider: "gcp", AssetKey: "gcp:instance:9", Region: "europe-west1"}},
+		{family: "nat_gateway", Base: query.Base{Provider: "aws", AssetKey: "aws:nat_gateway:9", Region: "eu-west-1"}},
+	} {
+		_, err := coverageTx(context.Background(), nil, a)
+		be, ok := apperr.AsBiz(err)
+		require.True(t, ok, "%v", err)
+		require.Equal(t, apperr.CodeInternal, be.Code)
+		require.Equal(t, "common.internal_error", be.MessageKey)
+		require.NotContains(t, be.Message, a.AssetKey)
+		require.Error(t, be.Cause, "the cause is kept for logs")
 	}
 }
