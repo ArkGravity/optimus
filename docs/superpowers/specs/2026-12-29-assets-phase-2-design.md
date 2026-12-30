@@ -540,7 +540,8 @@ WHERE c.family = 'F'
   The runs list API gains `focus_run`: under the caller's sync scope and the
   list's own ordering (`started_at DESC, id DESC`) and filters, the server
   counts the rows ahead of that run (one keyset count) and returns the page
-  that contains it, with `focused: true`; the row is highlighted and
+  that contains it — position and page in the list's existing single read
+  transaction — with `focused: true`; the row is highlighted and
   scrolled into view. A run that is purged, outside the caller's scope or not
   in the filtered round gives page 1 with `focused: false` and the neutral
   line "This run is not available" (one wording for purged and inaccessible).
@@ -1006,7 +1007,11 @@ variant, with the decimal threshold **200,000,000 bytes**
 triggered. `TestPerfRoundsStorage` is parameterised (units per round
 20 → 25, child generation, stored final counts, cardinalities, head-ID
 stride 21 → 26) and asserts 25 distinct unit identities per head; both
-variants are recorded. If not triggered, 00030 carries only the CHECKs and
+variants are recorded. Because the head-30 run CHECK still rejects edge
+children during the first measurement, it runs on an isolated fixture with
+the widened run CHECK (or a plan-only size probe); real child writes are
+exercised after widening, without moving provider registration into PR 4.
+If not triggered, 00030 carries only the CHECKs and
 the measured bytes are recorded; the numbering does not change either way.
 
 ### Effective-plan contract (if triggered)
@@ -1026,28 +1031,42 @@ the measured bytes are recorded; the numbering does not change either way.
   `final_*` counts, unplanned-run detection, expiry and the reaper,
   rounds/summary/health/coverage reads, pruning and the Down checks. Inline
   heads stay valid (a preserved inline regression fixture).
-- **Write.** Planning canonicalizes the unit list, computes `plan_hash`
-  (SHA-256 of the canonical array), then `INSERT … ON CONFLICT (plan_hash) DO
-  NOTHING` and selects the row, verifies `units` equals the canonical array
-  (mismatch → internal error, never reuse), and attaches `plan_id` to the
-  head in the same transaction as the head's planning write. If the plan row
-  disappears between select and attach (FK violation), planning retries the
-  get-or-create once.
+- **Write (R3-1).** Inside the existing pin transaction
+  (`sync/scoped_engine.go`), planning canonicalizes the unit list and
+  computes `plan_hash` (SHA-256 of the canonical array), then runs
+  get-or-create: `INSERT … ON CONFLICT (plan_hash) DO NOTHING RETURNING id`;
+  on conflict, `SELECT … WHERE plan_hash = $1 FOR KEY SHARE`. A missing row
+  (prune committed between conflict and lookup) loops back to the insert,
+  bounded to three attempts. It verifies `units` equals the canonical array
+  (mismatch → internal error, never reuse) and **holds the key-share lock
+  through attaching** `plan_id` to the head in the same transaction, with the
+  existing head-status and database-expiry guard (`sync/runs/repo.go`
+  guarded finish) unchanged: an expired head attaches nothing and leaves no
+  partial pin. Any foreign-key error is handled only after rolling back to a
+  planner-side savepoint taken before get-or-create, or by retrying the whole
+  pin transaction; SQL is never reissued in an aborted transaction.
 - **Prune.** Whole-round pruning deletes heads and children first, then
-  deletes candidate plans with no referencing head, per batch in a
-  savepoint; a foreign-key violation caused by a concurrent reuse skips that
-  batch until the next prune. Planning never waits on prune's head locks,
-  so the two cannot deadlock.
+  deletes plans with no referencing head, per batch in a savepoint; a plan
+  locked or re-referenced by a concurrent planner raises a foreign-key error
+  or waits, and that batch is skipped. Cleanup candidates are not derived
+  from the deleted heads: each prune also sweeps unreferenced plans
+  (`NOT EXISTS` a referencing head, bounded batch), so a skipped plan is
+  revisited after its original heads are gone. Planning never waits on
+  prune's head locks, so the two cannot deadlock.
 - **Backfill** in 00030 (drained): insert distinct plans of existing heads,
   set `plan_id`, clear `planned_units`, atomically. Open heads from before
   the stop are converted too and closed by the reaper through the effective
   plan after restart.
 - **Measured** (PR 4, 1B rounds model with 25 units): storage, migration time
-  including backfill, admission, closure, reaper and prune costs against the
-  1B baselines.
-- **Tests:** mixed inline and plan-ID heads, in-flight upgrade, concurrent
-  reuse and prune, rollback of a planning transaction, final-reference
-  cleanup, hash-collision guard.
+  over the whole transaction including backfill, admission, closure, reaper
+  and prune costs against the 1B baselines.
+- **Tests:** mixed inline and plan-ID heads, in-flight upgrade, rollback of a
+  planning transaction, final-reference cleanup, hash-collision guard.
+  **Reuse-race gate:** two database sessions with barriers, both orderings —
+  prune commits after conflict detection but before lookup; reuse wins the
+  row lock before prune — asserting attachment to the exact plan for an
+  eligible head, no partial pin on expiry, no dangling reference, and
+  eventual cleanup once the final reference disappears.
 
 ## PR 5–7 design: network edge families
 
@@ -1117,7 +1136,8 @@ route_table`. `network` keeps meaning VPCs and subnets.
   test equals today's whole-account read). Tests: split grants (legacy + eip
   and legacy + nat on the same account) fail an AWS `network_edge`; one
   superset grant passes; removing it closes; GCP regional versus global
-  units differ.
+  units differ; on GCP, split legacy + eip and legacy + nat grants fail the
+  regional `network_edge` unit.
 - **Redaction for a unit that fails the unit-facts test** (N1, judgment
   call 1 as accepted). Visible: unit identity, state with `ok` and `empty`
   collapsed to `succeeded`, the generic typed error code, attempt and times,
@@ -1125,7 +1145,7 @@ route_table`. `network` keeps meaning VPCs and subnets.
   outcome and counts of its previous success (its time stays). Applied:
   - **Rounds:** the public `RoundItem.ok` and `.empty` become nullable and
     are `null` whenever any planned unit of the round is restricted for the
-    caller; a new always-present `succeeded` (= ok + empty) carries the
+    caller; the existing inclusive `succeeded` field stays and carries the
     total. Internal counts used by closure are untouched. Open and closed
     rounds, the round drawer and `final_*`-derived fields follow the same
     rule.
@@ -1785,7 +1805,8 @@ card adds EIPs.
   `VALIDATE` pair still holds `ACCESS EXCLUSIVE` until commit, so no online
   path is claimed. PR 4 measures 00030 (CHECK swaps plus, if triggered, the
   plan backfill) at the 1B rounds model (≈ 3.5 M run rows) and change
-  volume; budget **≤ 10 s**. Because writers are already drained, a breach
+  volume, timed over the whole transaction including backfill; **10 s** is
+  the reporting threshold. Because writers are already drained, a breach
   does not move the work to another file (which would neither remove the
   scan nor fit the fixed numbering): the measured duration is recorded and
   the release notes state the expected maintenance window instead.
@@ -1903,7 +1924,7 @@ import only `internal/modules/assets` (Consumer types) and `assets/scope`.
 | Route | Gates (nested groups) | Behaviour |
 |---|---|---|
 | `GET /docker/host-instance-matches?ids=1,2,…` (≤ 100 ids) | `docker:environment:read` → `assets:resource:read` → asset scope middleware | Reads the host rows; an IP-literal `host` becomes a private (RFC 1918/ULA/CGNAT) or public hint; hostnames → `not_applicable` (never resolved); unknown ids are omitted |
-| `POST /k8s/clusters/:id/node-instance-matches` with `{"names": […]}` (1–500 names, the size of one node page) | `k8s:cluster_resource:read` → `assets:resource:read` → asset scope middleware | A read with a body (the name list does not fit a URL): no cluster write, no audit row. **One** live node list per request (fresh client, read-only, `k8s/apierr`), `limit=500`, following `continue` up to 20 pages; matches only the requested names. A name absent from a **complete** scan → `node_not_found`; a name not seen when the cap stopped the scan → `unknown` ("Not checked: cluster larger than the scan limit"), never `node_not_found`. Each item carries node `name` and `uid` |
+| `POST /k8s/clusters/:id/node-instance-matches` with `{"names": […]}` (1–500 names, the size of one node page) | `k8s:cluster_resource:read` → `assets:resource:read` → asset scope middleware | A read with a body (the name list does not fit a URL; the read group already has a POST transport precedent): no cluster write and no additional match or mutation event, while actor propagation and the normal kubeconfig credential-consumption audit are preserved. **One** live node list per request (fresh client, read-only, `k8s/apierr`), `limit=500`, following `continue` up to 20 pages; matches only the requested names. A name absent from a **complete** scan → `node_not_found`; a name not seen when the cap stopped the scan → `unknown` ("Not checked: cluster larger than the scan limit"), never `node_not_found`. Each item carries node `name` and `uid` |
 
 The paths are new static segments that cannot collide with
 `/clusters/:id/nodes/:name` (a node named `cloud-instances`) or Docker
@@ -1933,7 +1954,8 @@ semantics (no `project_id`).
   (judgment call 3 wording) in both Docker and Kubernetes cells.
 - No auto-selection, no background polling.
 - **Tests:** a node named `cloud-instances`; UID replacement; cap
-  exhaustion (`unknown`); a match on a later list page; stale cluster
+  exhaustion (`unknown`); a match on a later list page; upstream sees only
+  node LIST calls and the existing consume event is retained; stale cluster
   responses; callers missing either code make no request and see no column.
 
 ## Scope rules (summary)
@@ -2051,6 +2073,7 @@ network and edge-family grants. Results go into
 | 5 | `/related` on an EIP, a NAT gateway, a route table (20 routes) and a VPC with all edge groups populated, N = 50,000 | ≤ 150 ms each |
 | 5 | Account deletion and region-removal cascade incl. edge tables, 1B cascade model | 1B cascade budgets |
 | 6 | Aliyun `network_edge` publish, search and the four PR 5 `/related` cases, cascades, installed families only | PR 5 budgets |
+| 5–7 | Edge family lists (first page, each scope) at N = 50,000, installed families and eligible positive scopes per head only | inherited list budget: the 1A/1B read trigger, p95 ≤ 1.5 s at 50k |
 | 7 | GCP `network_edge` publish, `route` global unit with 50 networks × 200 routes, search incl. IPv6 ranges, the four PR 5 `/related` cases, cascades | PR 5 budgets; `route` publish ≤ 2 s |
 | 8 | `MatchInstances`, 500 K8s hints (provider IDs), 100 Docker hints (IPv4), 500 IP-only hints, 100 IPv6 hints | ≤ 300 ms each |
 
@@ -2235,7 +2258,8 @@ revision 2 were accepted in review 2.
 ## Review resolution
 
 Round 1: Codex review `tmp/specs/codex-p2-spec-review.md`; round 2:
-`tmp/specs/codex-p2-spec-review-r2.md`; coordinator rulings in
+`tmp/specs/codex-p2-spec-review-r2.md`; round 3:
+`tmp/specs/codex-p2-spec-review-r3.md`; coordinator rulings in
 `.superpowers/sdd/2026-12-29-assets-phase-2/decisions.md`.
 
 | Finding | Resolution | Section |
@@ -2276,6 +2300,8 @@ Round 1: Codex review `tmp/specs/codex-p2-spec-review.md`; round 2:
 | m2 | Frozen NAT rules digest; one IPv6 range rule for search and lists; evidence wording; unknown tags excluded from governance filters | [Projection v1 extension](#projection-v1-extension), PR 6–7 collection sections |
 | m3 | Named PR 5 related budgets reused by PR 6/7; installed families per head; legacy heap after the extension; PR 3 overhead defined | [Performance](#performance-budgets-and-measurement-method) |
 | m4 | Frozen clock and fixed scope in equality tests; placeholder vs out-of-scope example | [Edge classes](#edge-classes) |
+| R3-1 | Plan reuse under `FOR KEY SHARE` inside the pin transaction, missing-row retry, lock held through attachment, head-status and expiry guard kept, planner savepoint or whole-transaction retry, revisitable cleanup; two-session barrier gate | [Effective-plan contract](#effective-plan-contract-if-triggered) |
+| Round 3 notes | Inclusive `succeeded` kept (N1); GCP regional split grants (N2); focus position in the single read transaction (N9); inherited list budget and per-head scopes (m3); isolated 25-unit fixture and whole-transaction window (PR 4); K8s POST audit meaning and LIST-only upstream test (N10) | [Edge policy families](#edge-policy-families-pr-5-00031), [PR 1 UI](#ui), [Performance](#performance-budgets-and-measurement-method), [PR 4](#pr-4-design-plan-storage-and-shared-edge-checks), [Docker and Kubernetes routes](#docker-and-kubernetes-routes) |
 | Release arithmetic | Recomputed for the eight-PR sequence, policy families (no table) and the optional plan table | [Rollout](#rollout-and-upgrade) |
 
 ## Self-review notes
