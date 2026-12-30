@@ -664,8 +664,9 @@ predicate is `FALSE`.
   - `TestOverviewRouteZeroGrants`: the service-captured statements are
     only the clock, `SET LOCAL` and the Goose read. The middleware's policy
     resolution is excluded by capture timing.
-  - `TestOverviewRouteDeletedAccountHidden`: nothing of C appears, even for
-    `System()`.
+  - `TestOverviewRouteDeletedAccountHidden`: nothing of C appears for the
+    real all-account user. The `System()` case belongs in the service-level
+    test (`TestOverviewSameTxAndInstant` fixture), not over HTTP.
   - `TestOverviewRouteProviderBinding`:
     - `?provider=` and `?provider=azure` give `400` with `40002`;
     - absent and `gcp` give `200`;
@@ -888,9 +889,10 @@ the caller lacks `assets:resource:read`. It drops results when
       - the first account request uses `provider: 'aws'` and no earlier
         account request was sent;
       - the settled URL is `/assets/inventory/compute?x=1#h`.
-    - A fresh tab is a new router and pinia opened at the href resolved from
-      Overview's link (`router.resolve(familyListLink('instance','gcp')).href`).
-      It requests `provider:'gcp'`.
+    - A fresh tab is a new small test router and Pinia opened at the
+      literal canonical href `/assets/inventory/compute?overview_provider=gcp`.
+      It requests `provider:'gcp'`. This test does not import
+      `familyListLink`, which does not exist until Task 7.
     - A same-path navigation adding `overview_provider=aliyun` applies it
       once.
     - Edit a filter and the page after consumption, navigate away, then
@@ -1024,7 +1026,9 @@ Keep every legacy shape.
     - The settled URL is `to + '?provider=aws#h'`.
     - A global `beforeEach`, installed after bootstrap, records matched
       legacy records (`to.name` ending in `.compatibility`). Exactly one is
-      recorded, and the final mounted component is the target section.
+      recorded, and the settled URL is the target. The rendered target
+      section is checked in the unmocked mounted workspace (Task 6 Step 5)
+      and in the Task 9 matrix, because this suite mocks `Inventory.vue`.
       `afterEach` is not used: chained `beforeEnter` redirects fire it once.
     - Without `assets:resource:read` the result is `forbidden`.
   - `static-routes.test.ts`, route resolution:
@@ -1098,6 +1102,8 @@ Keep every legacy shape.
     - cover a sidebar toggle, search expansion and a manual scroll;
     - assert that the active tab's bounds lie inside the strip and its link
       receives the click.
+  - Mounted legacy arrival, in an unmocked `WorkspaceView`: each legacy
+    mapping renders its target section's list.
   - `AssetDetail.test.ts`:
     - Back goes to the new list paths;
     - Search and Changes return states still win.
@@ -1299,6 +1305,12 @@ These keys get translated values in both locales:
       - "All changes" has the exact window and provider;
       - Run cells appear only with `sync`;
       - cell links carry `overview_provider`.
+    - **Fresh tab:** open the real resolved href
+      (`router.resolve(familyListLink('instance','gcp')).href`) in a fresh
+      router and Pinia with the real routes. Assert that the first requests
+      are the instance list with `provider:'gcp'`, page 1, and the account
+      choices with `provider:'gcp'`, and that the settled URL has no
+      `overview_provider`.
 - [ ] **Step 6: Implement** `Overview.vue` and the keys, then run
   `bun x vitest run src/views/assets/overview` and the per-task gate (web
   and backend). Expected: PASS.
@@ -1331,6 +1343,9 @@ the "figures are read separately" notice.
     family with predicate `FALSE` gives `[]` with no SQL.
   - New method:
     `func (s *Service) Family(ctx context.Context, family string, q Query) (*FamilyResponse, error)`.
+    It is added to the `overviewService` interface and to the handler
+    tests' recording fake, so the handler dispatches it. Task 3 stays free
+    of fallback DTOs.
   - A constant `countsMode = "inline"` is set to `"separate"` by this task.
   - In separate mode, the base `Get` never calls `OverviewCountsTx` or
     `OverviewFamilyCountsTx`.
@@ -1361,8 +1376,11 @@ the "figures are read separately" notice.
       inline `OverviewCountsTx` result.
   - `TestOverviewSeparateBase`:
     - the base response has `counts_mode` `separate` and null arrays;
-    - a recording `Deps.Counts` sees zero calls, and no family-table scan is
-      captured;
+    - a recording `Deps.Counts` sees zero calls;
+    - by the Task 4 statement roles, zero dedicated counts or tag-gap
+      aggregation statements are captured. The recent page and histogram
+      still join current asset rows (`history/repo.go:103-114,166-175`),
+      so they are not counted;
     - the Task 3 snapshot barrier (on `Deps.Accounts`) still fires.
   - Task 3's route and request-set assertions branch on `counts_mode`.
   - Validation: `40002` for `family=eip`, `provider=`, and `provider=azure`.
@@ -1603,3 +1621,12 @@ Codex review `tmp/specs/codex-p2-pr2-plan-review-r2.md` (r2):
 | R2-7 | Adopted: a minimal resolvable `Overview.vue` in Task 7 Step 4 |
 | m1 | Adopted: a synthetic 600 px case below the search collapse; the manual check uses viewport widths, interactions, settled bounds and an `elementFromPoint` hit test |
 | m2 | Adopted: base-request failure and retry test after a successful scope lookup |
+
+Codex review `tmp/specs/codex-p2-pr2-plan-review-r3.md` (r3):
+
+| Item | Resolution |
+|---|---|
+| R3-1 | Adopted: Task 5 uses a literal canonical href with a small test router; Task 7 opens the real resolved `familyListLink` href in a fresh router and Pinia and asserts the first requests; the route suite keeps the compatibility-record count and settled URL, while the rendered target is checked in the unmocked mounted workspace (Task 6 Step 5) and the Task 9 matrix |
+| Minor (handler interface) | Adopted: Task 8 adds `Family` to `overviewService` and its recording fake |
+| Minor (separate-base SQL) | Adopted: "no family scan" is defined by statement roles as zero counts and tag-gap aggregation statements |
+| Minor (HTTP wording) | Adopted: the real all-account user over HTTP; `System()` only in the service test |
