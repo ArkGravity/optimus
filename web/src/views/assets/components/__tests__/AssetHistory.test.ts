@@ -109,6 +109,23 @@ describe('asset history paging', () => {
     expect(wrapper.get('[data-testid="history-newer"]').attributes('disabled')).toBeUndefined()
   })
 
+  it('keeps the visible page and shows the error when Older fails, and a retry pages on', async () => {
+    const getTimeline = vi.fn()
+      .mockResolvedValueOnce(page(PAGE_1, 'older-1', null))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(page(PAGE_2, 'older-2', 'newer-2'))
+    const { wrapper } = setup({ family: 'instances', assetKey: 'aws:instance:1' }, getTimeline)
+    await flushPromises()
+    await wrapper.get('[data-testid="history-older"]').trigger('click'); await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe(enUS.network.error)
+    expect(ids(wrapper)).toEqual(PAGE_1)
+    expect(wrapper.get('[data-testid="history-older"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-testid="history-older"]').trigger('click'); await flushPromises()
+    expect(getTimeline).toHaveBeenLastCalledWith('instances', 'aws:instance:1', { cursor: 'older-1', direction: 'older' })
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(ids(wrapper)).toEqual(PAGE_2)
+  })
+
   it('ignores a late response after the asset key changes', async () => {
     const old = pending<TimelineResponse>()
     const getTimeline = vi.fn()

@@ -81,7 +81,11 @@ async function load(params: TimelineParams) {
     const result = await api.getTimeline(props.family, props.assetKey, params)
     if (current()) timeline.value = result
   } catch (cause) {
-    if (current()) { timeline.value = undefined; error.value = isBizError(cause) ? cause.message : t('network.error') }
+    if (!current()) return
+    // A failed first page has nothing to show; a failed Older or Newer keeps
+    // the visible page and its cursors, so the step can be retried.
+    if (!params.cursor) timeline.value = undefined
+    error.value = isBizError(cause) ? cause.message : t('network.error')
   } finally {
     if (current()) loading.value = false
   }
