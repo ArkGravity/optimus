@@ -16,7 +16,8 @@ describe('asset detail identities', () => {
       expect(parseDetailKey(raw, 'instance'), String(raw)).toBeUndefined()
     }
   })
-  it('adds a subnet section with its network reference, CIDRs, zone and native facts', () => {
+  // The zone is the common section's; the subnet section never repeats it.
+  it('adds a subnet section with its network reference, CIDRs and native facts', () => {
     const data = {
       id: 5, asset_key: 'aws:subnet:5', provider: 'aws', cloud_account_id: 7, cloud_account_name: 'a', project_id: '', location_type: 'region', location: 'eu-west-1', region: 'eu-west-1', zone: '',
       native_id: 'subnet-1', native_status: '', tags_observed_at: null, tag_status: 'observed', network_ref: 'vpc-1', cidr_blocks: ['10.0.0.0/24'],
@@ -26,7 +27,7 @@ describe('asset detail identities', () => {
     const sections = detailSections({ family: 'subnet', data: { ...data, cidr_blocks: [...data.cidr_blocks], native_details: { ...data.native_details }, tags: {}, parent: { ...data.parent } } })
     expect(sections.map(section => section.key)).toEqual(['common', 'subnet'])
     expect(sections[1]!.fields).toEqual([
-      { label: 'network_ref', value: 'vpc-1' }, { label: 'cidr_blocks', value: ['10.0.0.0/24'] }, { label: 'availability_zone', value: 'eu-west-1a' },
+      { label: 'network_ref', value: 'vpc-1' }, { label: 'cidr_blocks', value: ['10.0.0.0/24'] },
       { label: 'available_ip_count', value: 0 }, { label: 'purpose', value: 'PRIVATE' }, { label: 'private_ip_google_access', value: false },
     ])
   })

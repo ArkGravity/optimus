@@ -57,7 +57,9 @@ export function detailSections(detail: DetailRecord): DetailSection[] {
     sections.push(section('vpc', 'vpc', [field('network_ref', data.network_ref), field('cidr_blocks', data.cidr_blocks), field('is_default', data.is_default), field('state', data.state), field('mtu', data.native_details.mtu), field('routing_mode', data.native_details.routing_mode), field('auto_create_subnetworks', data.native_details.auto_create_subnetworks)]))
   } else if (detail.family === 'subnet') {
     const data = detail.data
-    sections.push(section('subnet', 'subnet', [field('network_ref', data.network_ref), field('cidr_blocks', data.cidr_blocks), field('availability_zone', data.availability_zone), field('available_ip_count', data.native_details.available_ip_count), field('purpose', data.native_details.purpose), field('private_ip_google_access', data.native_details.private_ip_google_access)]))
+    // The zone is shown once, in the common section (AWS projects it from
+    // availability_zone; Aliyun and GCP carry no separate fact).
+    sections.push(section('subnet', 'subnet', [field('network_ref', data.network_ref), field('cidr_blocks', data.cidr_blocks), field('available_ip_count', data.native_details.available_ip_count), field('purpose', data.native_details.purpose), field('private_ip_google_access', data.native_details.private_ip_google_access)]))
   } else if (detail.family === 'database') {
     const data = detail.data; const native = data.native_details
     sections.push(section('database', 'database', [field('product', data.product), field('engine', data.engine), field('engine_version', data.engine_version), field('instance_class', data.instance_class), field('status', data.status), field('ha_mode', data.ha_mode), field('multi_az', data.multi_az), field('publicly_accessible', data.publicly_accessible), field('storage_gb', data.storage_gb)]))

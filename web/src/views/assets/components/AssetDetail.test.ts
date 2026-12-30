@@ -256,7 +256,8 @@ describe('shared asset details', () => {
 })
 
 const subnet: SubnetDetail = {
-  id: 5, asset_key: 'aws:subnet:5', provider: 'aws', cloud_account_id: 7, cloud_account_name: 'account-a', project_id: '', location_type: 'region', location: 'eu-west-1', region: 'eu-west-1', zone: '',
+  // AWS projects the subnet zone from availability_zone, so both carry it.
+  id: 5, asset_key: 'aws:subnet:5', provider: 'aws', cloud_account_id: 7, cloud_account_name: 'account-a', project_id: '', location_type: 'region', location: 'eu-west-1', region: 'eu-west-1', zone: 'eu-west-1b',
   native_id: 'subnet-0abc', native_status: 'available', tags_observed_at: null, tag_status: 'observed', network_ref: 'vpc-0parent', cidr_blocks: ['10.2.0.0/24', '2001:db8:2::/64'],
   native_details: { available_ip_count: 0, purpose: '', private_ip_google_access: false }, subnet_id: 'subnet-0abc', vpc_id: 'vpc-0parent', name: 'subnet-five', availability_zone: 'eu-west-1b',
   tags: {}, last_seen_at: '2026-12-29T00:00:00Z', deleted: false, parent: { asset_key: 'aws:vpc:2' },
@@ -273,7 +274,8 @@ describe('subnet details', () => {
     expect(api.getSubnet).toHaveBeenCalledOnce()
     expect(api.listSubnets).not.toHaveBeenCalled()
     const section = wrapper.get('[data-section="subnet"]')
-    for (const value of ['vpc-0parent', '10.2.0.0/24', '2001:db8:2::/64', 'eu-west-1b']) expect(section.text()).toContain(value)
+    for (const value of ['vpc-0parent', '10.2.0.0/24', '2001:db8:2::/64']) expect(section.text()).toContain(value)
+    expect(wrapper.get('[data-section="common"] [data-field="zone"] dd').text()).toBe('eu-west-1b')
     expect(section.get('[data-field="available_ip_count"] dd').text()).toBe('0')
     const parent = wrapper.get('[data-testid="subnet-parent"]')
     expect(parent.text()).toContain('assets.subnet.parent')
@@ -296,6 +298,19 @@ describe('subnet details', () => {
     expect(parent.get('dd').text()).toBe(text)
     expect(parent.find('a').exists()).toBe(false)
     expect(wrapper.find('[data-router-link]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it.each([
+    ['en-US', 'Zone'],
+    ['zh-CN', '可用区'],
+  ] as const)('labels the subnet zone once in %s', async (locale, label) => {
+    i18n.translate = translator(locale)
+    const { wrapper } = setup({ family: 'subnet', assetKey: 'aws:subnet:5' })
+    await flushPromises()
+    const labels = wrapper.findAll('[data-section] dt').map(node => node.text())
+    expect(labels.filter(text => text === label)).toHaveLength(1)
+    expect(labels.filter(text => /zone|可用区/i.test(text))).toEqual([label])
+    expect(wrapper.text().split('eu-west-1b').length - 1).toBe(1)
     wrapper.unmount()
   })
   it('shows the forbidden state without a request when resource read is revoked', async () => {
