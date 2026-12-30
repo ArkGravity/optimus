@@ -35,7 +35,7 @@ export const sectionFamilies: Partial<Record<string, string>> = {
   vpcs: 'network', firewalls: 'firewall', instances: 'instance', databases: 'database',
 }
 
-const detailFamilies = ['vpcs', 'instances', 'databases', 'firewalls'] as const
+const detailFamilies = ['vpcs', 'subnets', 'instances', 'databases', 'firewalls'] as const
 
 export function highlightsInventory(path: string): boolean {
   if (path === '/assets/inventory' || path.startsWith('/assets/inventory/')) return true

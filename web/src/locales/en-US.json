@@ -585,6 +585,7 @@
         "location": "Location",
         "region": "Region",
         "zone": "Zone",
+        "availability_zone": "Availability zone",
         "last_seen_at": "Last seen",
         "deleted": "Deleted",
         "labels": "Labels",

@@ -76,6 +76,19 @@ describe('static asset routes', () => {
     }
   })
 
+  it('resolves the subnet detail to the shared asset detail with resource read', () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })
+    for (const key of ['aws:subnet:5', '5']) {
+      const route = router.resolve(`/assets/subnets/${key}`)
+      expect(route.name).toBe('assets.subnets.detail')
+      expect(route.meta.permission).toBe('assets:resource:read')
+      expect(route.meta.menuName).toBeUndefined()
+      const props = route.matched.at(-1)?.props.default
+      expect(typeof props).toBe('function')
+      if (typeof props === 'function') expect(props({ ...route, name: route.name ?? undefined })).toEqual({ family: 'subnet', assetKey: key })
+    }
+  })
+
   it('keeps the catch-all behind auth bootstrap instead of redirecting early', () => {
     const catchall = staticRoutes.find((route) => route.name === 'catchall')
     expect(catchall?.redirect).toBeUndefined()

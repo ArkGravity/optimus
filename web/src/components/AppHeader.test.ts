@@ -6,8 +6,10 @@ import { useMenuStore } from '@/stores/menu'
 import { useAuthStore } from '@/stores/auth'
 import { resetAppVersion } from '@/hooks/useAppVersion'
 import { permissionDirective } from '@/directives/permission'
+import { staticRoutes } from '@/router/static-routes'
 import AppHeader from './AppHeader.vue'
 
+vi.mock('@/views/assets/components/AssetDetail.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: { value: 'en-US' } }) }))
 
 afterEach(() => {
@@ -80,6 +82,27 @@ it('keeps the family tab active on asset detail pages and hides unreadable secti
   const { wrapper } = await mountAt('/assets/instances/i-123', ['assets:resource:read'])
   expect(wrapper.findAll('.section-tab')).toHaveLength(5)
   expect(wrapper.get('[aria-current="page"]').text()).toBe('menu.assets.instances')
+  wrapper.unmount()
+})
+
+// The real route table: a subnet detail has no section meta and no subnet
+// section, so its Inventory tab is the VPC list it returns to.
+it('highlights the Inventory VPC tab on a subnet detail in the real route table', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ json: async () => ({ db: 'ok', version: '' }) })))
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useAuthStore().setPermissions(['assets:resource:read'])
+  useMenuStore().setTree([{
+    id: 1, code: 'assets', name: 'menu.assets_group', path: '/assets', component: '', icon: '', sort_order: 0, hidden: false,
+    children: [{ id: 2, code: 'assets.inventory', name: 'menu.assets.inventory', path: '/assets/inventory', component: 'assets/Inventory', icon: '', sort_order: 0, hidden: false }],
+  }])
+  const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })
+  await router.push('/assets/subnets/aws:subnet:5')
+  expect(router.currentRoute.value.name).toBe('assets.subnets.detail')
+  const wrapper = mount(AppHeader, { global: { plugins: [pinia, router], directives: { permission: permissionDirective }, mocks: { $t: (key: string) => key } } })
+  await flushPromises()
+  expect(wrapper.findAll('.section-tab')).toHaveLength(5)
+  expect(wrapper.findAll('[aria-current="page"]').map(tab => tab.text())).toEqual(['menu.assets.vpcs'])
   wrapper.unmount()
 })
 

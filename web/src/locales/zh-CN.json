@@ -585,6 +585,7 @@
         "location": "位置",
         "region": "区域",
         "zone": "可用区",
+        "availability_zone": "可用区",
         "last_seen_at": "最近发现",
         "deleted": "已删除",
         "labels": "标签（Labels）",

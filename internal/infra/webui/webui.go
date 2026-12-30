@@ -145,6 +145,8 @@ func knownAssetsPage(p string) bool {
 		family = "instance"
 	case "vpcs":
 		family = "vpc"
+	case "subnets":
+		family = "subnet"
 	case "databases":
 		family = "database"
 	case "firewalls":

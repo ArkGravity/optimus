@@ -115,8 +115,9 @@ func assetPagePaths() []string {
 		"/assets/security-groups",
 		"/assets/sync", "/assets/sync/accounts", "/assets/sync/rounds", "/assets/sync/runs",
 		"/assets/vpcs/gcp%3Avpc%3A42", "/assets/instances/aws%3Ainstance%3A9223372036854775807",
+		"/assets/subnets/aws:subnet:5", "/assets/subnets/5",
 	}
-	for _, family := range []string{"instance", "vpc", "database", "firewall"} {
+	for _, family := range []string{"instance", "vpc", "database", "firewall", "subnet"} {
 		for _, id := range []string{"1", "9223372036854775807"} {
 			paths = append(paths, fmt.Sprintf("/assets/%ss/%s", family, id))
 			for _, provider := range []string{"aws", "aliyun", "gcp"} {
@@ -218,7 +219,8 @@ func TestUnknownAssetsPathsRemainNotFound(t *testing.T) {
 		"/assets/inventory/nope", "/assets/inventory/accounts/extra", "/assets/inventory/search/extra", "/assets/inventory/aws:instance:1",
 		"/assets/sync/x", "/assets/sync/runs/1", "/assets/sync/accounts/extra",
 		"/assets/cloud-accounts/new", "/assets/cloud-accounts/42", "/assets/sync-runs/42",
-		"/assets/security-groups/42", "/assets/subnets/42",
+		"/assets/security-groups/42",
+		"/assets/subnets", "/assets/subnets/", "/assets/subnets/aws:vpc:5", "/assets/subnets/5/x", "/assets/subnets/gcp:subnet:0",
 		"/assets/instances/aws:vpc:42", "/assets/vpcs/gcp:instance:42",
 		"/assets/databases/azure:database:42", "/assets/firewalls/GCP:firewall:42",
 		"/assets/instances/0", "/assets/instances/01", "/assets/instances/+1",

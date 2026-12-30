@@ -7,28 +7,39 @@ import type { AssetsResourceApi } from '@/api/assets/resource'
 import type { InstanceSummary } from '@/types/assets'
 import { pageStateKey } from '@/hooks/usePageState'
 import { BizError } from '@/utils/http-error'
+import { createI18n } from 'vue-i18n'
+import enUS from '@/locales/en-US.json'
+import zhCN from '@/locales/zh-CN.json'
+import type { SubnetDetail } from '@/types/assets'
 
-vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+// Keys render as themselves unless a test selects a real locale.
+const i18n = vi.hoisted(() => ({ translate: undefined as undefined | ((key: string) => string) }))
+vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => i18n.translate ? i18n.translate(key) : key }) }))
 const permission = reactive({ allowed: true })
 vi.mock('@/hooks/usePermission', () => ({ usePermission: () => ({ has: () => permission.allowed }) }))
 const push = vi.fn()
 const routerHistory: { state: Record<string, unknown> } = { state: {} }
-vi.mock('vue-router', () => ({ useRouter: () => ({ push, options: { history: routerHistory } }) }))
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push, options: { history: routerHistory } }),
+  RouterLink: { props: ['to'], template: '<a :href="to" data-router-link><slot/></a>' },
+}))
 const stubs = { 'a-card': { template: '<section><slot/></section>' }, 'a-spin': { template: '<div><slot/></div>' }, 'a-alert': { props: ['message'], template: '<p role="alert">{{ message }}</p>' }, 'a-button': { template: '<button v-bind="$attrs"><slot/></button>' }, PageHeader: { props: ['title'], template: '<header>{{ title }}<slot/></header>' } }
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (reason: Error) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
-function setup(props: { family: 'instance' | 'vpc' | 'database' | 'firewall'; assetKey: string | number; open?: boolean }, api: Partial<AssetsResourceApi> = {}) {
-  const resourceApi = { getInstance: vi.fn().mockResolvedValue(instance), getVPC: vi.fn().mockResolvedValue(vpc), getDatabase: vi.fn().mockResolvedValue(database), getFirewall: vi.fn().mockResolvedValue(firewall), listSubnets: vi.fn().mockResolvedValue({ items: [], total: 0 }), ...api }
+function setup(props: { family: 'instance' | 'vpc' | 'database' | 'firewall' | 'subnet'; assetKey: string | number; open?: boolean }, api: Partial<AssetsResourceApi> = {}) {
+  const resourceApi = { getInstance: vi.fn().mockResolvedValue(instance), getVPC: vi.fn().mockResolvedValue(vpc), getDatabase: vi.fn().mockResolvedValue(database), getFirewall: vi.fn().mockResolvedValue(firewall), getSubnet: vi.fn().mockResolvedValue(subnet), listSubnets: vi.fn().mockResolvedValue({ items: [], total: 0 }), ...api }
   const state = { values: {}, scrollTop: 0, scrollLeft: 0 }
   const wrapper = mount(AssetDetail, { props, global: { provide: { assetsResourceApi: resourceApi, [pageStateKey as symbol]: state }, stubs } })
   return { wrapper, api: resourceApi, state }
 }
-beforeEach(() => { permission.allowed = true; push.mockReset(); routerHistory.state = {} })
+beforeEach(() => { permission.allowed = true; push.mockReset(); routerHistory.state = {}; i18n.translate = undefined })
 describe('shared asset details', () => {
   it.each([
     ['instance', '/assets/inventory/instances'],
     ['vpc', '/assets/inventory/vpcs'],
     ['database', '/assets/inventory/databases'],
     ['firewall', '/assets/inventory/firewalls'],
+    // PR 1 has no subnet list: a subnet returns to the VPC list.
+    ['subnet', '/assets/inventory/vpcs'],
   ] as const)('offers a Back action to the %s inventory list', async (family, path) => {
     const { wrapper } = setup({ family, assetKey: `${family === 'vpc' ? 'gcp:vpc:1' : `gcp:${family}:42`}` })
     await flushPromises()
@@ -214,5 +225,74 @@ describe('shared asset details', () => {
     await wrapper.get('[data-testid="asset-detail-back"]').trigger('click')
     expect(push).toHaveBeenCalledWith('/assets/inventory/instances')
     wrapper.unmount()
+  })
+})
+
+const subnet: SubnetDetail = {
+  id: 5, asset_key: 'aws:subnet:5', provider: 'aws', cloud_account_id: 7, cloud_account_name: 'account-a', project_id: '', location_type: 'region', location: 'eu-west-1', region: 'eu-west-1', zone: '',
+  native_id: 'subnet-0abc', native_status: 'available', tags_observed_at: null, tag_status: 'observed', network_ref: 'vpc-0parent', cidr_blocks: ['10.2.0.0/24', '2001:db8:2::/64'],
+  native_details: { available_ip_count: 0, purpose: '', private_ip_google_access: false }, subnet_id: 'subnet-0abc', vpc_id: 'vpc-0parent', name: 'subnet-five', availability_zone: 'eu-west-1b',
+  tags: {}, last_seen_at: '2026-12-29T00:00:00Z', deleted: false, parent: { asset_key: 'aws:vpc:2' },
+}
+function translator(locale: 'en-US' | 'zh-CN') {
+  const instance = createI18n({ legacy: false, locale, fallbackLocale: 'en-US', messages: { 'en-US': enUS, 'zh-CN': zhCN } })
+  return (key: string) => instance.global.t(key)
+}
+describe('subnet details', () => {
+  it('reads the subnet with deleted rows and renders its network facts and parent link', async () => {
+    const { wrapper, api } = setup({ family: 'subnet', assetKey: 'aws:subnet:5' })
+    await flushPromises()
+    expect(api.getSubnet).toHaveBeenCalledWith('aws:subnet:5', { include_deleted: true })
+    expect(api.getSubnet).toHaveBeenCalledOnce()
+    expect(api.listSubnets).not.toHaveBeenCalled()
+    const section = wrapper.get('[data-section="subnet"]')
+    for (const value of ['vpc-0parent', '10.2.0.0/24', '2001:db8:2::/64', 'eu-west-1b']) expect(section.text()).toContain(value)
+    expect(section.get('[data-field="available_ip_count"] dd').text()).toBe('0')
+    const parent = wrapper.get('[data-testid="subnet-parent"]')
+    expect(parent.text()).toContain('assets.subnet.parent')
+    const links = parent.findAll('a')
+    expect(links).toHaveLength(1)
+    expect(links[0]!.attributes('href')).toBe('/assets/vpcs/aws:vpc:2')
+    expect(links[0]!.text()).toBe('aws:vpc:2')
+    expect(parent.text()).not.toContain('assets.subnet.parent_unavailable')
+    wrapper.unmount()
+  })
+  it.each([
+    ['en-US', 'Parent network', 'Parent network unavailable'],
+    ['zh-CN', '所属网络', '所属网络不可用'],
+  ] as const)('shows one neutral unavailable parent state without a link in %s', async (locale, label, text) => {
+    i18n.translate = translator(locale)
+    const { wrapper } = setup({ family: 'subnet', assetKey: 'aws:subnet:5' }, { getSubnet: vi.fn().mockResolvedValue({ ...subnet, parent: { status: 'unavailable' } }) })
+    await flushPromises()
+    const parent = wrapper.get('[data-testid="subnet-parent"]')
+    expect(parent.get('dt').text()).toBe(label)
+    expect(parent.get('dd').text()).toBe(text)
+    expect(parent.find('a').exists()).toBe(false)
+    expect(wrapper.find('[data-router-link]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it('shows the forbidden state without a request when resource read is revoked', async () => {
+    permission.allowed = false
+    const { wrapper, api } = setup({ family: 'subnet', assetKey: 'aws:subnet:5' })
+    await flushPromises()
+    expect(api.getSubnet).not.toHaveBeenCalled()
+    expect(wrapper.find('[role="alert"]').text()).toBe('assets.detail.forbidden')
+    expect(wrapper.find('[data-testid="subnet-parent"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it('clears a loaded subnet when resource read is revoked and refuses other families\' keys', async () => {
+    const { wrapper, api } = setup({ family: 'subnet', assetKey: 'aws:subnet:5' })
+    await flushPromises()
+    expect(wrapper.text()).toContain('subnet-five')
+    permission.allowed = false; await flushPromises()
+    expect(wrapper.text()).not.toContain('subnet-five')
+    expect(wrapper.find('[data-testid="subnet-parent"]').exists()).toBe(false)
+    expect(api.getSubnet).toHaveBeenCalledOnce()
+    wrapper.unmount()
+    permission.allowed = true
+    const invalid = setup({ family: 'subnet', assetKey: 'aws:vpc:5' }); await flushPromises()
+    expect(invalid.api.getSubnet).not.toHaveBeenCalled()
+    expect(invalid.wrapper.text()).toContain('assets.detail.invalid_key')
+    invalid.wrapper.unmount()
   })
 })
