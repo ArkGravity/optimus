@@ -398,12 +398,23 @@ describe('changes list: window and filters', () => {
     expect(router.currentRoute.value.query.kind).toBeUndefined()
   })
 
-  it('gives a resource-only reader the numeric account input and no accounts request', async () => {
+  // The typed ID is raw text, validated before it is committed on Enter or
+  // blur; nothing coerces it into another account.
+  const accountInput = (wrapper: VueWrapper) => wrapper.get<HTMLInputElement>('[data-testid="changes-account-id"] input, input[data-testid="changes-account-id"]')
+  async function typeAccount(wrapper: VueWrapper, text: string, commit: 'blur' | 'enter' = 'blur') {
+    const input = accountInput(wrapper)
+    await input.setValue(text)
+    if (commit === 'blur') await input.trigger('blur')
+    else await input.trigger('keydown', { key: 'Enter', keyCode: 13 })
+    await flushPromises()
+  }
+
+  it('gives a resource-only reader the account ID input and no accounts request', async () => {
     const { wrapper, router, accountApi, listChanges } = await setup({ query: frozen, permissions: ['assets:resource:read'] })
     expect(wrapper.find('[data-testid="changes-account"]').exists()).toBe(false)
     expect(accountApi.list).not.toHaveBeenCalled()
-    wrapper.getComponent(InputNumber).vm.$emit('change', 7)
-    await flushPromises()
+    expect(accountInput(wrapper).attributes('inputmode')).toBe('numeric')
+    await typeAccount(wrapper, '7', 'enter')
     expect(router.currentRoute.value.query.account_id).toBe('7')
     expect(sent(listChanges).at(-1)).toEqual({ ...frozen, account_id: '7' })
     expect(accountApi.list).not.toHaveBeenCalled()
@@ -411,39 +422,61 @@ describe('changes list: window and filters', () => {
 
   it.each(['1000000000000000', '9223372036854775807'])('keeps the typed account ID %s from input to URL, request and reload', async (id) => {
     const { wrapper, router, listChanges } = await setup({ query: frozen, permissions: ['assets:resource:read'] })
-    expect(wrapper.getComponent(InputNumber).props('stringMode')).toBe(true)
-    wrapper.getComponent(InputNumber).vm.$emit('change', id)
-    await flushPromises()
+    await typeAccount(wrapper, id)
     expect(router.currentRoute.value.query.account_id).toBe(id)
     expect(sent(listChanges).at(-1)).toEqual({ ...frozen, account_id: id })
-    expect(wrapper.getComponent(InputNumber).props('value')).toBe(id)
+    expect(accountInput(wrapper).element.value).toBe(id)
     const reloaded = await setup({ query: router.currentRoute.value.query as Record<string, string>, permissions: ['assets:resource:read'] })
     expect(sent(reloaded.listChanges)).toEqual([{ ...frozen, account_id: id }])
-    expect(reloaded.wrapper.getComponent(InputNumber).props('value')).toBe(id)
+    expect(accountInput(reloaded.wrapper).element.value).toBe(id)
   })
 
-  it.each([
+  describe.each([
     ['en-US', 'Enter an account ID from 1 to 9223372036854775807'],
     ['zh-CN', '请输入 1 到 9223372036854775807 之间的云账号 ID'],
-  ] as const)('refuses an account ID the server cannot accept, visibly, in %s', async (locale, text) => {
-    const { wrapper, router, listChanges } = await setup({ query: { ...frozen, account_id: '7' }, permissions: ['assets:resource:read'], locale })
-    wrapper.getComponent(InputNumber).vm.$emit('change', '9223372036854775808')
-    await flushPromises()
-    expect(wrapper.get('[data-testid="changes-account-error"]').text()).toBe(text)
-    expect(router.currentRoute.value.query.account_id).toBe('7')
-    expect(listChanges).toHaveBeenCalledTimes(1)
-    // Clearing the input removes the filter and the error.
-    wrapper.getComponent(InputNumber).vm.$emit('change', null)
-    await flushPromises()
-    expect(wrapper.find('[data-testid="changes-account-error"]').exists()).toBe(false)
-    expect(router.currentRoute.value.query.account_id).toBeUndefined()
+  ] as const)('account ID refusal in %s', (locale, text) => {
+    it.each(['0', '-2', '7.6', '9223372036854775808', 'abc'])('refuses %s visibly and leaves the filter unchanged', async (raw) => {
+      const { wrapper, router, listChanges } = await setup({ query: { ...frozen, account_id: '7' }, permissions: ['assets:resource:read'], locale })
+      await typeAccount(wrapper, raw)
+      expect(wrapper.get('[data-testid="changes-account-error"]').text()).toBe(text)
+      expect(router.currentRoute.value.query.account_id).toBe('7')
+      expect(listChanges).toHaveBeenCalledTimes(1)
+      // The draft stays as typed; nothing was coerced.
+      expect(accountInput(wrapper).element.value).toBe(raw)
+      // Clearing the input removes the filter and the error.
+      await typeAccount(wrapper, '')
+      expect(wrapper.find('[data-testid="changes-account-error"]').exists()).toBe(false)
+      expect(router.currentRoute.value.query.account_id).toBeUndefined()
+    })
   })
 
-  it('offers the account selector to account readers', async () => {
-    const { wrapper, accountApi } = await setup({ query: frozen })
+  it('offers the account selector to account readers with exact string IDs', async () => {
+    const { wrapper, router, accountApi, listChanges } = await setup({ query: frozen })
     expect(wrapper.find('[data-testid="changes-account-id"]').exists()).toBe(false)
-    expect(select(wrapper, 'changes-account')).toBeDefined()
     expect(accountApi.list).toHaveBeenCalled()
+    expect((select(wrapper, 'changes-account').props('options') as Array<{ value: unknown }>).map(option => option.value)).toEqual(['7'])
+    select(wrapper, 'changes-account').vm.$emit('change', '7')
+    await flushPromises()
+    expect(router.currentRoute.value.query.account_id).toBe('7')
+    expect(sent(listChanges).at(-1)).toEqual({ ...frozen, account_id: '7' })
+  })
+
+  it('never accepts an already-rounded numeric account from the selector', async () => {
+    const { wrapper, router, listChanges } = await setup({ query: frozen })
+    select(wrapper, 'changes-account').vm.$emit('change', 9223372036854775807)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="changes-account-error"]').exists()).toBe(true)
+    expect(router.currentRoute.value.query.account_id).toBeUndefined()
+    expect(listChanges).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows and requests a bookmarked MaxInt64 account verbatim for an account reader', async () => {
+    const id = '9223372036854775807'
+    const { wrapper, listChanges } = await setup({ query: { ...frozen, account_id: id } })
+    expect(sent(listChanges)).toEqual([{ ...frozen, account_id: id }])
+    expect(select(wrapper, 'changes-account').props('value')).toBe(id)
+    expect(wrapper.get('[data-testid="changes-account"]').text()).toContain(id)
+    expect(wrapper.get('[data-testid="changes-account"]').text()).not.toContain('9223372036854776000')
   })
 
   it('applies the region on Enter and omits it when cleared', async () => {
