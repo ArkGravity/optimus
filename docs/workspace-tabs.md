@@ -172,7 +172,8 @@ adds no history entry), and a reload opens it directly. The timeline loads
 only while History is active and starts at its first page on every
 activation and whenever the asset, the signed-in user, `assets:resource:read`
 or `assets:sync:read` changes: the visible page and its cursors are cleared
-at once and earlier responses are dropped, and coverage lines and Run links
+at once and earlier responses are dropped (without a signed-in user, as
+during sign-out, nothing is requested), and coverage lines and Run links
 render only while `assets:sync:read` is held. Older and Newer **replace** the visible page with exactly one
 server page (a deliberate reading of the spec's paging labels: no appended
 or duplicated rows); the paging position is not kept in the URL. A failed

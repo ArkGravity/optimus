@@ -77,7 +77,8 @@ function setup(props: { family: TimelineFamily; assetKey: AssetKey | number }, g
 }
 const ids = (wrapper: VueWrapper) => wrapper.findAll('[data-row]').map(row => Number(row.attributes('data-row')))
 
-beforeEach(() => { permission.codes = [RESOURCE, SYNC]; setActivePinia(createPinia()) })
+// Every test starts signed in, as in the app.
+beforeEach(() => { permission.codes = [RESOURCE, SYNC]; setActivePinia(createPinia()); useAuthStore().setUser({ id: 1 } as never) })
 afterEach(() => { mounted.splice(0).forEach(wrapper => wrapper.unmount()) })
 
 describe('asset history paging', () => {
@@ -271,6 +272,22 @@ describe('asset history after losing sync read', () => {
     expect(ids(wrapper)).toEqual([3, 2])
     expect(runLinks(wrapper)).toBe(0)
     expect(coverageStart(wrapper)).toBe(false)
+  })
+
+  it('clears at once and sends nothing on sign-out', async () => {
+    const getTimeline = pagedTimeline()
+    const { wrapper } = setup({ family: 'instances', assetKey: 'aws:instance:1' }, getTimeline)
+    await flushPromises()
+    await wrapper.get('[data-testid="history-older"]').trigger('click'); await flushPromises()
+    const calls = getTimeline.mock.calls.length
+    // reset() clears the user before the codes: no request may slip between.
+    useAuthStore().reset()
+    await nextTick()
+    expect(ids(wrapper)).toEqual([])
+    expect(wrapper.find('[data-testid="history-facts"]').exists()).toBe(false)
+    await flushPromises()
+    expect(getTimeline).toHaveBeenCalledTimes(calls)
+    expect(ids(wrapper)).toEqual([])
   })
 
   it('starts over when the signed-in user changes', async () => {

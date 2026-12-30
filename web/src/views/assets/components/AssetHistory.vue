@@ -79,7 +79,8 @@ async function load(params: TimelineParams) {
   const token = ++generation
   error.value = ''
   loading.value = false
-  if (!canRead.value) { timeline.value = undefined; return }
+  // Signed out (or not yet known) or without resource read: nothing is sent.
+  if (!canRead.value || identity.value === null) { timeline.value = undefined; seek.value = false; return }
   loading.value = true
   // A visible page means navigation within the same asset and user (the
   // watcher clears it on any change of those); a first load has none.
