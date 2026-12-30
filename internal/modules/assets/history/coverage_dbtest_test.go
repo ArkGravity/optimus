@@ -83,7 +83,6 @@ func instant(t time.Time) *history.Instant {
 	return &i
 }
 
-
 func requireInstant(t *testing.T, want time.Time, got *history.Instant, msg string) {
 	t.Helper()
 	require.NotNil(t, got, msg)
