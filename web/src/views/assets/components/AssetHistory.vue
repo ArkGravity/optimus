@@ -1,0 +1,130 @@
+<template>
+  <div class="asset-history" data-testid="asset-history">
+    <a-alert v-if="error" type="error" :message="error" show-icon />
+    <a-spin :spinning="loading">
+      <template v-if="timeline">
+        <HistoryFacts mode="timeline" :history="timeline.history" :coverage="timeline.coverage" :earliest-retained-at="timeline.earliest_retained_at" />
+        <!-- Rows observed before the coverage start (from before a reset, or
+             cascade exits) are shown normally and explained by the caveat. -->
+        <p v-if="hasRowsBeforeBaseline" class="asset-history__caveat" data-testid="history-caveat">{{ t('assets.changes.coverage.caveat') }}</p>
+        <a-table
+          v-if="timeline.items.length" class="asset-history__table" row-key="id" size="small"
+          :columns="columns" :data-source="timeline.items" :pagination="false" :custom-row="customRow"
+        >
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.key === 'observed_at'">{{ formatDateTime(record.observed_at, '—') }}</template>
+            <template v-else-if="column.key === 'kind'">{{ t(`assets.changes.kind.${record.kind}`) }}</template>
+            <template v-else-if="column.key === 'change'"><ChangeDiff :item="record" /></template>
+            <template v-else-if="column.key === 'evidence_source'">{{ t(`assets.changes.evidence.${record.evidence}`) }} / {{ t(`assets.changes.source.${record.source}`) }}</template>
+            <template v-else-if="column.key === 'run'">
+              <RouterLink v-if="record.sync" :to="runLink(record.sync)">#{{ record.sync.run_id }}</RouterLink>
+              <template v-else>—</template>
+            </template>
+          </template>
+        </a-table>
+        <!-- An empty timeline never claims that nothing happened: it names
+             what the coverage facts can prove. -->
+        <a-empty v-else :description="emptyText" />
+        <div class="asset-history__paging">
+          <a-button data-testid="history-newer" :disabled="!timeline.newer_cursor || loading" @click="goPage('newer')">{{ t('assets.changes.paging.newer') }}</a-button>
+          <a-button data-testid="history-older" :disabled="!timeline.older_cursor || loading" @click="goPage('older')">{{ t('assets.changes.paging.older') }}</a-button>
+        </div>
+      </template>
+    </a-spin>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, inject, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { RouterLink } from 'vue-router'
+import type { AssetsHistoryApi, PageDirection, TimelineParams } from '@/api/assets/history'
+import { useI18n } from '@/hooks/useI18n'
+import { usePermission } from '@/hooks/usePermission'
+import type { AssetKey, ChangeItem, ChangeSyncRef, TimelineFamily, TimelineResponse } from '@/types/assets'
+import { formatDateTime } from '@/utils/date-time'
+import { isBizError } from '@/utils/http-error'
+import ChangeDiff from './ChangeDiff.vue'
+import HistoryFacts from './HistoryFacts.vue'
+
+const props = defineProps<{ family: TimelineFamily; assetKey: AssetKey | number }>()
+const { t } = useI18n()
+const { has } = usePermission()
+const canRead = computed(() => has('assets:resource:read'))
+const api = inject<AssetsHistoryApi>('assetsHistoryApi')!
+
+// The visible page is always exactly one server page: Older and Newer
+// replace it, so rows are never duplicated or appended.
+const timeline = shallowRef<TimelineResponse>()
+const loading = ref(false)
+const error = ref('')
+let generation = 0
+let alive = true
+
+async function load(params: TimelineParams) {
+  const token = ++generation
+  error.value = ''
+  loading.value = false
+  if (!canRead.value) { timeline.value = undefined; return }
+  loading.value = true
+  const current = () => alive && token === generation
+  try {
+    const result = await api.getTimeline(props.family, props.assetKey, params)
+    if (current()) timeline.value = result
+  } catch (cause) {
+    if (current()) { timeline.value = undefined; error.value = isBizError(cause) ? cause.message : t('network.error') }
+  } finally {
+    if (current()) loading.value = false
+  }
+}
+
+function goPage(direction: PageDirection) {
+  const cursor = direction === 'older' ? timeline.value?.older_cursor : timeline.value?.newer_cursor
+  if (cursor) void load({ cursor, direction })
+}
+
+// A new asset, family or permission state starts over at the first page.
+watch([() => props.family, () => props.assetKey, canRead], () => {
+  timeline.value = undefined
+  void load({})
+}, { immediate: true, flush: 'sync' })
+onBeforeUnmount(() => { alive = false; generation += 1; timeline.value = undefined })
+
+// Instants are UTC; Date.parse is enough to order them against the baseline.
+const baselineMs = computed(() => {
+  const at = timeline.value?.coverage?.baseline_at
+  return at ? Date.parse(at) : undefined
+})
+function beforeBaseline(item: ChangeItem) {
+  return baselineMs.value !== undefined && Date.parse(item.observed_at) < baselineMs.value
+}
+const hasRowsBeforeBaseline = computed(() => timeline.value?.items.some(beforeBaseline) ?? false)
+function customRow(record: ChangeItem) {
+  return beforeBaseline(record) ? { 'data-before-baseline': 'true' } : {}
+}
+
+const emptyText = computed(() => {
+  const coverage = timeline.value?.coverage
+  if (!coverage) return t('assets.changes.empty.hidden')
+  if (!coverage.baseline_at) return t('assets.changes.empty.no_baseline')
+  return t('assets.changes.empty.since', { time: formatDateTime(coverage.baseline_at, '—') })
+})
+
+function runLink(sync: ChangeSyncRef) {
+  return `/assets/sync/runs?round_id=${sync.round_id}&focus_run=${sync.run_id}`
+}
+
+const columns = computed(() => [
+  { key: 'observed_at', title: t('assets.changes.columns.observed_at') },
+  { key: 'kind', title: t('assets.changes.columns.kind') },
+  { key: 'change', title: t('assets.changes.columns.change') },
+  { key: 'evidence_source', title: t('assets.changes.columns.evidence_source') },
+  { key: 'run', title: t('assets.changes.columns.run') },
+])
+</script>
+
+<style scoped>
+.asset-history { display: flex; flex-direction: column; gap: 12px; }
+.asset-history__caveat { margin: 0; color: var(--ant-color-warning); }
+.asset-history__table { margin-top: 4px; }
+.asset-history__paging { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+</style>

@@ -6,36 +6,44 @@
     </PageHeader>
     <a-alert v-if="error" type="error" :message="error" show-icon />
     <a-spin :spinning="loading">
-      <template v-if="detail">
-        <DetailSections :sections="sections" />
-        <!-- The backend reports one neutral unavailable state for every
-             parent it does not resolve; never hint at the reason. -->
-        <dl v-if="detail.family === 'subnet'" class="subnet-parent" data-testid="subnet-parent">
-          <dt>{{ t('assets.subnet.parent') }}</dt>
-          <dd>
-            <RouterLink v-if="detail.data.parent.asset_key" :to="`/assets/vpcs/${detail.data.parent.asset_key}`">{{ detail.data.parent.asset_key }}</RouterLink>
-            <template v-else>{{ t('assets.subnet.parent_unavailable') }}</template>
-          </dd>
-        </dl>
-        <FirewallRules v-if="detail.family === 'firewall'" :firewall="detail.data" />
-        <VPCSubnets v-if="detail.family === 'vpc'" :key="detail.data.asset_key" :asset-key="detail.data.asset_key" />
-      </template>
+      <a-tabs v-if="detail" :active-key="tab" data-testid="asset-detail-tabs" @change="selectTab">
+        <a-tab-pane key="details" :tab="t('assets.detail.tabs.details')">
+          <DetailSections :sections="sections" />
+          <!-- The backend reports one neutral unavailable state for every
+               parent it does not resolve; never hint at the reason. -->
+          <dl v-if="detail.family === 'subnet'" class="subnet-parent" data-testid="subnet-parent">
+            <dt>{{ t('assets.subnet.parent') }}</dt>
+            <dd>
+              <RouterLink v-if="detail.data.parent.asset_key" :to="`/assets/vpcs/${detail.data.parent.asset_key}`">{{ detail.data.parent.asset_key }}</RouterLink>
+              <template v-else>{{ t('assets.subnet.parent_unavailable') }}</template>
+            </dd>
+          </dl>
+          <FirewallRules v-if="detail.family === 'firewall'" :firewall="detail.data" />
+          <VPCSubnets v-if="detail.family === 'vpc'" :key="detail.data.asset_key" :asset-key="detail.data.asset_key" />
+        </a-tab-pane>
+        <a-tab-pane key="history" :tab="t('assets.detail.tabs.history')">
+          <!-- Mounted only while active, so the timeline loads lazily. -->
+          <AssetHistory v-if="tab === 'history' && historyKey !== undefined" :family="timelineFamily[family]" :asset-key="historyKey" />
+        </a-tab-pane>
+      </a-tabs>
     </a-spin>
   </a-card>
 </template>
 
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import type { AssetsResourceApi } from '@/api/assets/resource'
 import PageHeader from '@/components/PageHeader.vue'
 import { useI18n } from '@/hooks/useI18n'
 import { usePermission } from '@/hooks/usePermission'
+import type { TimelineFamily } from '@/types/assets'
 import { isBizError } from '@/utils/http-error'
+import AssetHistory from './AssetHistory.vue'
 import DetailSections from './DetailSections.vue'
 import FirewallRules from './FirewallRules.vue'
 import VPCSubnets from './VPCSubnets.vue'
-import { detailReturnPath } from './detail-back'
+import { detailReturnPath, searchFromState } from './detail-back'
 import { detailSections, parseDetailKey, type DetailFamily, type DetailRecord } from './detail-fields'
 
 const listPathByFamily: Record<DetailFamily, string> = {
@@ -47,6 +55,14 @@ const listPathByFamily: Record<DetailFamily, string> = {
   firewall: '/assets/inventory/firewalls',
 }
 
+const timelineFamily: Record<DetailFamily, TimelineFamily> = {
+  instance: 'instances',
+  vpc: 'vpcs',
+  subnet: 'subnets',
+  database: 'databases',
+  firewall: 'firewalls',
+}
+
 const props = withDefaults(defineProps<{ family: DetailFamily; assetKey?: string | number; open?: boolean }>(), { open: true, assetKey: undefined })
 const { t } = useI18n()
 const router = useRouter()
@@ -55,6 +71,20 @@ const canRead = computed(() => has('assets:resource:read'))
 const api = inject<AssetsResourceApi>('assetsResourceApi')!
 // Back returns to the search that opened this detail, else to the family list.
 function goBack() { void router.push(detailReturnPath(router.options?.history?.state) ?? listPathByFamily[props.family]) }
+const route = useRoute()
+type DetailTab = 'details' | 'history'
+const tab = computed<DetailTab>(() => route.query.tab === 'history' ? 'history' : 'details')
+const historyKey = computed(() => parseDetailKey(props.assetKey, props.family))
+// The tab lives in the URL and is written by replace, so it adds no history
+// entry. The memory history does not merge state on replace, so the recorded
+// return target is carried over explicitly; detailReturnPath still validates it.
+function selectTab(key: string | number) {
+  const query = { ...route.query }
+  if (key === 'history') query.tab = 'history'
+  else delete query.tab
+  const from = (router.options?.history?.state as Record<string, unknown> | undefined)?.[searchFromState]
+  void router.replace({ query, state: typeof from === 'string' ? { [searchFromState]: from } : undefined })
+}
 const detail = shallowRef<DetailRecord>()
 const loading = ref(false)
 const error = ref('')

@@ -348,9 +348,9 @@ describe('resource detail outside the scope', () => {
     const wrapper = mount(AssetDetail, {
       props: { family: 'instance', assetKey: 'gcp:instance:42' },
       global: {
+        plugins: [createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div />' } }] })],
         provide: { assetsResourceApi: { getInstance } },
-        stubs: { 'a-card': { template: '<section><slot/></section>' }, 'a-spin': { template: '<div><slot/></div>' }, 'a-alert': { props: ['message'], template: '<p role="alert">{{ message }}</p>' }, 'a-button': { template: '<button><slot/></button>' }, PageHeader: { template: '<header><slot/></header>' }, DetailSections: { props: ['sections'], template: '<div class="sections">{{ sections.length }}</div>' } },
-        mocks: { $router: { push: vi.fn() } },
+        stubs: { 'a-card': { template: '<section><slot/></section>' }, 'a-spin': { template: '<div><slot/></div>' }, 'a-alert': { props: ['message'], template: '<p role="alert">{{ message }}</p>' }, 'a-button': { template: '<button><slot/></button>' }, PageHeader: { template: '<header><slot/></header>' }, DetailSections: { props: ['sections'], template: '<div class="sections">{{ sections.length }}</div>' }, 'a-tabs': { template: '<div><slot/></div>' }, 'a-tab-pane': { template: '<div><slot/></div>' } },
       },
     })
     await flushPromises()

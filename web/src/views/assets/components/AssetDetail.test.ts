@@ -10,7 +10,10 @@ import { BizError } from '@/utils/http-error'
 import { createI18n } from 'vue-i18n'
 import enUS from '@/locales/en-US.json'
 import zhCN from '@/locales/zh-CN.json'
-import type { SubnetDetail } from '@/types/assets'
+import type { SubnetDetail, TimelineResponse } from '@/types/assets'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import type * as VueRouterModule from 'vue-router'
+import { makeAssetsHistoryApi } from '@/api/assets/history'
 
 // Keys render as themselves unless a test selects a real locale.
 const i18n = vi.hoisted(() => ({ translate: undefined as undefined | ((key: string) => string) }))
@@ -19,19 +22,35 @@ const permission = reactive({ allowed: true })
 vi.mock('@/hooks/usePermission', () => ({ usePermission: () => ({ has: () => permission.allowed }) }))
 const push = vi.fn()
 const routerHistory: { state: Record<string, unknown> } = { state: {} }
-vi.mock('vue-router', () => ({
-  useRouter: () => ({ push, options: { history: routerHistory } }),
-  RouterLink: { props: ['to'], template: '<a :href="to" data-router-link><slot/></a>' },
-}))
-const stubs = { 'a-card': { template: '<section><slot/></section>' }, 'a-spin': { template: '<div><slot/></div>' }, 'a-alert': { props: ['message'], template: '<p role="alert">{{ message }}</p>' }, 'a-button': { template: '<button v-bind="$attrs"><slot/></button>' }, PageHeader: { props: ['title'], template: '<header>{{ title }}<slot/></header>' } }
+// Most tests use this fake route; the real-router tests switch to vue-router.
+const fakeRoute = reactive({ path: '/assets/instances/x', query: {} as Record<string, string> })
+const replace = vi.fn((location: { query: Record<string, string> }) => { fakeRoute.query = location.query; return Promise.resolve() })
+type VueRouter = typeof VueRouterModule
+const routing = vi.hoisted(() => ({ real: false }))
+vi.mock('vue-router', async importOriginal => {
+  const actual = await importOriginal<VueRouter>()
+  return {
+    ...actual,
+    useRouter: () => routing.real ? actual.useRouter() : { push, replace, options: { history: routerHistory } },
+    useRoute: () => routing.real ? actual.useRoute() : fakeRoute,
+    RouterLink: { props: ['to'], template: '<a :href="to" data-router-link><slot/></a>' },
+  }
+})
+const ATabs = { name: 'ATabs', props: ['activeKey'], emits: ['change'], template: '<div data-testid="asset-detail-tabs" :data-active="activeKey"><slot/></div>' }
+const stubs = { 'a-card': { template: '<section><slot/></section>' }, 'a-spin': { template: '<div><slot/></div>' }, 'a-alert': { props: ['message'], template: '<p role="alert">{{ message }}</p>' }, 'a-button': { template: '<button v-bind="$attrs"><slot/></button>' }, PageHeader: { props: ['title'], template: '<header>{{ title }}<slot/></header>' }, 'a-tabs': ATabs, 'a-tab-pane': { props: ['tab'], template: '<div><slot/></div>' }, 'a-table': { props: ['dataSource'], template: '<div data-testid="history-rows">{{ dataSource.length }}</div>' }, 'a-empty': { template: '<p />' } }
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (reason: Error) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 function setup(props: { family: 'instance' | 'vpc' | 'database' | 'firewall' | 'subnet'; assetKey: string | number; open?: boolean }, api: Partial<AssetsResourceApi> = {}) {
   const resourceApi = { getInstance: vi.fn().mockResolvedValue(instance), getVPC: vi.fn().mockResolvedValue(vpc), getDatabase: vi.fn().mockResolvedValue(database), getFirewall: vi.fn().mockResolvedValue(firewall), getSubnet: vi.fn().mockResolvedValue(subnet), listSubnets: vi.fn().mockResolvedValue({ items: [], total: 0 }), ...api }
   const state = { values: {}, scrollTop: 0, scrollLeft: 0 }
-  const wrapper = mount(AssetDetail, { props, global: { provide: { assetsResourceApi: resourceApi, [pageStateKey as symbol]: state }, stubs } })
-  return { wrapper, api: resourceApi, state }
+  const historyApi = { getTimeline: vi.fn().mockResolvedValue(timeline) }
+  const wrapper = mount(AssetDetail, { props, global: { provide: { assetsResourceApi: resourceApi, assetsHistoryApi: historyApi, [pageStateKey as symbol]: state }, stubs } })
+  return { wrapper, api: resourceApi, historyApi, state }
 }
-beforeEach(() => { permission.allowed = true; push.mockReset(); routerHistory.state = {}; i18n.translate = undefined })
+const timeline: TimelineResponse = {
+  as_of: '2026-12-30T10:00:00.000000Z', asset: { asset_key: 'aws:instance:1', name: 'web-1', deleted: false }, items: [], older_cursor: null, newer_cursor: null,
+  history: { schema_installed_on: null, recording_enabled: true, retention_days: 0, retention_horizon: null }, earliest_retained_at: null, coverage: null,
+}
+beforeEach(() => { permission.allowed = true; push.mockReset(); replace.mockClear(); routerHistory.state = {}; fakeRoute.query = {}; routing.real = false; i18n.translate = undefined })
 describe('shared asset details', () => {
   it.each([
     ['instance', '/assets/inventory/instances'],
@@ -302,5 +321,90 @@ describe('subnet details', () => {
     expect(invalid.api.getSubnet).not.toHaveBeenCalled()
     expect(invalid.wrapper.text()).toContain('assets.detail.invalid_key')
     invalid.wrapper.unmount()
+  })
+})
+
+describe('history tab', () => {
+  const families = [
+    ['instance', 'aws:instance:1', 'instances'],
+    ['vpc', 'aws:vpc:1', 'vpcs'],
+    ['subnet', 'aws:subnet:1', 'subnets'],
+    ['firewall', 'aws:firewall:1', 'firewalls'],
+    ['database', 'aws:database:1', 'databases'],
+  ] as const
+  it.each(families)('loads the %s timeline only once History is activated', async (family, key, plural) => {
+    routerHistory.state = { assetsSearchFrom: '/assets/inventory/changes?kind=updated' }
+    const { wrapper, historyApi } = setup({ family, assetKey: key })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="asset-detail-tabs"]').attributes('data-active')).toBe('details')
+    expect(historyApi.getTimeline).not.toHaveBeenCalled()
+    wrapper.getComponent(ATabs).vm.$emit('change', 'history'); await flushPromises()
+    expect(replace).toHaveBeenCalledWith({ query: { tab: 'history' }, state: { assetsSearchFrom: '/assets/inventory/changes?kind=updated' } })
+    expect(wrapper.get('[data-testid="asset-detail-tabs"]').attributes('data-active')).toBe('history')
+    expect(historyApi.getTimeline).toHaveBeenCalledOnce()
+    expect(historyApi.getTimeline).toHaveBeenCalledWith(plural, key, {})
+    expect(wrapper.find('[data-testid="history-facts"]').exists()).toBe(true)
+    // Returning to Details drops the tab parameter, again by replace.
+    wrapper.getComponent(ATabs).vm.$emit('change', 'details'); await flushPromises()
+    expect(replace).toHaveBeenLastCalledWith({ query: {}, state: { assetsSearchFrom: '/assets/inventory/changes?kind=updated' } })
+    expect(wrapper.find('[data-testid="history-facts"]').exists()).toBe(false)
+    expect(push).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+  it('requests no timeline for an invalid key or without resource read', async () => {
+    fakeRoute.query = { tab: 'history' }
+    const invalid = setup({ family: 'instance', assetKey: 'aws:vpc:1' }); await flushPromises()
+    expect(invalid.historyApi.getTimeline).not.toHaveBeenCalled()
+    invalid.wrapper.unmount()
+    permission.allowed = false
+    const denied = setup({ family: 'instance', assetKey: 'aws:instance:1' }); await flushPromises()
+    expect(denied.historyApi.getTimeline).not.toHaveBeenCalled()
+    denied.wrapper.unmount()
+  })
+
+  function realRouter() {
+    routing.real = true
+    return createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/assets/inventory/changes', component: { template: '<div />' } },
+      { path: '/assets/instances/:id', component: AssetDetail, props: route => ({ family: 'instance', assetKey: route.params.id }) },
+    ] })
+  }
+  function appClient() {
+    const get = vi.fn().mockResolvedValue({ data: { code: 0, data: timeline, message: 'ok' } })
+    return { get, api: makeAssetsHistoryApi({ get } as never) }
+  }
+  async function mountAt(router: ReturnType<typeof realRouter>, historyApi: unknown) {
+    const { RouterView } = await vi.importActual<VueRouter>('vue-router')
+    const resourceApi = { getInstance: vi.fn().mockResolvedValue({ ...instance, asset_key: 'aws:instance:1' }) }
+    const wrapper = mount(RouterView, { global: { plugins: [router], provide: { assetsResourceApi: resourceApi, assetsHistoryApi: historyApi }, stubs } })
+    await flushPromises()
+    return wrapper
+  }
+  it('keeps the recorded return target when the tab is written to the URL', async () => {
+    const router = realRouter()
+    await router.push('/assets/inventory/changes?kind=updated')
+    await router.push({ path: '/assets/instances/aws:instance:1', state: { assetsSearchFrom: '/assets/inventory/changes?kind=updated' } })
+    const { get, api } = appClient()
+    const wrapper = await mountAt(router, api)
+    expect(get).not.toHaveBeenCalled()
+    wrapper.getComponent(ATabs).vm.$emit('change', 'history'); await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/assets/instances/aws:instance:1?tab=history')
+    expect(router.options.history.state.assetsSearchFrom).toBe('/assets/inventory/changes?kind=updated')
+    expect(get).toHaveBeenCalledOnce()
+    // Replacement, not a new entry: Back leaves the detail for the list.
+    router.back(); await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/assets/inventory/changes')
+    wrapper.unmount()
+  })
+  it('opens History directly on reload through the app-provided client', async () => {
+    const router = realRouter()
+    await router.push('/assets/instances/aws:instance:1?tab=history')
+    const { get, api } = appClient()
+    const wrapper = await mountAt(router, api)
+    expect(wrapper.get('[data-testid="asset-detail-tabs"]').attributes('data-active')).toBe('history')
+    expect(get).toHaveBeenCalledOnce()
+    expect(get).toHaveBeenCalledWith('/assets/instances/aws%3Ainstance%3A1/changes', { params: {} })
+    expect(wrapper.find('[data-testid="history-facts"]').exists()).toBe(true)
+    wrapper.unmount()
   })
 })
