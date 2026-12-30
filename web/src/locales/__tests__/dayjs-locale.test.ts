@@ -26,10 +26,13 @@ describe('Day.js locale follows the app locale', () => {
     await wrapper.vm.$nextTick()
     expect(dayjs.locale()).toBe('zh-cn')
     expect(dayjs('2026-12-01').format('MMMM dd')).toBe('十二月 二')
+    // The Chinese calendar starts its week on Monday.
+    expect(dayjs('2026-12-03').startOf('week').day()).toBe(1)
     app.setLocale('en-US')
     await wrapper.vm.$nextTick()
     expect(dayjs.locale()).toBe('en')
     expect(dayjs('2026-12-01').format('MMMM dd')).toBe('December Tu')
+    expect(dayjs('2026-12-03').startOf('week').day()).toBe(0)
     wrapper.unmount()
   })
 })
