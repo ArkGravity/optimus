@@ -1,6 +1,6 @@
 # Assets Phase 2: history reads, overview, one-hop relationships, network edge families, host lookup
 
-Status: **Draft, revised after second review** · Date: 2026-12-29 · Revision 3
+Status: **Approved** (Codex round 4, `tmp/specs/codex-p2-spec-review-r4.md`) · Date: 2026-12-29 · Revision 4
 (resolves Codex reviews `tmp/specs/codex-p2-spec-review.md` — C1, I1–I17,
 M1–M4 — and `tmp/specs/codex-p2-spec-review-r2.md` — N1–N10, m1–m4 — and
 the coordinator rulings in
@@ -1007,7 +1007,7 @@ variant, with the decimal threshold **200,000,000 bytes**
 triggered. `TestPerfRoundsStorage` is parameterised (units per round
 20 → 25, child generation, stored final counts, cardinalities, head-ID
 stride 21 → 26) and asserts 25 distinct unit identities per head; both
-variants are recorded. Because the head-30 run CHECK still rejects edge
+variants are recorded. Because the pre-00030 run CHECK still rejects edge
 children during the first measurement, it runs on an isolated fixture with
 the widened run CHECK (or a plan-only size probe); real child writes are
 exercised after widening, without moving provider registration into PR 4.
@@ -2065,7 +2065,7 @@ network and edge-family grants. Results go into
 | 3 | `/related` instance (all groups) and VPC with 1,000 instances, incl. unknown-candidate counts | ≤ 150 ms each, at N = 50,000 |
 | 3 | Instance and database publish and change capture with the new columns vs PR 2 baseline, 50k zero-change; overhead = p95 publish wall time with the columns written minus without, same dataset and scope | ≤ max(10 % of off p95, 100 ms) |
 | 4 | Rounds storage, both variants | decision rule in [PR 4](#rounds-storage-decision) |
-| 4 | 00030 migration (CHECK swaps, plan backfill if triggered) at the 1B rounds model | ≤ 10 s |
+| 4 | 00030 migration (CHECK swaps, plan backfill if triggered) at the 1B rounds model | 10 s reporting threshold (not a release gate; exceeding it sets the published maintenance window) |
 | 4 | Admission, closure, reaper, prune with plan IDs vs the 1B inline baselines (if triggered) | ≤ 1B budgets |
 | 5 | AWS `network_edge` publish, recording on, 1,000 / 5,000 rows, zero-change and mass change | 5k mass change ≤ 2 s; heap ≤ 32 MiB above off |
 | 5 | 50k legacy-family capture heap **after** the shared projection extension | 1B 50k heap budget |
