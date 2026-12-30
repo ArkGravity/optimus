@@ -72,9 +72,9 @@ import { useActiveMenu } from '@/hooks/useActiveMenu'
 import { useSectionNav } from '@/hooks/useSectionNav'
 import { useAppVersion } from '@/hooks/useAppVersion'
 import { DOCS_URL, ISSUES_URL } from '@/theme/brand'
-import { headerCompaction } from './header-layout'
+import { headerCompaction, revealDelta } from './header-layout'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const route = useRoute()
 const { trail } = useActiveMenu()
 const version = useAppVersion()
@@ -133,11 +133,42 @@ function submitSearch() {
   void router.push({ path: '/assets/inventory/search', query: { q } })
 }
 
-// On narrow screens the tab row scrolls; keep the active tab in view.
-watch([active, tabsNav], async () => {
+// On narrow screens the tab row scrolls with a hidden scrollbar, so the
+// active tab must stay in view whenever the layout changes: the strip's own
+// width (sidebar, window, tools), the labels (language) or the tools
+// (compaction, search expansion), and on every section change. The check
+// runs once per frame after layout settles and moves only the strip, by the
+// minimum delta; manual scrolling triggers nothing, so it is never undone.
+let revealFrame: number | undefined
+function revealActive() {
+  revealFrame = undefined
+  const nav = tabsNav.value
+  const link = nav?.querySelector<HTMLElement>('.is-active')
+  if (!nav || !link) return
+  const delta = revealDelta(nav.getBoundingClientRect(), link.getBoundingClientRect())
+  if (delta !== 0) nav.scrollLeft += delta
+}
+function scheduleReveal() {
+  if (revealFrame !== undefined) return
+  revealFrame = requestAnimationFrame(revealActive)
+}
+let stripObserver: ResizeObserver | undefined
+watch(tabsNav, nav => {
+  stripObserver?.disconnect()
+  stripObserver = undefined
+  if (nav && typeof ResizeObserver !== 'undefined') {
+    stripObserver = new ResizeObserver(scheduleReveal)
+    stripObserver.observe(nav)
+  }
+})
+watch([active, tabsNav, locale, available, compaction, narrow, searchOpen], async () => {
   await nextTick()
-  tabsNav.value?.querySelector<HTMLElement>('.is-active')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-}, { immediate: true })
+  scheduleReveal()
+}, { immediate: true, deep: true })
+onBeforeUnmount(() => {
+  stripObserver?.disconnect()
+  if (revealFrame !== undefined) cancelAnimationFrame(revealFrame)
+})
 
 // Pages without sections show their menu entry's name; detail pages resolve
 // to the closest menu entry, and pages outside the menu use known titles.

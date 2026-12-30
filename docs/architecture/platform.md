@@ -251,7 +251,11 @@ Feature areas are described in the other [architecture](README.md) documents.
   `web/src/components/header-layout.ts`): below 900 px the version and link
   labels are hidden, below 640 px the search box collapses to its icon, so
   the section tabs keep room for at least the active tab in both languages
-  and sidebar states.
+  and sidebar states. The tab strip scrolls with a hidden scrollbar; after
+  any layout change (strip resize, language, tool compaction or search
+  expansion) or section change it moves by the minimum delta, once per
+  frame, to keep the active tab fully visible, and never reacts to manual
+  scrolling.
   `web/public/optimus-logo.svg` serves the sidebar, login and favicon
   ([branding](../branding.md)). In section areas list cards have no title,
   create actions sit in the filter row and resource-type switches sit above

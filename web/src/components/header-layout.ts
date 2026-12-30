@@ -18,3 +18,14 @@ export function headerCompaction(width: number | undefined): HeaderCompaction {
   if (width === undefined) return { compactTools: false, collapseSearch: false }
   return { compactTools: width < COMPACT_TOOLS_BELOW, collapseSearch: width < COLLAPSE_SEARCH_BELOW }
 }
+
+export interface Span { left: number; right: number }
+
+// revealDelta is the smallest change of the strip's scrollLeft that brings
+// the link fully into the strip's visible span (0 when it already is). A
+// link wider than the strip is aligned at its start.
+export function revealDelta(strip: Span, link: Span): number {
+  if (link.left < strip.left) return link.left - strip.left
+  if (link.right > strip.right) return Math.min(link.right - strip.right, link.left - strip.left)
+  return 0
+}
