@@ -3,7 +3,9 @@ package sync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -11,6 +13,10 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+
+	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 )
 
 const describeInstancesPage1 = `<?xml version="1.0" encoding="UTF-8"?>
@@ -30,6 +36,10 @@ const describeInstancesPage1 = `<?xml version="1.0" encoding="UTF-8"?>
           <subnetId>subnet-1</subnetId>
           <placement><availabilityZone>us-east-1a</availabilityZone></placement>
           <launchTime>2024-01-02T03:04:05Z</launchTime>
+          <groupSet>
+            <item><groupId>sg-sentinel-b</groupId><groupName>b</groupName></item>
+            <item><groupId>sg-sentinel-a</groupId><groupName>a</groupName></item>
+          </groupSet>
           <tagSet>
             <item><key>Name</key><value>web-1</value></item>
             <item><key>env</key><value>prod</value></item>
@@ -108,6 +118,14 @@ func TestEC2Fetcher_PaginatesFlattensAndMapsFields(t *testing.T) {
 	if got[1].InstanceID != "i-bbb" || got[2].InstanceID != "i-ccc" {
 		t.Errorf("flattened IDs = %q, %q, %q", got[0].InstanceID, got[1].InstanceID, got[2].InstanceID)
 	}
+	if !slices.Equal(instance.FirewallRefs, models.StringArray{"sg-sentinel-a", "sg-sentinel-b"}) {
+		t.Errorf("FirewallRefs = %#v, want the sorted sentinels", instance.FirewallRefs)
+	}
+	for _, row := range got[1:] {
+		if row.FirewallRefs == nil || len(row.FirewallRefs) != 0 {
+			t.Errorf("FirewallRefs of %q = %#v, want observed empty", row.InstanceID, row.FirewallRefs)
+		}
+	}
 	for _, row := range got {
 		if !row.TagsObserved {
 			t.Errorf("inline EC2 tags must be observed: %q", row.InstanceID)
@@ -116,7 +134,7 @@ func TestEC2Fetcher_PaginatesFlattensAndMapsFields(t *testing.T) {
 }
 
 func TestEC2InstanceToModel_NilAndInvalidFieldsAreSafe(t *testing.T) {
-	row := ec2InstanceToModel(ec2types.Instance{
+	row, err := ec2InstanceToModel(ec2types.Instance{
 		InstanceId:       aws.String("i-safe"),
 		PrivateIpAddress: aws.String("not-an-ip"),
 		PublicIpAddress:  aws.String(""),
@@ -125,6 +143,9 @@ func TestEC2InstanceToModel_NilAndInvalidFieldsAreSafe(t *testing.T) {
 			{Key: aws.String("ignored"), Value: nil},
 		},
 	})
+	if err != nil {
+		t.Fatalf("ec2InstanceToModel: %v", err)
+	}
 	if row.InstanceID != "i-safe" {
 		t.Fatalf("InstanceID = %q", row.InstanceID)
 	}
@@ -243,5 +264,138 @@ func TestEC2Fetcher_NilClientsReturnSafeError(t *testing.T) {
 				t.Fatalf("unsafe or unclear error: %q", err)
 			}
 		})
+	}
+}
+
+func groupIDs(ids ...string) []ec2types.GroupIdentifier {
+	out := make([]ec2types.GroupIdentifier, len(ids))
+	for i, id := range ids {
+		out[i] = ec2types.GroupIdentifier{GroupId: aws.String(id), GroupName: aws.String("name-" + id)}
+	}
+	return out
+}
+
+func requireUnexpectedResponse(t *testing.T, err error) {
+	t.Helper()
+	biz, ok := apperr.AsBiz(err)
+	if !ok || biz.Code != errs.CodeAssetsUnexpectedResponse {
+		t.Fatalf("err = %v, want code %d", err, errs.CodeAssetsUnexpectedResponse)
+	}
+}
+
+func TestEC2InstanceFirewallRefs(t *testing.T) {
+	row, err := ec2InstanceToModel(ec2types.Instance{InstanceId: aws.String("i-1"), SecurityGroups: groupIDs("sg-b", "sg-a")})
+	if err != nil {
+		t.Fatalf("ec2InstanceToModel: %v", err)
+	}
+	if !slices.Equal(row.FirewallRefs, models.StringArray{"sg-a", "sg-b"}) {
+		t.Fatalf("FirewallRefs = %#v", row.FirewallRefs)
+	}
+
+	none, err := ec2InstanceToModel(ec2types.Instance{InstanceId: aws.String("i-2")})
+	if err != nil {
+		t.Fatalf("ec2InstanceToModel: %v", err)
+	}
+	if none.FirewallRefs == nil || len(none.FirewallRefs) != 0 {
+		t.Fatalf("FirewallRefs = %#v, want non-nil empty", none.FirewallRefs)
+	}
+
+	for name, groups := range map[string][]ec2types.GroupIdentifier{
+		"empty GroupId":     groupIDs("sg-a", ""),
+		"nil GroupId":       {{GroupName: aws.String("no-id")}},
+		"blank GroupId":     groupIDs(" "),
+		"duplicate GroupId": groupIDs("sg-a", "sg-b", "sg-a"),
+		"too long GroupId":  groupIDs(strings.Repeat("g", 129)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			row, err := ec2InstanceToModel(ec2types.Instance{InstanceId: aws.String("i-bad"), SecurityGroups: groups})
+			requireUnexpectedResponse(t, err)
+			if row.InstanceID != "" || row.FirewallRefs != nil {
+				t.Fatalf("a failed mapping returned a row: %#v", row)
+			}
+		})
+	}
+}
+
+func describeInstancesGroupsPage(nextToken, instanceID string, groupIDs ...string) string {
+	groups := ""
+	for _, id := range groupIDs {
+		groups += `<item><groupId>` + id + `</groupId><groupName>n</groupName></item>`
+	}
+	token := ""
+	if nextToken != "" {
+		token = `<nextToken>` + nextToken + `</nextToken>`
+	}
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<DescribeInstancesResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/">
+  ` + token + `
+  <reservationSet><item><instancesSet><item><instanceId>` + instanceID + `</instanceId><groupSet>` + groups + `</groupSet></item></instancesSet></item></reservationSet>
+</DescribeInstancesResponse>`
+}
+
+func servePages(t *testing.T, requests *atomic.Int32, pages ...string) http.HandlerFunc {
+	return func(writer http.ResponseWriter, _ *http.Request) {
+		call := int(requests.Add(1))
+		if call > len(pages) {
+			t.Errorf("unexpected request %d", call)
+			http.Error(writer, "unexpected request", http.StatusInternalServerError)
+			return
+		}
+		writer.Header().Set("Content-Type", "text/xml")
+		_, _ = writer.Write([]byte(pages[call-1]))
+	}
+}
+
+func TestFetchInstancesValidationDiscardsPages(t *testing.T) {
+	var requests atomic.Int32
+	client := newEC2Client(t, servePages(t, &requests,
+		describeInstancesGroupsPage("page-2", "i-valid", "sg-a"),
+		describeInstancesGroupsPage("", "i-invalid", ""),
+	))
+	items, err := (EC2Fetcher{}).FetchInstances(context.Background(), &Clients{EC2: client})
+	requireUnexpectedResponse(t, err)
+	if items != nil {
+		t.Fatalf("items = %#v, want nil", items)
+	}
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("requests = %d, want 2", got)
+	}
+}
+
+// The diagnosis of a malformed reference names the validating site only:
+// neither the error text nor the diagnosis carries the response value.
+func TestFetchInstancesMalformedRefDiagnosisIsPayloadFree(t *testing.T) {
+	const sentinel = "sg-SENTINEL-PAYLOAD"
+	for name, groups := range map[string][]string{
+		"too long":  {sentinel + strings.Repeat("x", 129)},
+		"duplicate": {sentinel, sentinel},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var requests atomic.Int32
+			client := newEC2Client(t, servePages(t, &requests, describeInstancesGroupsPage("", "i-bad", groups...)))
+			items, err := (EC2Fetcher{}).FetchInstances(context.Background(), &Clients{EC2: client})
+			requireUnexpectedResponse(t, err)
+			if items != nil {
+				t.Fatalf("items = %#v", items)
+			}
+			requirePayloadFreeDiagnosis(t, err, "sync/ec2_fetcher.go:", sentinel)
+		})
+	}
+}
+
+func requirePayloadFreeDiagnosis(t *testing.T, err error, sitePrefix, sentinel string) {
+	t.Helper()
+	diagnosis, ok := errs.DiagnosisOf(err)
+	if !ok {
+		t.Fatalf("no diagnosis on %v", err)
+	}
+	if !strings.HasPrefix(diagnosis.Site, sitePrefix) || diagnosis.NativeCode != "" || diagnosis.Status != 0 {
+		t.Fatalf("diagnosis = %#v, want only a %s site", diagnosis, sitePrefix)
+	}
+	if err.Error() != "cloud API returned an unexpected response" {
+		t.Fatalf("error text = %q, want the fixed text", err.Error())
+	}
+	if strings.Contains(err.Error(), sentinel) || strings.Contains(fmt.Sprintf("%#v", diagnosis), sentinel) {
+		t.Fatalf("the sentinel leaked: %q / %#v", err.Error(), diagnosis)
 	}
 }
