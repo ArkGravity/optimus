@@ -11,10 +11,10 @@ provider code changes. Fixture results are never real-provider acceptance.
 
 1. Use a disposable Dev database at the current schema head (`make migrate-up`,
    then `make seed`). Never use `docker compose down -v` on a shared database.
-2. Rerun seed. Expect exactly the Assets parent (no permission code), Inventory
-   (`assets:resource:read`) and Sync Center (no code), no duplicates, and
-   unchanged grants. Legacy URLs `/assets/firewalls` and
-   `/assets/security-groups` forward to `/assets/inventory/firewalls`;
+2. Rerun seed. Expect exactly the Assets parent (no permission code),
+   Overview and Inventory (`assets:resource:read`) and Sync Center (no code),
+   no duplicates, and unchanged grants. Legacy URLs `/assets/firewalls` and
+   `/assets/security-groups` forward to `/assets/inventory/network/firewalls`;
    `/assets/cloud-accounts` and `/assets/inventory/accounts` forward to
    `/assets/sync/accounts`, `/assets/sync-runs` and
    `/assets/inventory/sync-runs` to `/assets/sync/runs`, each keeping query
@@ -578,7 +578,7 @@ row with the operator SQL above or the admin's view.
    <time>" and "No recorded changes since <time>".
 7. **Subnet parent states.** Open subnet details from a VPC detail's
    subnet links and from Search: the URL is `/assets/subnets/<key>`, the
-   VPCs tab stays highlighted, and Back returns to the search when opened
+   Network tab stays highlighted, and Back returns to the search when opened
    from it. Expect a "Parent network" link to the VPC when the parent is a
    live, readable VPC of the same provider, account and (AWS, Aliyun)
    region. Expect the single text "Parent network unavailable", with no
@@ -589,6 +589,99 @@ row with the operator SQL above or the admin's view.
    collected. `GET /api/v1/assets/subnets?include_deleted=true` lists
    orphaned subnets; a hidden and a nonexistent subnet key both return
    `40401`.
+
+## Overview and Inventory restructure
+
+Phase 2 PR 2 acceptance for the Overview page, the Inventory sections, the
+network type switch and the legacy redirects. Rules:
+[overview](../architecture/inventory.md#overview),
+[application shell](../architecture/platform.md#application-shell) and
+[workspace state](../workspace-tabs.md). Run on Dev after `optimus seed`,
+with the embedded server (`make build`, then `bin/optimus`), against real
+providers. Record each result with its expected outcome in an acceptance
+record, separately from CI and fixture evidence (the Vitest menu matrix and
+synthetic header geometry), which never substitute for it.
+
+1. **Seven-role matrix, both languages.** Create one role and user per
+   permission combination: none; `assets:account:read` only;
+   `assets:resource:read` only; `assets:sync:read` only; sync + resource;
+   account + sync without resource; all three. Give the resource roles an
+   all-account read policy. Sign in as each in en-US and zh-CN. Expect:
+   the sidebar shows Overview, Inventory and Sync Center in that order where
+   readable (Overview and Inventory need resource read; Sync Center needs
+   any readable section), with translated labels; users without `assets:resource:read`
+   get the 404 page at `/assets/overview` and `/assets/inventory` and send
+   no asset request (Network tab: browser devtools); Inventory shows the
+   five tabs Search, Compute, Network, Databases, Changes and lands on
+   Compute; Sync Center keeps its tabs and 403 rule.
+2. **Overview with resource read only.** As a user holding only
+   `assets:resource:read` and an all-account read policy, open
+   `/assets/overview`. Expect: no sync card and no Rounds complete KPI; no
+   Run column in Recent changes; each family × provider count equals the
+   total of the matching list opened from that cell; Accounts in your data
+   scope counts only accounts covered by a read policy (add an
+   `account_action` `operate` policy on another account: the number does
+   not change). With `assets.change_records_enabled: false`, "Recording is
+   disabled" appears beside Recent changes for this user too. Add
+   `assets:sync:read`: the sync card names "N accounts you read whole", the
+   KPI shows `complete / N`, and sync items show a Run link that opens the
+   focused run.
+3. **Conditional reader.** Give a user a `resource_read` policy on one
+   account, families `instance` and `network`, with one region. Expect:
+   Firewalls and Databases cells read "Outside your data scope" without a
+   link; an in-scope family with no rows reads 0 and links to its list; the
+   region breakdown lists only that region (plus "Global" only for global
+   rows); with `assets:sync:read` the sync card reads "No account is in your
+   whole-account scope" and no Rounds complete KPI is shown.
+4. **Provider narrowing.** Pick a provider in the selector. Expect: the URL
+   gains `?provider=<p>` without a new history entry, every tile (accounts,
+   grid columns, regions, sync card, recent changes, tag gaps) narrows to
+   it, and "All providers" removes the key. Open
+   `/assets/overview?provider=azure`: the key is removed and the page shows
+   all providers; `GET /api/v1/assets/overview?provider=azure` and
+   `?provider=` return `40002`. Click a count cell: the list opens on its
+   canonical path with the provider filter applied, the URL no longer shows
+   `overview_provider`, and Back returns to the Overview without re-applying
+   it. Open the same cell in a new tab: the list opens narrowed too.
+5. **Firewall-only network landing.** Give a user a read policy on family
+   `firewall` only and open `/assets/inventory/network`. Expect: it lands on
+   `/assets/inventory/network/firewalls` with no VPC or subnet request; VPCs
+   and Subnets read "scope does not include this resource type". A user
+   without any read grant lands on VPCs with the "no asset scope" notice and
+   no list request. Set a VPCs filter and page 2, switch to Subnets and
+   back: the VPCs filter and page are restored and Subnets starts clean.
+6. **Legacy bookmarks.** Open each of `/assets/inventory/instances`,
+   `/assets/instances`, `/assets/inventory/vpcs`, `/assets/vpcs`,
+   `/assets/inventory/firewalls`, `/assets/firewalls`,
+   `/assets/security-groups` and `/assets/databases` with `?provider=aws#x`.
+   Expect: the address becomes the new path with `?provider=aws#x` kept,
+   Back skips the legacy URL, and a user without `assets:resource:read`
+   gets the forbidden page with no request. Detail pages highlight Compute,
+   Network or Databases, and their Back goes to the new list paths. The
+   dashboard Instances and Databases nodes open the Overview.
+7. **Direct reload on the embedded server.** Reload each of
+   `/assets/overview`, `/assets/inventory`, `/assets/inventory/search`,
+   `/assets/inventory/compute`, `/assets/inventory/network`,
+   `/assets/inventory/network/{vpcs,subnets,firewalls}`,
+   `/assets/inventory/databases` and `/assets/inventory/changes`. Expect: each
+   serves the SPA and renders its page; `/assets/inventory/network/eips`
+   returns 404 from the server.
+8. **Header tabs in a real browser.** At viewport widths of 800, 1000 and
+   1440 px, in en-US and zh-CN, on an Inventory section: toggle the sidebar,
+   resize the window, switch the language, expand the search box (where it
+   is collapsed) and change the Network type. After each step, once the
+   layout has settled, expect the active tab to lie fully inside the tab
+   strip, and `document.elementFromPoint` at the tab's centre to return that
+   tab's link before it is clicked. Then scroll the strip manually: it
+   stays where it was put until the next layout change.
+9. **Seed on an upgraded database.** On a copy of a database seeded by
+   v0.1.6, run `optimus seed`. Expect: Overview is added first under Assets
+   (Overview 1, Inventory 2, Sync Center 3), every existing menu ID and
+   grant is unchanged, and a second run changes nothing. On another copy,
+   insert a custom menu row with code `assets.overview` and a different path
+   (or a soft-deleted row with that code), then run seed. Expect: it fails
+   with `assets overview menu collision: reconcile reserved menu codes
+   before seeding`, and the menus and grants are unchanged.
 
 ## Data permissions
 

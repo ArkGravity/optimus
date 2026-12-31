@@ -170,7 +170,7 @@ Feature areas are described in the other [architecture](README.md) documents.
   read on every family of all accounts, and manage on all accounts. Upgrades,
   reruns, restored backups and repaired roles never get them; the operator
   creates them by hand (see the [inventory checklist](../testing/inventory.md)).
-- Top-level menus: Dashboard, Assets (Inventory, Sync Center), Containers (Kubernetes,
+- Top-level menus: Dashboard, Assets (Overview, Inventory, Sync Center), Containers (Kubernetes,
   Docker), Applications (Apps, Chart Repos), Observability (Coming Soon page),
   Credentials (SSH Keys, Kubeconfigs, Cloud Keys) and System (Users, Roles, User
   Groups, Data Policies, Permissions, Menus, Audit Logs). Menu names are locale
@@ -181,8 +181,21 @@ Feature areas are described in the other [architecture](README.md) documents.
   permission codes (Sync Center sections: accounts, rounds, runs). The retired
   Accounts and Sync Runs URLs redirect to `/assets/sync/accounts` and
   `/assets/sync/runs`.
-- A user whose server menu omits Inventory (no `assets:resource:read`) has no
-  dynamic `/assets/inventory` route and gets the 404 catch-all there, while
+- The Assets children are, in order, Overview (`assets.overview`,
+  `/assets/overview`, `assets/Overview`, `assets:resource:read`, sort 1),
+  Inventory (`assets.inventory`, sort 2) and Sync Center (`assets.sync`,
+  sort 3); existing rows keep their IDs. `assets.overview` is a reserved
+  code: immediately before inserting it the seed runs a preflight that
+  accepts no row (the seed creates it) or exactly one live row under the
+  live Assets parent with the built-in path and component and no **live**
+  children (adopted as is; a soft-deleted child does not disqualify it, by
+  choice, since it is no longer part of the tree). Anything else (a
+  soft-deleted row, a duplicate, another path, component or parent, or live
+  children) fails with `assets overview menu collision: reconcile reserved
+  menu codes before seeding` and rolls the whole seed transaction back.
+- A user whose server menu omits Overview or Inventory (no
+  `assets:resource:read`) has no dynamic `/assets/overview` or
+  `/assets/inventory` route and gets the 404 catch-all there, while
   `/assets/sync` always has a route and is 403 when no section is readable.
 - `web/src/test/fixtures/menu-contract.json` is the reviewed snapshot of the
   seed menus used by frontend route tests.
@@ -209,10 +222,11 @@ Feature areas are described in the other [architecture](README.md) documents.
 - Hashed `/assets/*` files are immutable, `index.html` is `no-store`, other
   files revalidate. Only GET and HEAD are served. Client routes fall back to
   `index.html`; missing hashed or dotted resources return 404. Under
-  `/assets/`, only known Inventory and Sync Center pages (`/assets/sync`,
-  `/assets/sync/accounts`, `/assets/sync/runs`), legacy list URLs and valid
-  detail URLs fall back to the
-  shell; other paths there return 404.
+  `/assets/`, only known pages (`/assets/overview`, the Inventory sections
+  `/assets/inventory/{search,compute,network,databases,changes}`, the network
+  types `/assets/inventory/network/{vpcs,subnets,firewalls}`, the Sync Center
+  sections), legacy list URLs and valid detail URLs fall back to the shell;
+  other paths there, such as `/assets/inventory/network/eips`, return 404.
 - `SecurityHeaders` sets `nosniff`, `X-Frame-Options: SAMEORIGIN` and a
   referrer policy on every response. The embedded UI is same-origin and needs
   no CORS entry.
@@ -251,7 +265,22 @@ Feature areas are described in the other [architecture](README.md) documents.
   `web/src/components/header-layout.ts`): below 900 px the version and link
   labels are hidden, below 640 px the search box collapses to its icon, so
   the section tabs keep room for at least the active tab in both languages
-  and sidebar states. The tab strip scrolls with a hidden scrollbar; after
+  and sidebar states. A section group may name a `defaultSection`: the
+  Inventory base `/assets/inventory` (trailing slash included) is redirected
+  by the route guard, by replace and keeping query and hash, to
+  `/assets/inventory/compute` whenever Compute can open, and the active tab
+  falls back to the default before the first readable section. The Network
+  section has an in-page type switch (VPCs, Subnets, Firewalls) above the
+  toolbar; each type is its own URL
+  (`/assets/inventory/network/:type(vpcs|subnets|firewalls)`), and
+  `/assets/inventory/network` lands on the first type in scope. Legacy list
+  URLs are guarded `beforeEnter` records with the target section's meta;
+  they keep query and hash and reach the target in one hop:
+  `/assets/inventory/instances` and `/assets/instances` go to Compute,
+  `/assets/inventory/vpcs` and `/assets/vpcs` to Network > VPCs,
+  `/assets/inventory/firewalls`, `/assets/firewalls` and
+  `/assets/security-groups` to Network > Firewalls, and `/assets/databases`
+  to Databases ([workspace state](../workspace-tabs.md)). The tab strip scrolls with a hidden scrollbar; after
   any layout change (strip resize, language, tool compaction or search
   expansion) or section change it moves by the minimum delta, once per
   frame, to keep the active tab fully visible, and never reacts to manual
