@@ -123,7 +123,9 @@ export function useResourceList<T>(family: AssetFamily, fetcher: (params: AssetF
   const route = useRoute()
   const router = useRouter()
   const listPath = route.path
-  const controller = useAssetFilters({ family, canReadAccounts: () => has('assets:account:read'), accountApi: inject<AssetsAccountApi>('assetsAccountApi'), seedProvider: () => readOverviewProvider(route.query) })
+  const auth = useAuthStore()
+  const identity = () => `${auth.user?.id ?? ''}|${auth.permissions.join('|')}`
+  const controller = useAssetFilters({ family, canReadAccounts: () => has('assets:account:read'), accountApi: inject<AssetsAccountApi>('assetsAccountApi'), seedProvider: () => readOverviewProvider(route.query), identity })
   function consumeOverviewProvider() {
     const query = withoutOverviewProvider(route.query)
     if (query) void router.replace({ path: route.path, query, hash: route.hash })
@@ -135,16 +137,21 @@ export function useResourceList<T>(family: AssetFamily, fetcher: (params: AssetF
   // Evidence for the empty state: the latest sync run the caller may see,
   // asked only for an unfiltered empty list by readers of the sync runs
   // section. A failed lookup leaves the sync state unknown.
+  // The evidence belongs to the identity that asked for it.
   async function checkLatestSync(loaded: boolean, count: number) {
     const token = ++syncGeneration
+    const owner = identity()
     latestSyncFailed.value = false
     if (!loaded || count > 0 || hasActiveFilters(controller.filters.value)) return
     if (!syncApi || !canOpenSection(syncRunsSection, has)) return
     try {
       const runs = await syncApi.listRuns({ page: 1, size: 1 })
-      if (token === syncGeneration) latestSyncFailed.value = runs.items[0]?.status === 'failed'
+      if (token === syncGeneration && identity() === owner) latestSyncFailed.value = runs.items[0]?.status === 'failed'
     } catch { /* Unknown sync state: the empty text stays neutral. */ }
   }
+  // Synchronous: an identity or permission change drops the evidence and any
+  // pending probe at once; the next load decides again.
+  watch(identity, () => { syncGeneration += 1; latestSyncFailed.value = false }, { flush: 'sync' })
   const data = useListData<T>(controller, () => {
     const params: AssetFilterState & ResourceListParams = { page: controller.page.value, size: controller.pageSize.value }
     // Every family list accepts the tag trio, standalone subnets included; only

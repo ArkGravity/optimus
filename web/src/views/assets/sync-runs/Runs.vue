@@ -79,6 +79,7 @@ import type { AssetsSyncApi, SyncRunListParams, SyncRunsPage } from '@/api/asset
 import type { AssetsAccountApi } from '@/api/assets/account'
 import { useI18n } from '@/hooks/useI18n'
 import { usePermission } from '@/hooks/usePermission'
+import { useAuthStore } from '@/stores/auth'
 import { useAssetFilters } from '@/hooks/use-asset-filters'
 import { usePageState, useScrollClaim } from '@/hooks/usePageState'
 import type { LocationType, Provider, SyncRunResourceType, SyncRunState, SyncRunStatus, SyncRunSummary } from '@/types/assets'
@@ -96,7 +97,8 @@ function errorText(record: SyncRunSummary): string {
 }
 const { has } = usePermission()
 const api = inject<AssetsSyncApi>('assetsSyncApi')!
-const controller = useAssetFilters({ family: 'instance', canReadAccounts: () => has('assets:account:read'), accountApi: inject<AssetsAccountApi>('assetsAccountApi') })
+const auth = useAuthStore()
+const controller = useAssetFilters({ family: 'instance', canReadAccounts: () => has('assets:account:read'), accountApi: inject<AssetsAccountApi>('assetsAccountApi'), identity: () => `${auth.user?.id ?? ''}|${auth.permissions.join('|')}` })
 type SyncFilters = Omit<SyncRunListParams, 'provider' | 'account_id' | 'page' | 'size'>
 const filters = ref<SyncFilters>({})
 usePageState({ filters }, 'sync-filters')

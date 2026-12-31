@@ -116,12 +116,13 @@ describe('family list handoff and access', () => {
   function pending() { let resolve!: (value: ListResponse<Row>) => void; const promise = new Promise<ListResponse<Row>>(yes => { resolve = yes }); return { promise, resolve } }
 
   // A fresh tab: its own Pinia, workspace and router opened at href.
-  async function open(href: string, options: { codes?: string[]; restored?: Record<string, unknown>; load?: ReturnType<typeof vi.fn> } = {}) {
+  async function open(href: string, options: { codes?: string[]; restored?: Record<string, unknown>; load?: ReturnType<typeof vi.fn>; accounts?: ReturnType<typeof vi.fn>; runs?: ReturnType<typeof vi.fn> } = {}) {
     const pinia = createPinia()
     const auth = signIn(pinia, 1, options.codes ?? readCodes)
     if (options.restored) Object.assign(useWorkspaceStore().state(computePath).values, options.restored)
     fetcher = options.load ?? vi.fn().mockResolvedValue(page('aws:instance:1'))
-    const accountList = vi.fn().mockResolvedValue({ items: [], total: 0 })
+    const accountList = options.accounts ?? vi.fn().mockResolvedValue({ items: [], total: 0 })
+    const listRuns = options.runs ?? vi.fn().mockResolvedValue({ items: [], total: 0 })
     const router: Router = createRouter({ history: createMemoryHistory(), routes: [
       { path: computePath, component: Probe },
       { path: '/elsewhere', component: { render: () => h('p', 'elsewhere') } },
@@ -129,10 +130,10 @@ describe('family list handoff and access', () => {
     await router.push(href)
     await router.isReady()
     const replace = vi.spyOn(router, 'replace')
-    const wrapper = mount(WorkspaceView, { global: { plugins: [pinia, router], provide: { assetsAccountApi: { list: accountList } } } })
+    const wrapper = mount(WorkspaceView, { global: { plugins: [pinia, router], provide: { assetsAccountApi: { list: accountList }, assetsSyncApi: { listRuns } } } })
     mounted.push(wrapper)
     await flushPromises()
-    return { wrapper, router, accountList, auth, replace }
+    return { wrapper, router, accountList, listRuns, auth, replace }
   }
   const sent = () => fetcher.mock.calls.map(call => call[0])
 
@@ -240,5 +241,95 @@ describe('family list handoff and access', () => {
     second.resolve(page('aws:instance:new')); await flushPromises()
     expect(wrapper.findAll('[data-row]').map(node => node.attributes('data-row'))).toEqual(['aws:instance:new'])
     expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  // Account choices, account errors and the latest-run evidence belong to the
+  // identity that loaded them, exactly like the rows.
+  function accounts(...names: string[]) { return { items: names.map((name, i) => ({ id: i + 1, name })), total: names.length } }
+  function deferredAccounts() { let resolve!: (value: unknown) => void; const promise = new Promise(yes => { resolve = yes }); return { promise, resolve } }
+  const choiceLabels = () => probe.controller.accountOptions.value.map(choice => choice.label)
+
+  it('clears already-loaded choices at once on an identity swap and loads B\'s own after the store settles', async () => {
+    const list = vi.fn().mockResolvedValueOnce(accounts('a-account')).mockResolvedValueOnce(accounts('b-account'))
+    const { auth } = await open(computePath, { accounts: list })
+    expect(choiceLabels()).toEqual(['a-account'])
+    auth.setUser({ id: 2, username: 'user-2' } as MeUser)
+    // Synchronous: nothing of A is visible after the store write.
+    expect(choiceLabels()).toEqual([])
+    expect(list).toHaveBeenCalledOnce()
+    await flushPromises()
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(choiceLabels()).toEqual(['b-account'])
+  })
+
+  it('clears an account error at once on an identity swap', async () => {
+    const list = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce(accounts('b-account'))
+    const { auth } = await open(computePath, { accounts: list })
+    expect(probe.controller.accountError.value).toBeDefined()
+    expect(probe.errorMessage.value).toBe('network.error')
+    auth.setUser({ id: 2, username: 'user-2' } as MeUser)
+    expect(probe.controller.accountError.value).toBeUndefined()
+    await flushPromises()
+    expect(probe.errorMessage.value).toBe('')
+    expect(choiceLabels()).toEqual(['b-account'])
+  })
+
+  it('drops pending choices and later account pages of the previous identity', async () => {
+    const firstPage = deferredAccounts(); const secondPage = deferredAccounts()
+    const list = vi.fn()
+      .mockReturnValueOnce(firstPage.promise).mockReturnValueOnce(secondPage.promise)
+      .mockResolvedValueOnce(accounts('b-account'))
+    const { auth } = await open(computePath, { accounts: list })
+    // A's first page asks for a second one.
+    firstPage.resolve({ items: [{ id: 1, name: 'a-1' }], total: 2 }); await flushPromises()
+    expect(list).toHaveBeenCalledTimes(2)
+    auth.setUser({ id: 2, username: 'user-2' } as MeUser)
+    await flushPromises()
+    secondPage.resolve({ items: [{ id: 2, name: 'a-2' }], total: 2 }); await flushPromises()
+    expect(choiceLabels()).toEqual(['b-account'])
+    expect(list).toHaveBeenCalledTimes(3)
+  })
+
+  it('drops a pending choice load on an identity swap', async () => {
+    const stale = deferredAccounts()
+    const list = vi.fn().mockReturnValueOnce(stale.promise).mockResolvedValueOnce(accounts('b-account'))
+    const { auth } = await open(computePath, { accounts: list })
+    auth.setUser({ id: 2, username: 'user-2' } as MeUser)
+    await flushPromises()
+    stale.resolve(accounts('a-account')); await flushPromises()
+    expect(choiceLabels()).toEqual(['b-account'])
+    expect(probe.controller.loadingAccounts.value).toBe(false)
+  })
+
+  it('sends no account lookup after sign-out and clears the choices', async () => {
+    const list = vi.fn().mockResolvedValue(accounts('a-account'))
+    const { auth } = await open(computePath, { accounts: list })
+    list.mockClear()
+    auth.reset()
+    expect(choiceLabels()).toEqual([])
+    await flushPromises()
+    expect(list).not.toHaveBeenCalled()
+  })
+
+  const syncCodes = [...readCodes, 'assets:sync:read']
+  it('drops a late latest-run probe of the previous identity', async () => {
+    const runs = deferredAccounts()
+    const resource = pending()
+    const load = vi.fn().mockResolvedValueOnce(page()).mockReturnValueOnce(resource.promise)
+    const { auth, listRuns } = await open(computePath, { codes: syncCodes, load, runs: vi.fn().mockReturnValueOnce(runs.promise) })
+    expect(listRuns).toHaveBeenCalledOnce()
+    auth.setUser({ id: 2, username: 'user-2' } as MeUser)
+    await flushPromises()
+    runs.resolve({ items: [{ status: 'failed' }], total: 1 }); await flushPromises()
+    expect(probe.emptyText.value).toBe('assets.empty.none')
+  })
+
+  it('clears known sync evidence at once on an identity swap', async () => {
+    const resource = pending()
+    const load = vi.fn().mockResolvedValueOnce(page()).mockReturnValueOnce(resource.promise)
+    const { auth } = await open(computePath, { codes: syncCodes, load, runs: vi.fn().mockResolvedValue({ items: [{ status: 'failed' }], total: 1 }) })
+    expect(probe.emptyText.value).toBe('assets.empty.sync_failed')
+    auth.setUser({ id: 2, username: 'user-2' } as MeUser)
+    expect(probe.emptyText.value).toBe('assets.empty.none')
   })
 })
