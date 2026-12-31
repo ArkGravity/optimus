@@ -464,6 +464,10 @@ func TestOverviewRouteItemSync(t *testing.T) {
 func TestOverviewRouteZeroGrants(t *testing.T) {
 	e := newRouteEnv(t)
 	u := e.user("zero", bothCodeList)
+	// The module's reaper runs its first pass asynchronously at Wire; wait
+	// for its last statement (the empty planning-head select) so its
+	// statements cannot interleave with the request's.
+	waitReaperPass(t, e.sql)
 	e.sql.take()
 	resp, _ := e.overview(u, "")
 	sqls := e.sql.take()
@@ -522,4 +526,20 @@ func TestOverviewRouteProviderBinding(t *testing.T) {
 	r := e.get(denied, "")
 	require.Equal(t, http.StatusForbidden, r.Status, "%s", r.Body)
 	require.Zero(t, countContaining(e.sql.take(), "clock_timestamp()"), "no snapshot opens on a 403")
+}
+
+// waitReaperPass drains captured statements until the reaper's first pass
+// has issued its final select, or fails after a timeout.
+func waitReaperPass(t *testing.T, c *captureLogger) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, s := range c.take() {
+			if strings.Contains(s, "r.resource_type = 'planning'") && strings.Contains(s, "SKIP LOCKED") {
+				return
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("reaper first pass not observed")
 }
