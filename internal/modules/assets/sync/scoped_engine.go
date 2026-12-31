@@ -41,7 +41,9 @@ func normalizeAccountTimeout(timeout time.Duration) time.Duration {
 var errSimulatedCrash = errors.New("simulated process stop")
 
 // roundFailpoint is a test seam, nil in production. "after_pin" runs inside
-// the pin + planning-success transaction right after PinIdentityTx.
+// the pin + planning-success transaction right after PinIdentityTx;
+// "after_plan" runs in the same transaction right after the plan is
+// written and attached (FinishPlanningSuccessTx returned nil).
 var roundFailpoint func(stage string) error
 
 // crashFailpoint is a test seam, nil in production. "before_publish_tx" runs
@@ -102,6 +104,8 @@ func (e *Engine) runScopedAccount(ctx context.Context, row models.CloudAccount, 
 		planned := unitspec.SortedElements(specs)
 		// The identity pin and the planning success with its plan commit
 		// together, so a round never has a plan without the pin or vice versa.
+		// The plan row is created or reused (and locked) in this transaction;
+		// a rollback leaves neither the pin nor a created plan row behind.
 		var pinned *models.CloudAccount
 		err = e.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			updated, pinErr := account.NewRepo(e.db).PinIdentityTx(ctx, tx, account.CaptureScope(row), plan.ExternalAccountID)
@@ -123,6 +127,11 @@ func (e *Engine) runScopedAccount(ctx context.Context, row models.CloudAccount, 
 			}
 			if finishErr := e.runs.FinishPlanningSuccessTx(ctx, tx, head.ID, planned); finishErr != nil {
 				return finishErr
+			}
+			if roundFailpoint != nil {
+				if fpErr := roundFailpoint("after_plan"); fpErr != nil {
+					return fpErr
+				}
 			}
 			pinned = updated
 			return nil

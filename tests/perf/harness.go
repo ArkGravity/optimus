@@ -38,11 +38,6 @@ var iterations = func() int {
 	return 30
 }()
 
-var (
-	regions       = []string{"us-east-1", "us-west-2", "eu-west-1", "eu-central-1", "ap-southeast-1"}
-	resourceTypes = []string{"instance", "network", "database", "security_group"}
-)
-
 // requirePerf skips the test unless the harness is enabled.
 func requirePerf(t *testing.T) {
 	t.Helper()

@@ -66,11 +66,77 @@ Sync Runs). Optimus never creates, changes or deletes cloud resources.
   regional `subnet` and `database`, and one `instance` unit per discovered
   zone. Runs older than `assets.sync_run_retention_days` are pruned. Cron
   writes runs and change records, not audit rows.
-- **Rounds, fencing and expiry (migration 00027).** A planning run is the
-  round head; unit runs are its children (`parent_run_id`), at most one per
-  planned identity, and `planned_units` (sorted `type/location_type/location/
-  region`) fixes the plan. Rows written since 1B carry `round_version = 1`;
-  older rows are legacy by provenance only.
+- **Rounds, fencing and expiry (migrations 00027 and 00030).** A planning
+  run is the round head; unit runs are its children (`parent_run_id`), at
+  most one per planned identity, and the head's effective plan (sorted
+  `type/location_type/location/region` elements) fixes the plan. Rows
+  written since 1B carry `round_version = 1`; older rows are legacy by
+  provenance only.
+  - *Shared value lists (00030).* The run CHECK
+    `ck_assets_sync_run_resource_type` accepts `instance`, `network`,
+    `database`, `security_group`, `subnet`, `firewall`, `planning`,
+    `network_edge` and `route`; the change CHECK `ck_assets_changes_family`
+    accepts `instance`, `vpc`, `subnet`, `firewall`, `database`, `eip`,
+    `nat_gateway` and `route_table`. They are shared by all three providers'
+    edge units and families (Phase 2 PR 5–7 add only tables); until then no
+    provider registers or writes the new values.
+  - *Plan storage (00030).* Each distinct plan is stored once in
+    `assets_sync_plans(id, plan_hash BYTEA UNIQUE, units TEXT[]
+    CHECK (cardinality(units) > 0))`, and a planning head references it
+    through `assets_sync_runs.plan_id` (`REFERENCES assets_sync_plans(id)
+    ON DELETE RESTRICT`). `plan_hash` is SHA-256 over the canonical
+    (Go byte-order sorted, duplicate- and empty-free) elements, each
+    encoded as its decimal UTF-8 byte length, `:` and its UTF-8 bytes
+    (`runs.PlanHash`; the 00030 backfill computes the same in SQL), so
+    element boundaries cannot alias. The unique index is on the hash
+    because a plan array can exceed the btree row limit. Plan rows are
+    immutable: no code path updates them, and reuse always compares the
+    stored `units` with the canonical array (a difference is
+    `runs.ErrPlanHashMismatch`, stored as `10002` on the planning head,
+    never reused, never logged with its units).
+    `idx_assets_sync_runs_plan ON assets_sync_runs(plan_id) WHERE plan_id
+    IS NOT NULL` backs the `RESTRICT` checks and the prune sweep.
+    00030 also re-creates `idx_assets_sync_runs_live_heads` covering the
+    state columns (`INCLUDE (status, error_code, round_version,
+    started_at, expires_at, closed_at)`) so the live branch of the round
+    derivation is index-only ([measurements](#clean-rounds-reads-pr-4)).
+  - *Effective plan.* `ck_assets_sync_run_planned` allows plan storage only
+    on `planning` rows and makes `plan_id` and `planned_units` mutually
+    exclusive (an inline plan stays non-empty). A head's effective plan is
+    `COALESCE((SELECT p.units FROM assets_sync_plans p WHERE p.id =
+    h.plan_id), h.planned_units)`, and "has a plan" is
+    `(h.planned_units IS NOT NULL OR h.plan_id IS NOT NULL)`, the predicate
+    order of the re-created `idx_assets_sync_runs_open_heads`. Both are
+    single fragments in `sync/runs/plan.go` (the only Go file whose SQL
+    names the plan columns or table), used by admission, closure and the
+    final counts, unplanned (stray) child detection, the reaper's
+    expired-head pass (with its final counts), and the rounds, round detail and summary reads (the
+    account `last_round` and the overview round tile through the same
+    derivation); the 00030 Down checks use the same `COALESCE`. Health
+    and coverage read no plan; prune uses the plan index. Inline heads stay valid
+    (the inline regression fixtures); since 00030 the writer only attaches
+    `plan_id`.
+  - *Plan write.* Inside the identity-pin transaction, planning
+    canonicalizes the unit list, hashes it, locks the running head
+    `FOR UPDATE` and takes a checked `SAVEPOINT round_plan` (plain `Exec`,
+    because the pinned GORM driver's savepoint helpers discard errors).
+    Get-or-create then runs at most three attempts in total, shared by
+    missing rows and foreign-key errors: `INSERT … ON CONFLICT (plan_hash)
+    DO NOTHING RETURNING id`; on conflict `SELECT id, units … WHERE
+    plan_hash = $1 FOR KEY SHARE` (a row pruned in between spends an
+    attempt). The key-share lock is held through the guarded attach
+    (status `success`, `finished_at`, `plan_id`, only while the head is
+    still running and unexpired at `clock_timestamp()`) and until the pin
+    commits. A `23503` rolls back to the savepoint with a checked
+    `ROLLBACK TO` and spends an attempt; any other error returns at once;
+    exhaustion is `ErrPlanUnavailable`. An expired head attaches nothing,
+    and the rollback removes the pin and any plan row created. Lock order
+    is account (pin), running head, plan row.
+  - *Backfill (00030, writers drained).* The migration inserts every
+    distinct stored `planned_units` array as a plan, sets `plan_id` and
+    clears `planned_units` on every planned head (open heads included) in
+    the same transaction. Heads open at the stop are closed after restart
+    by the reaper through the effective plan.
   - *Fencing.* `assets_sync_units` holds one row per (account, unit),
     never pruned. A unit run takes `attempt` from a sequence and its
     `started_at` (database time, microseconds) is its sweep time. The
@@ -98,8 +164,16 @@ Sync Runs). Optimus never creates, changes or deletes cloud resources.
     success run always has its snapshot; a lost commit acknowledgement is
     resolved from the run row, never by republishing.
   - *Admission and closure.* A child insert shares a lock with the head
-    (`FOR SHARE`) and requires an open, unexpired, successful plan that
-    contains the identity at the current scope revision; the execution
+    (`FOR SHARE`, which conflicts with the closure's `FOR UPDATE` and with
+    the plan attach) and requires, evaluated on the locked head row, an
+    open, unexpired, successful head whose effective plan contains the
+    identity at the current scope revision. A statement that waited on the
+    attach sees the head's new `plan_id` but, under `READ COMMITTED`, may
+    not see the plan row committed after its snapshot; it then admits
+    nothing and reports `stale_plan`, and the whole locking statement
+    re-runs once with a fresh snapshot that rechecks every guard (a
+    closure or expiry committed in between still wins). A second stale
+    result is an error, not a refusal. The execution
     closure takes it `FOR UPDATE` and closes with `completed` or
     `stopped_{identity,deadline,canceled,error}` and stores the final
     counts on the head in the same statement (NULL when a planned child is
@@ -112,7 +186,19 @@ Sync Runs). Optimus never creates, changes or deletes cloud resources.
     batch that selects nothing). Prune deletes whole closed rounds whose
     newest run is older than the database-time cutoff, plus legacy rows by
     `started_at`; fences are never pruned. Each prune batch is its own
-    transaction with `lock_timeout = '2s'`.
+    transaction with `lock_timeout = '2s'`. A third branch, `plans`
+    (00030), then sweeps every plan no head references (`NOT EXISTS`, so a
+    plan left by an earlier skipped batch or never attached is revisited,
+    and a plan another account still uses stays), 500 per batch, taken
+    `FOR UPDATE SKIP LOCKED` under a checked `SAVEPOINT plan_sweep`: a
+    plan a planner holds `FOR KEY SHARE` or has just inserted is skipped,
+    never waited on. A `23503` (a head referenced the row after the
+    snapshot) or `55P03` (the `RESTRICT` check waited on a locked head
+    past the timeout) rolls back to the savepoint and ends this call's
+    sweep; a failed rollback or any other error is returned with the
+    committed round batches kept. Deleted plans are not counted in the
+    prune result. The round branches lock only closed heads and the sweep
+    never waits on a plan lock, so planning and prune cannot deadlock.
     Startup fails unless `sync_run_retention_days x 24h > 2 x sync_timeout`.
   - *Retention keeps the latest outcome.* Prune never deletes an account's
     latest non-skipped planning head by admission order (any round head
@@ -1354,8 +1440,9 @@ with its children as admission does). About 2 rounds in 5 are partial.
 - `assets_sync_runs`: heap 855 MiB, TOAST 0, indexes 690 MiB (with the
   final counts and the covering rounds index; 847 / 675 MiB before).
   `planned_units` (`sum(pg_column_size)`) is 150 MiB (157 MB, 910 B per
-  planned head), under the 200 MB threshold: **`planned_units` stays**; no
-  deduplicated plan table.
+  planned head), under the 200 MB threshold at 20 units per round. The
+  25-unit edge-era plan exceeds it, so 00030 moves plans to
+  `assets_sync_plans` ([Phase 2 PR 4 measurements](#phase-2-pr-4-measurements)).
 
 | Read (total, page) | p50 / p95 | Budget |
 | --- | --- | --- |
@@ -1394,7 +1481,8 @@ acc))` instead of a join (the state predicate's tiny estimate planned a
 nested loop rescanning 700 k rows), the live branch reads the new partial
 `idx_assets_sync_runs_live_heads ON (cloud_account_id, id DESC) WHERE
 resource_type = 'planning' AND parent_run_id IS NULL AND final_planned IS
-NULL` (heads without stored counts; 12 ms of filtering otherwise), and the
+NULL` (heads without stored counts; 12 ms of filtering otherwise; made
+covering in 00030, see [Clean rounds reads](#clean-rounds-reads-pr-4)), and the
 page's ids and total come from one statement (window count). The fixture
 stores the counts a closure would and checks them against the children; a
 dbtest asserts stored-path = live-path reads for every head shape and state
@@ -1932,6 +2020,284 @@ shape-only CHECKs without GIN, and the budget was revised to 40 %. The related b
 unreleased, the operator can still restore stricter CHECKs or GIN indexes
 before the release.
 
+### Phase 2 PR 4 measurements
+
+Recorded on 2026-12-31 with `TestPerfRoundsStorage` in `tests/perf`
+(`OPTIMUS_PERF=1`, plain run only). The environment is unchanged:
+PostgreSQL `17-alpine` defaults, 4 CPU / 6 GiB Colima, warm buffers, each
+seed vacuumed, analysed and checkpointed before measuring, 30 iterations,
+p50 the 16th and p95 the 29th of 30 sorted samples.
+
+**Rounds storage decision.** The 1B rounds model (20 accounts, a round every
+15 minutes for 90 days: 172,800 heads, 3,261 of them failed planning) is
+seeded twice: with the 1B plan of 20 units per round (4 AWS types × 5
+regions, the reference) and with the edge-era plan of 25 units (one
+`network_edge` unit per region added). The fixture database widens the
+pre-00030 run CHECK for `network_edge` itself. Before measuring, the seed
+checks its population and every read total against a Go oracle
+(`expectRounds`).
+
+| Model | Rows (heads / children) | Heap | TOAST | Indexes |
+| --- | --- | --- | --- | --- |
+| 20 units | 3,563,535 (172,800 / 3,390,735) | 893,313,024 B (851.9 MiB) | 8,192 B | 723,632,128 B (690.1 MiB) |
+| 25 units | 4,411,205 (172,800 / 4,238,405) | 1,104,805,888 B (1,053.6 MiB) | 8,192 B | 901,668,864 B (859.9 MiB) |
+
+| Plan storage, `sum(pg_column_size(planned_units))` | 20 units | 25 units |
+| --- | --- | --- |
+| Variant A: failed planning stores no plan (169,539 planned heads) | 157,332,192 B (928 B per head) | 198,021,552 B (1,168 B per head) |
+| Variant B: every head stores the plan (172,800 heads) | — | 201,830,400 B (1,168 B per head) |
+
+Variant B is measured on the 25-unit fixture by giving the failed-planning
+heads the same plan inside one transaction that is rolled back. Variant A
+is restored exactly afterwards. The threshold is 200,000,000 B (decimal),
+and the layout changes only when B is strictly greater. B is 201,830,400 B,
+so **the plan moves to the deduplicated `assets_sync_plans` table
+(triggered)**. Both variants equal the spec estimates.
+
+The rounds reads (`System()`, all accounts with four families, and a
+one-account whole-account reader) were run twice, unchanged. These two
+runs and the plan-ID run below are **instrumented history**: every timed
+sample also ran a statement-capture logger (SQL interpolation and a locked
+append), so their tails may be inflated by an unknown amount; the clean
+figures are under [Clean rounds reads](#clean-rounds-reads-pr-4). The slowest
+read is `state=partial` on 25 units (79,031 matches). Under the
+all-accounts scope, the read gate failed in run 1 (105.2 ms p95, p50
+77.2 ms) and passed in run 2 (81.9 ms); the same statement under
+`System()` took 85.6 ms p95 in run 1 and 90.7 ms in run 2. Every other
+read stayed within 100 ms p95 on both models in both runs. The conditional
+reader is denied and gets empty pages in under 1 ms.
+
+**Migration 00030 timing** (`TestPerfMigration00030`, one warm sample per
+arm, because a migration runs once per database). Each arm is seeded at
+head 29 with the rounds model above plus 1,126,000 change rows
+(1,125,000 `sync`, 1,000 `scope_change`), vacuumed, analysed and
+checkpointed. The four CHECK-swap statements are first timed alone in a
+transaction that is rolled back; the whole Goose transaction (CHECK swaps,
+plan table, column, backfill, CHECK and index replacement, plan index) is
+then timed once. Run, head, child and change counts and a row checksum
+(excluding the plan columns) are unchanged after the migration, the plan
+table holds exactly the distinct pre-upgrade plan (one) with
+`runs.PlanHash` as its hash, and all 169,539 planned heads reference it
+with no inline plan left.
+
+| Arm | Runs (heads / children) | CHECK swaps alone | Whole 00030 transaction | Difference (estimate) |
+| --- | --- | --- | --- | --- |
+| 25 units (sets the window) | 4,411,205 (172,800 / 4,238,405) | 1,348.93 ms | 13,465.62 ms | ≈ 12.1 s |
+| 20 units (1B reference) | 3,563,535 (172,800 / 3,390,735) | 1,100.78 ms | 12,549.44 ms | ≈ 11.4 s |
+
+Re-measured once after 00030 also re-created the covering live-heads index
+(the [clean rounds-read fix](#clean-rounds-reads-pr-4); raw results
+`tmp/perf/pr4-opt-m30/`): 25 units 1,248.73 ms CHECK swaps alone and
+13,631.54 ms whole (≈ 12.4 s difference), 20 units 1,136.02 ms and
+11,288.58 ms (≈ 10.2 s). These figures belong to the final 00030 and
+supersede the table above (the earlier build) for sizing. One sample per
+build cannot establish run-to-run variation, so the extra index build's
+cost is not isolated; the published window below is unchanged.
+
+The difference is only an estimate of the backfill's share: it also
+contains the schema, index and foreign-key work, and the whole run follows
+the CHECK-only run on a warmer cache. Rewriting the 169,539 heads and
+re-creating the indexes over 3.5–4.4 M rows dominate. Both whole
+transactions exceed the 10 s reporting threshold (a report, not a gate).
+Each figure is one sample on this host and therefore a lower bound, so the
+published maintenance window for a drained upgrade to head 30 is **at
+least 20 s on a comparable host** (90 days of 20 accounts at 15-minute
+rounds), scaled up with the size of `assets_sync_runs`; sizing it for a
+real installation is an operator release item
+([upgrade](../operations/recovery.md#upgrade-a-release)).
+
+**Plan-ID costs** (`TestPerfRoundsStorage`, `TestPerfFenceAdmissionSettlement`
+and `TestPerfReapAndPrune`, head 30, the three 172,800-head fixtures alive
+at once). The `model25PlanID` arm is the 25-unit model with one shared plan
+row and `plan_id` on every planned head; it is compared with the inline
+25-unit arm (`planned_units`) and the 20-unit arm of the same run, and with
+the recorded 1B numbers where the workload matches. The write path admits
+all 25 units of a round, settles them and closes the round through
+`OutcomeApplied`, checking the stored final counts (planned 25, succeeded
+25, omitted 0). The first table is the pre-covering-index build (before
+00030 re-created `idx_assets_sync_runs_live_heads`, raw results
+`tmp/perf/pr4-cost/`); the final build's write path follows it.
+
+| Measure (p50 / p95), pre-covering-index | plan_id | inline 25-unit | 1B (two-unit workload) | Budget |
+| --- | --- | --- | --- | --- |
+| Planning insert | 0.59 / 1.04 ms | 0.64 / 1.75 ms | 0.73 / 0.89 ms | p50 < 1 ms (enforced) |
+| Child insert (admission) | 0.67 / 0.92 ms | 0.69 / 1.22 ms | 0.62 / 0.93 ms | p50 < 1 ms (enforced) |
+| Settlement | 0.80 / 1.32 ms | 0.80 / 1.23 ms | 0.76 / 1.14 ms | p50 < 1 ms (enforced) |
+| Plan attach (planning success with its plan) | 1.94 / 2.66 ms | 0.87 / 1.72 ms | N/A | reported |
+| Closure | 2.25 / 3.09 ms | 2.36 / 4.74 ms | 2.04 / 3.04 ms | reported |
+| Fenced empty publish | 3.85 / 5.38 ms | 3.76 / 10.90 ms | 3.69 / 4.77 ms | reference |
+| Transport floor (`SELECT 1`) | 0.35 / 0.46 ms | 0.36 / 1.13 ms | 0.33 ms p50 | reference |
+
+**Write path on the final 00030** (covering live-heads index;
+`TestPerfFenceAdmissionSettlement` alone, fresh database, plain process,
+30 samples). Run 1 (`tmp/perf/pr4-write-final/`) failed the **20-unit**
+two-unit-row gate: child insert 1.01 ms and settlement 1.06 ms p50. That
+arm ran first after seeding, with its transport floor at 0.43 ms p50
+(0.34 ms otherwise). Its plan-ID and inline gates passed. The rerun
+(`tmp/perf/pr4-write-final-run2/`) passed every gate, the 20-unit row at
+0.59 / 0.68 / 0.78 ms p50. That is one failure, not two consecutive ones,
+so it is not a breach; it is recorded as such.
+
+| Measure (p50 / p95), final build | plan_id run 1 | plan_id run 2 | inline 25-unit run 1 / run 2 | Budget |
+| --- | --- | --- | --- | --- |
+| Planning insert | 0.66 / 1.56 ms | 0.66 / 1.09 ms | 0.62 / 1.00 ms; 0.65 / 0.97 ms | p50 < 1 ms (enforced) |
+| Child insert (admission) | 0.71 / 1.28 ms | 0.71 / 1.45 ms | 0.69 / 0.87 ms; 0.71 / 0.89 ms | p50 < 1 ms (enforced) |
+| Settlement | 0.83 / 1.04 ms | 0.82 / 1.21 ms | 0.83 / 1.24 ms; 0.83 / 1.53 ms | p50 < 1 ms (enforced) |
+| Plan attach | 2.00 / 3.84 ms | 1.95 / 3.43 ms | 0.88 / 1.36 ms; 0.87 / 1.19 ms | reported |
+| Closure | 2.36 / 3.68 ms | 2.31 / 3.55 ms | 2.27 / 2.98 ms; 2.31 / 4.30 ms | reported |
+| Transport floor (`SELECT 1`) | 0.36 / 1.57 ms | 0.35 / 0.51 ms | 0.35 / 0.42 ms; 0.35 / 0.50 ms | reference |
+
+The plan-ID planning insert p50 is 0.07 ms above the pre-covering-index
+build (0.59 ms) and 0.01–0.04 ms above the same run's inline arm, which
+writes the same index entry. These runs do not isolate the share of the
+wider live-heads entry. Child insert and settlement do not enter the
+partial index.
+
+- The enforced gates pass, but settlement (0.80 ms p50) has the least
+  headroom of the write budgets. Its SQL reads no plan and matches the
+  inline arm's, so transport or cache variation plausibly explains its
+  higher p95 than inline; these fixed-order arms cannot isolate how much
+  each contributed.
+- Plan attach is measured on the reuse path (the plan row already exists):
+  reuse sends three more statements than the inline write (the savepoint,
+  the no-op `INSERT … ON CONFLICT DO NOTHING` and the `FOR KEY SHARE`
+  lookup), about 1.05 ms at 0.35 ms per round trip, which matches the
+  +1.07 ms p50. It runs once per round and is not a budget.
+- Rounds reads on the plan-ID arm (instrumented history, see above)
+  stayed within 100 ms p95 under all three scopes; the slowest was again
+  `state=partial` (79,031 matches): 90.33 ms under `System()` and 82.15 ms
+  under the all-accounts scope. The clean re-measurement supersedes these
+  figures ([Clean rounds reads](#clean-rounds-reads-pr-4)).
+
+| Reaper and prune | plan_id | inline 25-unit | 20 units (this run) | 1B |
+| --- | --- | --- | --- | --- |
+| Reaper probe, nothing to reap (p50 / p95) | 3.38 / 7.42 ms | 3.28 / 3.58 ms | — | 3 / 6 ms |
+| Reaper pass 1, one 500-row batch | ≈ 12.3 ms | ≈ 10.8 ms | — | ≈ 14 ms |
+| Reaper pass 2 (p50 / p95; one batch) | 51.37 / 60.86 ms (≈ 48.0) | 54.63 / 68.29 ms (≈ 51.4) | 47.12 / 54.08 ms (≈ 43.9) | ≈ 39 ms |
+| Prune call, 500 roots (p50 / p95) | 1,505 / 1,856 ms | 2,090 / 2,435 ms | 1,796 / 2,282 ms | 1.8 / 2.2 s |
+| Prune rounds batch alone (one sample) | 362 ms | 589 ms | 616 ms | 0.49 s |
+| Prune with nothing eligible (p50 / p95) | 954 / 1,426 ms | 1,302 / 1,868 ms | 1,143 / 1,528 ms | 0.78 / 0.83 s |
+| Plan sweep, 500 unreferenced plans: statement / batch transaction (p50 / p95) | 12.30 / 18.70 ms; 14.26 / 21.00 ms | N/A | N/A | N/A |
+
+- Pass 2 of the reaper uses `idx_assets_sync_runs_open_heads` on every arm
+  (asserted from the plan). The saved pass-1 `EXPLAIN` of the cost run
+  measured an empty probe (`rows=0`); it is now captured on the first
+  populated pass-1 setup, outside the timer, and asserts 500 actual output
+  rows (`tmp/perf/pr4-clean-reap/`). The plan-ID probe and pass-1 p95s above inline
+  (7.42 vs 3.58 ms; 21.73 vs 19.16 ms) are the same statements, reading no
+  plan, on a smaller heap; tail variation from transport or cache is
+  plausible, but the fixed-order arms do not isolate it.
+- The plan-ID prune call also sweeps the 50 exclusive plans of its 500
+  roots (all deleted, the shared plan kept, asserted by SQL). Its lower
+  times are **not** a layout result: the arms ran in a fixed order with
+  three fixtures sharing the page cache. The buffer counts of the
+  rounds-branch `EXPLAIN` differ (plan_id `shared hit=106170`, no reads;
+  inline 25-unit `shared hit=136197 read=48518`), which makes a cache
+  effect plausible, but these fixed-order arms cannot isolate how much
+  cache and transport each contributed. The 20-unit arm's batch and probe
+  above the 1B figures may have the same causes. Each "rounds batch alone"
+  value is a single sample.
+- The plan sweep never waits on a plan lock (`SKIP LOCKED`). Its batch
+  transaction, about 21 ms p95 for 500 plans, includes BEGIN, the
+  lock-timeout setup, the savepoint, client work and the commit
+  acknowledgement; plan locks start only at the DELETE, so the figure is
+  an upper bound on the measured batch's lock duration.
+
+**Plan storage.** On the plan-ID arm the plan table is 49,152 B (one plan,
+1,168 B of units) and `idx_assets_sync_runs_plan` 1,105,920 B (6.5 B per
+planned head): a separate table-and-index footprint of 1,155,072 B
+(1.1 MiB). It excludes the 169,539 non-null `plan_id` values in the runs
+heap (1,356,312 B before alignment), so it is not comparable on its own
+with the 198,021,552 B (188.8 MiB) of inline `planned_units` payload. The
+layouts are compared on total storage sampled before any probe (runs heap
++ TOAST + indexes, plus the plan relation once on the plan-ID arm):
+1,809,408,000 B (1,725.6 MiB) plan-ID against 2,006,491,136 B
+(1,913.5 MiB) inline, 197,083,136 B (188.0 MiB) less (the PR 4 cost run
+recorded 2,006,499,328 B inline). The runs heap is 906,575,872 B against
+1,104,805,888 B inline, and the runs indexes, the plan index included,
+902,774,784 B against 901,677,056 B. This is a seeded comparison of two
+fresh fixtures: an in-place upgrade does not promise to reclaim the inline
+space immediately (the backfill leaves dead tuples until vacuum). The
+earlier heap comparison against 1,110,155,264 B sampled the inline heap
+after the rolled-back variant B probe and its VACUUM. The 201,830,400 B
+decision metric (variant B) is unaffected.
+
+#### Clean rounds reads (PR 4)
+
+`TestPerfRoundsStorage` alone, in a fresh plain process (no `-race`,
+nothing else running), all three models, 30 samples, the same scopes.
+Only the untimed warm-up runs on the statement-capturing repository;
+every timed sample runs on the fixture's discard-logger repository, and
+the test asserts that positive warm-ups capture data SQL, denials send no
+asset SQL and the capture buffer stays empty through timing. Positive
+reads are gated at 100 ms p95 only without `-race`. The run was repeated
+once because the first exceeded the gate. Before the fix below (f2f4bea):
+
+| Slowest positive read, p95 (p50) | Run 1 | Run 2 |
+| --- | --- | --- |
+| 20 units, `state=partial`, `System()` / all accounts | 75.83 (68.88) / 69.61 (66.02) ms | 81.92 (74.52) / 91.94 (72.82) ms |
+| 25 units inline, `state=partial`, `System()` / all accounts | 80.49 (74.01) / 91.80 (73.84) ms | 86.22 (74.64) / 89.46 (75.67) ms |
+| 25 units plan-ID, `state=partial`, `System()` / all accounts | **100.55** (82.87) / 88.19 (73.67) ms | 85.49 (79.06) / **135.59** (74.86) ms |
+
+Every other positive read stayed under 40 ms p95 on every arm in both
+runs except one plan-ID `latest=true` sample set in run 1 (62.93 ms p95,
+11.16 ms p50, a tail outlier on a read that otherwise stays under 10 ms);
+the whole-account reader stays under 16 ms p95 and denials under 1 ms.
+**The plan-ID `state=partial` read exceeded 100 ms p95 in two consecutive
+clean runs** (different scopes, p50 unchanged within 9 ms of the inline
+arm). Under the rounds-read rule (two consecutive failures are a real
+breach) this was a gate breach of the decided layout; no budget was
+changed. Raw results: `tmp/perf/pr4-clean/` and
+`tmp/perf/pr4-clean-run2/`.
+
+*Cause.* `EXPLAIN (ANALYZE, BUFFERS)` of the page-ids statement on the
+plan-ID fixture (JIT off, as the read runs) shows the same plan on all
+three arms. The effective-plan lookup is not the cost: it runs only for
+the 5 heads without stored counts (5 primary-key probes of
+`assets_sync_plans`), never for the 79,031 stored heads, whose state reads
+the stored counts. The statement took 71 ms (p50 of 20, `psql`): 51 ms
+for the stored branch (an index-only scan of every head in
+`idx_assets_sync_runs_rounds` with the state filter), 16 ms for the live
+branch and about 10 ms for the window count and top-N sort. The live
+branch scanned the whole rounds index too (172,800 entries, 172,795
+filtered out) to find its 5 heads. The planner estimates `final_planned
+IS NULL` from the whole table, where children make it 96 % null, so it
+expected about 2,400 live heads. On that estimate the heap fetches the
+non-covering `idx_assets_sync_runs_live_heads` needs cost more than an
+index-only scan of the rounds index. The plans identify this avoidable
+scan on every arm; the remaining difference between the plan-ID and inline
+arms (p50 74–83 ms) is not isolated by these runs.
+
+*Fix (00030, unreleased).* `idx_assets_sync_runs_live_heads` is
+re-created with the same keys and predicate plus `INCLUDE (status,
+error_code, round_version, started_at, expires_at, closed_at)`, the
+columns the derived state reads (the rounds index's list without the
+stored counts, which are null on these heads). The live branch is then an
+index-only scan of 5 entries (16 → 2.7 ms) and the statement drops to
+about 60 ms. No SQL, fragment, derivation, scope or budget changed; 00030
+Down restores the 00027 definition. Inline and 20-unit arms gain the same.
+A materialised id list in place of the window count saved nothing
+measurable and was not adopted.
+
+| Slowest positive read after the fix, p95 (p50) | Run 1 | Run 2 |
+| --- | --- | --- |
+| 20 units, `state=partial`, `System()` / all accounts | 68.20 (58.56) / 60.32 (57.51) ms | 86.21 (61.84) / 61.20 (58.29) ms |
+| 25 units inline, `state=partial`, `System()` / all accounts | 65.02 (60.92) / 65.72 (60.33) ms | 70.00 (61.72) / 65.00 (59.83) ms |
+| 25 units plan-ID, `state=partial`, `System()` / all accounts | 72.27 (61.82) / 75.37 (61.56) ms | 71.31 (63.78) / 65.36 (60.95) ms |
+
+Both runs pass every gate. The other positive reads stay under 46 ms p95
+(the highest is one inline `GET /sync-rounds` tail, 45.46 ms at a 29.98 ms
+p50); the whole-account `state=partial` read under 13 ms p95; denials
+under 3 ms. Raw results: `tmp/perf/pr4-opt/` and `tmp/perf/pr4-opt-run2/`.
+
+The seeded fixtures are shared by every perf test of one process.
+`TestPerfReapAndPrune` restores the rows it prunes, but leaves the 500
+oldest roots and their children aged by 100 days and, on the
+`model25PlanID` fixture, those roots referencing the 50 exclusive plans.
+It is therefore the last test that uses the shared fixtures (source order;
+do not run the perf package with `-shuffle`), and a test added after it
+must seed its own fixture.
+
 ## Decisions
 
 - **Provider-native tables plus unified projections** instead of one generic
@@ -1950,13 +2316,70 @@ before the release.
   reported apart from units (never as `empty`) and no health table and no
   health index: the Phase 1B candidate failed its gate
   ([Query measurements](#phase-1b-pr-1-measurements)).
-- **Round plans stay inline** in `planned_units` (150 MiB at 90 days of 20
-  accounts × 20 units every 15 minutes, under the 200 MB threshold); no
-  deduplicated plan table. Migration 00027 carries three measured indexes:
+- **Round plans are deduplicated from 00030** (Phase 2 PR 4). 1B kept them
+  inline in `planned_units` (150 MiB at 90 days of 20 accounts × 20 units
+  every 15 minutes, under the 200 MB threshold); the 25-unit edge-era plan
+  measured 201,830,400 B with every head planned, above the threshold, so
+  heads reference immutable rows of `assets_sync_plans` through `plan_id`
+  (a 1.1 MiB plan table and plan index footprint on the same model;
+  188 MiB less total storage in a seeded comparison). The decision is taken
+  against the fully planned variant and changes the layout only when it
+  is strictly greater than 200,000,000 B
+  ([measurements](#phase-2-pr-4-measurements)). Inline heads stay readable
+  through the effective-plan fragment. Migration 00027 carries three measured indexes:
   the rounds index covers every column a stored head's round state reads
   (index-only count and state filter), a live-heads partial index serves
-  heads without stored counts, and an open-heads partial index serves the
-  reaper's closing pass.
+  heads without stored counts (covering the same state columns since
+  00030, so that branch is index-only too), and an open-heads partial
+  index serves the reaper's closing pass.
+- **Admission keeps the shared head lock with one stale re-run**
+  (Clarification 2026-12-31, pending operator sign-off; PR 4 ruling 3). The
+  spec says unit membership is checked after the head's `FOR UPDATE` lock;
+  what it requires is that membership is evaluated on the head as it
+  stands after the lock wait. Admission keeps the 1B `FOR SHARE` lock in a
+  materialized CTE, which conflicts with the closure's `FOR UPDATE` and the
+  plan attach `UPDATE` without serializing concurrent admissions of one
+  head. Under `READ COMMITTED` a statement that waited may see the new
+  `plan_id` but not its plan row, so it admits nothing, reports
+  `stale_plan` and re-runs the whole locking statement once; the fresh
+  snapshot sees the immutable row and rechecks every guard, so a closure
+  or expiry still wins, and a second stale result is an error.
+- **One plan hash, defined twice** (ruling 4): SHA-256 over the canonical
+  elements, each as decimal UTF-8 byte length, `:` and UTF-8 bytes, in Go
+  (`runs.PlanHash`) and in the 00030 backfill (`convert_to(…, 'UTF8')`,
+  `WITH ORDINALITY`; SQL never re-sorts). Reuse always compares the stored
+  units, so a hash is never trusted alone.
+- **A dedicated plan-ID index** (ruling 5): `idx_assets_sync_runs_plan`
+  (partial, `plan_id IS NOT NULL`) backs the `RESTRICT` checks and the
+  sweep probe, in addition to the re-created open-head index; it costs
+  6.5 B per planned head.
+- **The plan sweep is Prune's third branch** (ruling 6), revisiting every
+  unreferenced plan rather than the plans of the heads just deleted, per
+  batch under `lock_timeout` and a savepoint with `SKIP LOCKED`; `23503`
+  and `55P03` skip the batch until the next prune, and deleted plans are
+  not part of Prune's count.
+- **00030 Down refuses a populated edge schema** (ruling 7) with
+  `populated edge schema: restore from backup` while any `network_edge` or
+  `route` run or unit row, effective-plan element, or `eip`,
+  `nat_gateway` or `route_table` change row exists; deleting such rows
+  would leave final counts, coverage, fences and baselines inconsistent.
+  Otherwise Down re-inlines every plan and restores the 00027 and pre-00030
+  definitions. The rollback for a populated system is the pre-upgrade
+  backup.
+- **PR 4 budgets** (ruling 10): on the plan-ID 25-unit arm,
+  instrumentation-free, planning insert, child insert and settlement p50
+  < 1 ms and the five rounds reads p95 ≤ 100 ms are enforced; closure,
+  plan attach, reaping, pruning and the plan sweep are reported against
+  the inline 25-unit arm and 1B, with the cause of every higher p95
+  recorded. The existing 20-unit write and inline read gates also stay
+  enforced.
+- **00030 timing is one sample per arm** (ruling 11): the whole Goose
+  transaction sets the maintenance window, the CHECK swaps are timed alone
+  in an earlier rolled-back transaction, and their difference is labelled
+  an estimate. 10 s is a reporting threshold, not a gate; the final 00030
+  measured 13.63 s whole (1.25 s CHECK swaps alone; 13.47 s on the build
+  before the covering live-heads index), published as a drained window of
+  at least 20 s.
 - **Final round counts are stored at closure** (`final_*`, six nullable
   columns, all or none, only on closed planning heads): the state filter
   over 90 days otherwise derives 3.4 M children per request. Reads keep one

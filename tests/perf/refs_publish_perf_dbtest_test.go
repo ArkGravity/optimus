@@ -371,6 +371,9 @@ func TestRefsPublishPerf(t *testing.T) {
 
 	ctl := refsArm{name: "control", e: newPublishEnvOn(t, ctlDB)}
 	prod := refsArm{name: "production", e: newPublishEnvOn(t, prodDB)}
+	// Heads 28 and 29 predate plan_id: both arms admit with the pinned
+	// 084bbba SQL, outside the timer as before.
+	ctl.e.admitMode, prod.e.admitMode = "pinned", "pinned"
 	ctl.seed(func(tx *gorm.DB, at time.Time) error {
 		_, err := pr2UpsertInstancesTx(bg, tx, ctl.e.acc.ID, publishRegion, at, slices.Clone(tpl.pr2Instances))
 		return err

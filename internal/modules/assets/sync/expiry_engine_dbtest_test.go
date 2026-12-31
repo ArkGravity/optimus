@@ -45,23 +45,27 @@ func TestPlanningSuccessWritesPlan(t *testing.T) {
 	}, fetch: emptySnapshot}
 	gdb, row, engine, _ := setupScopedEngine(t, p)
 	before := externalAccountID(t, gdb, row.ID)
-	observed := false
+	var stages []string
 	setRoundFailpoint(t, func(stage string) error {
-		require.Equal(t, "after_pin", stage)
-		observed = true
+		stages = append(stages, stage)
 		// Inside the transaction: nothing is visible to other connections yet.
 		require.Equal(t, before, externalAccountID(t, gdb, row.ID))
 		head := unitRun(t, gdb, "planning")
 		require.Equal(t, "running", head.Status)
+		require.Nil(t, head.PlanID)
 		require.Nil(t, head.PlannedUnits)
+		require.Zero(t, countRows(t, gdb, "assets_sync_plans"))
 		return nil
 	})
 	require.NoError(t, engine.RunAccount(context.Background(), row.ID, "cron", nil))
-	require.True(t, observed)
+	require.Equal(t, []string{"after_pin", "after_plan"}, stages)
 	head := unitRun(t, gdb, "planning")
 	require.Equal(t, "success", head.Status)
-	require.NotNil(t, head.PlannedUnits)
-	require.Equal(t, models.StringArray{"database/region/us-east-1/us-east-1", "instance/region/us-east-1/us-east-1"}, *head.PlannedUnits)
+	require.NotNil(t, head.PlanID)
+	require.Nil(t, head.PlannedUnits)
+	var plan models.AssetsSyncPlan
+	require.NoError(t, gdb.First(&plan, *head.PlanID).Error)
+	require.Equal(t, models.StringArray{"database/region/us-east-1/us-east-1", "instance/region/us-east-1/us-east-1"}, plan.Units)
 	require.NotNil(t, head.ExpiresAt)
 	require.Equal(t, DefaultAccountTimeout+runs.ExpiryMargin, head.ExpiresAt.Sub(head.StartedAt))
 	require.Equal(t, "verified-plan", externalAccountID(t, gdb, row.ID))

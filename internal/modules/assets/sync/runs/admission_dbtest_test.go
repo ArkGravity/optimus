@@ -144,7 +144,7 @@ func TestChildrenShareTheHeadAccount(t *testing.T) {
 	stray, err := f.repo.InsertUnit(ctx, f.unitRequest(head, "eu-west-1"))
 	require.NoError(t, err)
 	// The plan drops eu-west-1 after admission: its child is unplanned.
-	require.NoError(t, f.gdb.Exec(`UPDATE assets_sync_runs SET planned_units = ARRAY[?] WHERE id = ?`, elemUSEast, head.ID).Error)
+	require.NoError(t, f.gdb.Exec(`UPDATE assets_sync_runs SET plan_id = NULL, planned_units = ARRAY[?] WHERE id = ?`, elemUSEast, head.ID).Error)
 
 	d := f.round(head.ID)
 	require.Equal(t, owner.ID, d.CloudAccountID)

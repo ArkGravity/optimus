@@ -190,47 +190,97 @@ type UnitRun struct {
 
 var ErrAdmissionRefused = errors.New("round head refused the unit")
 
+// errPlanNotVisible: the re-run still could not see the head's plan row.
+var errPlanNotVisible = errors.New("round plan not visible after head lock")
+
+// admitRow is one admission attempt's result: the inserted child, or NULL
+// columns and whether the locked head's plan row was invisible.
+type admitRow struct {
+	ID        *uint64
+	Attempt   *int64
+	StartedAt *time.Time
+	ExpiresAt *time.Time
+	StalePlan bool
+}
+
 // InsertUnit admits a unit run in one statement: the attempt token comes from
 // the sequence, the sweep time from the DB clock and the expiry from the head.
 // The head is locked FOR SHARE first (conflicting with the closure's FOR
-// UPDATE), and no row is written unless, evaluated after that lock, the head
-// is a successful, open, unexpired planning head of the same account,
-// provider and scope revision whose plan names this unit. A second child for
-// the same identity is refused by the partial unique index.
+// UPDATE and with the plan attach UPDATE), and no row is written unless,
+// evaluated on the locked head row, the head is a successful, open,
+// unexpired planning head of the same account, provider and scope revision
+// whose effective plan (plan row, else inline plan) names this unit. A
+// second child for the same identity is refused by the partial unique index.
+//
+// Ruling 3 (a spec clarification awaiting operator sign-off: the spec says
+// the head's FOR UPDATE; what it requires is that membership is evaluated
+// against the head as it stands after the lock wait). Under READ COMMITTED
+// a statement that waited on the lock sees the head's new plan_id, which
+// may name a plan row the statement's snapshot cannot see (committed after
+// the snapshot by the attaching transaction, or by another planner whose
+// row it reused), so the plan reads NULL
+// and nothing is admitted; the statement then reports stale_plan. A stale
+// attempt re-runs the whole locking statement once: the fresh snapshot sees
+// the immutable plan row and rechecks every guard, so a closure or expiry
+// committed in between still wins. A second stale attempt is an error, not
+// a refusal.
 func (r *Repo) InsertUnit(ctx context.Context, req UnitRequest) (UnitRun, error) {
 	element := unitspec.Element(unitspec.Unit{Provider: req.Provider, ResourceType: req.ResourceType, LocationType: req.LocationType, Location: req.Location, Region: req.Region, Zone: req.Zone})
-	expired, expiredArgs := r.expiredSQL("h", "clock_timestamp()")
+	expired, expiredArgs := r.expiredSQL("e", "clock_timestamp()")
 	args := []any{req.ParentRunID,
 		req.CloudAccountID, req.Provider, req.LocationType, req.Location, req.ScopeRevision, req.Region, req.ResourceType,
 		req.Trigger, req.TriggeredByUserID,
 		req.CloudAccountID, req.Provider, req.ScopeRevision, element}
 	args = append(args, expiredArgs...)
-	var rows []UnitRun
-	err := r.db.WithContext(ctx).Raw(`WITH h AS MATERIALIZED (
-  SELECT id, resource_type, status, closed_at, expires_at, started_at, cloud_account_id, provider, scope_revision, planned_units
-  FROM assets_sync_runs WHERE id = ? FOR SHARE)
-INSERT INTO assets_sync_runs
+	stmt := `WITH h AS MATERIALIZED (
+  SELECT id, resource_type, status, closed_at, expires_at, started_at, cloud_account_id, provider, scope_revision, ` + planColumnsSQL + `
+  FROM assets_sync_runs WHERE id = ? FOR SHARE),
+e AS MATERIALIZED (SELECT h.*, ` + effectivePlanSQL("h") + ` AS plan FROM h),
+ins AS (INSERT INTO assets_sync_runs
   (cloud_account_id, provider, location_type, location, scope_revision, region, resource_type,
    status, trigger, triggered_by_user_id, parent_run_id, attempt, started_at, expires_at, round_version)
-SELECT ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, h.id,
-       nextval('assets_sync_attempt_seq'), date_trunc('microseconds', clock_timestamp()), h.expires_at, 1
-FROM h
-WHERE h.resource_type = 'planning' AND h.status = 'success' AND h.closed_at IS NULL
-  AND h.cloud_account_id = ? AND h.provider = ? AND h.scope_revision = ?
-  AND ?::text = ANY(h.planned_units)
-  AND NOT (`+expired+`)
-RETURNING id, attempt, started_at, expires_at`, args...).Scan(&rows).Error
-	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+  SELECT ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, e.id,
+         nextval('assets_sync_attempt_seq'), date_trunc('microseconds', clock_timestamp()), e.expires_at, 1
+  FROM e
+  WHERE e.resource_type = 'planning' AND e.status = 'success' AND e.closed_at IS NULL
+    AND e.cloud_account_id = ? AND e.provider = ? AND e.scope_revision = ?
+    AND ?::text = ANY(e.plan)
+    AND NOT (` + expired + `)
+  RETURNING id, attempt, started_at, expires_at)
+SELECT ins.id, ins.attempt, ins.started_at, ins.expires_at,
+       COALESCE((SELECT ` + stalePlanSQL("e", "plan") + ` FROM e), FALSE) AS stale_plan
+FROM (SELECT 1) one LEFT JOIN ins ON TRUE`
+	for attempt := 1; ; attempt++ {
+		var rows []admitRow
+		err := r.db.WithContext(ctx).Raw(stmt, args...).Scan(&rows).Error
+		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+				return UnitRun{}, ErrAdmissionRefused
+			}
+			return UnitRun{}, err
+		}
+		if len(rows) != 1 {
+			return UnitRun{}, errors.New("admission returned no result row")
+		}
+		row := rows[0]
+		if row.ID != nil {
+			if row.Attempt == nil || row.StartedAt == nil {
+				return UnitRun{}, errors.New("admission returned an incomplete row")
+			}
+			return UnitRun{ID: *row.ID, Attempt: *row.Attempt, StartedAt: *row.StartedAt, ExpiresAt: row.ExpiresAt}, nil
+		}
+		stale := row.StalePlan
+		if insertUnitAttempt != nil {
+			stale = insertUnitAttempt(attempt, stale)
+		}
+		if !stale {
 			return UnitRun{}, ErrAdmissionRefused
 		}
-		return UnitRun{}, err
+		if attempt == 2 {
+			return UnitRun{}, errPlanNotVisible
+		}
 	}
-	if len(rows) != 1 {
-		return UnitRun{}, ErrAdmissionRefused
-	}
-	return rows[0], nil
 }
 
 // PlanningRequest opens a round. Timeout is the writer's own account timeout.
@@ -298,14 +348,43 @@ func (r *Repo) FinishPlanningFailed(ctx context.Context, headID uint64, req Fini
 	return outcome, err
 }
 
-// FinishPlanningSuccessTx records planning success and the sorted plan inside
-// the caller's transaction (the identity pin's). An expired head returns
-// ErrRunInterrupted and a missing or terminal one ErrRunNotRunning; neither
-// writes anything, and the caller's failure path records the outcome.
+// planSavepoint is the planner's savepoint, taken once before the first
+// plan attempt; ROLLBACK TO keeps it, so later attempts reuse it.
+const planSavepoint = "round_plan"
+
+// FinishPlanningSuccessTx records planning success inside the caller's
+// transaction (the identity pin's): the head references the deduplicated
+// plan row of the canonical plan, which is created or reused by
+// get-or-create (getOrCreatePlanTx). A reused row is locked FOR KEY SHARE
+// and its units are compared with the canonical plan (ErrPlanHashMismatch
+// on a difference); the lock is held through the attachment
+// (attachPlanTx) and until the caller commits, so a prune cannot delete the
+// row in between.
+//
+// Lock order: account (the pin), running head (FOR UPDATE here), plan row.
+// Prune locks only closed heads and unreferenced plans (SKIP LOCKED), so
+// planning never waits on prune's head locks.
+//
+// Attempts (at most planAttempts in total) run under one savepoint, taken
+// before the first with a checked Exec on the caller's transaction (the
+// pinned driver's SavePoint/RollbackTo discard errors). A conflicting row
+// gone before its lock (a prune) spends an attempt. A 23503 from either
+// step (the row deleted before the head referenced it) rolls back to the
+// savepoint with a checked ROLLBACK TO and spends an attempt; a failed
+// ROLLBACK TO is returned at once. Any other error returns at once, so no
+// further SQL is sent in an aborted transaction. Exhaustion is
+// ErrPlanUnavailable.
+//
+// An expired head returns ErrRunInterrupted and a missing or terminal one
+// ErrRunNotRunning; neither attaches anything, and the caller's rollback
+// undoes the pin and any created plan, while its failure path records the
+// outcome.
 func (r *Repo) FinishPlanningSuccessTx(ctx context.Context, tx *gorm.DB, headID uint64, planned []string) error {
-	if len(planned) == 0 {
-		return errors.New("planning success needs a non-empty plan")
+	canonical, err := CanonicalPlan(planned)
+	if err != nil {
+		return err
 	}
+	hash := PlanHash(canonical)
 	db := tx.WithContext(ctx)
 	locked, ok, err := lockRunTx(db, headID)
 	if err != nil {
@@ -314,21 +393,31 @@ func (r *Repo) FinishPlanningSuccessTx(ctx context.Context, tx *gorm.DB, headID 
 	if !ok || locked.ResourceType != "planning" || locked.Status != "running" {
 		return ErrRunNotRunning
 	}
-	expired, args := r.expiredSQL("r", "clock_timestamp()")
-	result := db.Exec(`UPDATE assets_sync_runs r
-SET status = 'success', finished_at = clock_timestamp(), planned_units = ?::text[]
-WHERE r.id = ? AND r.status = 'running' AND NOT (`+expired+`)`,
-		append([]any{models.StringArray(planned), headID}, args...)...)
-	if result.Error != nil {
-		return result.Error
+	if err := db.Exec("SAVEPOINT " + planSavepoint).Error; err != nil {
+		return err
 	}
-	if result.RowsAffected != 1 {
-		return ErrRunInterrupted
+	for attempt := 1; attempt <= planAttempts; attempt++ {
+		planID, found, err := getOrCreatePlanTx(db, canonical, hash)
+		if err == nil && !found {
+			continue
+		}
+		if err == nil {
+			err = r.attachPlanTx(db, headID, planID)
+		}
+		if err == nil {
+			if afterGuardedUpdate != nil {
+				afterGuardedUpdate(headID)
+			}
+			return nil
+		}
+		if !isForeignKeyViolation(err) {
+			return err
+		}
+		if err := db.Exec("ROLLBACK TO SAVEPOINT " + planSavepoint).Error; err != nil {
+			return err
+		}
 	}
-	if afterGuardedUpdate != nil {
-		afterGuardedUpdate(headID)
-	}
-	return nil
+	return ErrPlanUnavailable
 }
 
 type FinishRequest struct {
@@ -395,7 +484,7 @@ WHERE r.id = ? AND r.status = 'running' AND r.attempt = ? AND NOT (`+expired+`)`
 const PruneBatch = 500
 
 // pruneBatchDeleted is a test seam, nil in production, called after each
-// non-empty prune batch with its branch ("rounds" or "legacy").
+// non-empty prune batch with its branch ("rounds", "legacy" or "plans").
 var pruneBatchDeleted func(branch string, n int64)
 
 // newerRoundHead finds a non-skipped round head admitted after round head h
@@ -423,7 +512,29 @@ const newerLegacyHead = `SELECT 1 FROM assets_sync_runs n
 // older, more successful head into the latest outcome. A skipped head never
 // supersedes it. Each batch of PruneBatch roots is its own transaction
 // with lock_timeout 2s. The count is roots and legacy rows deleted, not cascaded
-// children.
+// children or plans.
+//
+// Plans branch: after the heads and their children are gone, every call
+// sweeps unreferenced plan rows (sweepPlansTx), PruneBatch per transaction,
+// until a batch deletes nothing, is skipped or fails. The sweep is never
+// derived from the heads this call deleted: it selects every plan no head
+// references (NOT EXISTS), so plans left by an earlier skipped batch, or
+// never referenced, go too, and a plan another account still references
+// stays. Candidates are taken FOR UPDATE SKIP LOCKED, so a plan a planner
+// has locked FOR KEY SHARE for reuse is skipped. The DELETE runs under a
+// checked SAVEPOINT plan_sweep: a 23503 (a head referenced the row after
+// the snapshot) or a 55P03 (the RESTRICT check waited on a locked head past
+// lock_timeout) rolls back to it, ends the sweep and is not an error; a
+// failed rollback or any other error is returned, with the committed round
+// batches kept.
+//
+// Planning and prune cannot deadlock. The round branches lock only closed
+// heads (SKIP LOCKED) and their children, never a planner's running head.
+// The sweep never waits on a plan lock (SKIP LOCKED); its only possible
+// wait is the RESTRICT check on head rows, bounded by lock_timeout and
+// turned into a skipped batch. A planner (account → running head → plan)
+// can wait on a plan row only while one sweep statement holds it, and then
+// finds the row gone and spends a get-or-create attempt.
 func (r *Repo) Prune(ctx context.Context, retentionDays int) (int64, error) {
 	if retentionDays <= 0 {
 		return 0, nil
@@ -487,5 +598,25 @@ DELETE FROM assets_sync_runs d USING old WHERE d.id = old.id`, []any{retentionDa
 			}
 		}
 	}
-	return total, nil
+	for {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		var n int64
+		var skipped bool
+		err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var err error
+			n, skipped, err = sweepPlansTx(tx)
+			return err
+		})
+		if err != nil {
+			return total, err
+		}
+		if n > 0 && pruneBatchDeleted != nil {
+			pruneBatchDeleted("plans", n)
+		}
+		if n == 0 || skipped {
+			return total, nil
+		}
+	}
 }

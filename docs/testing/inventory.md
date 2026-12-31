@@ -774,6 +774,69 @@ evidence (dbtests, perf models and Vitest), which never substitute for it.
     hide the source after opening a drill-down, then reload. Expect: an
     empty list, not an error.
 
+## Schema 00030
+
+Phase 2 PR 4 acceptance for the shared edge value lists and the
+deduplicated round plans. Rules: [rounds, fencing and
+expiry](../architecture/inventory.md#synchronization) and the
+[upgrade](../operations/recovery.md#upgrade-a-release). There is no
+user-visible change to check. Record each result with its expected outcome
+in an acceptance record, separately from CI and fixture evidence (dbtests
+and the perf models), which never substitute for it.
+
+1. **Drained upgrade of a populated copy.** On a copy of a populated
+   head-29 database, keep the compared rounds stable. Pause scheduling
+   for the whole check, on both starts (before and after the upgrade):
+   set `assets.sync_startup_delay` longer than the check, so neither the
+   sync cron nor the daily 03:00 UTC run prune starts, or keep the whole
+   check clear of 03:00 UTC with `assets.sync_cron` set to a schedule that
+   cannot fire during it (for example `0 0 1 1 *`); changing
+   `assets.sync_cron` alone leaves the prune job active. Trigger no
+   **Sync now**. Then wait until no round is open and no run is running:
+   `SELECT count(*) FROM assets_sync_runs WHERE status = 'running' OR
+   (resource_type = 'planning' AND parent_run_id IS NULL AND
+   round_version IS NOT NULL AND closed_at IS NULL)` returns 0. (Terminal
+   legacy planning rows keep a NULL `closed_at` forever and are not
+   counted; running children of closed heads are.) An open
+   round can expire during the upgrade and legitimately change the saved
+   summary; that case is item 2. Save the Sync Center rounds list (first
+   page, and the summary) and the detail of one recent closed round, well
+   inside the retention period. Stop every `optimus` process, time
+   `migrate`, then start the complete new binary with the same paused
+   scheduling (the same startup delay, or the same cron outside 03:00 UTC). Expect: Goose head 30, 42 tables, the migration within the
+   published window, and the rounds list, summary and the same round's
+   detail identical to the saved ones (states, counts, unit rows and
+   order; only `as_of` differs). `assets_sync_plans` holds one row per
+   distinct pre-upgrade plan, and no planning head keeps `planned_units`.
+   Restore the schedule afterwards.
+2. **An open round at upgrade time.** Stop the processes while a round is
+   still running (its head open), then upgrade and restart. Expect: the
+   round closes after restart (`expired` once its expiry passes, through
+   the reaper) and reads as closed with its stored counts; no error in the
+   server log.
+3. **Down without edge data.** On a copy with no `network_edge` or `route`
+   run, unit or plan element and no `eip`, `nat_gateway` or `route_table`
+   change row, run `optimus migrate -config <file> -dir down` (one step, to
+   29). Expect: it succeeds, every head carries its plan inline again,
+   `assets_sync_plans` is gone (41 tables), and `-dir up` returns to 30
+   with the same rounds list.
+4. **Plan reuse.** On Dev at head 30, keep one account's settings
+   (scope, regions) unchanged and run **Sync now** on it until its
+   planning head succeeds. Note the head's `id` and `plan_id`. Then start
+   a second round of the same account (**Sync now** again, or the next
+   cron round) and wait until that planning head succeeds as well. Read
+   both heads' units with
+   `SELECT h.id, h.plan_id, p.units FROM assets_sync_runs h JOIN
+   assets_sync_plans p ON p.id = h.plan_id WHERE h.id IN (<first>,
+   <second>)`. Expect: both rows return identical canonical units, the
+   first head still references its plan (its reference was retained, not
+   pruned), and the two `plan_id` values are equal. Compare the two plan
+   IDs directly, never a global plan count, which unrelated cron rounds
+   and pruning change. If the units differ (for example because the GCP
+   zone catalog changed between the attempts), the check is inconclusive,
+   not failed: a new plan row is then expected; repeat with two attempts
+   whose units match.
+
 ## Data permissions
 
 Run as the admin unless noted; use a disposable database.

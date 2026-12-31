@@ -41,7 +41,7 @@ func TestPersistenceFailuresStoreDatabaseError(t *testing.T) {
 		env := newSettleEnv(t)
 		env.ids = []string{"a"}
 		require.NoError(t, env.gdb.Exec(`CREATE FUNCTION reject_plan_write() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN IF NEW.planned_units IS NOT NULL AND OLD.planned_units IS NULL THEN RAISE EXCEPTION '`+driverSecret+`'; END IF; RETURN NEW; END $$`).Error)
+BEGIN IF NEW.plan_id IS NOT NULL AND OLD.plan_id IS NULL THEN RAISE EXCEPTION '`+driverSecret+`'; END IF; RETURN NEW; END $$`).Error)
 		require.NoError(t, env.gdb.Exec(`CREATE TRIGGER reject_plan_write BEFORE UPDATE ON assets_sync_runs FOR EACH ROW EXECUTE FUNCTION reject_plan_write()`).Error)
 		err := env.run()
 		requireCode(t, err, apperr.CodeDBError)

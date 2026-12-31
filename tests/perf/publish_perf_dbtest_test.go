@@ -35,6 +35,10 @@ type publishEnv struct {
 	// beforeAdmit, when set, runs after the staged tables are restored and
 	// before the attempt is admitted (for example to open a gap).
 	beforeAdmit func()
+	// admitMode selects the admission: "production" (the default, "" too:
+	// assetstest.Env.Admit) or "pinned" (pinnedAdmit, SQL valid at heads
+	// 28–29 for the historical refs arms).
+	admitMode string
 }
 
 func newPublishEnv(t *testing.T) *publishEnv {
@@ -53,8 +57,16 @@ func newPublishEnvOn(t *testing.T, gdb *gorm.DB) *publishEnv {
 // (the round ID a change observer records).
 func (e *publishEnv) admit(resourceType string) (assetsync.Unit, assetsync.Settlement, uint64) {
 	spec := unitspec.Unit{Provider: "aws", ResourceType: resourceType, LocationType: "region", Location: publishRegion, Region: publishRegion}
-	env := &assetstest.Env{DB: e.gdb, Account: &e.acc, Runs: e.repo}
-	a := env.Admit(e.t, spec, "manual", nil)
+	var a assetstest.Admitted
+	switch e.admitMode {
+	case "", "production":
+		env := &assetstest.Env{DB: e.gdb, Account: &e.acc, Runs: e.repo}
+		a = env.Admit(e.t, spec, "manual", nil)
+	case "pinned":
+		a = pinnedAdmit(e.t, e.gdb, e.acc, spec, "manual")
+	default:
+		e.t.Fatalf("unknown admit mode %q", e.admitMode)
+	}
 	unit := assetsync.Unit{Key: resourceType + "/" + publishRegion, ResourceType: resourceType, LocationType: "region", Location: publishRegion, Region: publishRegion,
 		Scope: account.CaptureScope(e.acc), Attempt: a.Attempt, SweepAt: a.SweepAt}
 	return unit, assetsync.Settlement{RunID: a.RunID, Attempt: a.Attempt, SweepAt: a.SweepAt}, a.HeadID
