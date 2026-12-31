@@ -539,3 +539,82 @@ func admitUnit(t *testing.T, gdb *gorm.DB, unit assetsync.Unit) (assetsync.Unit,
 	unit.Attempt, unit.SweepAt = run.Attempt, run.StartedAt
 	return unit, assetsync.Settlement{RunID: run.ID, Attempt: run.Attempt, SweepAt: run.StartedAt}
 }
+
+// aliyunRefRow is one row's reference columns as stored text, so NULL, an
+// empty string and an empty array stay distinct.
+type aliyunRefRow struct {
+	NetworkRef   *string
+	SubnetRefs   *string
+	FirewallRefs *string
+	Live         bool
+}
+
+func readAliyunRefs(t *testing.T, gdb *gorm.DB, table, column, id string) aliyunRefRow {
+	t.Helper()
+	selects := "firewall_refs::text AS firewall_refs"
+	if table == "aliyun_databases" {
+		selects = "network_ref, subnet_refs::text AS subnet_refs"
+	}
+	var row aliyunRefRow
+	require.NoError(t, gdb.Raw(`SELECT `+selects+`, deleted_at IS NULL AS live FROM `+table+` WHERE `+column+` = ?`, id).Scan(&row).Error)
+	return row
+}
+
+func refText(s string) *string { return &s }
+
+func TestAliyunPublishWritesRefs(t *testing.T) {
+	t.Run("Instances", func(t *testing.T) {
+		gdb, row := setupPersistence(t)
+		ctx, scope, loc := context.Background(), account.CaptureScope(row), location("region", false)
+		at := time.Now().UTC().Truncate(time.Microsecond)
+		publish := func(refs models.StringArray, ids ...string) {
+			t.Helper()
+			at = at.Add(time.Second)
+			items := make([]models.AliyunInstance, len(ids))
+			for i, id := range ids {
+				items[i] = models.AliyunInstance{InstanceID: id, FirewallRefs: refs}
+			}
+			require.NoError(t, gdb.Transaction(func(tx *gorm.DB) error {
+				_, _, err := PublishInstances(ctx, tx, scope, loc, at, items)
+				return err
+			}))
+		}
+		read := func(id string) aliyunRefRow { return readAliyunRefs(t, gdb, "aliyun_instances", "instance_id", id) }
+
+		publish(models.StringArray{"sg-a"}, "i-1")
+		require.Equal(t, aliyunRefRow{FirewallRefs: refText("{sg-a}"), Live: true}, read("i-1"), "insert")
+		publish(models.StringArray{"sg-a", "sg-b"}, "i-1")
+		require.Equal(t, aliyunRefRow{FirewallRefs: refText("{sg-a,sg-b}"), Live: true}, read("i-1"), "conflict update")
+		publish(models.StringArray{}, "i-other")
+		require.Equal(t, aliyunRefRow{FirewallRefs: refText("{sg-a,sg-b}"), Live: false}, read("i-1"), "soft-deleted by the sweep")
+		publish(models.StringArray{}, "i-1")
+		require.Equal(t, aliyunRefRow{FirewallRefs: refText("{}"), Live: true}, read("i-1"), "reactivation")
+	})
+	t.Run("Databases", func(t *testing.T) {
+		gdb, row := setupPersistence(t)
+		ctx, scope, loc := context.Background(), account.CaptureScope(row), location("region", false)
+		at := time.Now().UTC().Truncate(time.Microsecond)
+		publish := func(network string, subnets models.StringArray, ids ...string) {
+			t.Helper()
+			at = at.Add(time.Second)
+			items := make([]models.AliyunDatabase, len(ids))
+			for i, id := range ids {
+				items[i] = models.AliyunDatabase{DatabaseID: id, NetworkRef: refText(network), SubnetRefs: subnets}
+			}
+			require.NoError(t, gdb.Transaction(func(tx *gorm.DB) error {
+				_, _, err := PublishDatabases(ctx, tx, scope, loc, at, items)
+				return err
+			}))
+		}
+		read := func(id string) aliyunRefRow { return readAliyunRefs(t, gdb, "aliyun_databases", "database_id", id) }
+
+		publish("vpc-1", models.StringArray{"vsw-a"}, "rm-1")
+		require.Equal(t, aliyunRefRow{NetworkRef: refText("vpc-1"), SubnetRefs: refText("{vsw-a}"), Live: true}, read("rm-1"), "insert")
+		publish("vpc-2", models.StringArray{"vsw-a", "vsw-b"}, "rm-1")
+		require.Equal(t, aliyunRefRow{NetworkRef: refText("vpc-2"), SubnetRefs: refText("{vsw-a,vsw-b}"), Live: true}, read("rm-1"), "conflict update")
+		publish("", models.StringArray{}, "rm-other")
+		require.Equal(t, aliyunRefRow{NetworkRef: refText("vpc-2"), SubnetRefs: refText("{vsw-a,vsw-b}"), Live: false}, read("rm-1"), "soft-deleted by the sweep")
+		publish("", models.StringArray{}, "rm-1")
+		require.Equal(t, aliyunRefRow{NetworkRef: refText(""), SubnetRefs: refText("{}"), Live: true}, read("rm-1"), "reactivation")
+	})
+}
