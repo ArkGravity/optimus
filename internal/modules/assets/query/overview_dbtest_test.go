@@ -130,7 +130,7 @@ func TestOverviewCountsRegions(t *testing.T) {
 }
 
 // TestOverviewCountsTagEvidence: on an account and region of their own, an
-// observed {} row is untagged, an unobserved row with stale tags is unknown
+// observed {} row is untagged, unobserved rows (stale tags or {}) are unknown
 // and an observed tagged row is neither. A soft-deleted row and a row of the
 // deleted account C change no count.
 func TestOverviewCountsTagEvidence(t *testing.T) {
@@ -149,6 +149,7 @@ func TestOverviewCountsTagEvidence(t *testing.T) {
 	w.SeedFor(t, acc.ID,
 		row("ev-observed-empty", `{}`, &observed),
 		row("ev-unobserved", `{"a":"b"}`, nil),
+		row("ev-unobserved-empty", `{}`, nil),
 		row("ev-observed-tagged", `{"a":"b"}`, &observed))
 	gone := row("ev-deleted", `{}`, &observed)
 	deletedAt := observed
@@ -166,7 +167,7 @@ func TestOverviewCountsTagEvidence(t *testing.T) {
 		}
 		rest = append(rest, r)
 	}
-	require.Equal(t, []query.FamilyRegionCount{{Family: "instance", Provider: "aws", Region: "ap-south-1", Live: 3, Unknown: 1, Untagged: 1}}, got)
+	require.Equal(t, []query.FamilyRegionCount{{Family: "instance", Provider: "aws", Region: "ap-south-1", Live: 4, Unknown: 2, Untagged: 1}}, got)
 	require.Equal(t, before, rest, "the deleted row and the row of C change no other count")
 }
 
