@@ -1192,12 +1192,21 @@ other keys in Task 10.
       positive B instance referencing B's;
     - every member set has a same-ref row in another region or account
       that must not match.
-  - **Scope before truncation:** separate A sources `V21c`, `S21c` and
-    `F21c`. Each has the same 21 `env=prod` r1 members, plus three
-    early-sorting `aaa-…` members with `env=dev`. Under `all` these sources
-    have 24 members. Under `a-conditional-reverse` they have exactly 21,
-    and the `aaa-…` rows would displace members if scope were applied after
-    `LIMIT`.
+  - **Scope before truncation** (only for groups whose targets take
+    conditions): separate A sources `V21c` (`R1.rev`, `R5.rev`), `S21c`
+    (`R2.rev`, `R6.rev`) and `F21c` (`R3.rev`, `R7.rev`).
+    - For each of those groups: 21 `env=prod` r1 members, plus three
+      early-sorting `aaa-…` members with `env=dev`, seeded **only as
+      instances and databases**.
+    - Under `all` each of those groups has 24 members; under
+      `a-conditional-reverse` exactly 21.
+    - The `aaa-…` rows would displace members if scope were applied after
+      `LIMIT`.
+    - `R9.rev`, `R8.rev` and the GCP firewall-target groups have no
+      conditional scope (the `network` and `firewall` policy families take
+      no conditions). Their scope is account-level only and the joins stay
+      inside the account, so scope cannot interact with the limit. The
+      `*20`/`*21` boundaries cover them.
   - **Forward above 20:** an AWS instance `I25` with 25 stored
     `firewall_refs`, only 10 of which resolve to readable targets.
   - **Clocks:** source and target rows have different `last_seen_at`
@@ -1262,8 +1271,8 @@ other keys in Task 10.
     its own `*20`/`*21` source:
     - 20 members give 20 items and `DrillDown == false`;
     - 21 give 20 items and `DrillDown == true`.
-    - On `V21c`, `S21c` and `F21c` under `a-conditional-reverse`, for every
-      reverse group they source:
+    - Under `a-conditional-reverse`, for `V21c` `R1.rev`/`R5.rev`, `S21c`
+      `R2.rev`/`R6.rev` and `F21c` `R3.rev`/`R7.rev` only:
       - `Total == 21`;
       - the `aaa-…` rows never appear;
       - the 20 items equal the first 20 of `w.Members` exactly.
@@ -1286,8 +1295,11 @@ other keys in Task 10.
     - GCP instance `R3.declared` and `R3.service_accounts` under
       `gcp-hidden-inferred`, in a world separate from the populated 21+
       cases;
-    - A VPC `R1.rev` and A SG `R3.rev` under `a-conditional-reverse`, where
-      the candidate is hidden by its region and tag condition.
+    - under `a-conditional-reverse`:
+      - for an r1 A VPC's `R1.rev` and an r1 A SG's `R3.rev`, the candidate
+        shares the source's region and is hidden by its **tag** (`env=dev`);
+      - for an r2 A VPC's `R1.rev`, an r2 candidate with `env=prod` is
+        hidden by the **region** half of the condition.
   - `TestRelatedPrecedenceWithoutFamilyGrant`. Each case asserts every
     listed group is `out_of_scope`, with the static capability, nil `Total`
     and `UnknownCandidates`, empty items, and no group statement:
@@ -1308,8 +1320,15 @@ other keys in Task 10.
     - three readable NULL candidates (`env=prod`, the source's location)
       and zero known matches give `partial`, `Total == 0` and
       `UnknownCandidates == 3`;
-    - adding excluded NULL rows in the same location (`env=dev`, or an
-      Aliyun row without tag evidence) keeps it at 3.
+    - adding excluded NULL rows in the same location keeps it at 3. The
+      excluded rows are `env=dev`; for the `aliyun_databases.*` columns
+      only, also an `env=prod` row without `tags_observed_at` (the
+      evidence rule applies only to `aliyun/database`).
+    - **Isolation.** Each column's fixtures live in a dedicated region (for
+      `gcp_databases.network_ref`, a dedicated global network in its own
+      account location) that holds no other NULL-ref rows. The precedence
+      fixture and the other worlds stay out of it, so the count is exactly
+      3 and unrelated sources never turn `partial`.
 
     Under `all`:
     - a NULL source gives the forward group `not_collected` with nil
@@ -2106,6 +2125,18 @@ list routes. The rows below resolve the open findings.
 | I2 / R2-1 | `TestRelatedAuthorizationMatrix`: `two-disjoint` (two regional VPCs with crossed decoys, plus A {network}), `aliyun-db-tag` (plus L {network}, an evidence decoy), `gcp-conditional-r2`, `a-name-glob`, `manager-only` and `manage-plus-read` versus `a-read`, all with exact non-empty keys. Each evidence column gets an `evidence-<column>` grant (the source family plus a conditional candidate family), with three readable and excluded NULL rows in one location. |
 | I3 / R2-2 | Global Constraints "Target and evidence relations": the Boolean `groupMembers` (aliases `p`/`t`) plus `groupMemberIDs` (`SELECT p.id` over the provider projection with the base join, live, scope, location and membership). Task 7 binds `assets.provider = ? AND assets.id IN (<groupMemberIDs>)` on both count and page. The mounted collision and conflicting-provider controls remain. |
 | I3 / R2-4 | Task 7 `TestDrillDownOneSnapshot`: one transaction handle for source, count and page, and a net +1 change on page one committed in flight. The in-flight request returns the old total and keys; a fresh request returns the new ones. |
-| I4 / R2-3 | The oracle is split by class. `ForwardRefs` and `VisibleTarget` drive `TestRelatedForwardOracle` (all refs in byte order, uncapped, source clock). `Members` drives `TestRelatedReverseInferredOracle` (first 20 by name and ID, target clock). There are explicit `*20`/`*21` sources for every drillable ID, both GCP subgroups included, and a positive B instance for `sg-shared`. Scope before truncation uses `V21c`/`S21c`/`F21c` with excluded early-sorting rows and exact items. Statement counts are kept, with no plan-text or `LIMIT` assertion on forward groups. |
+| I4 / R2-3 | The oracle is split by class. `ForwardRefs` and `VisibleTarget` drive `TestRelatedForwardOracle` (all refs in byte order, uncapped, source clock). `Members` drives `TestRelatedReverseInferredOracle` (first 20 by name and ID, target clock). There are explicit `*20`/`*21` sources for every drillable ID, both GCP subgroups included, and a positive B instance for `sg-shared`. Scope before truncation uses `V21c`/`S21c`/`F21c` with excluded early-sorting rows and exact items (narrowed in round 3 to the instance and database target groups). Statement counts are kept, with no plan-text or `LIMIT` assertion on forward groups. |
 | M1 | Global Constraints "Scope gate": every Git result is captured in its own standalone assignment under `set -euo pipefail`, then tested. |
 | M3 | Task 3 uses the AWS fetcher recordings and `providers/aws/changes_engine_dbtest_test.go` (`TestChangesEngineAWS`). Tasks 4 and 5 extend `TestChangesSDKRecording` in `providers/aliyun` and `providers/gcp`. The focused commands include `TestFetchDatabasesValidationDiscardsPages`, `TestAliyunValidationLaterPage` and the recording tests. |
+
+### Round 3
+
+Codex review `tmp/specs/codex-p2-pr3-plan-r3.md`. I1–I3, M1 and M3 were
+resolved.
+
+| Finding | Resolution (plan location) |
+|---|---|
+| R3-1 | Task 6 seed "Scope before truncation" and `TestRelatedTruncationBoundaries`: limited to `V21c` `R1.rev`/`R5.rev`, `S21c` `R2.rev`/`R6.rev` and `F21c` `R3.rev`/`R7.rev`, with `aaa-…` `env=dev` decoys seeded only as instances and databases. `R9.rev`, `R8.rev` and the GCP firewall-target groups are stated as account-scoped only and are covered by the `*20`/`*21` boundaries. The round-2 I4 row is updated. |
+| m1 | `TestRelatedEvidencePartialAndNotCollected`: the decoys are `env=dev`, plus an `env=prod` row without `tags_observed_at` for the `aliyun_databases.*` columns only. |
+| m2 | Same test, "Isolation": each evidence column has a dedicated region (or a dedicated GCP global network) with no other NULL-ref rows. |
+| m3 | `TestRelatedHiddenEqualsAbsent`: r1 sources hide the candidate by tag; an r2 VPC source hides an `env=prod` r2 candidate by the region half. |
