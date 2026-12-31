@@ -292,10 +292,16 @@ goes to `tmp/perf/pr4-*`.
   `beforeGuardedLock`, `afterGuardedUpdate`, `pruneBatchDeleted` and
   `roundFailpoint`.
 - Every cross-session barrier in a test:
-  - waits with a 10 s bound (`select` with `time.After`);
-  - identifies the blocked backend by PID (`pg_backend_pid()` of the
-    holder in `pg_blocking_pids(pid)` of the waiter);
+  - runs its sessions on distinct connections, asserting distinct
+    `pg_backend_pid()` values;
+  - waits on bounded channels (10 s, `select` with `time.After`);
   - releases the worker and joins it with `t.Cleanup` on any failure.
+
+  `pg_blocking_pids` is used only where a session really waits on a row
+  lock: Task 4 `concurrent_attach` and its siblings, where the admission
+  worker's PID must list the holder's PID. The planner/prune races in
+  Task 6 synchronize through `planStage` channels and must show no
+  database blocker.
 - Pin markers are `UPDATE cloud_accounts SET external_account_id = …
   WHERE id = <test account>`.
 - Go test entry points keep `func TestX(t *testing.T)`; models and options
@@ -345,6 +351,13 @@ goes to `tmp/perf/pr4-*`.
   - `tests/perf/rounds_perf_dbtest_test.go`;
   - `tests/perf/overview_perf_dbtest_test.go` (its `insertRounds` call at
     line 448 passes `model20`).
+- Create:
+  - `tests/perf/rounds_expect.go` (no build tag; pure Go). It holds
+    `roundModel`, `model20`, `model25`, `roundExpect`, `accountExpect` and
+    `expectRounds`, and `regions`/`resourceTypes` move here from the tagged
+    `tests/perf/harness.go` (modified), so the untagged test compiles;
+  - `tests/perf/rounds_expect_test.go` (no build tag; runs in `make test`
+    like `overview_decision_test.go`).
 - Modify: `docs/architecture/inventory.md` ("Phase 2 PR 4 measurements",
   decision paragraph only).
 
@@ -367,10 +380,30 @@ goes to `tmp/perf/pr4-*`.
   func roundsDB(t *testing.T, m roundModel) (*gorm.DB, []models.CloudAccount)
   func plannedElements(m roundModel) []string
   func insertRounds(t *testing.T, gdb *gorm.DB, m roundModel, accountIDs []uint64)
-  // roundExpect is the fixture's expected population, computed in Go from
-  // the same rules as the SQL (never read back from storage).
-  type roundExpect struct{ Heads, PlannedHeads, FailedHeads, OpenHeads, Children, CompletedPlanned int64 }
+  // roundExpect is the fixture's expected population and read results,
+  // computed in Go (rounds_expect.go) from the generator rules: the head
+  // kind per (g, account ID), the head ID from the stride, and each child's
+  // outcome from the moduli on (head ID + unit). Never read back from storage.
+  type roundExpect struct {
+      Heads, PlannedHeads, FailedHeads, OpenHeads, Children, CompletedPlanned int64
+      // Filtered totals of the five reads (RoundsFilter semantics of
+      // runs/rounds.go: latest picks one head per account before the state
+      // filter).
+      All, Latest, Partial, LatestComplete int64
+      // Latest-head buckets and running progress of RoundSummary.
+      Summary struct{ Complete, Partial, Running, Failed int64 }
+      Progress struct{ Succeeded, Planned int64 }
+      // Per account: Heads (8,640) and the state of its latest head.
+      Accounts map[uint64]accountExpect
+  }
+  type accountExpect struct {
+      Heads       int64
+      LatestState string // complete | partial | running | planning_failed
+  }
   func expectRounds(m roundModel, accountIDs []uint64) roundExpect
+  // assertRoundsReads checks, outside any timing, the five reads under every
+  // spec scope (Step 2), then returns the timed cases per scope.
+  func assertRoundsReads(t *testing.T, repo *runs.Repo, m roundModel, accounts []models.CloudAccount, exp roundExpect) []roundsCase
   // widenRunCheckForProbe re-creates ck_assets_sync_run_resource_type with
   // the 00030 list on this fixture database only, when the installed
   // definition lacks 'network_edge'.
@@ -380,6 +413,20 @@ goes to `tmp/perf/pr4-*`.
   Existing callers (`TestPerfFenceAdmissionSettlement`,
   `TestPerfReapAndPrune` and overview) pass `model20`, so their workloads
   are unchanged.
+
+- [ ] **Step 0: Pin the oracle** (`rounds_expect_test.go`,
+  `TestExpectRounds`). For account IDs 1–20, `expectRounds` must give:
+
+  | Model | All | Latest | Partial | Latest complete | Summary complete / partial / running / failed |
+  |---|---:|---:|---:|---:|---|
+  | `model20` | 172,800 | 20 | 65,195 | 10 | 10 / 4 / 5 / 1 |
+  | `model25` | 172,800 | 20 | 79,031 | 9 | 9 / 5 / 5 / 1 |
+
+  These are the reviewer's independent recalculation from the generator
+  rules. The 20-unit partial total also equals the recorded 1B measurement
+  (65,195). Also assert that every account has 8,640 heads, and that the
+  latest states sum to 20. Run it with `go test ./tests/perf -run
+  TestExpectRounds`. Expected: FAIL before the oracle exists, PASS after.
 
 - [ ] **Step 1: Parameterise the fixture.**
   - IDs: `(row_number - 1) * stride + 1`, with children at `h.id + 1 + u`
@@ -420,8 +467,29 @@ goes to `tmp/perf/pr4-*`.
   - Print bytes as decimal integers and MiB, and exactly one decision line:
     - `decision: variant B <n> B > 200000000 B → assets_sync_plans (triggered)`;
     - `decision: variant B <n> B ≤ 200000000 B → planned_units stays (not triggered)`.
-  - Rounds reads: the five 1B reads on both models, each with its
-    populated-result assertion before timing (Task 8 extends the scopes).
+  - **Rounds reads**, with the spec method (S 2066–2078), on both models.
+    The fixture's real account IDs go into `expectRounds`.
+    `assertRoundsReads` checks, before any timing:
+    - under `System()` and an all-accounts unconditional four-family grant,
+      each of the four list reads has total = the matching `roundExpect`
+      filtered total (`All`, `Latest`, `Partial`, `LatestComplete`) and
+      first-page occupancy `min(20, total)`. The summary's four buckets and
+      `Progress` equal `Summary` and `Progress`;
+    - **positive control**: a one-account whole-account grant (all four
+      families, unconditional) on an account `A*` whose expected latest
+      state is `complete`, chosen from `exp.Accounts`. Unfiltered gives
+      8,640 with 20 items; `latest=true` gives 1; `latest=true&state=complete`
+      gives 1; the summary has `Accounts = 1, Complete = 1`;
+    - **denial**: the one-account conditional combination (instance grant
+      with region and `env=prod`, plus a network grant) reads no whole
+      account. Every list is an empty page with total 0, and the summary
+      has `Accounts = 0`.
+
+    Then each read is timed under each scope. The denial is timed
+    separately, and it never stands in for a positive case. Gate: the
+    positive p95 ≤ 100 ms. Statement capture and `EXPLAIN` stay outside
+    the timed calls. Task 8 reuses `assertRoundsReads` unchanged for
+    `model25PlanID`.
 - [ ] **Step 3: Run** (instrumentation-free):
 
   ```bash
@@ -438,7 +506,8 @@ goes to `tmp/perf/pr4-*`.
     the decision.
   - Run `go vet -tags dbtest ./tests/perf`, then `go test -tags dbtest
     -count=1 ./tests/perf` without `OPTIMUS_PERF`. Expected: everything
-    compiles, and every test SKIPs.
+    compiles, the opt-in measurements SKIP, and the ordinary tests
+    (`TestDecideOverviewVariant`, `TestExpectRounds`) PASS.
 - [ ] **Step 5: Branch.** Report the decision line to the controller, then
   take the branch it names:
   - **triggered**: execute Tasks 2–9;
@@ -842,8 +911,9 @@ binary.
       read unchanged.
   - `TestEffectivePlanInFlightUpgrade` (dbtest, raw Postgres from head 29;
     Review Focus 1):
-    1. build the open head of Review Focus 1, `up` to 30, and wrap the
-       database in `runs.NewRepo`;
+    1. build the open head of Review Focus 1 at head 29, with both
+       successful children at `items_seen > 0` (so the expected empty count
+       is 0). Then `up` to 30, and wrap the database in `runs.NewRepo`;
     2. `InsertUnit` admits one pending identity, so two children are
        running;
     3. move `expires_at` into the past for the head and both running
@@ -1226,6 +1296,15 @@ binary.
         = r.plan_id)` is 0;
       - the pin marker committed;
       - exactly 2 attempts were used.
+
+      Then the shared **eventual-cleanup** step (both orderings):
+      1. close P's round and age it beyond retention;
+      2. add a newer non-skipped successor head for the account on a
+         different plan S;
+      3. `Prune` again.
+
+      Assert that P's head and the **replacement plan ID** are gone, and
+      that the successor head and S survive.
     - **`reuse_locks_first`:**
       1. P blocks at `after_lock` (holding `FOR KEY SHARE` on X);
       2. `Prune` returns with X present (skipped, no wait beyond 2 s);
@@ -1234,10 +1313,8 @@ binary.
       Assert that P's head references **exactly X** (ID and units), and
       that the dangling-reference count is 0. A further `Prune` keeps X.
 
-      Then close P's round, age it, and add a newer non-skipped head on
-      another plan for that account. `Prune` again, and assert that P's
-      head and X are gone (eventual cleanup once the final reference
-      disappears).
+      Then run the same eventual-cleanup step. Assert that P's head and X
+      are gone, and that the successor head and S survive.
     - **`expired_after_conflict`** and **`expired_after_lock`:** as the two
       orderings above. At the barrier, the seam itself expires P's head on
       **P's own transaction** (`UPDATE assets_sync_runs SET expires_at =
@@ -1333,8 +1410,10 @@ binary.
 **Files:**
 - Modify:
   - `tests/perf/rounds_perf_dbtest_test.go`;
-  - `tests/perf/health_index_dbtest_test.go` (its `writePath` calls at
-    lines 129–130 pass `model20`, so their workload is unchanged);
+  - `tests/perf/health_index_dbtest_test.go`: its `writePath` calls at
+    lines 129–130 switch to `writePathTwoUnit`. The 084bbba two-unit body
+    (with the fenced empty database publish) is kept verbatim under that
+    name, so the health-index decision workload does not change;
   - `tests/perf/publish_perf_dbtest_test.go` (the `publishEnv.admit`
     mode);
   - `tests/perf/refs_publish_perf_dbtest_test.go` (arms at heads 28/29 use
@@ -1353,11 +1432,16 @@ binary.
 
   ```go
   var model25PlanID = roundModel{Types: model25.Types, Layout: "plan_id"}
-  // writePath(t, gdb, m, acc, n) now opens rounds with m's full 25-unit (or
-  // 20-unit) plan; per iteration it times planning insert, plan attach,
-  // one child insert, its settlement and closure; the other units are
-  // admitted and settled outside the timer, edge children included.
-  func writePath(t *testing.T, gdb *gorm.DB, m roundModel, acc models.CloudAccount, n int) writeTimings
+  // writePathTwoUnit is the 084bbba writePath, unchanged (health index and
+  // the 1B-comparable two-unit row).
+  func writePathTwoUnit(t *testing.T, gdb *gorm.DB, acc models.CloudAccount, n int) writeTimings
+  // writePathModel opens rounds with m's full plan (20 or 25 units). Per
+  // iteration it times planning insert, plan attach, one child insert, its
+  // settlement, the fenced empty publish of the region's database unit
+  // (as in 084bbba, so Publish stays populated), and closure. The other
+  // units are admitted and settled outside the timer, edge children
+  // included.
+  func writePathModel(t *testing.T, gdb *gorm.DB, m roundModel, acc models.CloudAccount, n int) writeTimings
   // writeTimings gains PlanAttach.
   PlanAttach [2]time.Duration
   // inlinePlanningSuccessTx replicates the 084bbba FinishPlanningSuccessTx
@@ -1385,7 +1469,8 @@ binary.
 - [ ] **Step 2: Parameterise the cost tests** over `model25` (inline,
   comparable arm) and `model25PlanID` (gated). Run `model20` too, as the
   1B-comparable arm.
-  - **Write path:** both arms use a real 25-unit plan.
+  - **Write path** (`writePathModel`): both arms use a real 25-unit plan,
+    and `model20` reports `writePathTwoUnit` as the 1B-comparable row.
     - Each iteration admits and settles the 24 untimed units (including
       the five `network_edge` children) before the timed closure, then
       requires `OutcomeApplied` and verifies the stored finals against the
@@ -1394,38 +1479,59 @@ binary.
       against `inlinePlanningSuccessTx` (inline arm), each including the
       head lock, status check and expiry guard, inside its own
       transaction.
-  - **Rounds reads**, with the spec method (S 2066–2078). Before timing,
-    under `System()` and an all-accounts unconditional four-family grant,
-    assert exact totals from `expectRounds`, page occupancy (20) and
-    summary buckets.
-    - The one-account conditional combination (region and tag instance
-      grant plus a network grant) is timed separately as a **denial** for
-      these whole-account reads (empty page, no data statement).
-    - A one-account whole-account grant is the positive control (total =
-      that account's heads).
-    - Statement capture and `EXPLAIN` stay outside the timed calls.
+  - **Rounds reads:** `assertRoundsReads` (Task 1) on `model25PlanID`,
+    with the same `roundExpect`. The filtered totals do not depend on the
+    storage layout, so they equal the `model25` values: 172,800, 20, 79,031
+    and 9 for account IDs 1–20, and the fixture's real IDs in general.
   - **Storage:** `model25PlanID` reports the plan table size and the
     `idx_assets_sync_runs_plan` size beside the inline `planned_units`
     sum.
   - **Reaper:** `reopenHeads` and the prune staging copy `plan_id`. The
     pass 2 select plan must use `idx_assets_sync_runs_open_heads`; the test
     fails if the `EXPLAIN` text lacks it.
-  - **Prune with real orphan plans (plan-ID arm):**
-    - before staging, give the 500 oldest prunable roots 50 **exclusive**
-      plans (the base plan plus one marker element
-      `route/global/global/p<k>`), so no retained head shares them;
-    - stage those plan rows in `perf_plan_stage`, and the heads and
-      children as today;
-    - each iteration restores plans first, then heads, then children;
-    - each prune call must return 500 and delete exactly 50 plans
-      (counted through the `plans` branch's `pruneBatchDeleted` total,
-      read by SQL before and after), while the shared base plan survives;
-    - the standalone sweep arm restores 500 orphan plans per sample and
-      takes 30 independent client timings of the Task 6 statement text in
-      its own transaction with the savepoint, plus one rolled-back
-      `EXPLAIN (ANALYZE, BUFFERS)` outside timing;
-    - the plans branch is reported `N/A` for the inline and `model20`
-      arms.
+  - **Prune with real orphan plans (plan-ID arm).** One consistent
+    fixture state, with every count observed by SQL outside timing.
+    Package `perf` cannot see `pruneBatchDeleted`; callback assertions stay
+    in the `runs` dbtests.
+    1. **Select** the 500 oldest prunable roots among **successful planned**
+       heads only (`status = 'success' AND plan_id IS NOT NULL AND
+       closed_at IS NOT NULL`), so failed-planning heads keep no plan.
+    2. **Exclusive plans:** create 50 plans `E1…E50`. Each is the base
+       25-element plan with one existing element's **fourth field**
+       (region) varied, for example `…/us-east-1/us-east-1` →
+       `…/us-east-1/us-east-1~e<k>`. Identities (fields 1–3) and therefore
+       the 25 identities and stored finals are unchanged. Repoint root `i`
+       to `E(i mod 50 + 1)`. Assert that no other head references any `E`.
+    3. **Age and stage:** age the roots and children as today, then stage
+       `perf_plan_stage` (the 50 plans) and `perf_prune_stage` (roots and
+       children).
+    4. **Each timed iteration:**
+       - before (untimed): SQL asserts that all 50 `E` IDs and all 500
+         roots exist;
+       - timed: `Prune(91)`, which must return 500;
+       - after (untimed): SQL asserts that none of the 50 `E` IDs exist,
+         and that the base plan exists and is still referenced;
+       - restore (untimed): plans from `perf_plan_stage` first, then roots
+         and children from `perf_prune_stage`.
+    5. **Standalone rounds-branch batch** (the 1B lock-hold measurement): it
+       commits the deletion of the 500 roots and leaves the 50 `E` plans
+       orphaned. Next, untimed:
+       - `DELETE` the 50 `E` plans by ID and verify that 0 remain;
+       - run the empty probes (each returns 0, and the plan count is
+         unchanged by every probe);
+       - restore plans, then roots and children;
+       - verify the 50 `E` IDs and 500 roots exist before the staging
+         tables are dropped.
+    6. **Sweep samples:** independent of the prune fixture.
+       - Each of 30 samples inserts 500 fresh unreferenced plans
+         (`route/global/global/o<sample>-<k>`, distinct hashes) untimed.
+       - It then times the Task 6 statement text in its own transaction
+         with `SET LOCAL lock_timeout` and the savepoint.
+       - It asserts `RowsAffected = 500` and zero remaining orphans.
+       - One rolled-back `EXPLAIN (ANALYZE, BUFFERS)` on a seeded batch
+         runs outside timing.
+    7. The plans branch and the sweep are reported `N/A` for the inline
+       and `model20` arms.
 - [ ] **Step 3: Gates** (ruling 10).
   - Enforced on `model25PlanID` with `writeBudgetEnforced`: p50 < 1 ms for
     planning insert, child insert and settlement; rounds reads p95 ≤
@@ -1446,8 +1552,9 @@ binary.
     Task 9.
 - [ ] **Step 5: Commit** `test(assets): plan-ID admission, closure, reaper and prune costs`
 - **If not triggered:** this task is dropped. The 1B inline numbers stand,
-  and Task 1's `model25` reads are the only new rounds evidence. Task 1
-  still updates the `writePath` and `insertRounds` callers it touches.
+  and Task 1's `model25` reads (with `assertRoundsReads`) are the only new
+  rounds evidence. Task 1 has already updated the `insertRounds` callers.
+  `writePath` stays the 084bbba body and its callers are unchanged.
 
 ### Task 9: Docs and final gates
 
@@ -1566,9 +1673,10 @@ binary.
   - `getOrCreatePlanTx`, `attachPlanTx`, `planStage`, `planAttempts`,
     `ErrPlanHashMismatch` and `ErrPlanUnavailable` (Task 5);
   - `planSweepSQL`, `sweepPlansTx` and `planSweepStage` (Task 6);
-  - `roundModel`, `model20`, `model25`, `expectRounds` (Task 1),
-    `model25PlanID`, `pinnedAdmit` and `inlinePlanningSuccessTx`
-    (Task 8).
+  - `roundModel`, `model20`, `model25`, `expectRounds`,
+    `assertRoundsReads` (Task 1);
+  - `model25PlanID`, `writePathTwoUnit`, `writePathModel`, `pinnedAdmit`
+    and `inlinePlanningSuccessTx` (Task 8).
 
   Every later task uses these names unchanged.
 
@@ -1597,3 +1705,19 @@ are applied.
 | M4 | Ruling 9 and Task 5 `TestPlanRowsImmutable`: a non-empty expected `{id, units, xmin}` set must survive exactly; the literal scan is labelled a maintenance check. |
 | Ruling 2 | Recorded as an explicit spec clarification (ruling 3), implemented per I3. |
 | Ruling 7 | Ruling 10: enforced plain-run planning, admission and settlement p50 < 1 ms and rounds p95 ≤ 100 ms; the rest reported against comparable arms (inline 25-unit, `model20`/1B); the earlier 20 % rule removed. |
+
+### Round 2
+
+Codex re-review `tmp/specs/codex-p2-pr4-plan-rereview.md` (against
+`f6b5c33`). I2–I9 and M1–M4 were marked resolved. The rows below resolve
+the partial and new findings.
+
+| Finding | Resolution (plan location) |
+|---|---|
+| I1 (partial) | Task 6 `TestPlanReusePruneRace`: a shared eventual-cleanup step for both orderings (close and age P's round, a newer non-skipped successor on plan S, prune). It asserts removal of the replacement ID (`prune_after_conflict`) or X (`reuse_locks_first`), with the successor and S surviving. |
+| I10 / R2-1 | Task 1: `roundExpect` carries the filtered totals (`All`, `Latest`, `Partial`, `LatestComplete`), the latest buckets, `Progress` and the per-account latest states, all computed from the actual IDs, stride and unit outcomes. Latest picks one head per account before the state filter (verified at `runs/rounds.go:138–155`). `TestExpectRounds` pins the reviewer's table for IDs 1–20. `assertRoundsReads` asserts total and `min(20, total)` occupancy per read, the summary buckets and progress separately, a positive control on an account whose latest head is complete (8,640 / 1 / 1), and the conditional denial. It runs in Task 1 and is reused in Task 8, so the checks apply even when Task 8 is skipped. |
+| I11 / R2-2 | Task 8 "Prune with real orphan plans": SQL-observed counts only (`pruneBatchDeleted` stays in the `runs` dbtests); roots limited to successful planned heads; 50 exclusive plans that vary an existing element's fourth field, keeping 25 identities and the finals; a per-iteration pre-check, a post-check and a plans-first restore; an explicit cleanup and restore around the standalone batch and the empty probes; independently seeded 500-orphan sweep samples asserting 500 deletions. |
+| Minor: barriers | Conventions: distinct session PIDs, bounded channels and a joined worker everywhere; `pg_blocking_pids` only for the Task 4 admission lock waits; no database blocker in the Task 6 races. |
+| Minor: historical workload | Task 8: `writePathTwoUnit` keeps the 084bbba two-unit body with its fenced publish for the health index (`tests/perf/health_index_dbtest_test.go:129–132`) and the 1B-comparable row; `writePathModel` keeps a real publish sample, so no zero-value field is reported. |
+| Minor: skip wording | Task 1 Step 4: the opt-in measurements SKIP; `TestDecideOverviewVariant` and `TestExpectRounds` PASS. |
+| I8 note | Task 4 `TestEffectivePlanInFlightUpgrade`: both successful children have `items_seen > 0`. |
