@@ -786,17 +786,24 @@ and the perf models), which never substitute for it.
 
 1. **Drained upgrade of a populated copy.** On a copy of a populated
    head-29 database, keep the compared rounds stable. Pause scheduling
-   for the whole check: set `assets.sync_cron` to a schedule that cannot
-   fire during it (for example `0 0 1 1 *`) and trigger no **Sync now**.
-   Then wait until no round head is open:
-   `SELECT count(*) FROM assets_sync_runs WHERE resource_type = 'planning'
-   AND parent_run_id IS NULL AND closed_at IS NULL` returns 0. An open
+   for the whole check, on both starts (before and after the upgrade):
+   set `assets.sync_startup_delay` longer than the check, so neither the
+   sync cron nor the daily 03:00 UTC run prune starts, or keep the whole
+   check clear of 03:00 UTC with `assets.sync_cron` set to a schedule that
+   cannot fire during it (for example `0 0 1 1 *`); changing
+   `assets.sync_cron` alone leaves the prune job active. Trigger no
+   **Sync now**. Then wait until no round is open and no run is running:
+   `SELECT count(*) FROM assets_sync_runs WHERE status = 'running' OR
+   (resource_type = 'planning' AND parent_run_id IS NULL AND
+   round_version IS NOT NULL AND closed_at IS NULL)` returns 0. (Terminal
+   legacy planning rows keep a NULL `closed_at` forever and are not
+   counted; running children of closed heads are.) An open
    round can expire during the upgrade and legitimately change the saved
    summary; that case is item 2. Save the Sync Center rounds list (first
    page, and the summary) and the detail of one recent closed round, well
    inside the retention period. Stop every `optimus` process, time
    `migrate`, then start the complete new binary with the same paused
-   schedule. Expect: Goose head 30, 42 tables, the migration within the
+   scheduling (the same startup delay, or the same cron outside 03:00 UTC). Expect: Goose head 30, 42 tables, the migration within the
    published window, and the rounds list, summary and the same round's
    detail identical to the saved ones (states, counts, unit rows and
    order; only `as_of` differs). `assets_sync_plans` holds one row per

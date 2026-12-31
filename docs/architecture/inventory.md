@@ -2089,8 +2089,10 @@ Re-measured once after 00030 also re-created the covering live-heads index
 (the [clean rounds-read fix](#clean-rounds-reads-pr-4); raw results
 `tmp/perf/pr4-opt-m30/`): 25 units 1,248.73 ms CHECK swaps alone and
 13,631.54 ms whole (≈ 12.4 s difference), 20 units 1,136.02 ms and
-11,288.58 ms (≈ 10.2 s). The extra index build is within one sample's
-variation, and the published window below is unchanged.
+11,288.58 ms (≈ 10.2 s). These figures belong to the final 00030 and
+supersede the table above (the earlier build) for sizing. One sample per
+build cannot establish run-to-run variation, so the extra index build's
+cost is not isolated; the published window below is unchanged.
 
 The difference is only an estimate of the backfill's share: it also
 contains the schema, index and foreign-key work, and the whole run follows
@@ -2112,9 +2114,11 @@ row and `plan_id` on every planned head; it is compared with the inline
 the recorded 1B numbers where the workload matches. The write path admits
 all 25 units of a round, settles them and closes the round through
 `OutcomeApplied`, checking the stored final counts (planned 25, succeeded
-25, omitted 0).
+25, omitted 0). The first table is the pre-covering-index build (before
+00030 re-created `idx_assets_sync_runs_live_heads`, raw results
+`tmp/perf/pr4-cost/`); the final build's write path follows it.
 
-| Measure (p50 / p95) | plan_id | inline 25-unit | 1B (two-unit workload) | Budget |
+| Measure (p50 / p95), pre-covering-index | plan_id | inline 25-unit | 1B (two-unit workload) | Budget |
 | --- | --- | --- | --- | --- |
 | Planning insert | 0.59 / 1.04 ms | 0.64 / 1.75 ms | 0.73 / 0.89 ms | p50 < 1 ms (enforced) |
 | Child insert (admission) | 0.67 / 0.92 ms | 0.69 / 1.22 ms | 0.62 / 0.93 ms | p50 < 1 ms (enforced) |
@@ -2123,6 +2127,31 @@ all 25 units of a round, settles them and closes the round through
 | Closure | 2.25 / 3.09 ms | 2.36 / 4.74 ms | 2.04 / 3.04 ms | reported |
 | Fenced empty publish | 3.85 / 5.38 ms | 3.76 / 10.90 ms | 3.69 / 4.77 ms | reference |
 | Transport floor (`SELECT 1`) | 0.35 / 0.46 ms | 0.36 / 1.13 ms | 0.33 ms p50 | reference |
+
+**Write path on the final 00030** (covering live-heads index;
+`TestPerfFenceAdmissionSettlement` alone, fresh database, plain process,
+30 samples). Run 1 (`tmp/perf/pr4-write-final/`) failed the **20-unit**
+two-unit-row gate: child insert 1.01 ms and settlement 1.06 ms p50. That
+arm ran first after seeding, with its transport floor at 0.43 ms p50
+(0.34 ms otherwise). Its plan-ID and inline gates passed. The rerun
+(`tmp/perf/pr4-write-final-run2/`) passed every gate, the 20-unit row at
+0.59 / 0.68 / 0.78 ms p50. That is one failure, not two consecutive ones,
+so it is not a breach; it is recorded as such.
+
+| Measure (p50 / p95), final build | plan_id run 1 | plan_id run 2 | inline 25-unit run 1 / run 2 | Budget |
+| --- | --- | --- | --- | --- |
+| Planning insert | 0.66 / 1.56 ms | 0.66 / 1.09 ms | 0.62 / 1.00 ms; 0.65 / 0.97 ms | p50 < 1 ms (enforced) |
+| Child insert (admission) | 0.71 / 1.28 ms | 0.71 / 1.45 ms | 0.69 / 0.87 ms; 0.71 / 0.89 ms | p50 < 1 ms (enforced) |
+| Settlement | 0.83 / 1.04 ms | 0.82 / 1.21 ms | 0.83 / 1.24 ms; 0.83 / 1.53 ms | p50 < 1 ms (enforced) |
+| Plan attach | 2.00 / 3.84 ms | 1.95 / 3.43 ms | 0.88 / 1.36 ms; 0.87 / 1.19 ms | reported |
+| Closure | 2.36 / 3.68 ms | 2.31 / 3.55 ms | 2.27 / 2.98 ms; 2.31 / 4.30 ms | reported |
+| Transport floor (`SELECT 1`) | 0.36 / 1.57 ms | 0.35 / 0.51 ms | 0.35 / 0.42 ms; 0.35 / 0.50 ms | reference |
+
+The plan-ID planning insert p50 is 0.07 ms above the pre-covering-index
+build (0.59 ms) and 0.01–0.04 ms above the same run's inline arm, which
+writes the same index entry. These runs do not isolate the share of the
+wider live-heads entry. Child insert and settlement do not enter the
+partial index.
 
 - The enforced gates pass, but settlement (0.80 ms p50) has the least
   headroom of the write budgets. Its SQL reads no plan and matches the
@@ -2235,8 +2264,9 @@ filtered out) to find its 5 heads. The planner estimates `final_planned
 IS NULL` from the whole table, where children make it 96 % null, so it
 expected about 2,400 live heads. On that estimate the heap fetches the
 non-covering `idx_assets_sync_runs_live_heads` needs cost more than an
-index-only scan of the rounds index. The plan-ID arm differs from the
-inline arm only in noise on a read whose p50 was 74–83 ms.
+index-only scan of the rounds index. The plans identify this avoidable
+scan on every arm; the remaining difference between the plan-ID and inline
+arms (p50 74–83 ms) is not isolated by these runs.
 
 *Fix (00030, unreleased).* `idx_assets_sync_runs_live_heads` is
 re-created with the same keys and predicate plus `INCLUDE (status,
@@ -2346,9 +2376,10 @@ must seed its own fixture.
 - **00030 timing is one sample per arm** (ruling 11): the whole Goose
   transaction sets the maintenance window, the CHECK swaps are timed alone
   in an earlier rolled-back transaction, and their difference is labelled
-  an estimate. 10 s is a reporting threshold, not a gate; the measured
-  13.5 s (13.6 s after the live-heads index change) is published as a
-  drained window of at least 20 s.
+  an estimate. 10 s is a reporting threshold, not a gate; the final 00030
+  measured 13.63 s whole (1.25 s CHECK swaps alone; 13.47 s on the build
+  before the covering live-heads index), published as a drained window of
+  at least 20 s.
 - **Final round counts are stored at closure** (`final_*`, six nullable
   columns, all or none, only on closed planning heads): the state filter
   over 90 days otherwise derives 3.4 M children per request. Reads keep one

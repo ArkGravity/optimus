@@ -116,8 +116,9 @@ Every published release upgrades the previous one in place:
     - Plan a maintenance window. On the measured host (4 CPU / 6 GiB,
       PostgreSQL 17 defaults, 90 days of 20 accounts at 15-minute rounds:
       4.4 M sync runs and 1.1 M change records) the whole migration took
-      13.5 s in one warm sample, the two value-list swaps alone 1.3 s. That
-      is a lower bound: allow a drained window of **at least 20 s** there
+      13.63 s in one warm sample of the final 00030 (including the
+      covering live-heads index), the value-list swaps alone 1.25 s. One
+      sample cannot show run-to-run variation, so that is a lower bound: allow a drained window of **at least 20 s** there
       and scale it with the size of `assets_sync_runs`
       ([measurements](../architecture/inventory.md#phase-2-pr-4-measurements)).
       Sizing the window for each installation is an operator release item.

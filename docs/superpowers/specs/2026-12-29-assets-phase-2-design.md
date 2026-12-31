@@ -2151,8 +2151,9 @@ real installation, or IP search p95 > 1.5 s).
   sweep. No IAM change.
 - **PR 4 (00030):** no user-visible change; the drained upgrade's window
   is measured (CHECK swaps, plan backfill if triggered). Measured
-  (triggered): 13.5 s for the whole transaction and 1.3 s for the CHECK
-  swaps alone, one warm sample on the 25-unit model; published as a
+  (triggered, final 00030 with the covering live-heads index): 13.63 s for
+  the whole transaction and 1.25 s for the CHECK swaps alone, one warm
+  sample on the 25-unit model; published as a
   drained window of at least 20 s on that host, an operator release-sizing
   item (`docs/operations/recovery.md`).
 - **PR 5–7 (00031–00033):** fixed order AWS → Aliyun → GCP. New units are
