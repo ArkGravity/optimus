@@ -84,13 +84,33 @@ FROM b`
 // derivation. Callers who read no account whole get zero counts and the
 // database clock as as_of, without any data query.
 func (r *Repo) RoundSummary(ctx context.Context, g scope.Grants, provider string) (*RoundSummary, error) {
-	readable, readableArgs := g.WholeAccountReadPredicate("a.id")
-	if readable == "FALSE" {
+	if readable, _ := g.WholeAccountReadPredicate("a.id"); readable == "FALSE" {
 		now, err := r.Now(ctx)
 		if err != nil {
 			return nil, err
 		}
 		return &RoundSummary{AsOf: now}, nil
+	}
+	var out *RoundSummary
+	_, err := r.roundsReadTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
+		var err error
+		out, err = r.RoundSummaryTx(ctx, tx, g, asOf, provider)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// RoundSummaryTx derives the summary on tx at atValue(asOf), so a caller can
+// read it inside its own snapshot next to other reads bound to the same
+// as_of. Without a whole-account read it returns &RoundSummary{AsOf: asOf}
+// and runs no SQL.
+func (r *Repo) RoundSummaryTx(ctx context.Context, tx *gorm.DB, g scope.Grants, asOf time.Time, provider string) (*RoundSummary, error) {
+	readable, readableArgs := g.WholeAccountReadPredicate("a.id")
+	if readable == "FALSE" {
+		return &RoundSummary{AsOf: asOf}, nil
 	}
 	src := roundsSource{readable: readable, readableArgs: readableArgs, provider: provider, latest: true}
 	var row struct {
@@ -98,13 +118,10 @@ func (r *Repo) RoundSummary(ctx context.Context, g scope.Grants, provider string
 		ProgressSucceeded, ProgressPlanned                                           int64
 		NewestCompleteAt, OldestCompleteAt                                           *time.Time
 	}
-	asOf, err := r.roundsReadTx(ctx, func(tx *gorm.DB, asOf time.Time) error {
-		q := r.roundsCTE(atValue(asOf), src)
-		r.roundsDerive(q, "src")
-		q.add(summaryBuckets)
-		return tx.Raw(q.b.String(), q.args...).Scan(&row).Error
-	})
-	if err != nil {
+	q := r.roundsCTE(atValue(asOf), src)
+	r.roundsDerive(q, "src")
+	q.add(summaryBuckets)
+	if err := tx.WithContext(ctx).Raw(q.b.String(), q.args...).Scan(&row).Error; err != nil {
 		return nil, err
 	}
 	return &RoundSummary{

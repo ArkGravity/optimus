@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"github.com/ArkGravity/optimus/internal/infra/db"
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
@@ -336,4 +337,83 @@ func TestLatestRoundsTxScopesJITOff(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Equal(t, []string{"off", "off", "off", "off"}, inside, "JIT is off inside every read")
+}
+
+// summaryTx derives the summary inside its own snapshot at the explicit asOf.
+func (f *expiryFixture) summaryTx(g scope.Grants, asOf time.Time, provider string) *RoundSummary {
+	f.t.Helper()
+	var s *RoundSummary
+	_, err := db.SnapshotTx(context.Background(), f.gdb, true, func(tx *gorm.DB, _ time.Time) error {
+		var err error
+		s, err = f.repo.RoundSummaryTx(context.Background(), tx, g, asOf, provider)
+		return err
+	})
+	require.NoError(f.t, err)
+	require.NotNil(f.t, s)
+	require.True(f.t, asOf.Equal(s.AsOf), "the summary echoes the bound as_of")
+	return s
+}
+
+func wholeGrant(ids ...uint64) scope.Grants {
+	g := scope.Grants{}
+	for _, id := range ids {
+		g.Read = append(g.Read, scope.ReadGrant{PolicyID: id, AccountID: id, Families: allFamilies})
+	}
+	return g
+}
+
+// The bound as_of decides expiry exactly: expired is "expiry <= as_of".
+func TestRoundSummaryTxExpiryBoundary(t *testing.T) {
+	f := newExpiryFixture(t)
+	a := f.account
+	head := f.openHead(elemUSEast)
+	f.unit(head) // one unfinished unit
+	expiry := *f.row(head.ID).ExpiresAt
+	b := f.newAccount("boundary-b")
+	planning := f.planning(15 * time.Minute)
+	planningExpiry := *f.row(planning.ID).ExpiresAt
+
+	s := f.summaryTx(wholeGrant(a.ID), expiry.Add(-time.Microsecond), "")
+	require.Equal(t, want(map[string]int64{"accounts": 1, "running": 1}), buckets(s))
+	require.Equal(t, RoundProgress{Succeeded: 0, Planned: 1}, s.Progress)
+	s = f.summaryTx(wholeGrant(a.ID), expiry, "")
+	require.Equal(t, want(map[string]int64{"accounts": 1, "partial": 1}), buckets(s))
+	s = f.summaryTx(wholeGrant(b.ID), planningExpiry, "")
+	require.Equal(t, want(map[string]int64{"accounts": 1, "failed": 1}), buckets(s), "an interrupted planning head at its expiry")
+}
+
+func TestRoundSummaryTxScopes(t *testing.T) {
+	f := newExpiryFixture(t)
+	a := f.account
+	f.closedRound(CloseCompleted, []string{elemUSEast}, elemUSEast)
+	b := f.newAccount("scopes-b")
+	f.closedRound(CloseCompleted, []string{elemUSEast}, elemUSEast)
+	l := f.newAccount("scopes-l")
+	require.NoError(t, f.gdb.Exec(`UPDATE cloud_accounts SET provider = 'aliyun', enabled_regions = ARRAY['cn-hangzhou'] WHERE id = ?`, l.ID).Error)
+	f.account = a
+	asOf := time.Now().UTC().Truncate(time.Microsecond)
+
+	require.Equal(t, want(map[string]int64{"accounts": 3, "complete": 2, "missing": 1}), buckets(f.summaryTx(scope.System(), asOf, "")))
+	require.Equal(t, want(map[string]int64{"accounts": 2, "complete": 2}), buckets(f.summaryTx(wholeGrant(a.ID, b.ID), asOf, "")))
+	require.Equal(t, want(map[string]int64{"accounts": 1, "missing": 1}), buckets(f.summaryTx(scope.System(), asOf, "aliyun")))
+
+	// Split grants cover A, yet no single grant reads it whole: no SQL.
+	split := scope.Grants{Read: []scope.ReadGrant{
+		{PolicyID: 1, AccountID: a.ID, Families: []scope.Family{scope.FamilyInstance, scope.FamilyNetwork}},
+		{PolicyID: 2, AccountID: a.ID, Families: []scope.Family{scope.FamilyFirewall, scope.FamilyDatabase}},
+	}}
+	rec := &sqlRecorder{}
+	rec.install(t, f.gdb)
+	var s *RoundSummary
+	var inside []string
+	_, err := db.SnapshotTx(context.Background(), f.gdb, true, func(tx *gorm.DB, _ time.Time) error {
+		rec.take()
+		var err error
+		s, err = f.repo.RoundSummaryTx(context.Background(), tx, split, asOf, "")
+		inside = rec.take()
+		return err
+	})
+	require.NoError(t, err)
+	require.Equal(t, &RoundSummary{AsOf: asOf}, s)
+	require.Empty(t, inside, "zero whole accounts run no statement")
 }
