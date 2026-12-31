@@ -110,6 +110,8 @@ func assetPagePaths() []string {
 		"/assets/inventory/accounts", "/assets/inventory/vpcs", "/assets/inventory/firewalls",
 		"/assets/inventory/instances", "/assets/inventory/databases", "/assets/inventory/sync-runs",
 		"/assets/inventory/search", "/assets/inventory/changes",
+		"/assets/overview", "/assets/inventory/compute", "/assets/inventory/network",
+		"/assets/inventory/network/vpcs", "/assets/inventory/network/subnets", "/assets/inventory/network/firewalls",
 		"/assets/cloud-accounts", "/assets/vpcs", "/assets/firewalls",
 		"/assets/instances", "/assets/databases", "/assets/sync-runs",
 		"/assets/security-groups",
@@ -135,6 +137,26 @@ func TestKnownAssetsPage(t *testing.T) {
 		// Inventory sections and legacy deep links stay valid.
 		"/assets/inventory/search": true, "/assets/inventory/accounts": true, "/assets/inventory/changes": true,
 		"/assets/cloud-accounts": true, "/assets/sync-runs": true,
+	} {
+		t.Run(p, func(t *testing.T) {
+			rec := do(embedded(t), http.MethodGet, p, nil)
+			if want {
+				require.Equal(t, http.StatusOK, rec.Code)
+			} else {
+				require.Equal(t, http.StatusNotFound, rec.Code)
+			}
+		})
+	}
+}
+
+func TestKnownAssetsPageNetworkTypes(t *testing.T) {
+	for p, want := range map[string]bool{
+		"/assets/overview": true, "/assets/inventory/compute": true, "/assets/inventory/network": true,
+		"/assets/inventory/network/vpcs": true, "/assets/inventory/network/subnets": true, "/assets/inventory/network/firewalls": true,
+		// Legacy section URLs keep serving the shell so the SPA can forward them.
+		"/assets/inventory/vpcs": true, "/assets/inventory/firewalls": true, "/assets/inventory/instances": true,
+		"/assets/inventory/network/eips": false, "/assets/inventory/network/vpcs/x": false,
+		"/assets/overview/x": false, "/assets/inventory/compute/x": false,
 	} {
 		t.Run(p, func(t *testing.T) {
 			rec := do(embedded(t), http.MethodGet, p, nil)

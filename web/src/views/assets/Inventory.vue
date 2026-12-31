@@ -2,17 +2,17 @@
   <div class="inventory-page">
     <div :key="auth.permissions.join('|')">
       <!-- The link needs read (the policy list route) and write (configuring). -->
-      <a-empty v-if="noScope && active" data-testid="no-asset-scope" :description="$t('assets.scope.none')">
+      <!-- The network section owns its no-scope state below its type switch. -->
+      <a-empty v-if="noScope && active && active !== 'network'" data-testid="no-asset-scope" :description="$t('assets.scope.none')">
         <router-link v-permission="['system:data_policy:read', 'system:data_policy:write']" data-testid="configure-data-policies" to="/system/data-policies">{{ $t('assets.scope.configure') }}</router-link>
       </a-empty>
       <!-- A read grant that leaves out this section's family (for example a
-           database-only policy on the instance list). -->
+           database-only policy on compute). -->
       <a-empty v-else-if="familyOutOfScope" data-testid="no-family-scope" :description="$t('assets.scope.family_none')">
         <router-link v-permission="['system:data_policy:read', 'system:data_policy:write']" data-testid="configure-data-policies" to="/system/data-policies">{{ $t('assets.scope.configure') }}</router-link>
       </a-empty>
-      <VPCs v-else-if="active === 'vpcs'" />
-      <Firewalls v-else-if="active === 'firewalls'" />
-      <Instances v-else-if="active === 'instances'" />
+      <Instances v-else-if="active === 'compute'" />
+      <NetworkSection v-else-if="active === 'network'" />
       <Databases v-else-if="active === 'databases'" />
       <Search v-else-if="active === 'search'" />
       <Changes v-else-if="active === 'changes'" />
@@ -25,10 +25,9 @@
 import { computed } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { sectionGroups, useSections } from '@/hooks/useSectionNav'
-import { provideAssetsScope } from '@/views/assets/scope'
+import { provideAssetsScopeState } from '@/views/assets/scope'
 import { sectionFamilies } from '@/views/assets/sections'
-import VPCs from '@/views/assets/vpcs/List.vue'
-import Firewalls from '@/views/assets/firewalls/List.vue'
+import NetworkSection from '@/views/assets/NetworkSection.vue'
 import Instances from '@/views/assets/instances/List.vue'
 import Databases from '@/views/assets/databases/List.vue'
 import Search from '@/views/assets/search/List.vue'
@@ -38,7 +37,7 @@ const auth = useAuthStore()
 // The section navigation lives in the app header (useSectionNav).
 const { active } = useSections(sectionGroups.inventory)
 
-const scope = provideAssetsScope()
+const { scope } = provideAssetsScopeState()
 // Only a fetched summary without a read grant shows the notice; an unknown
 // scope (loading or failed) leaves the lists to report their own state.
 const noScope = computed(() => scope.value?.has_read_grant === false)

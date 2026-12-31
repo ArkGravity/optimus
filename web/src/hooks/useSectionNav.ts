@@ -18,14 +18,16 @@ export interface SectionGroup {
   sections: readonly PageSection[]
   owns: (path: string) => boolean
   requested: (route: RouteLocationNormalizedLoaded) => string | undefined
+  // The section the base URL opens (guards.ts) when readable; otherwise the
+  // first readable section.
+  defaultSection?: string
 }
 
 const under = (base: string) => (path: string) => path === base || path.startsWith(`${base}/`)
 
 const assetDetail = /^\/assets\/(vpcs|subnets|instances|databases|firewalls)\//
-// Families without their own section highlight the section they return to:
-// PR 1 has no subnet list, so a subnet detail keeps the VPC tab.
-const detailSection: Partial<Record<string, string>> = { subnets: 'vpcs' }
+// A detail page highlights the section that lists its family.
+const detailSection: Partial<Record<string, string>> = { instances: 'compute', vpcs: 'network', subnets: 'network', firewalls: 'network' }
 function detailSectionOf(path: string): string | undefined {
   const family = path.match(assetDetail)?.[1]
   return family ? detailSection[family] ?? family : undefined
@@ -37,6 +39,7 @@ export const sectionGroups: Record<SectionGroup['key'], SectionGroup> = {
     base: '/assets/inventory',
     label: 'menu.assets.inventory',
     sections: inventorySections,
+    defaultSection: 'compute',
     owns: highlightsInventory,
     // Asset detail pages keep their family's section highlighted.
     requested: route => (route.meta.assetsSection as string | undefined) ?? detailSectionOf(route.path),
@@ -75,7 +78,8 @@ export const menuSectionGroups: Partial<Record<string, SectionGroup['key']>> = {
 }
 
 // Sections of the group that the user may read, and the one to show: the
-// requested section when readable, otherwise the first readable one.
+// requested section when readable, otherwise the group's default section
+// when readable, otherwise the first readable one.
 function resolveSections(group: () => SectionGroup | undefined) {
   const auth = useAuthStore()
   const route = useRoute()
@@ -86,7 +90,8 @@ function resolveSections(group: () => SectionGroup | undefined) {
     const current = group()
     if (!current) return undefined
     const requested = current.requested(route)
-    return requested ? available.value.find(section => section.key === requested)?.key : available.value[0]?.key
+    if (requested) return available.value.find(section => section.key === requested)?.key
+    return available.value.find(section => section.key === current.defaultSection)?.key ?? available.value[0]?.key
   })
   return { available, active }
 }

@@ -40,6 +40,7 @@ describe('inventory without an asset scope', () => {
     const router = createRouter({ history: createMemoryHistory(), routes: [
       { path: '/assets/inventory', component: Inventory },
       ...inventorySections.map(item => ({ path: `/assets/inventory/${item.key}`, component: Inventory, meta: { assetsSection: item.key } })),
+      { path: '/assets/inventory/network/:type(vpcs|subnets|firewalls)', component: Inventory, meta: { assetsSection: 'network' } },
       ...syncSections.map(item => ({ path: `/assets/sync/${item.key}`, component: SyncCenter, meta: { syncSection: item.key } })),
       { path: '/system/data-policies', component: { template: '<div/>' } },
     ] })
@@ -52,7 +53,7 @@ describe('inventory without an asset scope', () => {
       plugins: [pinia, router], mocks: { $t: (key: string) => key },
       provide: { assetsScopeApi: scopeApi },
       directives: { permission: permissionDirective },
-      stubs: { Accounts: true, VPCs: true, Firewalls: true, Instances: true, Databases: true, SyncRuns: true, 'a-empty': { props: ['description'], template: '<div class="empty">{{ description }}<slot/></div>' }, 'a-alert': { template: '<div class="alert"><slot name="message"/></div>' } },
+      stubs: { Accounts: true, VPCs: true, Subnets: true, Firewalls: true, Instances: true, Databases: true, SyncRuns: true, 'a-segmented': true, 'a-spin': true, 'a-empty': { props: ['description'], template: '<div class="empty">{{ description }}<slot/></div>' }, 'a-alert': { template: '<div class="alert"><slot name="message"/></div>' } },
     } })
     await flushPromises()
     return { wrapper, scopeApi }
@@ -60,7 +61,7 @@ describe('inventory without an asset scope', () => {
   const readAll = ['assets:account:read', 'assets:resource:read', 'assets:sync:read']
 
   it('explains that no scope is granted and that assets are kept, without the admin link', async () => {
-    const { wrapper, scopeApi } = await setup(readAll, noScope, 'instances')
+    const { wrapper, scopeApi } = await setup(readAll, noScope, 'compute')
     expect(scopeApi.get).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).toContain('assets.scope.none')
     expect(wrapper.findComponent({ name: 'Instances' }).exists()).toBe(false)
@@ -72,7 +73,7 @@ describe('inventory without an asset scope', () => {
     ['read only', ['system:data_policy:read']],
     ['write only', ['system:data_policy:write']],
   ])('hides the data policy link with %s', async (_, codes) => {
-    for (const section of ['instances', 'accounts']) {
+    for (const section of ['compute', 'network/vpcs', 'accounts']) {
       const { wrapper } = await setup([...readAll, ...codes], noScope, section)
       expect(wrapper.text()).toContain('assets.scope.none')
       expect(wrapper.find('[data-testid="configure-data-policies"]').exists(), section).toBe(false)
@@ -80,7 +81,7 @@ describe('inventory without an asset scope', () => {
     }
   })
 
-  it.each(['instances', 'accounts'])('offers the data policy link to data policy readers and writers (%s)', async section => {
+  it.each(['compute', 'network/vpcs', 'accounts'])('offers the data policy link to data policy readers and writers (%s)', async section => {
     const { wrapper } = await setup([...readAll, 'system:data_policy:read', 'system:data_policy:write'], noScope, section)
     const link = wrapper.find('[data-testid="configure-data-policies"]')
     expect(link.exists()).toBe(true)
@@ -98,12 +99,17 @@ describe('inventory without an asset scope', () => {
 
   const databaseOnly: AssetsScopeSummary = { has_read_grant: true, families: ['database'], can_create_account: false }
 
-  it.each(['instances', 'vpcs', 'firewalls'])('tells a database-only user that %s are outside the scope', async section => {
+  it.each(['compute', 'network/vpcs', 'network/firewalls'])('tells a database-only user that %s is outside the scope', async section => {
     const { wrapper } = await setup([...readAll, 'system:data_policy:read', 'system:data_policy:write'], databaseOnly, section)
     expect(wrapper.text()).toContain('assets.scope.family_none')
     expect(wrapper.text()).not.toContain('assets.scope.none')
-    for (const name of ['Instances', 'VPCs', 'Firewalls']) expect(wrapper.findComponent({ name }).exists(), name).toBe(false)
+    for (const name of ['Instances', 'VPCs', 'Subnets', 'Firewalls']) expect(wrapper.findComponent({ name }).exists(), name).toBe(false)
     expect(wrapper.find('[data-testid="configure-data-policies"]').exists()).toBe(true)
+    // The network types render the state inside NetworkSection, below the
+    // type switch.
+    const network = wrapper.findComponent({ name: 'NetworkSection' })
+    expect(network.exists()).toBe(section !== 'compute')
+    if (section !== 'compute') expect(network.text()).toContain('assets.scope.family_none')
     wrapper.unmount()
   })
 
@@ -119,14 +125,14 @@ describe('inventory without an asset scope', () => {
   })
 
   it('leaves the family state to the lists while the scope is unknown', async () => {
-    const { wrapper } = await setup(readAll, null as unknown as AssetsScopeSummary, 'instances')
+    const { wrapper } = await setup(readAll, null as unknown as AssetsScopeSummary, 'compute')
     expect(wrapper.text()).not.toContain('assets.scope.family_none')
     expect(wrapper.findComponent({ name: 'Instances' }).exists()).toBe(true)
     wrapper.unmount()
   })
 
   it('shows no notice when a read grant exists', async () => {
-    const { wrapper } = await setup([...readAll, 'system:data_policy:read', 'system:data_policy:write'], fullScope, 'instances')
+    const { wrapper } = await setup([...readAll, 'system:data_policy:read', 'system:data_policy:write'], fullScope, 'compute')
     expect(wrapper.text()).not.toContain('assets.scope.none')
     expect(wrapper.findComponent({ name: 'Instances' }).exists()).toBe(true)
     wrapper.unmount()

@@ -142,17 +142,17 @@ interface Case {
   sync: { section: string; tabs: string[] } | null
 }
 
-const inventoryTabs = ['menu.assets.vpcs', 'menu.assets.firewalls', 'menu.assets.instances', 'menu.assets.databases', 'menu.assets.search', 'menu.assets.changes']
+const inventoryTabs = ['menu.assets.search', 'menu.assets.compute', 'menu.assets.network', 'menu.assets.databases', 'menu.assets.changes']
 const cases: Case[] = [
   { name: 'none', codes: [], sidebar: [], inventory: null, sync: null },
   { name: 'account only', codes: [ACCOUNT], sidebar: ['menu.assets.sync_center'], inventory: null, sync: { section: '/assets/cloud-accounts', tabs: [] } },
-  { name: 'resource only', codes: [RESOURCE], sidebar: ['menu.assets.inventory'], inventory: { section: '/assets/vpcs', tabs: inventoryTabs }, sync: null },
+  { name: 'resource only', codes: [RESOURCE], sidebar: ['menu.assets.inventory'], inventory: { section: '/assets/instances', tabs: inventoryTabs }, sync: null },
   { name: 'sync only', codes: [SYNC], sidebar: [], inventory: null, sync: null },
-  { name: 'sync + resource', codes: [SYNC, RESOURCE], sidebar: ['menu.assets.inventory', 'menu.assets.sync_center'], inventory: { section: '/assets/vpcs', tabs: inventoryTabs }, sync: { section: '/assets/sync-rounds', tabs: ['menu.assets.sync_rounds', 'menu.assets.sync_runs'] } },
+  { name: 'sync + resource', codes: [SYNC, RESOURCE], sidebar: ['menu.assets.inventory', 'menu.assets.sync_center'], inventory: { section: '/assets/instances', tabs: inventoryTabs }, sync: { section: '/assets/sync-rounds', tabs: ['menu.assets.sync_rounds', 'menu.assets.sync_runs'] } },
   { name: 'account + sync without resource', codes: [ACCOUNT, SYNC], sidebar: ['menu.assets.sync_center'], inventory: null, sync: { section: '/assets/cloud-accounts', tabs: [] } },
   {
     name: 'all', codes: [ACCOUNT, RESOURCE, SYNC], sidebar: ['menu.assets.inventory', 'menu.assets.sync_center'],
-    inventory: { section: '/assets/vpcs', tabs: inventoryTabs }, sync: { section: '/assets/cloud-accounts', tabs: ['menu.assets.cloud_accounts', 'menu.assets.sync_rounds', 'menu.assets.sync_runs'] },
+    inventory: { section: '/assets/instances', tabs: inventoryTabs }, sync: { section: '/assets/cloud-accounts', tabs: ['menu.assets.cloud_accounts', 'menu.assets.sync_rounds', 'menu.assets.sync_runs'] },
   },
 ]
 
@@ -177,12 +177,15 @@ describe('assets menu matrix', () => {
             expect(requests.filter(url => url !== '/assets/scope')).toEqual([])
             return
           }
-          expect(router.currentRoute.value.path).toBe(base)
+          // Inventory opens its default section, compute; the Sync Center
+          // base shows its first readable section in place.
+          const inventory = base === '/assets/inventory'
+          expect(router.currentRoute.value.path).toBe(inventory ? '/assets/inventory/compute' : base)
           expect(assetItems).toEqual(testCase.sidebar)
           expect(shell.get('.ant-menu-item-selected').text()).toBe(menuName)
           const tabs = shell.findAll('.section-tab').map(tab => tab.text())
           expect(tabs).toEqual(expected.tabs)
-          if (expected.tabs.length) expect(shell.get('.section-tab.is-active').text()).toBe(expected.tabs[0])
+          if (expected.tabs.length) expect(shell.get('.section-tab.is-active').text()).toBe(inventory ? 'menu.assets.compute' : expected.tabs[0])
           else expect(shell.get('.page-title').text()).toBe(menuName)
           // The first accessible section loaded its list, and nothing else
           // the user may not read was requested.
@@ -211,7 +214,8 @@ describe('assets menu matrix', () => {
               return
             }
             expect(expected).not.toBeNull()
-            expect(router.currentRoute.value.path).toBe(path)
+            // The network section lands on its first type in scope.
+            expect(router.currentRoute.value.path).toBe(path === '/assets/inventory/network' ? '/assets/inventory/network/vpcs' : path)
             expect(shell.get('.ant-menu-item-selected').text()).toBe(menuName)
             expect(shell.findAll('.section-tab').map(tab => tab.text())).toEqual(expected!.tabs)
             if (expected!.tabs.length) expect(shell.get('.section-tab.is-active').text()).toBe(section.label)

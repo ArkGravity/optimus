@@ -47,12 +47,11 @@ import { detailReturnPath, searchFromState } from './detail-back'
 import { detailSections, parseDetailKey, type DetailFamily, type DetailRecord } from './detail-fields'
 
 const listPathByFamily: Record<DetailFamily, string> = {
-  instance: '/assets/inventory/instances',
-  vpc: '/assets/inventory/vpcs',
-  // PR 1 has no subnet list; a subnet returns to the VPC list.
-  subnet: '/assets/inventory/vpcs',
+  instance: '/assets/inventory/compute',
+  vpc: '/assets/inventory/network/vpcs',
+  subnet: '/assets/inventory/network/subnets',
   database: '/assets/inventory/databases',
-  firewall: '/assets/inventory/firewalls',
+  firewall: '/assets/inventory/network/firewalls',
 }
 
 const timelineFamily: Record<DetailFamily, TimelineFamily> = {

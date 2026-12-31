@@ -177,7 +177,10 @@
       "sync_runs": "Sync Runs",
       "security_groups": "Security Groups",
       "firewalls": "Firewalls",
-      "changes": "Changes"
+      "changes": "Changes",
+      "compute": "Compute",
+      "network": "Network",
+      "subnets": "Subnets"
     },
     "observability_group": "Observability",
     "observability": {
@@ -685,7 +688,8 @@
     "scope": {
       "none": "No asset scope has been granted yet; existing assets are not deleted",
       "configure": "Configure data policies",
-      "family_none": "Your data scope does not include this resource type"
+      "family_none": "Your data scope does not include this resource type",
+      "load_failed": "Could not load your asset data scope."
     },
     "empty": {
       "none": "No resources of this type in your data scope",

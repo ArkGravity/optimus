@@ -67,32 +67,24 @@ async function mountAt(path: string, permissions: string[]) {
   return { wrapper, router }
 }
 
+const inventoryTabs = ['menu.assets.search', 'menu.assets.compute', 'menu.assets.network', 'menu.assets.databases', 'menu.assets.changes']
+
 it('replaces the page name with readable section tabs and navigates between them', async () => {
-  const { wrapper, router } = await mountAt('/assets/inventory', ['assets:account:read', 'assets:resource:read', 'assets:sync:read'])
+  const { wrapper, router } = await mountAt('/assets/inventory/compute', ['assets:account:read', 'assets:resource:read', 'assets:sync:read'])
   expect(wrapper.find('.page-title').exists()).toBe(false)
   const tabs = wrapper.findAll('.section-tab')
-  expect(tabs.map(tab => tab.text())).toEqual([
-    'menu.assets.vpcs', 'menu.assets.firewalls',
-    'menu.assets.instances', 'menu.assets.databases', 'menu.assets.search', 'menu.assets.changes',
-  ])
-  expect(wrapper.findAll('[aria-current="page"]').map(tab => tab.text())).toEqual(['menu.assets.vpcs'])
-  await tabs[1]!.trigger('click')
+  expect(tabs.map(tab => tab.text())).toEqual(inventoryTabs)
+  expect(wrapper.findAll('[aria-current="page"]').map(tab => tab.text())).toEqual(['menu.assets.compute'])
+  await tabs[2]!.trigger('click')
   await flushPromises()
-  expect(router.currentRoute.value.path).toBe('/assets/inventory/firewalls')
-  expect(wrapper.get('.is-active').text()).toBe('menu.assets.firewalls')
+  expect(router.currentRoute.value.path).toBe('/assets/inventory/network')
+  expect(wrapper.get('.is-active').text()).toBe('menu.assets.network')
   wrapper.unmount()
 })
 
-it('keeps the family tab active on asset detail pages and hides unreadable sections', async () => {
-  const { wrapper } = await mountAt('/assets/instances/i-123', ['assets:resource:read'])
-  expect(wrapper.findAll('.section-tab')).toHaveLength(6)
-  expect(wrapper.get('[aria-current="page"]').text()).toBe('menu.assets.instances')
-  wrapper.unmount()
-})
-
-// The real route table: a subnet detail has no section meta and no subnet
-// section, so its Inventory tab is the VPC list it returns to.
-it('highlights the Inventory VPC tab on a subnet detail in the real route table', async () => {
+// The real route table: detail pages carry no section meta, so each keeps
+// the tab of the section that lists its family.
+async function mountReal(path: string) {
   vi.stubGlobal('fetch', vi.fn(async () => ({ json: async () => ({ db: 'ok', version: '' }) })))
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -102,12 +94,35 @@ it('highlights the Inventory VPC tab on a subnet detail in the real route table'
     children: [{ id: 2, code: 'assets.inventory', name: 'menu.assets.inventory', path: '/assets/inventory', component: 'assets/Inventory', icon: '', sort_order: 0, hidden: false }],
   }])
   const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })
-  await router.push('/assets/subnets/aws:subnet:5')
-  expect(router.currentRoute.value.name).toBe('assets.subnets.detail')
+  await router.push(path)
   const wrapper = mount(AppHeader, { global: { plugins: [pinia, router], directives: { permission: permissionDirective }, mocks: { $t: (key: string) => key } } })
   await flushPromises()
-  expect(wrapper.findAll('.section-tab')).toHaveLength(6)
-  expect(wrapper.findAll('[aria-current="page"]').map(tab => tab.text())).toEqual(['menu.assets.vpcs'])
+  return { wrapper, router }
+}
+
+it.each([
+  ['/assets/instances/i-1', 'assets.instances.detail', 'menu.assets.compute'],
+  ['/assets/subnets/aws:subnet:5', 'assets.subnets.detail', 'menu.assets.network'],
+  ['/assets/vpcs/aws:vpc:1', 'assets.vpcs.detail', 'menu.assets.network'],
+  ['/assets/firewalls/aws:firewall:2', 'assets.firewalls.detail', 'menu.assets.network'],
+  ['/assets/databases/aws:database:3', 'assets.databases.detail', 'menu.assets.databases'],
+  ['/assets/inventory/network/subnets', 'assets.inventory.network.type', 'menu.assets.network'],
+])('highlights the listing section on %s in the real route table', async (path, name, active) => {
+  const { wrapper, router } = await mountReal(path)
+  expect(router.currentRoute.value.name).toBe(name)
+  expect(wrapper.findAll('.section-tab').map(tab => tab.text())).toEqual(inventoryTabs)
+  expect(wrapper.findAll('[aria-current="page"]').map(tab => tab.text())).toEqual([active])
+  wrapper.unmount()
+})
+
+it('opens the inventory search section from the header search in the real route table', async () => {
+  const { wrapper, router } = await mountReal('/assets/inventory/compute')
+  const input = wrapper.get<HTMLInputElement>('[data-testid="header-search-input"]')
+  await input.setValue('x')
+  await input.trigger('keydown', { key: 'Enter' })
+  await flushPromises()
+  expect(router.currentRoute.value.fullPath).toBe('/assets/inventory/search?q=x')
+  expect(wrapper.get('[aria-current="page"]').text()).toBe('menu.assets.search')
   wrapper.unmount()
 })
 
