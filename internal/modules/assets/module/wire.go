@@ -23,6 +23,7 @@ import (
 	"github.com/ArkGravity/optimus/internal/modules/assets/firewall"
 	"github.com/ArkGravity/optimus/internal/modules/assets/history"
 	"github.com/ArkGravity/optimus/internal/modules/assets/instance"
+	"github.com/ArkGravity/optimus/internal/modules/assets/overview"
 	aliyunprovider "github.com/ArkGravity/optimus/internal/modules/assets/providers/aliyun"
 	awsprovider "github.com/ArkGravity/optimus/internal/modules/assets/providers/aws"
 	gcpprovider "github.com/ArkGravity/optimus/internal/modules/assets/providers/gcp"
@@ -69,6 +70,7 @@ type Module struct {
 	runsHandler          *runs.Handler
 	searchHandler        *search.Handler
 	historyHandler       *history.Handler
+	overviewHandler      *overview.Handler
 	scopeResolver        *scope.Resolver
 	cancel               context.CancelFunc
 	workers              workerGroup
@@ -102,6 +104,12 @@ func Wire(rootCtx context.Context, in Input) *Module {
 	engine.SetChangeRecorder(changeRecorder)
 	accountService.SetChangeRecorder(changeRecorder)
 
+	// One history repository serves the history and overview reads.
+	historyRepo := history.NewRepo(in.DB)
+	historyFacts := history.FactsConfig{
+		RecordingEnabled: in.Config.ChangeRecordsEnabled,
+		RetentionDays:    in.Config.ChangeRetentionDays,
+	}
 	module := &Module{
 		Consumer:             assets.NewConsumer(in.DB),
 		firewallHandler:      firewall.NewHandler(firewall.NewService(firewall.NewRepo(in.DB))),
@@ -114,9 +122,14 @@ func Wire(rootCtx context.Context, in Input) *Module {
 		databaseHandler:      assetdatabase.NewHandler(assetdatabase.NewService(assetdatabase.NewRepo(in.DB))),
 		runsHandler:          runs.NewHandler(runs.NewService(runsRepo).WithHealth(runsRepo).WithRounds(runsRepo)),
 		searchHandler:        search.NewHandler(search.NewService(query.NewRepo(in.DB))),
-		historyHandler: history.NewHandler(history.NewService(history.NewRepo(in.DB), history.FactsConfig{
-			RecordingEnabled: in.Config.ChangeRecordsEnabled,
-			RetentionDays:    in.Config.ChangeRetentionDays,
+		historyHandler:       history.NewHandler(history.NewService(historyRepo, historyFacts)),
+		overviewHandler: overview.NewHandler(overview.NewService(overview.Deps{
+			Snapshot: historyRepo,
+			Counts:   query.NewRepo(in.DB),
+			Accounts: overview.NewRepo(in.DB),
+			Rounds:   runsRepo,
+			History:  historyRepo,
+			Facts:    historyFacts,
 		})),
 		scopeResolver: scope.NewResolver(in.DB),
 		cancel:        cancel,
@@ -124,6 +137,7 @@ func Wire(rootCtx context.Context, in Input) *Module {
 	module.accountHandler = account.NewHandler(accountService)
 	// A nil logger falls back to slog.Default().
 	module.historyHandler.SetLogger(in.Logger)
+	module.overviewHandler.SetLogger(in.Logger)
 	module.accountHandler.SetTriggerSync(newManualSyncTrigger(moduleCtx, accountService, engine, in.Logger, &module.workers, accountTimeout))
 	// The reaper runs at start (asynchronously, never blocking startup) and
 	// every ReapInterval; shutdown waits for it with the other workers.
@@ -235,6 +249,9 @@ func (m *Module) MountRoutes(protected *gin.RouterGroup, cache *rbac.PermissionC
 	// History reads resolve the sync-only facts gate from the same cache.
 	m.historyHandler.SetPermissionLookup(cache.Get)
 	m.historyHandler.Mount(group, requirePermission)
+	// The overview resolves the same gates from the same cache.
+	m.overviewHandler.SetPermissionLookup(cache.Get)
+	m.overviewHandler.Mount(group, requirePermission)
 }
 
 // ScopeSummary tells the UI which asset surfaces the caller's data scope
