@@ -56,7 +56,7 @@ Docker HTTP APIs are under `/api/v1/docker`.
 
 Assets / 资产管理 has three built-in sidebar children, in this order:
 
-- Overview / 资产概览: `/assets/overview` (`assets:resource:read`, also the
+- Overview / 概览: `/assets/overview` (`assets:resource:read`, also the
   seeded menu code), one page without sections or tabs. Its only URL state
   is `?provider=` (one of `aws`, `aliyun`, `gcp`), written by replace; "All
   providers" removes it, and an invalid or empty value is removed by replace

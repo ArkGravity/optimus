@@ -142,7 +142,7 @@ const copy = {
   'zh-CN': {
     visible: '可见资产', accounts: '数据范围内的账号', changes: '24 小时内的变更', unknown: '缺少标签证据的资产',
     rounds: '已完成轮次', one: '您可完整读取的 1 个账号', five: '您可完整读取的 5 个账号', synced: '同步于',
-    wholeNone: '您的整账号范围内没有账号', outside: '不在您的数据范围内', notCollected: '尚未采集 Aliyun 的此类资源',
+    wholeNone: '您没有可完整读取的云账号', outside: '不在您的数据范围内', notCollected: '尚未采集 Aliyun 的此类资源',
     scopeFailed: '无法加载您的资产数据范围。', failed: '无法加载概览。', noScope: '尚未授予资产范围',
     recording: '变更记录已停用', all: '全部变更', tagTitle: '标签缺口', notApplicable: '标签不适用', global: '全局',
     recent: '最近变更', empty: '最近 24 小时内没有变更', gapsEmpty: '暂无标签缺口', providerAll: '全部云服务商', noAccess: '您没有访问资产资源的权限', syncTitle: '同步状况', retry: '重试', never: '保留期内从未同步',

@@ -1,7 +1,7 @@
 <template>
   <div class="network-section">
     <!-- The switch stays usable in every state, including no scope. -->
-    <a-segmented data-testid="network-type" :value="type" :options="typeOptions" @change="selectType" />
+    <a-segmented data-testid="network-type" :value="type ?? ''" :options="typeOptions" @change="selectType" />
     <a-alert v-if="failed" data-testid="network-scope-error" type="error" show-icon :message="t('assets.scope.load_failed')">
       <template #action>
         <a-button size="small" data-testid="network-scope-retry" @click="status?.retry()">{{ t('common.retry') }}</a-button>
