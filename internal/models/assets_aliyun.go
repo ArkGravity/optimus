@@ -17,10 +17,12 @@ type AliyunInstance struct {
 	Region            string         `gorm:"type:text;not null"`
 	Zone              string         `gorm:"type:text;not null;default:''"`
 	NetworkInterfaces datatypes.JSON `gorm:"type:jsonb;not null;default:'[]'"`
-	Tags              datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
-	NativeDetails     datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
-	LastSeenAt        time.Time      `gorm:"not null"`
-	TagsObservedAt    *time.Time     `gorm:"column:tags_observed_at"`
+	// FirewallRefs is nil (NULL) until collected; an empty array means "observed: none".
+	FirewallRefs   StringArray    `gorm:"column:firewall_refs;type:text[]"`
+	Tags           datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
+	NativeDetails  datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
+	LastSeenAt     time.Time      `gorm:"not null"`
+	TagsObservedAt *time.Time     `gorm:"column:tags_observed_at"`
 	// TagsObserved is collector evidence for this publish only; never persisted.
 	TagsObserved bool `gorm:"-" json:"-"`
 	CreatedAt    time.Time
@@ -90,10 +92,13 @@ type AliyunDatabase struct {
 	StorageGB          *int64         `gorm:"column:storage_gb"`
 	HAMode             *string        `gorm:"column:ha_mode;type:text"`
 	PubliclyAccessible *bool
-	Tags               datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
-	NativeDetails      datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
-	LastSeenAt         time.Time      `gorm:"not null"`
-	TagsObservedAt     *time.Time     `gorm:"column:tags_observed_at"`
+	// Relation refs are nil (NULL) until collected; empty means "observed: none".
+	NetworkRef     *string        `gorm:"column:network_ref;type:text"`
+	SubnetRefs     StringArray    `gorm:"column:subnet_refs;type:text[]"`
+	Tags           datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
+	NativeDetails  datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
+	LastSeenAt     time.Time      `gorm:"not null"`
+	TagsObservedAt *time.Time     `gorm:"column:tags_observed_at"`
 	// TagsObserved is collector evidence for this publish only; never persisted.
 	TagsObserved bool `gorm:"-" json:"-"`
 	CreatedAt    time.Time

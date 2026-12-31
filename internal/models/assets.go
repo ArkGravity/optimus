@@ -42,9 +42,11 @@ type AWSInstance struct {
 	SubnetID         string  `gorm:"column:subnet_id;size:32;not null;default:''"`
 	AvailabilityZone string  `gorm:"size:32;not null;default:''"`
 	LaunchTime       *time.Time
-	Tags             datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
-	LastSeenAt       time.Time      `gorm:"not null"`
-	TagsObservedAt   *time.Time     `gorm:"column:tags_observed_at"`
+	// FirewallRefs is nil (NULL) until collected; an empty array means "observed: none".
+	FirewallRefs   StringArray    `gorm:"column:firewall_refs;type:text[]"`
+	Tags           datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
+	LastSeenAt     time.Time      `gorm:"not null"`
+	TagsObservedAt *time.Time     `gorm:"column:tags_observed_at"`
 	// TagsObserved is collector evidence for this publish only; never persisted.
 	TagsObserved bool `gorm:"-" json:"-"`
 	CreatedAt    time.Time
@@ -107,12 +109,16 @@ type AWSDatabase struct {
 	Status             string `gorm:"size:32;not null;default:''"`
 	Endpoint           string `gorm:"type:text;not null;default:''"`
 	Port               *int32
-	MultiAZ            bool           `gorm:"column:multi_az;not null;default:false"`
-	PubliclyAccessible bool           `gorm:"not null;default:false"`
-	StorageGB          *int32         `gorm:"column:storage_gb"`
-	Tags               datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
-	LastSeenAt         time.Time      `gorm:"not null"`
-	TagsObservedAt     *time.Time     `gorm:"column:tags_observed_at"`
+	MultiAZ            bool   `gorm:"column:multi_az;not null;default:false"`
+	PubliclyAccessible bool   `gorm:"not null;default:false"`
+	StorageGB          *int32 `gorm:"column:storage_gb"`
+	// Relation refs are nil (NULL) until collected; empty means "observed: none".
+	NetworkRef     *string        `gorm:"column:network_ref;type:text"`
+	SubnetRefs     StringArray    `gorm:"column:subnet_refs;type:text[]"`
+	FirewallRefs   StringArray    `gorm:"column:firewall_refs;type:text[]"`
+	Tags           datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
+	LastSeenAt     time.Time      `gorm:"not null"`
+	TagsObservedAt *time.Time     `gorm:"column:tags_observed_at"`
 	// TagsObserved is collector evidence for this publish only; never persisted.
 	TagsObserved bool `gorm:"-" json:"-"`
 	CreatedAt    time.Time

@@ -84,10 +84,12 @@ type GCPDatabase struct {
 	StorageGB          *int64         `gorm:"column:storage_gb"`
 	HAMode             *string        `gorm:"column:ha_mode;type:text"`
 	PubliclyAccessible *bool
-	Tags               datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
-	NativeDetails      datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
-	LastSeenAt         time.Time      `gorm:"not null"`
-	TagsObservedAt     *time.Time     `gorm:"column:tags_observed_at"`
+	// NetworkRef is nil (NULL) until collected; empty means "observed: none".
+	NetworkRef     *string        `gorm:"column:network_ref;type:text"`
+	Tags           datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
+	NativeDetails  datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
+	LastSeenAt     time.Time      `gorm:"not null"`
+	TagsObservedAt *time.Time     `gorm:"column:tags_observed_at"`
 	// TagsObserved is collector evidence for this publish only; never persisted.
 	TagsObserved bool `gorm:"-" json:"-"`
 	CreatedAt    time.Time
