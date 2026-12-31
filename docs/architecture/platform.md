@@ -193,6 +193,11 @@ Feature areas are described in the other [architecture](README.md) documents.
   soft-deleted row, a duplicate, another path, component or parent, or live
   children) fails with `assets overview menu collision: reconcile reserved
   menu codes before seeding` and rolls the whole seed transaction back.
+- The seed advisory lock serializes seed processes only; ordinary menu
+  writes (the Menus page and API) do not take it. Run `seed` against a
+  stopped server or otherwise quiesce menu writes: during an online reseed
+  on a database that lacks a reserved row, a custom row committed between
+  the preflight and the insert could be adopted and overwritten.
 - A user whose server menu omits Overview or Inventory (no
   `assets:resource:read`) has no dynamic `/assets/overview` or
   `/assets/inventory` route and gets the 404 catch-all there, while

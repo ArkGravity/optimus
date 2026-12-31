@@ -286,4 +286,11 @@ already taken by anything but the built-in row
 ([platform](architecture/platform.md#menus-and-seed)). The Inventory menu
 path stays `/assets/inventory`, which now lands on Compute.
 
+Quiesce menu writes while seeding. The seed advisory lock serializes only
+seed processes, not edits through the Menus page or API, so run the seed with
+the server stopped (the documented upgrade order) or with no one editing
+menus. Otherwise, during an online reseed on a database that still lacks
+`assets.overview`, a custom row created between the preflight and the insert
+could be adopted and overwritten.
+
 See also the [platform architecture](architecture/platform.md#application-shell).
