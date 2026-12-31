@@ -212,5 +212,7 @@ describe('account sync history flag', () => {
     expect(methods.get).toHaveBeenLastCalledWith('/assets/subnets/aws%3Asubnet%3A4', { params: { include_deleted: true } })
     await api.listStandaloneSubnets({ provider: 'aws', account_id: 7, tag_key: 'env', tag_op: 'exists', page: 2, size: 50 })
     expect(methods.get).toHaveBeenLastCalledWith('/assets/subnets', { params: { provider: 'aws', account_id: 7, tag_key: 'env', tag_op: 'exists', page: 2, size: 50 } })
+    await api.listStandaloneSubnets({ q: '', region: undefined, tag_key: '', include_deleted: false, page: 1, size: 20 })
+    expect(methods.get).toHaveBeenLastCalledWith('/assets/subnets', { params: { include_deleted: false, page: 1, size: 20 } })
   })
 })

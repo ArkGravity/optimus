@@ -89,28 +89,26 @@
           :placeholder="t('assets.filters.network_ref')" :aria-label="t('assets.filters.network_ref')" @change="setText('network_ref', $event)"
         />
       </span>
-      <template v-if="hasTagFilters">
-        <span class="filter-control">
-          <a-input
-            data-testid="tag_key" :value="controller.filters.value.tag_key" allow-clear
-            :placeholder="t('assets.filters.tag_key')" :aria-label="t('assets.filters.tag_key')" @change="setText('tag_key', $event)"
-          />
-        </span>
-        <span class="filter-control">
-          <a-select
-            data-testid="tag_op" :value="controller.filters.value.tag_op" :options="tagOpOptions" allow-clear
-            :disabled="!controller.filters.value.tag_key"
-            :placeholder="t('assets.tags.op.label')" :aria-label="t('assets.tags.op.label')" @change="setTagOp"
-          />
-        </span>
-        <span class="filter-control">
-          <a-input
-            data-testid="tag_value" :value="controller.filters.value.tag_value" allow-clear :disabled="!tagValueAllowed"
-            :placeholder="t('assets.filters.tag_value')" :aria-label="t('assets.filters.tag_value')" @change="setText('tag_value', $event)"
-          />
-        </span>
-        <span class="tag-op-help" data-testid="tag-op-help">{{ t('assets.tags.op.help') }}</span>
-      </template>
+      <span class="filter-control">
+        <a-input
+          data-testid="tag_key" :value="controller.filters.value.tag_key" allow-clear
+          :placeholder="t('assets.filters.tag_key')" :aria-label="t('assets.filters.tag_key')" @change="setText('tag_key', $event)"
+        />
+      </span>
+      <span class="filter-control">
+        <a-select
+          data-testid="tag_op" :value="controller.filters.value.tag_op" :options="tagOpOptions" allow-clear
+          :disabled="!controller.filters.value.tag_key"
+          :placeholder="t('assets.tags.op.label')" :aria-label="t('assets.tags.op.label')" @change="setTagOp"
+        />
+      </span>
+      <span class="filter-control">
+        <a-input
+          data-testid="tag_value" :value="controller.filters.value.tag_value" allow-clear :disabled="!tagValueAllowed"
+          :placeholder="t('assets.filters.tag_value')" :aria-label="t('assets.filters.tag_value')" @change="setText('tag_value', $event)"
+        />
+      </span>
+      <span class="tag-op-help" data-testid="tag-op-help">{{ t('assets.tags.op.help') }}</span>
     </div>
   </div>
 </template>
@@ -131,8 +129,6 @@ const instanceFields = ['vpc_id', 'ip'] as const
 const tagFields = ['tag_key', 'tag_op', 'tag_value'] as const
 const tagOps: TagOp[] = ['exists', 'equals', 'empty', 'missing']
 const stateOptions = ['pending', 'running', 'stopping', 'stopped', 'suspended', 'terminated', 'error', 'unknown'].map(value => ({ value, label: value }))
-// The four family lists filter tags; the nested subnet list does not.
-const hasTagFilters = computed(() => props.controller.family !== 'subnet')
 const tagOpOptions = computed(() => tagOps.map(value => ({ value, label: t(`assets.tags.op.${value}`) })))
 // A value is meaningful only with a key, for the legacy (absent) operator
 // and equals.
@@ -145,7 +141,7 @@ const advancedFields = computed(() => {
   if (props.controller.family === 'instance') fields.push('state', ...instanceFields)
   if (props.controller.family === 'database') fields.push('engine', 'status')
   if (props.controller.family === 'firewall') fields.push('network_ref')
-  if (hasTagFilters.value) fields.push(...tagFields)
+  fields.push(...tagFields)
   return fields
 })
 const advancedCount = computed(() => advancedFields.value.filter(field => {

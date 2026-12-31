@@ -1,7 +1,7 @@
 import { computed, onScopeDispose, ref, toValue, watch, type MaybeRefOrGetter } from 'vue'
 import type { AssetsAccountApi } from '@/api/assets/account'
 import type { ResourceListParams } from '@/api/assets/resource'
-import type { AssetFamily, TagOp } from '@/types/assets'
+import type { AssetFamily, Provider, TagOp } from '@/types/assets'
 import { usePageState } from './usePageState'
 
 export interface AssetFilterState extends Omit<ResourceListParams, 'page' | 'size'> {
@@ -21,6 +21,10 @@ export interface AssetFiltersOptions {
   accountApi?: Pick<AssetsAccountApi, 'list'>
   defaultFilters?: AssetFilterState
   defaultPageSize?: number
+  // A one-shot provider handed over by a link (the Overview). It is read
+  // once, after the page state is restored and before the account watcher;
+  // a value replaces the filters with { provider } and returns to page 1.
+  seedProvider?: () => Provider | undefined
 }
 
 export type AccountChoice = { label: string; value: number }
@@ -83,6 +87,11 @@ export function useAssetFilters(options: AssetFiltersOptions) {
   const page = ref(1)
   const pageSize = ref(options.defaultPageSize ?? 20)
   usePageState({ filters, page, pageSize }, 'asset-filters')
+  const seeded = options.seedProvider?.()
+  if (seeded) {
+    filters.value = { provider: seeded }
+    page.value = 1
+  }
   const canReadAccounts = computed(() => toValue(options.canReadAccounts))
   const accountOptions = ref<AccountChoice[]>([])
   const loadingAccounts = ref(false)

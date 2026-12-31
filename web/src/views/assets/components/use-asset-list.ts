@@ -1,4 +1,5 @@
-import { computed, inject, onMounted, ref, shallowRef } from 'vue'
+import { computed, inject, onMounted, ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter, type LocationQuery } from 'vue-router'
 import type { AssetsAccountApi } from '@/api/assets/account'
 import type { AssetsSyncApi } from '@/api/assets/sync'
 import { canOpenSection } from '@/utils/section-access'
@@ -7,7 +8,29 @@ import type { ResourceListParams } from '@/api/assets/resource'
 import { useAssetFilters, type AssetFilterState, type AssetFiltersController } from '@/hooks/use-asset-filters'
 import { usePermission } from '@/hooks/usePermission'
 import { useI18n } from '@/hooks/useI18n'
-import type { AssetFamily, DatabaseEndpoint, ListResponse, LocationType, NetworkInterface } from '@/types/assets'
+import { useAuthStore } from '@/stores/auth'
+import type { AssetFamily, DatabaseEndpoint, ListResponse, LocationType, NetworkInterface, Provider } from '@/types/assets'
+import { providerOptions } from '@/utils/cloud-provider'
+
+// One-shot URL field of an Overview link: the target family list applies it
+// once to its in-memory filters and removes it from the URL by replace.
+export const overviewProviderParam = 'overview_provider'
+
+// readOverviewProvider returns the single valid provider of the one-shot
+// field; any other value (unknown, empty, repeated) gives undefined.
+export function readOverviewProvider(query: LocationQuery): Provider | undefined {
+  const value = query[overviewProviderParam]
+  return typeof value === 'string' && providerOptions.some(option => option.value === value) ? value as Provider : undefined
+}
+
+// withoutOverviewProvider returns the query without the one-shot field, or
+// undefined when the field is absent and no replace is needed. Every other
+// key, a public provider included, is kept.
+export function withoutOverviewProvider(query: LocationQuery): LocationQuery | undefined {
+  if (!Object.hasOwn(query, overviewProviderParam)) return undefined
+  const { [overviewProviderParam]: _consumed, ...rest } = query
+  return rest
+}
 
 // hasActiveFilters reports whether any list filter narrows the results.
 export function hasActiveFilters(filters: AssetFilterState): boolean {
@@ -36,15 +59,21 @@ export function tagFilterIncomplete(filters: Pick<AssetFilterState, 'tag_key' | 
 // fails (false). A superseded request never calls it. While ready() is
 // false no request is sent and the table stays empty. onResult receives the
 // full response of the current request only, before afterLoad.
+// The caller must hold assets:resource:read (read from the auth store):
+// without it no request is sent and the rows stay empty. A change of the
+// signed-in user or of the permission set drops the pending result and
+// loads again for the new identity.
 export function useListData<T, R extends ListResponse<T> = ListResponse<T>>(controller: AssetFiltersController, request: () => Promise<R>, afterLoad?: (loaded: boolean, total: number) => void, ready: () => boolean = () => true, onResult?: (result: R) => void) {
   const items = shallowRef<T[]>([])
   const total = ref(0)
   const { t } = useI18n()
+  const auth = useAuthStore()
+  const canRead = () => auth.permissions.includes('assets:resource:read')
   const errorMessage = computed(() => controller.requestError.value || controller.accountError.value ? t('network.error') : '')
   async function reload() {
     items.value = []
     total.value = 0
-    if (!ready()) {
+    if (!canRead() || !ready()) {
       // Supersede any request still in flight for the previous filters.
       controller.invalidateRequests()
       return
@@ -70,13 +99,26 @@ export function useListData<T, R extends ListResponse<T> = ListResponse<T>>(cont
     void reload()
   }
   onMounted(() => { void reload() })
+  // Synchronous, so a response that settles right after the swap is dropped.
+  watch([() => auth.user?.id, () => auth.permissions.join('|')], () => { void reload() }, { flush: 'sync' })
   return { items, total, errorMessage, reload, onPageChange }
 }
 
 // Frozen list seam: family-specific pages supply supported extra filters and their typed fetcher.
-export function useResourceList<T>(family: Exclude<AssetFamily, 'subnet'>, fetcher: (params: AssetFilterState & ResourceListParams) => Promise<ListResponse<T>>, extraFields: Array<keyof AssetFilterState> = []) {
+// The one-shot overview_provider field is applied before the account watcher
+// and the first load, then removed by replace; a same-path navigation that
+// adds it resets filters and page and loads once. Back and Forward never
+// carry it, so they never re-seed.
+export function useResourceList<T>(family: AssetFamily, fetcher: (params: AssetFilterState & ResourceListParams) => Promise<ListResponse<T>>, extraFields: Array<keyof AssetFilterState> = []) {
   const { has } = usePermission()
-  const controller = useAssetFilters({ family, canReadAccounts: () => has('assets:account:read'), accountApi: inject<AssetsAccountApi>('assetsAccountApi') })
+  const route = useRoute()
+  const router = useRouter()
+  const listPath = route.path
+  const controller = useAssetFilters({ family, canReadAccounts: () => has('assets:account:read'), accountApi: inject<AssetsAccountApi>('assetsAccountApi'), seedProvider: () => readOverviewProvider(route.query) })
+  function consumeOverviewProvider() {
+    const query = withoutOverviewProvider(route.query)
+    if (query) void router.replace({ path: route.path, query, hash: route.hash })
+  }
   const { t } = useI18n()
   const syncApi = inject<AssetsSyncApi | undefined>('assetsSyncApi', undefined)
   const latestSyncFailed = ref(false)
@@ -94,7 +136,7 @@ export function useResourceList<T>(family: Exclude<AssetFamily, 'subnet'>, fetch
       if (token === syncGeneration) latestSyncFailed.value = runs.items[0]?.status === 'failed'
     } catch { /* Unknown sync state: the empty text stays neutral. */ }
   }
-  const data = useListData(controller, () => {
+  const data = useListData<T>(controller, () => {
     const params: AssetFilterState & ResourceListParams = { page: controller.page.value, size: controller.pageSize.value }
     // Every family list accepts the tag trio; only the nested subnet list refuses it.
     for (const key of ['provider', 'account_id', 'project_id', 'region', 'zone', 'q', 'include_deleted', 'tag_key', 'tag_op', 'tag_value', ...extraFields] as Array<keyof AssetFilterState>) {
@@ -103,6 +145,18 @@ export function useResourceList<T>(family: Exclude<AssetFamily, 'subnet'>, fetch
     }
     return fetcher(params)
   }, (loaded, count) => { void checkLatestSync(loaded, count) }, () => !tagFilterIncomplete(controller.filters.value))
+  // Only this list's own path: while leaving, the next route is not ours.
+  watch(() => route.query[overviewProviderParam], value => {
+    if (value === undefined || route.path !== listPath) return
+    const provider = readOverviewProvider(route.query)
+    if (provider) {
+      controller.filters.value = { provider }
+      controller.page.value = 1
+      void data.reload()
+    }
+    consumeOverviewProvider()
+  })
+  consumeOverviewProvider()
   const emptyText = computed(() => {
     if (data.errorMessage.value) return data.errorMessage.value
     if (tagFilterIncomplete(controller.filters.value)) return t(controller.filters.value.tag_key?.trim() ? 'assets.tags.op.value_required' : 'assets.tags.op.key_required')

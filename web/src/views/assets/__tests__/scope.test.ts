@@ -234,10 +234,13 @@ const EmptyTable = defineComponent({
 })
 
 describe('resource list empty states', () => {
+  // The family list reads its route for the one-shot overview field.
+  const listRouter = () => createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div/>' } }] })
   function mountInstances(permissions: string[], runs: Array<{ status: string }> | Error) {
     useAuthStore().setPermissions(permissions)
     const listRuns = runs instanceof Error ? vi.fn().mockRejectedValue(runs) : vi.fn().mockResolvedValue({ items: runs, total: runs.length })
     const wrapper = mount(InstancesList, { global: {
+      plugins: [listRouter()],
       provide: {
         assetsResourceApi: { listInstances: vi.fn().mockResolvedValue({ items: [], total: 0 }) },
         assetsAccountApi: { list: vi.fn().mockResolvedValue({ items: [], total: 0 }) },
@@ -278,6 +281,7 @@ describe('resource list empty states', () => {
       .mockResolvedValue({ items: [], total: 0 })
     const Filters = defineComponent({ name: 'AssetFilters', emits: ['change'], setup: () => () => h('div') })
     const wrapper = mount(InstancesList, { global: {
+      plugins: [listRouter()],
       provide: {
         assetsResourceApi: { listInstances },
         assetsAccountApi: { list: vi.fn().mockResolvedValue({ items: [], total: 0 }) },

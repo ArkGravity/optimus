@@ -31,7 +31,8 @@ export interface ResourceListParams {
 
 export interface SecurityGroupListParams extends ResourceListParams { vpc_id?: string }
 
-// Tag filters of the four family lists; the nested subnet list refuses them.
+// Tag filters of the family lists, standalone subnets included; the nested
+// subnet list refuses them.
 export interface TagFilterParams {
   tag_key?: string
   tag_op?: TagOp
@@ -61,6 +62,17 @@ export interface SubnetListParams {
   size?: number
 }
 
+// The standalone subnet list rejects explicit empty values, so empty, null
+// and undefined parameters are omitted.
+function present<T extends object>(params: T): Partial<T> {
+  const out: Partial<T> = {}
+  for (const [key, value] of Object.entries(params) as [keyof T, T[keyof T]][]) {
+    if (value === undefined || value === null || value === '') continue
+    out[key] = value
+  }
+  return out
+}
+
 export function makeAssetsResourceApi(client: AxiosInstance) {
   async function get<T>(family: string, key: AssetKey | number, params?: ResourceDetailParams): Promise<T> {
     const path = `/assets/${family}/${encodeURIComponent(String(key))}`
@@ -76,7 +88,7 @@ export function makeAssetsResourceApi(client: AxiosInstance) {
     getSubnet: (key: AssetKey | number, params?: ResourceDetailParams) => get<SubnetDetail>('subnets', key, params),
     // Every subnet, orphans included; account_id=0 means all accounts here.
     listStandaloneSubnets: async (params: ResourceListParams & TagFilterParams = {}) => {
-      const response = await client.get<Envelope<ListResponse<SubnetSummary>>>('/assets/subnets', { params })
+      const response = await client.get<Envelope<ListResponse<SubnetSummary>>>('/assets/subnets', { params: present(params) })
       return response.data.data
     },
     getFirewall: (key: AssetKey | number, params?: ResourceDetailParams) => get<FirewallDetail>('firewalls', key, params),

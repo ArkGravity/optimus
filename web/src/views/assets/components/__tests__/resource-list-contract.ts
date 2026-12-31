@@ -3,10 +3,24 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Checkbox, Input, InputNumber, Pagination, Select } from 'ant-design-vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { pageStateKey } from '@/hooks/usePageState'
+import { useAuthStore } from '@/stores/auth'
+import type { MeUser } from '@/types/api'
 import type { AssetFamily, AssetIdentity } from '@/types/assets'
 
 export const permission = reactive({ allowed: true })
+// The list access gate reads the auth store: a fresh Pinia with a signed-in
+// user holding the codes the mocked usePermission grants.
+export const listReadCodes = ['assets:resource:read', 'assets:account:read', 'assets:sync:read']
+export function signedInPinia(codes: string[] = listReadCodes): Pinia {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const auth = useAuthStore()
+  auth.setUser({ id: 1, username: 'reader' } as MeUser)
+  auth.setPermissions(codes)
+  return pinia
+}
 interface Column { key: string; dataIndex?: string }
 export const ListTable = defineComponent({
   props: { dataSource: { type: Array as PropType<Array<Record<string, unknown>>>, default: () => [] }, columns: { type: Array as PropType<Column[]>, default: () => [] }, rowKey: { type: String, default: 'id' }, loading: Boolean, customRow: { type: Function, default: undefined } },
@@ -36,7 +50,7 @@ export function resourceListContract(component: Component, family: Exclude<Asset
     function setup(load = vi.fn().mockResolvedValue({ items: [fixture], total: 200 }), state?: { values: Record<string, unknown>; scrollTop: number; scrollLeft: number }) {
       const accountApi = { list: vi.fn().mockResolvedValue({ items: [{ id: 7, name: 'account-seven' }], total: 1 }) }
       const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div />' } }, { path: '/detail/:id', name: `assets.${family === 'vpc' ? 'vpcs' : family === 'database' ? 'databases' : family === 'firewall' ? 'firewalls' : 'instances'}.detail`, component: { template: '<div />' } }] })
-      const wrapper = mount(component, { attachTo: document.body, global: { plugins: [router], provide: { assetsResourceApi: { [method]: load }, assetsAccountApi: accountApi, ...(state ? { [pageStateKey as symbol]: state } : {}) }, components, stubs: listStubs } })
+      const wrapper = mount(component, { attachTo: document.body, global: { plugins: [signedInPinia(), router], provide: { assetsResourceApi: { [method]: load }, assetsAccountApi: accountApi, ...(state ? { [pageStateKey as symbol]: state } : {}) }, components, stubs: listStubs } })
       mounted.push(wrapper)
       return { wrapper, load, accountApi, router }
     }
