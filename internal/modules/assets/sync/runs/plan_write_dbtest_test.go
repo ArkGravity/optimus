@@ -373,8 +373,18 @@ func TestPlanAttachExpiredHead(t *testing.T) {
 	head := f.planning(15 * time.Minute)
 	f.expire(head.ID)
 	before := f.marker()
+	// The writer really creates the row before the guarded attach refuses:
+	// inside the planner's transaction the plan count is 1.
+	var inside []int64
+	stages := recordPlanStages(t, func(stage string, db *gorm.DB) {
+		var n int64
+		require.NoError(t, db.Model(&models.AssetsSyncPlan{}).Count(&n).Error)
+		inside = append(inside, n)
+	})
 	err := f.planTx(head.ID, "pinned-expired", elemUSEast)
 	require.ErrorIs(t, err, ErrRunInterrupted)
+	require.Equal(t, []string{"before_attach"}, *stages, "created, not reused")
+	require.Equal(t, []int64{1}, inside, "the plan row existed before the rollback")
 	require.Zero(t, f.planCount(), "the rollback removes the created plan")
 	f.requireUnplanned(head.ID)
 	require.Equal(t, before, f.marker())

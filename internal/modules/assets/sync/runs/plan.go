@@ -194,3 +194,61 @@ func isForeignKeyViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23503"
 }
+
+// Unreferenced plans are swept by Prune after its round branches, one
+// batch of PruneBatch per transaction. A plan is unreferenced when no head
+// names it, whichever prune (or none) removed its heads, so every call also
+// collects plans left behind by an earlier skipped batch. The candidates
+// are taken FOR UPDATE SKIP LOCKED: a planner's FOR KEY SHARE (reuse) or
+// own uncommitted insert keeps a row out of the batch, and the sweep never
+// waits on a plan lock. The ON DELETE RESTRICT check may still find a head
+// that referenced the row after the statement's snapshot (23503) or wait on
+// a locked head row until lock_timeout (55P03); either skips the batch.
+const planSweepSQL = `WITH dead AS (
+  SELECT p.id FROM assets_sync_plans p
+  WHERE NOT EXISTS (SELECT 1 FROM assets_sync_runs h WHERE h.plan_id = p.id)
+  ORDER BY p.id LIMIT ? FOR UPDATE OF p SKIP LOCKED)
+DELETE FROM assets_sync_plans d USING dead WHERE d.id = dead.id`
+
+// planSweepSavepoint guards the sweep statement inside its batch
+// transaction.
+const planSweepSavepoint = "plan_sweep"
+
+// planSweepStage is a test seam, nil in production, called with the batch
+// transaction after the savepoint and just before the sweep statement.
+var planSweepStage func(tx *gorm.DB)
+
+// sweepPlansTx runs one sweep batch in tx: SET LOCAL lock_timeout = '2s',
+// a checked SAVEPOINT plan_sweep, then planSweepSQL. On 23503 or 55P03 it
+// runs a checked ROLLBACK TO SAVEPOINT plan_sweep and returns skipped=true,
+// so the batch deletes nothing and the caller ends the sweep; a failed
+// rollback or any other error is returned. Savepoints use checked Exec
+// because the pinned driver's SavePoint/RollbackTo discard errors.
+func sweepPlansTx(tx *gorm.DB) (deleted int64, skipped bool, err error) {
+	if err := tx.Exec(`SET LOCAL lock_timeout = '2s'`).Error; err != nil {
+		return 0, false, err
+	}
+	if err := tx.Exec("SAVEPOINT " + planSweepSavepoint).Error; err != nil {
+		return 0, false, err
+	}
+	if planSweepStage != nil {
+		planSweepStage(tx)
+	}
+	result := tx.Exec(planSweepSQL, PruneBatch)
+	if result.Error == nil {
+		return result.RowsAffected, false, nil
+	}
+	if !isForeignKeyViolation(result.Error) && !isLockNotAvailable(result.Error) {
+		return 0, false, result.Error
+	}
+	if err := tx.Exec("ROLLBACK TO SAVEPOINT " + planSweepSavepoint).Error; err != nil {
+		return 0, false, err
+	}
+	return 0, true, nil
+}
+
+// isLockNotAvailable reports a 55P03: lock_timeout expired.
+func isLockNotAvailable(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "55P03"
+}

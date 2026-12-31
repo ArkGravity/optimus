@@ -362,8 +362,8 @@ const planSavepoint = "round_plan"
 // row in between.
 //
 // Lock order: account (the pin), running head (FOR UPDATE here), plan row.
-// Prune locks only closed heads and orphan plans, so planning never waits
-// on prune's head locks.
+// Prune locks only closed heads and unreferenced plans (SKIP LOCKED), so
+// planning never waits on prune's head locks.
 //
 // Attempts (at most planAttempts in total) run under one savepoint, taken
 // before the first with a checked Exec on the caller's transaction (the
@@ -484,7 +484,7 @@ WHERE r.id = ? AND r.status = 'running' AND r.attempt = ? AND NOT (`+expired+`)`
 const PruneBatch = 500
 
 // pruneBatchDeleted is a test seam, nil in production, called after each
-// non-empty prune batch with its branch ("rounds" or "legacy").
+// non-empty prune batch with its branch ("rounds", "legacy" or "plans").
 var pruneBatchDeleted func(branch string, n int64)
 
 // newerRoundHead finds a non-skipped round head admitted after round head h
@@ -512,7 +512,29 @@ const newerLegacyHead = `SELECT 1 FROM assets_sync_runs n
 // older, more successful head into the latest outcome. A skipped head never
 // supersedes it. Each batch of PruneBatch roots is its own transaction
 // with lock_timeout 2s. The count is roots and legacy rows deleted, not cascaded
-// children.
+// children or plans.
+//
+// Plans branch: after the heads and their children are gone, every call
+// sweeps unreferenced plan rows (sweepPlansTx), PruneBatch per transaction,
+// until a batch deletes nothing, is skipped or fails. The sweep is never
+// derived from the heads this call deleted: it selects every plan no head
+// references (NOT EXISTS), so plans left by an earlier skipped batch, or
+// never referenced, go too, and a plan another account still references
+// stays. Candidates are taken FOR UPDATE SKIP LOCKED, so a plan a planner
+// has locked FOR KEY SHARE for reuse is skipped. The DELETE runs under a
+// checked SAVEPOINT plan_sweep: a 23503 (a head referenced the row after
+// the snapshot) or a 55P03 (the RESTRICT check waited on a locked head past
+// lock_timeout) rolls back to it, ends the sweep and is not an error; a
+// failed rollback or any other error is returned, with the committed round
+// batches kept.
+//
+// Planning and prune cannot deadlock. The round branches lock only closed
+// heads (SKIP LOCKED) and their children, never a planner's running head.
+// The sweep never waits on a plan lock (SKIP LOCKED); its only possible
+// wait is the RESTRICT check on head rows, bounded by lock_timeout and
+// turned into a skipped batch. A planner (account → running head → plan)
+// can wait on a plan row only while one sweep statement holds it, and then
+// finds the row gone and spends a get-or-create attempt.
 func (r *Repo) Prune(ctx context.Context, retentionDays int) (int64, error) {
 	if retentionDays <= 0 {
 		return 0, nil
@@ -576,5 +598,25 @@ DELETE FROM assets_sync_runs d USING old WHERE d.id = old.id`, []any{retentionDa
 			}
 		}
 	}
-	return total, nil
+	for {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		var n int64
+		var skipped bool
+		err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var err error
+			n, skipped, err = sweepPlansTx(tx)
+			return err
+		})
+		if err != nil {
+			return total, err
+		}
+		if n > 0 && pruneBatchDeleted != nil {
+			pruneBatchDeleted("plans", n)
+		}
+		if n == 0 || skipped {
+			return total, nil
+		}
+	}
 }
