@@ -38,7 +38,11 @@ type publishEnv struct {
 }
 
 func newPublishEnv(t *testing.T) *publishEnv {
-	gdb := startDB(t)
+	return newPublishEnvOn(t, startDB(t))
+}
+
+// newPublishEnvOn seeds the publish account on an existing database.
+func newPublishEnvOn(t *testing.T, gdb *gorm.DB) *publishEnv {
 	key := dbtest.SeedCloudKey(t, gdb, "perf-publish-key")
 	acc := dbtest.SeedCloudAccount(t, gdb, key.ID, "perf-publish", publishRegion)
 	return &publishEnv{t: t, gdb: gdb, repo: runs.NewRepo(gdb), acc: *acc}
@@ -88,12 +92,28 @@ func (o *startObserver) AfterPublish(ctx context.Context, tx *gorm.DB, unit asse
 	return o.next.AfterPublish(ctx, tx, unit, stats)
 }
 
+// publishOptions select what measurePublishWith adds around the fenced
+// publish. observer delegates to the production change observer with
+// recording enabled (false is the PR 1 nil-observer path); contender starts
+// a contender UPDATE of the account row from the post-lock hook; heap wraps
+// the publish in the heap high-water sampler.
+type publishOptions struct {
+	observer, contender, heap bool
+}
+
 // measurePublish restores the staged tables, admits a fresh attempt and
 // times one fenced publish of the snapshot written by publish. A contender
-// UPDATE of the account row starts from the post-lock hook (startObserver).
-// observer=false is the PR 1 path (no change capture); observer=true
-// delegates to the production change observer with recording enabled.
+// UPDATE of the account row starts from the post-lock hook (startObserver)
+// and the heap sampler runs around the publish.
 func (e *publishEnv) measurePublish(resourceType string, staged []string, observer bool, publish func(ctx context.Context, tx *gorm.DB, unit assetsync.Unit) (assetsync.Stats, error)) publishSample {
+	return e.measurePublishWith(resourceType, staged, publishOptions{observer: observer, contender: true, heap: true}, publish)
+}
+
+// measurePublishWith is measurePublish with explicit options. Restore,
+// admission, the WAL and change-size readings and (when enabled) the
+// contender wait stay outside the timer, which covers only the
+// PublishSnapshot call: lock, fence, publish, observer and commit.
+func (e *publishEnv) measurePublishWith(resourceType string, staged []string, opts publishOptions, publish func(ctx context.Context, tx *gorm.DB, unit assetsync.Unit) (assetsync.Stats, error)) publishSample {
 	t := e.t
 	for _, s := range staged {
 		restore(t, e.gdb, s)
@@ -103,11 +123,14 @@ func (e *publishEnv) measurePublish(resourceType string, staged []string, observ
 	}
 	unit, settlement, headID := e.admit(resourceType)
 	hook := &startObserver{start: make(chan struct{})}
-	if observer {
+	if opts.observer {
 		hook.next = assetsync.NewChangeObserver(changes.NewRecorder(true), unit, settlement, headID, "manual", nil, nil)
 	}
-	waited := make(chan time.Duration, 1)
-	go func() { waited <- contenderLockWait(t, e.gdb, e.acc.ID, hook.start) }()
+	var waited chan time.Duration
+	if opts.contender {
+		waited = make(chan time.Duration, 1)
+		go func() { waited <- contenderLockWait(t, e.gdb, e.acc.ID, hook.start) }()
+	}
 	snap := assetsync.Snapshot{Complete: true, Attempt: unit.Attempt, SweepAt: unit.SweepAt, Publish: func(ctx context.Context, tx *gorm.DB) (assetsync.Stats, error) {
 		return publish(ctx, tx, unit)
 	}}
@@ -115,13 +138,20 @@ func (e *publishEnv) measurePublish(resourceType string, staged []string, observ
 	walBefore := walBytes(t, e.gdb)
 	var sample publishSample
 	var err error
-	sample.peak, sample.allocs = heapHighWater(func() {
+	run := func() {
 		begin := time.Now()
 		_, err = assetsync.PublishSnapshot(context.Background(), e.gdb, assetsync.PublishDeps{Runs: e.repo, Observer: hook}, unit, snap, settlement)
 		sample.tx = time.Since(begin)
-	})
+	}
+	if opts.heap {
+		sample.peak, sample.allocs = heapHighWater(run)
+	} else {
+		run()
+	}
 	require.NoError(t, err)
-	sample.wait = <-waited
+	if opts.contender {
+		sample.wait = <-waited
+	}
 	sample.wal = walBytes(t, e.gdb) - walBefore
 	sample.changes = changeSizes(t, e.gdb).minus(sizeBefore)
 	return sample
