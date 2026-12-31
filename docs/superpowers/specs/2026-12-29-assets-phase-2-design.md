@@ -1012,7 +1012,9 @@ Lists never run related joins.
 
 ```sql
 -- +goose Up
--- Shared value lists for all three providers (00031–00033 only add tables).
+-- Shared value lists for all three providers: the run resource-type and
+-- change-family lists need no further widening in 00031–00033 (00031 still
+-- replaces the data-policy family CHECK).
 -- Applied with every writer drained; the swap holds ACCESS EXCLUSIVE on each
 -- table until commit, including the validation scan; its duration is measured.
 ALTER TABLE assets_sync_runs DROP CONSTRAINT ck_assets_sync_run_resource_type;

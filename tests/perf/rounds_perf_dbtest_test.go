@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	gosync "sync"
 	"testing"
@@ -46,6 +48,9 @@ type roundsFixture struct {
 	gdb      *gorm.DB
 	teardown func()
 	accounts []models.CloudAccount
+	// initial is the run table's sizes as TestPerfRoundsStorage first
+	// samples them, before any probe (variant B) touches the fixture.
+	initial *relSizes
 }
 
 // roundsFixtures holds the fixtures by roundModel.key(); TestMain tears
@@ -98,6 +103,25 @@ func roundsDB(t *testing.T, m roundModel) (*gorm.DB, []models.CloudAccount) {
 
 // runResourceTypes00030 is the run CHECK's value list after migration 00030.
 const runResourceTypes00030 = `'instance','network','database','security_group','subnet','firewall','planning','network_edge','route'`
+
+// recordInitialSizes keeps s as model m's pre-probe sizes (first call wins).
+func recordInitialSizes(m roundModel, s relSizes) {
+	roundsFixtures.mu.Lock()
+	defer roundsFixtures.mu.Unlock()
+	if f := roundsFixtures.m[m.key()]; f != nil && f.initial == nil {
+		f.initial = &s
+	}
+}
+
+// initialSizes returns model m's pre-probe sizes, if recorded.
+func initialSizes(m roundModel) (relSizes, bool) {
+	roundsFixtures.mu.Lock()
+	defer roundsFixtures.mu.Unlock()
+	if f := roundsFixtures.m[m.key()]; f != nil && f.initial != nil {
+		return *f.initial, true
+	}
+	return relSizes{}, false
+}
 
 // widenRunCheckForProbe re-creates ck_assets_sync_run_resource_type with
 // the 00030 list on this fixture database only, when the installed
@@ -379,9 +403,14 @@ func planStorage(t *testing.T, tx *gorm.DB) (bytes, heads int64) {
 }
 
 // reportPlanStorage reports the plan_id layout's storage: the plan table
-// (heap, TOAST, indexes, units bytes), the plan_id index on the runs table,
-// and, beside them, the inline planned_units sum of the model25 fixture
-// (variant A of the same run) and that fixture's heap.
+// (heap, TOAST, indexes, units bytes) and the plan_id index on the runs
+// table, as a separate table-and-index footprint that excludes the 8-byte
+// plan_id values in the runs heap; beside it the inline planned_units sum of
+// the model25 fixture (variant A of the same run). The layouts are compared
+// on total storage before any probe: runs heap + TOAST + indexes, plus the
+// plan relation once on the plan_id arm. Both fixtures are seeded fresh, so
+// this is a seeded comparison: an in-place upgrade does not promise to
+// reclaim the inline space immediately.
 func reportPlanStorage(t *testing.T, gdb *gorm.DB, rep *report, m roundModel, exp roundExpect, s relSizes) {
 	t.Helper()
 	var p struct {
@@ -396,16 +425,24 @@ func reportPlanStorage(t *testing.T, gdb *gorm.DB, rep *report, m roundModel, ex
   pg_relation_size('idx_assets_sync_runs_plan') AS plan_index`).Scan(&p).Error)
 	require.Equal(t, int64(1), p.Plans, "one plan row")
 	require.Equal(t, exp.PlannedHeads, p.Heads, "every planned head references the plan")
-	inlineDB, _ := roundsDB(t, model25)
-	inline := runSizes(t, inlineDB)
+	inline, preProbe := initialSizes(model25)
+	if !preProbe {
+		inlineDB, _ := roundsDB(t, model25)
+		inline = runSizes(t, inlineDB)
+	}
+	inlineWhen := map[bool]string{true: "pre-probe", false: "sampled now; model25 subtest did not run first"}[preProbe]
 	rep.printf("assets_sync_plans: %d plan (%d units), units bytes %d B, heap %d B, indexes %d B, total (heap + TOAST + indexes) %d B (%s)",
 		p.Plans, m.units(), p.Units, p.Heap, p.Indexes, p.Total, mib(p.Total))
 	rep.printf("heads referencing a plan: %d; idx_assets_sync_runs_plan %d B (%s), %.1f B per planned head",
 		p.Heads, p.PlanIndex, mib(p.PlanIndex), float64(p.PlanIndex)/float64(max(1, p.Heads)))
-	rep.printf("plan storage plan_id layout (plan table total + plan index) %d B (%s) vs inline model25 sum(pg_column_size(planned_units)) %d B (%s)",
-		p.Total+p.PlanIndex, mib(p.Total+p.PlanIndex), inline.Planned, mib(inline.Planned))
-	rep.printf("assets_sync_runs heap plan_id %d B (%s) vs inline model25 %d B (%s); indexes %d B vs %d B",
-		s.Heap, mib(s.Heap), inline.Heap, mib(inline.Heap), s.Indexes, inline.Indexes)
+	rep.printf("plan table and plan index footprint (plan table total + idx_assets_sync_runs_plan; excludes the %d non-null 8-byte plan_id values in the runs heap, %d B before alignment) %d B (%s) vs inline model25 sum(pg_column_size(planned_units)) %d B (%s)",
+		p.Heads, 8*p.Heads, p.Total+p.PlanIndex, mib(p.Total+p.PlanIndex), inline.Planned, mib(inline.Planned))
+	planTotal := s.Heap + s.Toast + s.Indexes + p.Total
+	inlineTotal := inline.Heap + inline.Toast + inline.Indexes
+	rep.printf("total storage before any probe (seeded comparison): plan_id runs heap + TOAST + indexes + plan table %d B (%s) vs inline model25 (%s) runs heap + TOAST + indexes %d B (%s); difference %d B (%s)",
+		planTotal, mib(planTotal), inlineWhen, inlineTotal, mib(inlineTotal), inlineTotal-planTotal, mib(inlineTotal-planTotal))
+	rep.printf("assets_sync_runs heap plan_id %d B (%s) vs inline model25 (%s) %d B (%s); indexes (incl. idx_assets_sync_runs_plan) %d B vs %d B",
+		s.Heap, mib(s.Heap), inlineWhen, inline.Heap, mib(inline.Heap), s.Indexes, inline.Indexes)
 }
 
 // captureLogger keeps the interpolated SQL of every statement.
@@ -468,6 +505,7 @@ func roundsStorage(t *testing.T, name string, m roundModel, probeB bool) {
 	exp := expectRounds(m, accountIDsOf(accounts))
 
 	s := runSizes(t, gdb)
+	recordInitialSizes(m, s)
 	require.Equal(t, exp.Heads, s.Heads)
 	require.Equal(t, exp.Children, s.Children)
 	layout := map[string]string{"inline": "planned_units layout", "plan_id": "plan_id layout"}[m.Layout]
@@ -546,7 +584,10 @@ type roundsCase struct {
 	// Positive is false only for the denial, which is timed apart and never
 	// stands in for a positive case.
 	Positive bool
-	Call     func() (total int64, n int)
+	// Call runs the read on repo: the statement-capturing repository for the
+	// warm-up only, the fixture's discard-logger repository for every timed
+	// sample.
+	Call func(repo *runs.Repo) (total int64, n int)
 }
 
 // roundsScope is one reader of the spec method (S 2066–2078).
@@ -556,9 +597,9 @@ type roundsScope struct {
 	positive bool
 }
 
-// assertRoundsReads checks, outside any timing, the five reads under every
-// spec scope, then returns the timed cases per scope. Totals come from the
-// Go oracle exp, never from storage.
+// assertRoundsReads checks on repo, outside any timing, the five reads under
+// every spec scope, then returns the timed cases per scope. Totals come from
+// the Go oracle exp, never from storage.
 func assertRoundsReads(t *testing.T, repo *runs.Repo, m roundModel, accounts []models.CloudAccount, exp roundExpect) []roundsCase {
 	t.Helper()
 	ctx := context.Background()
@@ -597,12 +638,12 @@ func assertRoundsReads(t *testing.T, repo *runs.Repo, m roundModel, accounts []m
 		for i, r := range reads {
 			f := r.f
 			f.Page, f.Size = 1, 20
-			call := func() (int64, int) {
+			call := func(repo *runs.Repo) (int64, int) {
 				page, err := repo.Rounds(ctx, sc.g, f)
 				require.NoError(t, err)
 				return page.Total, len(page.Items)
 			}
-			total, n := call()
+			total, n := call(repo)
 			label := sc.name + ": " + r.name
 			switch {
 			case !sc.positive:
@@ -626,7 +667,7 @@ func assertRoundsReads(t *testing.T, repo *runs.Repo, m roundModel, accounts []m
 			}
 			cases = append(cases, roundsCase{Scope: sc.name, Name: r.name, Positive: sc.positive, Call: call})
 		}
-		summary := func() (int64, int) {
+		summary := func(repo *runs.Repo) (int64, int) {
 			sum, err := repo.RoundSummary(ctx, sc.g, "")
 			require.NoError(t, err)
 			return sum.Accounts, int(sum.Complete)
@@ -655,35 +696,59 @@ func assertRoundsReads(t *testing.T, repo *runs.Repo, m roundModel, accounts []m
 }
 
 // timeRoundsReads asserts the rounds reads (assertRoundsReads), then times
-// each under each scope. Statement capture (warm-up call) and EXPLAIN stay
-// outside the timed calls. Positive reads are gated at p95 ≤ 100 ms; the
-// denial is reported only.
+// each under each scope. Only the untimed warm-up call runs on the
+// statement-capturing repository; every timed sample runs on plain, the
+// fixture's discard-logger repository, so no SQL interpolation or capture
+// work lands inside the timer, and the capture buffer must stay empty
+// through timing. EXPLAIN also stays outside the timed calls. Positive
+// reads are gated at p95 ≤ 100 ms in instrumentation-free runs; under
+// -race the figures are informational. The denial is reported only.
 func timeRoundsReads(t *testing.T, gdb *gorm.DB, rep *report, m roundModel, accounts []models.CloudAccount, exp roundExpect) {
 	t.Helper()
+	plain := runs.NewRepo(gdb)
 	capture := &captureLogger{Interface: logger.Discard}
-	repo := runs.NewRepo(gdb.Session(&gorm.Session{Logger: capture}))
-	cases := assertRoundsReads(t, repo, m, accounts, exp)
-	capture.take()
-	rep.printf("\n## Rounds reads, %d units (repository call, %d iterations, page size 20, race detector %v)\n", m.units(), iterations, raceEnabled)
+	captured := runs.NewRepo(gdb.Session(&gorm.Session{Logger: capture}))
+	cases := assertRoundsReads(t, plain, m, accounts, exp)
+	require.Empty(t, capture.take(), "assertions run on the discard-logger repository")
+	mode := "instrumentation-free; positive reads gated"
+	if raceEnabled {
+		mode = "race detector on; informational, not gated"
+	}
+	rep.printf("\n## Rounds reads, %d units (repository call, %d iterations, page size 20, race detector %v: %s; timed samples on the discard-logger repository, statement capture in the warm-up only)\n",
+		m.units(), iterations, raceEnabled, mode)
 	scopeName := ""
 	for _, c := range cases {
 		if c.Scope != scopeName {
 			scopeName = c.Scope
 			rep.printf("\n### %s\n", scopeName)
 		}
-		total, n := c.Call() // warm-up; captures the statements
-		statements := dataStatements(capture.take())
-		p50, p95 := timeIt(t, iterations, func() { c.Call() })
-		capture.take()
+		total, n := c.Call(captured) // untimed warm-up; captures the statements
+		all := capture.take()
+		statements := dataStatements(all)
+		if c.Positive {
+			require.NotEmpty(t, statements, "%s / %s: the warm-up captures the data SQL", c.Scope, c.Name)
+		} else {
+			require.NotEmpty(t, all, "%s / %s: the denial's warm-up reaches the capture logger", c.Scope, c.Name)
+			require.Empty(t, statements, "%s / %s: the denial sends no data query", c.Scope, c.Name)
+			for _, sql := range all {
+				require.NotContains(t, sql, "assets_", "%s / %s: the denial sends no asset SQL", c.Scope, c.Name)
+				require.NotContains(t, sql, "cloud_accounts", "%s / %s: the denial sends no asset SQL", c.Scope, c.Name)
+			}
+		}
+		p50, p95 := timeIt(t, iterations, func() { c.Call(plain) })
+		require.Empty(t, capture.take(), "%s / %s: the capture buffer stays empty through timing", c.Scope, c.Name)
 		verdict := "within"
 		if p95 > roundBudget {
 			verdict = "OVER"
-			if c.Positive {
+			if c.Positive && !raceEnabled {
 				t.Errorf("%s / %s: p95 %s exceeds the %s budget", c.Scope, c.Name, ms(p95), ms(roundBudget))
 			}
 		}
-		if !c.Positive {
+		switch {
+		case !c.Positive:
 			verdict = "denial, reported only; " + verdict
+		case raceEnabled:
+			verdict = "race run, informational; " + verdict
 		}
 		rep.printf("- %s: total/accounts %d, page/value %d — p50 %s, p95 %s (%s budget %s)", c.Name, total, n, ms(p50), ms(p95), verdict, ms(roundBudget))
 		if c.Positive {
@@ -1057,6 +1122,20 @@ const planSweepCopy = `WITH dead AS (
   ORDER BY p.id LIMIT ? FOR UPDATE OF p SKIP LOCKED)
 DELETE FROM assets_sync_plans d USING dead WHERE d.id = dead.id`
 
+// explainRootRows returns the actual output rows of an EXPLAIN ANALYZE
+// plan's root node (its first line).
+func explainRootRows(t *testing.T, plan string) int64 {
+	t.Helper()
+	first, _, _ := strings.Cut(plan, "\n")
+	m := explainActualRows.FindStringSubmatch(first)
+	require.Len(t, m, 2, "no actual rows in the plan's root line: %s", first)
+	n, err := strconv.ParseInt(m[1], 10, 64)
+	require.NoError(t, err)
+	return n
+}
+
+var explainActualRows = regexp.MustCompile(`\(actual time=[0-9.]+\.\.[0-9.]+ rows=([0-9]+) loops=`)
+
 func idArray(ids []uint64) string { return "{" + joinIDs(ids) + "}" }
 
 func countSQL(t *testing.T, gdb *gorm.DB, sql string, args ...any) int64 {
@@ -1090,9 +1169,19 @@ func reapAndPrune(t *testing.T, name string, m roundModel) {
 	require.NoError(t, gdb.Raw(`SELECT c.id FROM assets_sync_runs c JOIN assets_sync_runs h ON h.id = c.parent_run_id
 WHERE h.closed_at IS NOT NULL AND c.status = 'success' AND c.expires_at < now() - interval '1 hour' ORDER BY c.id DESC LIMIT ?`, runs.ReapBatch).Scan(&stragglers).Error)
 	require.Len(t, stragglers, runs.ReapBatch)
+	expired, expiredArgs := "COALESCE(r.expires_at, r.started_at + make_interval(secs => ?)) <= clock_timestamp()", []any{runs.DefaultLegacyBound.Seconds()}
+	pass1SQL := `SELECT r.id FROM assets_sync_runs r
+WHERE r.status = 'running' AND (` + expired + `) ORDER BY r.id LIMIT 500 FOR UPDATE OF r SKIP LOCKED`
 	var pass1 []time.Duration
 	for i := 0; i < iterations; i++ {
 		require.NoError(t, gdb.Exec(`UPDATE assets_sync_runs SET status = 'running', finished_at = NULL, error_code = 0, error = '' WHERE id IN ?`, stragglers).Error)
+		if i == 0 {
+			// The first populated setup, outside the timer: the rolled-back
+			// EXPLAIN locks and returns the 500 expired running rows.
+			pass1Plan := explain(t, gdb, pass1SQL, expiredArgs...)
+			require.Equal(t, int64(runs.ReapBatch), explainRootRows(t, pass1Plan), "pass 1 EXPLAIN returns the %d eligible rows", runs.ReapBatch)
+			rep.plan("reaper pass 1 select (500 eligible; first populated setup, rolled back)", pass1Plan)
+		}
 		d, res := timeReap(t, repo)
 		require.Equal(t, runs.ReapResult{Runs: runs.ReapBatch}, res)
 		pass1 = append(pass1, d)
@@ -1129,9 +1218,6 @@ WHERE id IN ?`
 	p50, p95 = quantiles(pass2)
 	rep.printf("- pass 2, one batch of %d expired open heads (+ empty probes): p50 %s, p95 %s; batch (lock hold) ≈ p50 %s", runs.ReapBatch, ms(p50), ms(p95), ms(p50-pp50))
 	require.NoError(t, gdb.Exec(reopenHeads, openHeads).Error)
-	expired, expiredArgs := "COALESCE(r.expires_at, r.started_at + make_interval(secs => ?)) <= clock_timestamp()", []any{runs.DefaultLegacyBound.Seconds()}
-	rep.plan("reaper pass 1 select (500 eligible)", explain(t, gdb, `SELECT r.id FROM assets_sync_runs r
-WHERE r.status = 'running' AND (`+expired+`) ORDER BY r.id LIMIT 500 FOR UPDATE OF r SKIP LOCKED`, expiredArgs...))
 	pass2SQL := `SELECT r.id FROM assets_sync_runs r
 WHERE r.resource_type = 'planning' AND r.status = 'success' AND (r.planned_units IS NOT NULL OR r.plan_id IS NOT NULL) AND r.closed_at IS NULL AND (` + expired + `)
   AND NOT EXISTS (SELECT 1 FROM assets_sync_runs c WHERE c.parent_run_id = r.id AND c.status = 'running')
@@ -1391,5 +1477,5 @@ func sweepSamples(t *testing.T, gdb *gorm.DB, rep *report) {
 	p50, p95 := quantiles(stmts)
 	rep.printf("- sweep statement alone (one batch of %d): p50 %s, p95 %s", runs.PruneBatch, ms(p50), ms(p95))
 	p50, p95 = quantiles(batches)
-	rep.printf("- plans branch batch (BEGIN, SET LOCAL lock_timeout, SAVEPOINT, sweep, COMMIT; its lock hold): p50 %s, p95 %s", ms(p50), ms(p95))
+	rep.printf("- plans branch batch (BEGIN, SET LOCAL lock_timeout, SAVEPOINT, sweep, COMMIT and client work; an upper bound on the batch's plan-lock duration, which starts at the DELETE): p50 %s, p95 %s", ms(p50), ms(p95))
 }

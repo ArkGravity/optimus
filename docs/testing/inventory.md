@@ -785,13 +785,23 @@ in an acceptance record, separately from CI and fixture evidence (dbtests
 and the perf models), which never substitute for it.
 
 1. **Drained upgrade of a populated copy.** On a copy of a populated
-   head-29 database, save the Sync Center rounds list (first page, and the
-   summary) and one round's detail. Stop every `optimus` process, time
-   `migrate`, then start the complete new binary. Expect: Goose head 30, 42
-   tables, the migration within the published window, and the rounds list,
-   summary and the same round's detail identical to the saved ones (states,
-   counts, unit rows and order). `assets_sync_plans` holds one row per
+   head-29 database, keep the compared rounds stable. Pause scheduling
+   for the whole check: set `assets.sync_cron` to a schedule that cannot
+   fire during it (for example `0 0 1 1 *`) and trigger no **Sync now**.
+   Then wait until no round head is open:
+   `SELECT count(*) FROM assets_sync_runs WHERE resource_type = 'planning'
+   AND parent_run_id IS NULL AND closed_at IS NULL` returns 0. An open
+   round can expire during the upgrade and legitimately change the saved
+   summary; that case is item 2. Save the Sync Center rounds list (first
+   page, and the summary) and the detail of one recent closed round, well
+   inside the retention period. Stop every `optimus` process, time
+   `migrate`, then start the complete new binary with the same paused
+   schedule. Expect: Goose head 30, 42 tables, the migration within the
+   published window, and the rounds list, summary and the same round's
+   detail identical to the saved ones (states, counts, unit rows and
+   order; only `as_of` differs). `assets_sync_plans` holds one row per
    distinct pre-upgrade plan, and no planning head keeps `planned_units`.
+   Restore the schedule afterwards.
 2. **An open round at upgrade time.** Stop the processes while a round is
    still running (its head open), then upgrade and restart. Expect: the
    round closes after restart (`expired` once its expiry passes, through
@@ -803,10 +813,22 @@ and the perf models), which never substitute for it.
    29). Expect: it succeeds, every head carries its plan inline again,
    `assets_sync_plans` is gone (41 tables), and `-dir up` returns to 30
    with the same rounds list.
-4. **Plan reuse.** On Dev at head 30, run **Sync now** on one account, then
-   wait for the next cron round of the same account with an unchanged
-   scope. Expect: both planning heads reference the same `plan_id`, and
-   `assets_sync_plans` gains no row for the second round.
+4. **Plan reuse.** On Dev at head 30, keep one account's settings
+   (scope, regions) unchanged and run **Sync now** on it until its
+   planning head succeeds. Note the head's `id` and `plan_id`. Then start
+   a second round of the same account (**Sync now** again, or the next
+   cron round) and wait until that planning head succeeds as well. Read
+   both heads' units with
+   `SELECT h.id, h.plan_id, p.units FROM assets_sync_runs h JOIN
+   assets_sync_plans p ON p.id = h.plan_id WHERE h.id IN (<first>,
+   <second>)`. Expect: both rows return identical canonical units, the
+   first head still references its plan (its reference was retained, not
+   pruned), and the two `plan_id` values are equal. Compare the two plan
+   IDs directly, never a global plan count, which unrelated cron rounds
+   and pruning change. If the units differ (for example because the GCP
+   zone catalog changed between the attempts), the check is inconclusive,
+   not failed: a new plan row is then expected; repeat with two attempts
+   whose units match.
 
 ## Data permissions
 

@@ -1,6 +1,8 @@
 -- +goose Up
 -- Shared value lists for the Phase 2 edge units and families of all three
--- providers; 00031–00033 only add tables. Applied with every writer
+-- providers: the run resource-type and change-family lists need no further
+-- widening in 00031–00033 (00031 still replaces the data-policy family
+-- CHECK; 00031–00033 add the edge tables). Applied with every writer
 -- drained: each swap holds ACCESS EXCLUSIVE until commit, including its
 -- validation scan (duration measured, docs/architecture/inventory.md).
 ALTER TABLE assets_sync_runs DROP CONSTRAINT ck_assets_sync_run_resource_type;

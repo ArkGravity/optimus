@@ -2050,7 +2050,11 @@ so **the plan moves to the deduplicated `assets_sync_plans` table
 (triggered)**. Both variants equal the spec estimates.
 
 The rounds reads (`System()`, all accounts with four families, and a
-one-account whole-account reader) were run twice, unchanged. The slowest
+one-account whole-account reader) were run twice, unchanged. These two
+runs and the plan-ID run below are **instrumented history**: every timed
+sample also ran a statement-capture logger (SQL interpolation and a locked
+append), so their tails may be inflated by an unknown amount; the clean
+figures are under [Clean rounds reads](#clean-rounds-reads-pr-4). The slowest
 read is `state=partial` on 25 units (79,031 matches). Under the
 all-accounts scope, the read gate failed in run 1 (105.2 ms p95, p50
 77.2 ms) and passed in run 2 (81.9 ms); the same statement under
@@ -2109,18 +2113,20 @@ all 25 units of a round, settles them and closes the round through
 | Transport floor (`SELECT 1`) | 0.35 / 0.46 ms | 0.36 / 1.13 ms | 0.33 ms p50 | reference |
 
 - The enforced gates pass, but settlement (0.80 ms p50) has the least
-  headroom of the write budgets. Its SQL reads no plan, so its higher p95
-  than inline is transport-tail noise.
+  headroom of the write budgets. Its SQL reads no plan and matches the
+  inline arm's, so transport or cache variation plausibly explains its
+  higher p95 than inline; these fixed-order arms cannot isolate how much
+  each contributed.
 - Plan attach is measured on the reuse path (the plan row already exists):
   reuse sends three more statements than the inline write (the savepoint,
   the no-op `INSERT … ON CONFLICT DO NOTHING` and the `FOR KEY SHARE`
   lookup), about 1.05 ms at 0.35 ms per round trip, which matches the
   +1.07 ms p50. It runs once per round and is not a budget.
-- Rounds reads on the plan-ID arm stay within 100 ms p95 under all three
-  scopes; the slowest is again `state=partial` (79,031 matches): 90.33 ms
-  under `System()` and 82.15 ms under the all-accounts scope, the least
-  headroom of any gated read. The whole-account reader stays under 10 ms
-  p95 and the conditional reader is denied in under 1 ms.
+- Rounds reads on the plan-ID arm (instrumented history, see above)
+  stayed within 100 ms p95 under all three scopes; the slowest was again
+  `state=partial` (79,031 matches): 90.33 ms under `System()` and 82.15 ms
+  under the all-accounts scope. The clean re-measurement supersedes these
+  figures ([Clean rounds reads](#clean-rounds-reads-pr-4)).
 
 | Reaper and prune | plan_id | inline 25-unit | 20 units (this run) | 1B |
 | --- | --- | --- | --- | --- |
@@ -2133,26 +2139,75 @@ all 25 units of a round, settles them and closes the round through
 | Plan sweep, 500 unreferenced plans: statement / batch transaction (p50 / p95) | 12.30 / 18.70 ms; 14.26 / 21.00 ms | N/A | N/A | N/A |
 
 - Pass 2 of the reaper uses `idx_assets_sync_runs_open_heads` on every arm
-  (asserted from the plan). The plan-ID probe and pass-1 p95s above inline
+  (asserted from the plan). The saved pass-1 `EXPLAIN` of the cost run
+  measured an empty probe (`rows=0`); it is now captured on the first
+  populated pass-1 setup, outside the timer, and asserts 500 actual output
+  rows (`tmp/perf/pr4-clean-reap/`). The plan-ID probe and pass-1 p95s above inline
   (7.42 vs 3.58 ms; 21.73 vs 19.16 ms) are the same statements, reading no
-  plan, on a smaller heap: tail noise.
+  plan, on a smaller heap; tail variation from transport or cache is
+  plausible, but the fixed-order arms do not isolate it.
 - The plan-ID prune call also sweeps the 50 exclusive plans of its 500
   roots (all deleted, the shared plan kept, asserted by SQL). Its lower
   times are **not** a layout result: the arms ran in a fixed order with
-  three fixtures sharing the page cache, and the buffer counts of the
-  rounds-branch `EXPLAIN` show the difference is mostly cache (plan_id
-  `shared hit=106170`, no reads; inline 25-unit `shared hit=136197
-  read=48518`). The 20-unit arm's batch and probe above the 1B figures
-  most likely have the same cause. Each "rounds batch alone" value is a single sample.
-- The plan sweep never waits on a plan lock (`SKIP LOCKED`); its batch
-  transaction, about 21 ms p95 for 500 plans, is its lock hold.
+  three fixtures sharing the page cache. The buffer counts of the
+  rounds-branch `EXPLAIN` differ (plan_id `shared hit=106170`, no reads;
+  inline 25-unit `shared hit=136197 read=48518`), which makes a cache
+  effect plausible, but these fixed-order arms cannot isolate how much
+  cache and transport each contributed. The 20-unit arm's batch and probe
+  above the 1B figures may have the same causes. Each "rounds batch alone"
+  value is a single sample.
+- The plan sweep never waits on a plan lock (`SKIP LOCKED`). Its batch
+  transaction, about 21 ms p95 for 500 plans, includes BEGIN, the
+  lock-timeout setup, the savepoint, client work and the commit
+  acknowledgement; plan locks start only at the DELETE, so the figure is
+  an upper bound on the measured batch's lock duration.
 
 **Plan storage.** On the plan-ID arm the plan table is 49,152 B (one plan,
 1,168 B of units) and `idx_assets_sync_runs_plan` 1,105,920 B (6.5 B per
-planned head): 1.1 MiB in total, against 198,021,552 B (188.8 MiB) of
-inline `planned_units` on the same model. The runs heap is 906,575,872 B
-(864.6 MiB) against 1,110,155,264 B (1,058.7 MiB) inline; the other
-indexes are unchanged (902.8 vs 901.7 MB in total).
+planned head): a separate table-and-index footprint of 1,155,072 B
+(1.1 MiB). It excludes the 169,539 non-null `plan_id` values in the runs
+heap (1,356,312 B before alignment), so it is not comparable on its own
+with the 198,021,552 B (188.8 MiB) of inline `planned_units` payload. The
+layouts are compared on total storage sampled before any probe (runs heap
++ TOAST + indexes, plus the plan relation once on the plan-ID arm):
+1,809,408,000 B (1,725.6 MiB) plan-ID against 2,006,491,136 B
+(1,913.5 MiB) inline, 197,083,136 B (188.0 MiB) less (the PR 4 cost run
+recorded 2,006,499,328 B inline). The runs heap is 906,575,872 B against
+1,104,805,888 B inline, and the runs indexes, the plan index included,
+902,774,784 B against 901,677,056 B. This is a seeded comparison of two
+fresh fixtures: an in-place upgrade does not promise to reclaim the inline
+space immediately (the backfill leaves dead tuples until vacuum). The
+earlier heap comparison against 1,110,155,264 B sampled the inline heap
+after the rolled-back variant B probe and its VACUUM. The 201,830,400 B
+decision metric (variant B) is unaffected.
+
+#### Clean rounds reads (PR 4)
+
+`TestPerfRoundsStorage` alone, in a fresh plain process (no `-race`,
+nothing else running), all three models, 30 samples, the same scopes.
+Only the untimed warm-up runs on the statement-capturing repository;
+every timed sample runs on the fixture's discard-logger repository, and
+the test asserts that positive warm-ups capture data SQL, denials send no
+asset SQL and the capture buffer stays empty through timing. Positive
+reads are gated at 100 ms p95 only without `-race`. The run was repeated
+once because the first exceeded the gate.
+
+| Slowest positive read, p95 (p50) | Run 1 | Run 2 |
+| --- | --- | --- |
+| 20 units, `state=partial`, `System()` / all accounts | 75.83 (68.88) / 69.61 (66.02) ms | 81.92 (74.52) / 91.94 (72.82) ms |
+| 25 units inline, `state=partial`, `System()` / all accounts | 80.49 (74.01) / 91.80 (73.84) ms | 86.22 (74.64) / 89.46 (75.67) ms |
+| 25 units plan-ID, `state=partial`, `System()` / all accounts | **100.55** (82.87) / 88.19 (73.67) ms | 85.49 (79.06) / **135.59** (74.86) ms |
+
+Every other positive read stayed under 40 ms p95 on every arm in both
+runs except one plan-ID `latest=true` sample set in run 1 (62.93 ms p95,
+11.16 ms p50, a tail outlier on a read that otherwise stays under 10 ms);
+the whole-account reader stays under 16 ms p95 and denials under 1 ms.
+**The plan-ID `state=partial` read exceeded 100 ms p95 in two consecutive
+clean runs** (different scopes, p50 unchanged within 9 ms of the inline
+arm). Under the rounds-read rule (two consecutive failures are a real
+breach) this is a gate breach of the decided layout, pending a decision;
+no budget is changed. Raw results: `tmp/perf/pr4-clean/` and
+`tmp/perf/pr4-clean-run2/`.
 
 The seeded fixtures are shared by every perf test of one process.
 `TestPerfReapAndPrune` restores the rows it prunes, but leaves the 500
@@ -2185,7 +2240,8 @@ must seed its own fixture.
   every 15 minutes, under the 200 MB threshold); the 25-unit edge-era plan
   measured 201,830,400 B with every head planned, above the threshold, so
   heads reference immutable rows of `assets_sync_plans` through `plan_id`
-  (1.1 MiB with its index on the same model). The decision is taken
+  (a 1.1 MiB plan table and plan index footprint on the same model;
+  188 MiB less total storage in a seeded comparison). The decision is taken
   against the fully planned variant and changes the layout only when it
   is strictly greater than 200,000,000 B
   ([measurements](#phase-2-pr-4-measurements)). Inline heads stay readable

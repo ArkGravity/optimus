@@ -59,9 +59,11 @@ func PlanHash(canonical []string) []byte {
 
 // The fragments below are the only place SQL names the plan columns and
 // the plan table (TestPlanColumnsOnlyThroughFragment). A head's effective
-// plan is its plan row's units, else its inline planned_units: heads
-// written before the plan writer (and the inline regression fixtures) keep
-// an inline plan, every other planned head references a plan row.
+// plan is its plan row's units, else its inline planned_units. Migration
+// 00030 moves every existing planned head to a plan row and the writer only
+// writes plan rows, so inline is a supported compatibility layout (rows
+// restored or written inline, and the inline regression fixtures), not
+// the state existing heads are left in.
 
 // effectivePlanSQL renders the effective plan (text[] or NULL) of the head
 // with alias a: COALESCE((SELECT p.units FROM assets_sync_plans p WHERE p.id = a.plan_id), a.planned_units).
