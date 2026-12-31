@@ -4,6 +4,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Button, Checkbox, Input, InputNumber, Pagination, Select } from 'ant-design-vue'
 import { useAuthStore } from '@/stores/auth'
+import type { MeUser } from '@/types/api'
 import type { AssetsScopeSummary, SearchResponse } from '@/types/assets'
 import type { SearchParams } from '@/api/assets/search'
 import { listStubs } from '../../components/__tests__/resource-list-contract'
@@ -26,6 +27,8 @@ describe('search behind the inventory scope owner', () => {
   it('shows a failed scope lookup with a retry and searches only after a fresh summary', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
+    // The scope owner sends nothing without a signed-in user.
+    useAuthStore().setUser({ id: 1, username: 'reader' } as MeUser)
     useAuthStore().setPermissions(['assets:resource:read'])
     const summary: AssetsScopeSummary = { has_read_grant: true, families: ['instance', 'network'], can_create_account: false }
     const scopeGet = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(summary)

@@ -198,6 +198,31 @@ describe('network section landing', () => {
     expect(path(router)).toBe(NETWORK)
   })
 
+  it('revocation, sign-out and re-entry: neither a scope nor a list request without access', async () => {
+    const { router, auth, get, listCalls } = await open(NETWORK)
+    expect(path(router)).toBe(`${NETWORK}/vpcs`)
+    // The landing opens the type route; count from the settled page.
+    const scopeCalls = get.mock.calls.length
+    expect(listCalls()).toBe(1)
+    auth.setPermissions(['assets:account:read'])
+    await flushPromises()
+    expect(get).toHaveBeenCalledTimes(scopeCalls)
+    expect(listCalls()).toBe(1)
+    auth.setPermissions(['assets:resource:read', 'assets:account:read'])
+    await flushPromises()
+    expect(get).toHaveBeenCalledTimes(scopeCalls + 1)
+    expect(listCalls()).toBe(2)
+    auth.reset()
+    await flushPromises()
+    expect(get).toHaveBeenCalledTimes(scopeCalls + 1)
+    expect(listCalls()).toBe(2)
+    auth.setUser({ id: 1, username: 'reader' } as MeUser)
+    auth.setPermissions(['assets:resource:read', 'assets:account:read'])
+    await flushPromises()
+    expect(get).toHaveBeenCalledTimes(scopeCalls + 2)
+    expect(listCalls()).toBe(3)
+  })
+
   it('applies nothing after unmount while pending', async () => {
     const first = pending<AssetsScopeSummary>()
     const { wrapper, replace, listCalls } = await open(NETWORK, { get: vi.fn().mockReturnValueOnce(first.promise) })

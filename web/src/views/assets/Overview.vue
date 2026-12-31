@@ -206,9 +206,9 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const api = inject<AssetsOverviewApi>('assetsOverviewApi')!
-const { scope, status } = provideAssetsScopeState()
-
 const canRead = computed(() => auth.permissions.includes(RESOURCE))
+const { scope, status } = provideAssetsScopeState(() => canRead.value)
+
 // The sync card and the Run links need both codes; the server applies the
 // same gate, and the client hides them at once when a code is revoked.
 const canReadSync = computed(() => canRead.value && auth.permissions.includes(SYNC))
@@ -276,7 +276,8 @@ watch([identity, scope, provider, canRead], (next, prev) => {
   if (!canRead.value) return
   // A provider change re-reads the scope too, so a data-policy change
   // without an RBAC change is picked up; the overview follows the summary.
-  if (prev && next[2] !== prev[2]) {
+  // The initial delivery (an empty previous array) is not a transition.
+  if (prev && prev.length > 0 && next[2] !== prev[2]) {
     status.refresh()
     return
   }

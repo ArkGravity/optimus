@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { permissionDirective } from '@/directives/permission'
 import { useAuthStore } from '@/stores/auth'
 import type { AssetsScopeSummary } from '@/types/assets'
+import type { MeUser } from '@/types/api'
 import SyncCenter from '../SyncCenter.vue'
 import SyncRunsList from '../sync-runs/List.vue'
 import SyncRoundsList from '../sync-rounds/List.vue'
@@ -16,6 +17,7 @@ const fullScope: AssetsScopeSummary = { has_read_grant: true, families: ['databa
 async function setup(permissions: string[], summary: AssetsScopeSummary, path = '/assets/sync') {
   const pinia = createPinia()
   setActivePinia(pinia)
+  useAuthStore().setUser({ id: 1, username: 'reader' } as MeUser)
   useAuthStore().setPermissions(permissions)
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/assets/sync', component: SyncCenter },
@@ -62,6 +64,23 @@ describe('sync center', () => {
   ])('offers the data policy link only with both policy codes (%s)', async (codes, visible) => {
     const { wrapper } = await setup(['assets:account:read', ...codes], noScope, '/assets/sync/accounts')
     expect(wrapper.find('[data-testid="configure-data-policies"]').exists()).toBe(visible)
+    wrapper.unmount()
+  })
+
+  it('keeps account-only access to the scope; sign-out sends nothing; re-entry loads once', async () => {
+    const { wrapper, scopeApi } = await setup(['assets:account:read'], noScope)
+    expect(scopeApi.get).toHaveBeenCalledTimes(1)
+    const auth = useAuthStore()
+    auth.setPermissions(['assets:sync:read'])
+    await flushPromises()
+    expect(scopeApi.get).toHaveBeenCalledTimes(1)
+    auth.reset()
+    await flushPromises()
+    expect(scopeApi.get).toHaveBeenCalledTimes(1)
+    auth.setUser({ id: 1, username: 'reader' } as MeUser)
+    auth.setPermissions(['assets:account:read'])
+    await flushPromises()
+    expect(scopeApi.get).toHaveBeenCalledTimes(2)
     wrapper.unmount()
   })
 

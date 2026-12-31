@@ -37,7 +37,8 @@ const auth = useAuthStore()
 // The section navigation lives in the app header (useSectionNav).
 const { active } = useSections(sectionGroups.inventory)
 
-const { scope } = provideAssetsScopeState()
+// The owner loads only for a signed-in resource reader.
+const { scope } = provideAssetsScopeState(() => auth.permissions.includes('assets:resource:read'))
 // Only a fetched summary without a read grant shows the notice; an unknown
 // scope (loading or failed) leaves the lists to report their own state.
 const noScope = computed(() => scope.value?.has_read_grant === false)

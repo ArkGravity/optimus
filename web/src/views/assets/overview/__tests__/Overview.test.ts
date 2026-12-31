@@ -87,6 +87,7 @@ function pageRouter(): Router {
     ...['instances', 'vpcs', 'subnets', 'firewalls', 'databases'].map(family => ({ path: `/assets/${family}/:id`, name: `assets.${family}.detail`, component: blank })),
     { path: '/assets/sync/runs', component: blank },
     { path: '/system/data-policies', component: blank },
+    { path: '/login', component: blank },
   ] })
 }
 
@@ -361,6 +362,13 @@ describe('Overview page', () => {
     expect(wrapper.get('[data-testid="kpi-accounts"]').text()).toContain('2')
   })
 
+  it('a provider deep link loads the scope once and the overview once', async () => {
+    const { scope, get } = await open({ href: '/assets/overview?provider=gcp' })
+    expect(scope).toHaveBeenCalledTimes(1)
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(get).toHaveBeenCalledWith({ provider: 'gcp' })
+  })
+
   it('provider change: a late old response is dropped', async () => {
     const first = pending<AssetsOverview>()
     const second = pending<AssetsOverview>()
@@ -385,6 +393,52 @@ describe('Overview page', () => {
     await flushPromises()
     expect(tiles(wrapper)).toBe(false)
     expect(get).toHaveBeenCalledTimes(1)
+  })
+
+  it('revoking resource read sends neither a scope nor an overview request; restoring loads once', async () => {
+    const { wrapper, auth, scope, get } = await open({ codes: BOTH })
+    expect(scope).toHaveBeenCalledTimes(1)
+    expect(get).toHaveBeenCalledTimes(1)
+    auth.setPermissions([SYNC])
+    await flushPromises()
+    expect(scope).toHaveBeenCalledTimes(1)
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="overview-scope-pending"]').exists()).toBe(false)
+    auth.setPermissions(BOTH)
+    await flushPromises()
+    expect(scope).toHaveBeenCalledTimes(2)
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(tiles(wrapper)).toBe(true)
+  })
+
+  it('sign-out and navigation to Login send nothing; signing in again loads once', async () => {
+    const { wrapper, router, auth, scope, get } = await open({ codes: BOTH })
+    expect(scope).toHaveBeenCalledTimes(1)
+    auth.reset()
+    await router.push('/login')
+    await flushPromises()
+    expect(scope).toHaveBeenCalledTimes(1)
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(tiles(wrapper)).toBe(false)
+    await router.push('/assets/overview')
+    auth.setUser({ id: 1, username: 'reader' } as MeUser)
+    auth.setPermissions(BOTH)
+    await flushPromises()
+    expect(scope).toHaveBeenCalledTimes(2)
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(tiles(wrapper)).toBe(true)
+  })
+
+  it('a pending scope is dropped on sign-out without another request', async () => {
+    const first = pending<AssetsScopeSummary>()
+    const { wrapper, auth, scope, get } = await open({ scope: vi.fn().mockReturnValueOnce(first.promise) })
+    auth.reset()
+    await flushPromises()
+    first.resolve(scopeOf())
+    await flushPromises()
+    expect(scope).toHaveBeenCalledTimes(1)
+    expect(get).not.toHaveBeenCalled()
+    expect(tiles(wrapper)).toBe(false)
   })
 
   it('revoking sync read hides the card and the Run links', async () => {
