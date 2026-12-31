@@ -7,6 +7,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestCanonicalRefs is the guard for byte order, uniqueness and the
+// 128-character bound of stored references: the 00029 CHECKs enforce only
+// the array shape (TestMigration00029RelationRefs).
 func TestCanonicalRefs(t *testing.T) {
 	refs, ok := CanonicalRefs([]string{"sg-b", "sg-a", "sg-b"})
 	require.True(t, ok)

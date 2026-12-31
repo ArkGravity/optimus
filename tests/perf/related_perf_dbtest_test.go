@@ -22,7 +22,7 @@ import (
 )
 
 // Related model (spec §Performance budgets, PR 3 row 1; plan Task 9 Steps
-// 1–2): 20 AWS accounts × 5 regions with 50,000 live rows in each AWS
+// 1–2, plus F after the GIN indexes were dropped): 20 AWS accounts × 5 regions with 50,000 live rows in each AWS
 // family table. Row g belongs to account (g-1) % 20 and region
 // ((g-1) / 20) % 5, except the V and I rows below, which are placed in
 // A1/R1. Every reference stays inside its row's account and region.
@@ -241,6 +241,48 @@ ORDER BY name COLLATE "C", id LIMIT 20`, a1, r1, v).Scan(&ids).Error)
 	return o
 }
 
+// fOracle is the plain-SQL expectation of F's reverse groups (security
+// group 1, a V member) under a scope: totals and unknown candidates.
+type fOracle struct{ totals, unknown map[string]int64 }
+
+func (m *relModel) oracleF(t *testing.T, sc relScope) fOracle {
+	a1, r1, sg := m.accounts[0], regions[0], nidOf("sg-", 1)
+	instRule := "TRUE"
+	if sc.cond {
+		instRule = `region = '` + r1 + `' AND tags @> '{"env":"prod"}'`
+	}
+	where := "deleted_at IS NULL AND cloud_account_id = ? AND region = ?"
+	return fOracle{
+		totals: map[string]int64{
+			"R3.rev": m.count(t, "SELECT count(*) FROM aws_instances WHERE "+where+" AND ? = ANY(firewall_refs) AND "+instRule, a1, r1, sg),
+			"R7.rev": m.count(t, "SELECT count(*) FROM aws_databases WHERE "+where+" AND ? = ANY(firewall_refs)", a1, r1, sg),
+		},
+		unknown: map[string]int64{
+			"R3.rev": m.count(t, "SELECT count(*) FROM aws_instances WHERE "+where+" AND firewall_refs IS NULL AND "+instRule, a1, r1),
+			"R7.rev": m.count(t, "SELECT count(*) FROM aws_databases WHERE "+where+" AND firewall_refs IS NULL", a1, r1),
+		},
+	}
+}
+
+// assertF checks F's groups: R8 is V, the reverse groups equal the oracle
+// and are partial (NULL firewall_refs candidates exist in A1/R1).
+func assertF(t *testing.T, title string, resp *related.Response, o fOracle) {
+	require.Equal(t, []string{"R8", "R3.rev", "R7.rev"}, groupIDs(resp), title)
+	for _, g := range resp.Groups {
+		require.NotNil(t, g.Total, "%s %s total", title, g.Group)
+		if g.Group == "R8" {
+			require.Equal(t, query.RelatedStatusOK, g.Status)
+			require.Equal(t, []string{relKey("vpc", relV)}, itemKeys(g), "%s R8 is V", title)
+			continue
+		}
+		require.Positive(t, o.totals[g.Group], "%s %s oracle is populated", title, g.Group)
+		require.Equal(t, o.totals[g.Group], *g.Total, "%s %s total equals the oracle", title, g.Group)
+		require.Equal(t, o.unknown[g.Group], *g.UnknownCandidates, "%s %s unknown candidates equal the oracle", title, g.Group)
+		require.Equal(t, query.RelatedStatusPartial, g.Status, "%s %s is partial", title, g.Group)
+		require.Len(t, g.Items, int(min(*g.Total, 20)), "%s %s items", title, g.Group)
+	}
+}
+
 func groupIDs(resp *related.Response) []string {
 	out := make([]string, len(resp.Groups))
 	for i, g := range resp.Groups {
@@ -400,6 +442,7 @@ func TestRelatedPerf(t *testing.T) {
 	var results []relResult
 	for _, sc := range m.scopes() {
 		o := m.oracleV(t, sc)
+		fo := m.oracleF(t, sc)
 		if !sc.cond {
 			require.EqualValues(t, relVInstances, o.totals["R1.rev"], "unconditional readers see all of V's instances")
 		}
@@ -411,6 +454,7 @@ func TestRelatedPerf(t *testing.T) {
 		}{
 			{"I (instance, all groups)", "instance", iKey, func(r *related.Response) { assertI(t, sc.name+" I", r) }, 3},
 			{"V (VPC, 1,000 instances)", "vpc", vKey, func(r *related.Response) { assertV(t, sc.name+" V", r, o) }, 4},
+			{"F (SG 1 of V, reverse firewall groups without GIN)", "firewall", relKey("firewall", 1), func(r *related.Response) { assertF(t, sc.name+" F", r, fo) }, 3},
 		}
 		for _, c := range cases {
 			p50, p95, stmts := b.timed(sc.g, c.family, c.key, c.check)

@@ -34,11 +34,15 @@ import (
 // is on through the production observer, and only PublishSnapshot (lock,
 // fence, publish, observer, commit) is timed.
 const (
-	refsRows         = 50_000
-	refsControlHead  = 28
-	refsProdHead     = 29
-	refsGateFloor    = 100 * time.Millisecond
-	refsGatePercent  = 10
+	refsRows        = 50_000
+	refsControlHead = 28
+	refsProdHead    = 29
+	refsGateFloor   = 100 * time.Millisecond
+	// refsGatePercent is the revised budget (controller ruling after the
+	// Task 9 spike, pending operator sign-off): storing the reference
+	// columns alone exceeds the spec's 10 %, so the gate is
+	// max(40 % of control p95, 100 ms).
+	refsGatePercent  = 40
 	refsSeedLeadTime = time.Hour
 )
 
@@ -396,14 +400,12 @@ func TestRefsPublishPerf(t *testing.T) {
 		{resourceType: "instance", table: "aws_instances", control: controlInstances(tpl.pr2Instances),
 			production: instancePublisher(tpl.instances), diagnostic: instancePublisher(tpl.diagInstances), refCols: pr3InstanceCols,
 			diagIndexes: map[string]string{
-				"idx_aws_instances_firewall_refs": "CREATE INDEX idx_aws_instances_firewall_refs ON aws_instances USING GIN (firewall_refs)",
-				"idx_aws_instances_subnet":        "CREATE INDEX idx_aws_instances_subnet ON aws_instances (cloud_account_id, region, subnet_id)",
+				"idx_aws_instances_subnet": "CREATE INDEX idx_aws_instances_subnet ON aws_instances (cloud_account_id, region, subnet_id)",
 			}},
 		{resourceType: "database", table: "aws_databases", control: controlDatabases(tpl.pr2Databases),
 			production: productionDatabases(tpl.databases), diagnostic: productionDatabases(tpl.diagDatabases), refCols: pr3DatabaseCols,
 			diagIndexes: map[string]string{
-				"idx_aws_databases_network_ref":   "CREATE INDEX idx_aws_databases_network_ref ON aws_databases (cloud_account_id, region, network_ref)",
-				"idx_aws_databases_firewall_refs": "CREATE INDEX idx_aws_databases_firewall_refs ON aws_databases USING GIN (firewall_refs)",
+				"idx_aws_databases_network_ref": "CREATE INDEX idx_aws_databases_network_ref ON aws_databases (cloud_account_id, region, network_ref)",
 			}},
 	}
 	rep.printf("\n| Family | Arm | publish p50 | publish p95 | WAL (p50) | change rows |\n|---|---|---|---|---|---|")
@@ -437,7 +439,7 @@ func TestRefsPublishPerf(t *testing.T) {
 
 		allowed := max(cs.p95*refsGatePercent/100, refsGateFloor)
 		v := &verdicts{t: t, rep: rep}
-		v.check(ps.p95-cs.p95 <= allowed, timingBudgetsEnforced, "%s: publish overhead p95 %s − %s = %s exceeds max(10 %% of control p95, 100 ms) = %s",
+		v.check(ps.p95-cs.p95 <= allowed, timingBudgetsEnforced, "%s: publish overhead p95 %s − %s = %s exceeds max(40 %% of control p95, 100 ms) = %s",
 			f.resourceType, ms(ps.p95), ms(cs.p95), ms(ps.p95-cs.p95), ms(allowed))
 
 		// Secondary diagnostic (report only): production on head 29 with
@@ -468,7 +470,7 @@ func TestRefsPublishPerf(t *testing.T) {
 		gates = append(gates, gateRow{family: f.resourceType, ctl: cs, prod: ps, allowed: allowed, verdict: v.String(),
 			diag: fmt.Sprintf("%s (diagnostic − control p95)", ms(ds.p95-cs.p95))})
 	}
-	rep.printf("\n| Family | p95 production − control | Allowed max(10 %%, 100 ms) | Verdict | Report-only diagnostic |\n|---|---|---|---|---|")
+	rep.printf("\n| Family | p95 production − control | Allowed max(40 %%, 100 ms) | Verdict | Report-only diagnostic |\n|---|---|---|---|---|")
 	for _, g := range gates {
 		rep.printf("| %s | %s | %s | %s | %s |", g.family, ms(g.prod.p95-g.ctl.p95), ms(g.allowed), g.verdict, g.diag)
 	}

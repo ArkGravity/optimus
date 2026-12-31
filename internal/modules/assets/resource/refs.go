@@ -6,8 +6,9 @@ import (
 	"unicode/utf8"
 )
 
-// MaxRefLength is the longest stored reference element, in characters; the
-// 00029 CHECK constraints enforce the same bound.
+// MaxRefLength is the longest stored reference element, in characters.
+// CanonicalRefs is its only enforcement: the 00029 CHECK constraints bound
+// the array shape only.
 const MaxRefLength = 128
 
 // CanonicalRefs returns the sorted (byte order), de-duplicated, non-nil set;

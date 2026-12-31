@@ -64,8 +64,12 @@ var relationRefColumns = map[string][]string{
 
 var relationRefConstraints = []string{"ck_aws_instances_firewall_refs", "ck_aliyun_instances_firewall_refs", "ck_aws_databases_refs", "ck_aliyun_databases_refs"}
 
-var relationRefIndexes = []string{"idx_aws_instances_firewall_refs", "idx_aliyun_instances_firewall_refs", "idx_aws_instances_subnet",
-	"idx_aws_databases_network_ref", "idx_aws_databases_firewall_refs", "idx_aliyun_databases_network_ref", "idx_gcp_databases_network_ref"}
+var relationRefIndexes = []string{"idx_aws_instances_subnet", "idx_aws_databases_network_ref", "idx_aliyun_databases_network_ref", "idx_gcp_databases_network_ref"}
+
+// droppedRelationRefIndexes were in the spec's 00029 text; the Phase 2 PR 3
+// measurements removed them (reverse firewall reads use the account/region
+// key-tuple prefix).
+var droppedRelationRefIndexes = []string{"idx_aws_instances_firewall_refs", "idx_aliyun_instances_firewall_refs", "idx_aws_databases_firewall_refs"}
 
 // relationRefTables maps each 00029 table to its native-id column.
 var relationRefTables = map[string]string{
@@ -128,12 +132,17 @@ func TestMigration00029RelationRefs(t *testing.T) {
 		{"aws_instances", "firewall_refs"}, {"aliyun_instances", "firewall_refs"},
 		{"aws_databases", "subnet_refs"}, {"aws_databases", "firewall_refs"}, {"aliyun_databases", "subnet_refs"},
 	}
+	// The CHECKs bound the array shape only: one dimension from index 1 and
+	// no NULL element. Byte order, uniqueness and the 128-character bound
+	// are collector rules (resource.TestCanonicalRefs), so such rows are
+	// accepted here.
 	long := "ARRAY['" + strings.Repeat("x", 129) + "']"
 	for _, tc := range checked {
 		name := tc.table + "." + tc.column
-		require.NoError(t, insertRelationRefRow(database, accountID, tc.table, tc.column+"-empty", tc.column, "'{}'"), name)
-		require.NoError(t, insertRelationRefRow(database, accountID, tc.table, tc.column+"-sorted", tc.column, "'{a,b}'"), name)
-		for i, literal := range []string{"'{b,a}'", "'{a,a}'", "ARRAY[NULL]::text[]", long} {
+		for i, literal := range []string{"'{}'", "'{a,b}'", "'{b,a}'", "'{a,a}'", long} {
+			require.NoError(t, insertRelationRefRow(database, accountID, tc.table, fmt.Sprintf("%s-ok-%d", tc.column, i), tc.column, literal), name)
+		}
+		for i, literal := range []string{"ARRAY[NULL]::text[]", "ARRAY['a', NULL]::text[]", "'{{a,b},{c,d}}'::text[]", "'[0:1]={a,b}'::text[]"} {
 			err := insertRelationRefRow(database, accountID, tc.table, fmt.Sprintf("%s-bad-%d", tc.column, i), tc.column, literal)
 			requirePostgresCode(t, err, "23514")
 		}
@@ -142,6 +151,9 @@ func TestMigration00029RelationRefs(t *testing.T) {
 		var count int
 		require.NoError(t, database.QueryRow(`SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND indexname=$1`, index).Scan(&count))
 		require.Equal(t, 1, count, index)
+	}
+	for _, index := range droppedRelationRefIndexes {
+		require.False(t, regclassExists(t, database, index), index)
 	}
 
 	require.NoError(t, goose.DownTo(database, ".", 28))
