@@ -38,6 +38,11 @@ describe('relatedStatusText', () => {
     ['partial', { status: 'partial', total: 21 }, 'At least 21 (some rows not collected yet)', '至少 21 个（部分记录尚未采集）'],
     ['empty', { status: 'empty', total: 0 }, 'None', '无'],
     ['ok renders the items', { status: 'ok' }, undefined, undefined],
+    // The service-account branch needs the static supported capability.
+    ['R3.rev not collected by capability', { group: 'R3.rev', relation: 'R3', status: 'not_collected', capability: 'not_collected', total: null }, 'Not collected by Optimus', 'Optimus 未采集'],
+    // Any non-ok status without its own copy gets the generic text.
+    ['not applicable status on a supported capability', { status: 'not_applicable', capability: 'supported', total: null }, 'Status unavailable', '状态不可用'],
+    ['an unknown status', { status: 'future_status' as RelatedGroup['status'], total: null }, 'Status unavailable', '状态不可用'],
   ]
   it.each(cases)('%s', (_name, extra, en, zh) => {
     expect(relatedStatusText(group(extra), translator('en-US'))).toBe(en)

@@ -1001,7 +1001,12 @@
       "empty": "无",
       "more": "还有 {n} 个",
       "targets_service_accounts": "以服务账号为目标（未评估）",
-      "load_failed": "关联资源加载失败"
+      "load_failed": "关联资源加载失败",
+      "status_unavailable": "状态不可用",
+      "filter": {
+        "banner": "正在显示 {source} 的关联{group}",
+        "clear": "清除关联筛选"
+      }
     }
   },
   "form": {

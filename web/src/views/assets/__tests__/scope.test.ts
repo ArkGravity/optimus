@@ -244,7 +244,9 @@ const EmptyTable = defineComponent({
 describe('resource list empty states', () => {
   // The family list reads its route for the one-shot overview field.
   const listRouter = () => createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div/>' } }] })
+  // Lists send nothing without a signed-in user.
   function mountInstances(permissions: string[], runs: Array<{ status: string }> | Error) {
+    useAuthStore().setUser({ id: 1, username: 'reader' } as MeUser)
     useAuthStore().setPermissions(permissions)
     const listRuns = runs instanceof Error ? vi.fn().mockRejectedValue(runs) : vi.fn().mockResolvedValue({ items: runs, total: runs.length })
     const wrapper = mount(InstancesList, { global: {
@@ -282,6 +284,7 @@ describe('resource list empty states', () => {
   })
 
   it('keeps the current sync-failure hint when an older list request finishes late', async () => {
+    useAuthStore().setUser({ id: 1, username: 'reader' } as MeUser)
     useAuthStore().setPermissions(syncReaders)
     let releaseOld!: (v: { items: never[]; total: number }) => void
     const listInstances = vi.fn()

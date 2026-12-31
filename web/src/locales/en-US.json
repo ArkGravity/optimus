@@ -1001,7 +1001,12 @@
       "empty": "None",
       "more": "{n} more",
       "targets_service_accounts": "Targets service accounts (not evaluated)",
-      "load_failed": "Related resources could not be loaded"
+      "load_failed": "Related resources could not be loaded",
+      "status_unavailable": "Status unavailable",
+      "filter": {
+        "banner": "Showing {group} related to {source}",
+        "clear": "Clear relation"
+      }
     }
   },
   "form": {

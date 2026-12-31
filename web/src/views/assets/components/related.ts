@@ -33,12 +33,15 @@ export function relatedStatusText(g: RelatedGroup, t: Translate): string | undef
   if (g.status === 'out_of_scope') return t('assets.related.out_of_scope')
   // GCP firewalls that target service accounts are never evaluated; the
   // capability stays static (supported), so the group and status decide.
-  if (g.group === 'R3.rev' && g.status === 'not_collected') return t('assets.related.targets_service_accounts')
+  if (g.group === 'R3.rev' && g.status === 'not_collected' && g.capability === 'supported') return t('assets.related.targets_service_accounts')
   if (g.capability === 'not_collected') return t('assets.related.capability.not_collected')
   if (g.capability === 'not_applicable') return t('assets.related.capability.not_applicable')
   if (g.status === 'not_collected') return t('assets.related.not_collected_yet')
   if (g.status === 'partial') return t('assets.related.partial_at_least', { n: g.total ?? 0 })
   if (g.status === 'empty') return t('assets.related.empty')
+  // Any other non-ok status (one this client has no copy for) never passes
+  // for a complete list.
+  if (g.status !== 'ok') return t('assets.related.status_unavailable')
   return undefined
 }
 

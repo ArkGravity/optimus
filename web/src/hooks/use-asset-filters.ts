@@ -1,7 +1,8 @@
-import { computed, onScopeDispose, ref, toValue, watch, type MaybeRefOrGetter } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, toValue, watch, type MaybeRefOrGetter } from 'vue'
 import type { AssetsAccountApi } from '@/api/assets/account'
 import type { ResourceListParams } from '@/api/assets/resource'
 import type { AssetFamily, Provider, TagOp } from '@/types/assets'
+import type { RelationFilter } from '@/views/assets/components/relation-filter'
 import { usePageState } from './usePageState'
 
 export interface AssetFilterState extends Omit<ResourceListParams, 'page' | 'size'> {
@@ -25,6 +26,13 @@ export interface AssetFiltersOptions {
   // once, after the page state is restored and before the account watcher;
   // a value replaces the filters with { provider } and returns to page 1.
   seedProvider?: () => Provider | undefined
+  // A valid relation pair the view opened with. A fresh relation entry
+  // starts at page 1 without the restored filters (a seeded provider is
+  // kept). The pair is URL-only: never written to the page state.
+  relation?: RelationFilter
+  // Whether a user is signed in (from the auth store). Without one no
+  // account lookup is sent, whatever codes are left over.
+  signedIn?: () => boolean
   // The signed-in identity and permission set (from the auth store). Account
   // choices and account errors belong to it: a change clears them at once and
   // drops every pending page, and the choices load again once the store has
@@ -87,16 +95,37 @@ export function useAccountChoices(options: {
 }
 
 // Only controls are restored. Responses, options and request generations are ephemeral.
+// While a relation pair is active the live controls are not retained: the
+// page state keeps the list state from before the drill-down, so leaving
+// it by Back restores that state.
 export function useAssetFilters(options: AssetFiltersOptions) {
   const filters = ref<AssetFilterState>({ ...options.defaultFilters })
   const page = ref(1)
   const pageSize = ref(options.defaultPageSize ?? 20)
-  usePageState({ filters, page, pageSize }, 'asset-filters')
+  const relation = shallowRef<RelationFilter | undefined>(options.relation)
+  const retained = { filters: ref<AssetFilterState>({ ...filters.value }), page: ref(page.value), pageSize: ref(pageSize.value) }
+  usePageState(retained, 'asset-filters')
+  function restoreRetained() {
+    // Read first: assigning the filters resets the page, which is retained
+    // at once while no pair is active.
+    const saved = { filters: { ...retained.filters.value }, page: retained.page.value, pageSize: retained.pageSize.value }
+    filters.value = saved.filters
+    page.value = saved.page
+    pageSize.value = saved.pageSize
+  }
+  function retain() {
+    if (relation.value) return
+    retained.filters.value = { ...filters.value }
+    retained.page.value = page.value
+    retained.pageSize.value = pageSize.value
+  }
+  restoreRetained()
   const seeded = options.seedProvider?.()
-  if (seeded) {
-    filters.value = { provider: seeded }
+  if (seeded || relation.value) {
+    filters.value = seeded ? { provider: seeded } : {}
     page.value = 1
   }
+  retain()
   const canReadAccounts = computed(() => toValue(options.canReadAccounts))
   const accountOptions = ref<AccountChoice[]>([])
   const loadingAccounts = ref(false)
@@ -158,8 +187,28 @@ export function useAssetFilters(options: AssetFiltersOptions) {
 
   watch(filters, () => { page.value = 1; invalidateRequests() }, { deep: true, flush: 'sync' })
   watch([page, pageSize], invalidateRequests, { flush: 'sync' })
+  watch([filters, page, pageSize], retain, { deep: true, flush: 'sync' })
+
+  // enter applies a link entry: a fresh relation pair, a one-shot provider,
+  // or both. It starts at page 1 with only the seeded provider.
+  function enter(entry: { provider?: Provider; relation?: RelationFilter }) {
+    relation.value = entry.relation
+    filters.value = entry.provider ? { provider: entry.provider } : {}
+    page.value = 1
+    retain()
+  }
+  // leaveRelation drops the pair. restore brings back the list state from
+  // before the drill-down (Back); otherwise the current filters are kept at
+  // page 1 (Clear) and retained from now on.
+  function leaveRelation(restore: boolean) {
+    relation.value = undefined
+    if (restore) restoreRetained()
+    else page.value = 1
+    retain()
+  }
 
   const identity = options.identity ?? (() => undefined)
+  const signedIn = options.signedIn ?? (() => true)
   function clearAccounts() {
     accountGeneration += 1
     accountOptions.value = []
@@ -169,12 +218,12 @@ export function useAssetFilters(options: AssetFiltersOptions) {
   async function loadAccounts() {
     clearAccounts()
     const token = accountGeneration
-    if (!canReadAccounts.value || !options.accountApi) return
+    if (!signedIn() || !canReadAccounts.value || !options.accountApi) return
     loadingAccounts.value = true
     // Every continuation, later pages included, is bound to the identity and
     // generation captured here.
     const owner = identity()
-    const current = () => alive && canReadAccounts.value && token === accountGeneration && identity() === owner
+    const current = () => alive && signedIn() && canReadAccounts.value && token === accountGeneration && identity() === owner
     const provider = filters.value.provider
     try {
       const choices = await fetchAccountChoices(options.accountApi, provider, current)
@@ -201,7 +250,7 @@ export function useAssetFilters(options: AssetFiltersOptions) {
     accountOptions.value = []
     accountError.value = undefined
   })
-  return { family: options.family, filters, page, pageSize, canReadAccounts, accountOptions, loadingAccounts, accountError, loading, requestError, setFilters, resetFilters, loadAccounts, captureRequest, isCurrentRequest, invalidateRequests, runRequest }
+  return { family: options.family, filters, page, pageSize, relation, enter, leaveRelation, canReadAccounts, accountOptions, loadingAccounts, accountError, loading, requestError, setFilters, resetFilters, loadAccounts, captureRequest, isCurrentRequest, invalidateRequests, runRequest }
 }
 
 export type AssetFiltersController = ReturnType<typeof useAssetFilters>

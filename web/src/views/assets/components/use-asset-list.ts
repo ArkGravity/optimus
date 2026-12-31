@@ -4,13 +4,14 @@ import type { AssetsAccountApi } from '@/api/assets/account'
 import type { AssetsSyncApi } from '@/api/assets/sync'
 import { canOpenSection } from '@/utils/section-access'
 import { syncRunsSection } from '@/views/assets/sections'
-import type { ResourceListParams } from '@/api/assets/resource'
+import type { RelationListParams, ResourceListParams } from '@/api/assets/resource'
 import { useAssetFilters, type AssetFilterState, type AssetFiltersController } from '@/hooks/use-asset-filters'
 import { usePermission } from '@/hooks/usePermission'
 import { useI18n } from '@/hooks/useI18n'
 import { useAuthStore } from '@/stores/auth'
 import type { AssetFamily, DatabaseEndpoint, ListResponse, LocationType, NetworkInterface, Provider } from '@/types/assets'
 import { providerOptions } from '@/utils/cloud-provider'
+import { readRelationFilter, relatedToParam, relationParam, sameRelation, type RelationFilter } from './relation-filter'
 
 // One-shot URL field of an Overview link: the target family list applies it
 // once to its in-memory filters and removes it from the URL by replace.
@@ -32,16 +33,27 @@ export function withoutOverviewProvider(query: LocationQuery): LocationQuery | u
   return rest
 }
 
-// hasActiveFilters reports whether any list filter narrows the results.
-export function hasActiveFilters(filters: AssetFilterState): boolean {
-  return Object.values(filters).some(value => value !== undefined && value !== '' && value !== false)
+// hasActiveFilters reports whether any list filter, a relation pair
+// included, narrows the results.
+export function hasActiveFilters(filters: AssetFilterState, relation?: RelationFilter): boolean {
+  return !!relation || Object.values(filters).some(value => value !== undefined && value !== '' && value !== false)
+}
+
+// normalizeListEntry reads the link fields of a family list URL in one pass:
+// the one-shot overview provider and the relation pair. query is the URL to
+// replace with (overview field removed, pair normalized or dropped, every
+// other key kept), or undefined when the URL is already canonical.
+export function normalizeListEntry(query: LocationQuery, family: AssetFamily): { provider?: Provider; relation?: RelationFilter; query?: LocationQuery } {
+  const provider = readOverviewProvider(query)
+  const { filter, normalizedQuery } = readRelationFilter(query, family)
+  return { provider, relation: filter, query: withoutOverviewProvider(normalizedQuery ?? query) ?? normalizedQuery }
 }
 
 // resourceEmptyKey picks the empty-table text: filters that match nothing,
 // a known failure of the latest visible sync run, or a scope that holds no
 // assets of the family. Without evidence it never claims a sync state.
-export function resourceEmptyKey(filters: AssetFilterState, latestSyncFailed: boolean): string {
-  if (hasActiveFilters(filters)) return 'assets.empty.no_match'
+export function resourceEmptyKey(filters: AssetFilterState, latestSyncFailed: boolean, relation?: RelationFilter): string {
+  if (hasActiveFilters(filters, relation)) return 'assets.empty.no_match'
   return latestSyncFailed ? 'assets.empty.sync_failed' : 'assets.empty.none'
 }
 
@@ -114,26 +126,32 @@ export function useListData<T, R extends ListResponse<T> = ListResponse<T>>(cont
 }
 
 // Frozen list seam: family-specific pages supply supported extra filters and their typed fetcher.
-// The one-shot overview_provider field is applied before the account watcher
-// and the first load, then removed by replace; a same-path navigation that
-// adds it resets filters and page and loads once. Back and Forward never
-// carry it, so they never re-seed.
-export function useResourceList<T>(family: AssetFamily, fetcher: (params: AssetFilterState & ResourceListParams) => Promise<ListResponse<T>>, extraFields: Array<keyof AssetFilterState> = []) {
+// One normalization pass, before the account watcher and the first load,
+// handles the link fields: the one-shot overview_provider seeds the provider
+// filter, a valid relation pair is kept (a numeric AWS key normalized) and
+// an invalid or half pair is dropped; one replace applies the result. A
+// fresh relation entry starts at page 1 without retained filters. A
+// same-path navigation that adds the overview field or a new pair does the
+// same and loads once; one that leaves the pair (Back) restores the list
+// state from before the drill-down. Back and Forward never carry the
+// overview field, so they never re-seed.
+export function useResourceList<T>(family: AssetFamily, fetcher: (params: AssetFilterState & ResourceListParams & RelationListParams) => Promise<ListResponse<T>>, extraFields: Array<keyof AssetFilterState> = []) {
   const { has } = usePermission()
   const route = useRoute()
   const router = useRouter()
   const listPath = route.path
   const auth = useAuthStore()
   const identity = () => `${auth.user?.id ?? ''}|${auth.permissions.join('|')}`
-  const controller = useAssetFilters({ family, canReadAccounts: () => has('assets:account:read'), accountApi: inject<AssetsAccountApi>('assetsAccountApi'), seedProvider: () => readOverviewProvider(route.query), identity })
-  function consumeOverviewProvider() {
-    const query = withoutOverviewProvider(route.query)
-    if (query) void router.replace({ path: route.path, query, hash: route.hash })
+  const entry = normalizeListEntry(route.query, family)
+  const controller = useAssetFilters({ family, canReadAccounts: () => has('assets:account:read'), accountApi: inject<AssetsAccountApi>('assetsAccountApi'), seedProvider: () => entry.provider, relation: entry.relation, identity, signedIn: () => !!auth.user })
+  function replaceQuery(query: LocationQuery) {
+    void router.replace({ path: route.path, query, hash: route.hash })
   }
   const { t } = useI18n()
   const syncApi = inject<AssetsSyncApi | undefined>('assetsSyncApi', undefined)
   const latestSyncFailed = ref(false)
   let syncGeneration = 0
+  const activeFilters = () => hasActiveFilters(controller.filters.value, controller.relation.value)
   // Evidence for the empty state: the latest sync run the caller may see,
   // asked only for an unfiltered empty list by readers of the sync runs
   // section. A failed lookup leaves the sync state unknown.
@@ -142,7 +160,7 @@ export function useResourceList<T>(family: AssetFamily, fetcher: (params: AssetF
     const token = ++syncGeneration
     const owner = identity()
     latestSyncFailed.value = false
-    if (!loaded || count > 0 || hasActiveFilters(controller.filters.value)) return
+    if (!loaded || count > 0 || activeFilters() || !auth.user) return
     if (!syncApi || !canOpenSection(syncRunsSection, has)) return
     try {
       const runs = await syncApi.listRuns({ page: 1, size: 1 })
@@ -153,33 +171,52 @@ export function useResourceList<T>(family: AssetFamily, fetcher: (params: AssetF
   // pending probe at once; the next load decides again.
   watch(identity, () => { syncGeneration += 1; latestSyncFailed.value = false }, { flush: 'sync' })
   const data = useListData<T>(controller, () => {
-    const params: AssetFilterState & ResourceListParams = { page: controller.page.value, size: controller.pageSize.value }
+    const params: AssetFilterState & ResourceListParams & RelationListParams = { page: controller.page.value, size: controller.pageSize.value }
+    const relation = controller.relation.value
     // Every family list accepts the tag trio, standalone subnets included; only
     // the nested subnet list refuses it.
     for (const key of ['provider', 'account_id', 'project_id', 'region', 'zone', 'q', 'include_deleted', 'tag_key', 'tag_op', 'tag_value', ...extraFields] as Array<keyof AssetFilterState>) {
+      // A drill-down reads live rows only: include_deleted is never sent with the pair.
+      if (relation && key === 'include_deleted') continue
       const value = controller.filters.value[key]
       if (value !== undefined && value !== '') Object.assign(params, { [key]: value })
     }
+    if (relation) Object.assign(params, { [relatedToParam]: relation.related_to, [relationParam]: relation.relation })
     return fetcher(params)
-  }, (loaded, count) => { void checkLatestSync(loaded, count) }, () => !tagFilterIncomplete(controller.filters.value))
+  // Ready: codes left over without a signed-in user never allow a request.
+  }, (loaded, count) => { void checkLatestSync(loaded, count) }, () => !!auth.user && !tagFilterIncomplete(controller.filters.value))
   // Only this list's own path: while leaving, the next route is not ours.
-  watch(() => route.query[overviewProviderParam], value => {
-    if (value === undefined || route.path !== listPath) return
-    const provider = readOverviewProvider(route.query)
-    if (provider) {
-      controller.filters.value = { provider }
-      controller.page.value = 1
+  // The replace below re-runs this watcher with a canonical URL, which then
+  // changes nothing.
+  watch(() => [route.query[overviewProviderParam], route.query[relatedToParam], route.query[relationParam]], () => {
+    if (route.path !== listPath) return
+    const next = normalizeListEntry(route.query, family)
+    const current = controller.relation.value
+    if (next.provider || (next.relation && !sameRelation(next.relation, current))) {
+      controller.enter({ provider: next.provider, relation: next.relation })
+      void data.reload()
+    } else if (!next.relation && current) {
+      controller.leaveRelation(true)
       void data.reload()
     }
-    consumeOverviewProvider()
+    if (next.query) replaceQuery(next.query)
   })
-  consumeOverviewProvider()
+  if (entry.query) replaceQuery(entry.query)
+  // clearRelation removes the pair by replace, so Back afterwards goes to the
+  // page before the drill-down; later filters are kept and page 1 loads once.
+  function clearRelation() {
+    if (!controller.relation.value) return
+    controller.leaveRelation(false)
+    const { [relatedToParam]: _relatedTo, [relationParam]: _relation, ...query } = route.query
+    replaceQuery(query)
+    void data.reload()
+  }
   const emptyText = computed(() => {
     if (data.errorMessage.value) return data.errorMessage.value
     if (tagFilterIncomplete(controller.filters.value)) return t(controller.filters.value.tag_key?.trim() ? 'assets.tags.op.value_required' : 'assets.tags.op.key_required')
-    return t(resourceEmptyKey(controller.filters.value, latestSyncFailed.value))
+    return t(resourceEmptyKey(controller.filters.value, latestSyncFailed.value, controller.relation.value))
   })
-  return { controller, ...data, emptyText }
+  return { controller, ...data, emptyText, relation: computed(() => controller.relation.value), clearRelation }
 }
 export function locationLabel(record: { location_type: LocationType; location: string }, t: (key: string) => string) {
   const type = t(`assets.filters.location.${record.location_type}`)

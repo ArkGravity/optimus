@@ -27,7 +27,8 @@
           @change="setText('q', $event)"
         />
       </span>
-      <a-checkbox :checked="Boolean(controller.filters.value.include_deleted)" @change="setDeleted">
+      <!-- A relation drill-down lists live rows only. -->
+      <a-checkbox :checked="Boolean(controller.filters.value.include_deleted) && !controller.relation.value" :disabled="!!controller.relation.value" @change="setDeleted">
         {{ t('assets.resource.common.include_deleted') }}
       </a-checkbox>
       <button
