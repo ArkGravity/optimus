@@ -166,6 +166,7 @@
     },
     "assets_group": "Assets",
     "assets": {
+      "overview": "Overview",
       "inventory": "Inventory",
       "sync_center": "Sync Center",
       "sync_rounds": "Sync Rounds",
@@ -936,6 +937,43 @@
     },
     "sync_runs": {
       "focused": "Linked run"
+    },
+    "overview": {
+      "accounts_in_scope": "Accounts in your data scope",
+      "whole_account_none": "No account is in your whole-account scope",
+      "outside_scope": "Outside your data scope",
+      "provider_not_collected": "Not collected for {provider} yet",
+      "kpi": {
+        "visible_assets": "Visible assets",
+        "rounds_complete": "Rounds complete",
+        "changes_24h": "Changes in 24 h",
+        "tag_unknown": "Rows without tag evidence"
+      },
+      "by_family": "Assets by family and provider",
+      "by_region": "Assets by region",
+      "region_other": "Other",
+      "region_global": "Global",
+      "provider_all": "All providers",
+      "error": "Could not load the overview.",
+      "sync": {
+        "title": "Sync health",
+        "denominator": "{n} account you read whole | {n} accounts you read whole"
+      },
+      "recent": {
+        "title": "Recent changes",
+        "all": "All changes",
+        "empty": "No changes in the last 24 hours"
+      },
+      "tag_gaps": {
+        "title": "Tag gaps",
+        "live": "Live",
+        "unknown": "No tag evidence",
+        "untagged": "Untagged",
+        "capability": {
+          "not_collected": "Tags not collected",
+          "not_applicable": "Tags not applicable"
+        }
+      }
     }
   },
   "form": {

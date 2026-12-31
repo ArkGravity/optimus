@@ -166,6 +166,7 @@
     },
     "assets_group": "资产管理",
     "assets": {
+      "overview": "概览",
       "inventory": "资产清单",
       "sync_center": "同步中心",
       "sync_rounds": "同步轮次",
@@ -936,6 +937,43 @@
     },
     "sync_runs": {
       "focused": "关联的运行记录"
+    },
+    "overview": {
+      "accounts_in_scope": "数据范围内的账号",
+      "whole_account_none": "没有账号在您的整账号范围内",
+      "outside_scope": "不在您的数据范围内",
+      "provider_not_collected": "尚未采集 {provider}",
+      "kpi": {
+        "visible_assets": "可见资产",
+        "rounds_complete": "已完成轮次",
+        "changes_24h": "24 小时内的变更",
+        "tag_unknown": "无标签证据的行"
+      },
+      "by_family": "按资源类型与云厂商统计",
+      "by_region": "按地域统计",
+      "region_other": "其他",
+      "region_global": "全局",
+      "provider_all": "全部云厂商",
+      "error": "无法加载概览。",
+      "sync": {
+        "title": "同步健康",
+        "denominator": "您可完整读取的 {n} 个账号"
+      },
+      "recent": {
+        "title": "最近变更",
+        "all": "全部变更",
+        "empty": "最近 24 小时内没有变更"
+      },
+      "tag_gaps": {
+        "title": "标签缺口",
+        "live": "在用",
+        "unknown": "无标签证据",
+        "untagged": "无标签",
+        "capability": {
+          "not_collected": "未采集标签",
+          "not_applicable": "不适用标签"
+        }
+      }
     }
   },
   "form": {

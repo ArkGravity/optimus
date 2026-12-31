@@ -42,6 +42,7 @@ import { makeAssetsResourceApi } from '@/api/assets/resource'
 import { makeAssetsHistoryApi } from '@/api/assets/history'
 import { makeAssetsSyncApi } from '@/api/assets/sync'
 import { makeAssetsSearchApi } from '@/api/assets/search'
+import { makeAssetsOverviewApi } from '@/api/assets/overview'
 import { makeDockerHostApi } from '@/api/docker/host'
 import { makeDockerImageApi } from '@/api/docker/image'
 import { makeDockerContainerApi } from '@/api/docker/container'
@@ -107,6 +108,7 @@ app.provide('assetsHistoryApi', makeAssetsHistoryApi(client))
 app.provide('assetsSyncApi', makeAssetsSyncApi(client))
 app.provide('assetsScopeApi', makeAssetsScopeApi(client))
 app.provide('assetsSearchApi', makeAssetsSearchApi(client))
+app.provide('assetsOverviewApi', makeAssetsOverviewApi(client))
 app.provide('dockerHostApi', makeDockerHostApi(client))
 app.provide('dockerImageApi', makeDockerImageApi(client))
 app.provide('dockerContainerApi', makeDockerContainerApi(client))

@@ -288,6 +288,7 @@ func ensureInitialMenus(ctx context.Context, tx *gorm.DB) error {
 		// The parent carries no code: account-only users still reach the Sync
 		// Center. The web client gates each workspace by its sections.
 		{Code: "assets", Name: "menu.assets_group", Path: "/assets", Component: "", Icon: "cloud-server", ChildSortStart: 1, Children: []spec{
+			{Code: "assets.overview", Name: "menu.assets.overview", Path: "/assets/overview", Component: "assets/Overview", PermissionCode: sp("assets:resource:read")},
 			{Code: "assets.inventory", Name: "menu.assets.inventory", Path: "/assets/inventory", Component: "assets/Inventory", PermissionCode: sp("assets:resource:read")},
 			{Code: "assets.sync", Name: "menu.assets.sync_center", Path: "/assets/sync", Component: "assets/SyncCenter"},
 		}},
@@ -367,10 +368,57 @@ func ensureInitialMenus(ctx context.Context, tx *gorm.DB) error {
 		}
 		return nil
 	}
+	// The generic upsert would adopt any live row with the reserved code.
+	if err := preflightReservedMenu(ctx, tx, "assets.overview", "assets", "/assets/overview", "assets/Overview"); err != nil {
+		return err
+	}
 	if err := insert(nil, tree, 0); err != nil {
 		return err
 	}
 	return retireAssetsFamilyMenus(ctx, tx)
+}
+
+// preflightReservedMenu accepts an existing row with a reserved code only
+// when it is identifiably the built-in one: live, under parentCode, with the
+// built-in path and component and no live children. Any other row, live or
+// soft-deleted, fails the enclosing seed transaction so an operator
+// reconciles it; an absent row is created by the seed.
+func preflightReservedMenu(ctx context.Context, tx *gorm.DB, code, parentCode, path, component string) error {
+	var rows []models.Menu
+	if err := tx.WithContext(ctx).Unscoped().Where("code = ?", code).Find(&rows).Error; err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	// "assets.overview" reads "assets overview menu collision: ...".
+	collision := errors.New(strings.ReplaceAll(code, ".", " ") + " menu collision: reconcile reserved menu codes before seeding")
+	if len(rows) != 1 {
+		return collision
+	}
+	row := rows[0]
+	if row.DeletedAt.Valid || row.Path != path || row.Component != component || row.ParentID == nil {
+		return collision
+	}
+	var parent models.Menu
+	err := tx.WithContext(ctx).Where("code = ?", parentCode).First(&parent).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return collision
+	}
+	if err != nil {
+		return err
+	}
+	if *row.ParentID != parent.ID {
+		return collision
+	}
+	var children int64
+	if err := tx.WithContext(ctx).Model(&models.Menu{}).Where("parent_id = ?", row.ID).Count(&children).Error; err != nil {
+		return err
+	}
+	if children != 0 {
+		return collision
+	}
+	return nil
 }
 
 func renameMenuCode(ctx context.Context, tx *gorm.DB, from, to, collision string) error {
