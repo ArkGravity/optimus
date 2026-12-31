@@ -356,12 +356,13 @@ describe('resource detail outside the scope', () => {
     const getInstance = vi.fn()
       .mockResolvedValueOnce(instance)
       .mockRejectedValueOnce(new BizError(40401, 'resource not found', 'common.not_found'))
+    useAuthStore().setUser({ id: 1 } as never)
     useAuthStore().setPermissions(['assets:resource:read'])
     const wrapper = mount(AssetDetail, {
       props: { family: 'instance', assetKey: 'gcp:instance:42' },
       global: {
         plugins: [createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div />' } }] })],
-        provide: { assetsResourceApi: { getInstance } },
+        provide: { assetsResourceApi: { getInstance, getRelated: vi.fn().mockResolvedValue({ as_of: '2026-12-31T10:00:00.000000Z', asset_key: 'gcp:instance:42', groups: [] }) } },
         stubs: { 'a-card': { template: '<section><slot/></section>' }, 'a-spin': { template: '<div><slot/></div>' }, 'a-alert': { props: ['message'], template: '<p role="alert">{{ message }}</p>' }, 'a-button': { template: '<button><slot/></button>' }, PageHeader: { template: '<header><slot/></header>' }, DetailSections: { props: ['sections'], template: '<div class="sections">{{ sections.length }}</div>' }, 'a-tabs': { template: '<div><slot/></div>' }, 'a-tab-pane': { template: '<div><slot/></div>' } },
       },
     })

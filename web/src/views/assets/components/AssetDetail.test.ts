@@ -12,7 +12,7 @@ import { BizError } from '@/utils/http-error'
 import { createI18n } from 'vue-i18n'
 import enUS from '@/locales/en-US.json'
 import zhCN from '@/locales/zh-CN.json'
-import type { SubnetDetail, TimelineResponse } from '@/types/assets'
+import type { RelatedResponse, SubnetDetail, TimelineResponse } from '@/types/assets'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type * as VueRouterModule from 'vue-router'
 import { makeAssetsHistoryApi } from '@/api/assets/history'
@@ -42,11 +42,14 @@ const ATabs = { name: 'ATabs', props: ['activeKey'], emits: ['change'], template
 const stubs = { 'a-card': { template: '<section><slot/></section>' }, 'a-spin': { template: '<div><slot/></div>' }, 'a-alert': { props: ['message'], template: '<p role="alert">{{ message }}</p>' }, 'a-button': { template: '<button v-bind="$attrs"><slot/></button>' }, PageHeader: { props: ['title'], template: '<header>{{ title }}<slot/></header>' }, 'a-tabs': ATabs, 'a-tab-pane': { props: ['tab'], template: '<div><slot/></div>' }, 'a-table': { props: ['dataSource'], template: '<div data-testid="history-rows">{{ dataSource.length }}</div>' }, 'a-empty': { template: '<p />' } }
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (reason: Error) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 function setup(props: { family: 'instance' | 'vpc' | 'database' | 'firewall' | 'subnet'; assetKey: string | number; open?: boolean }, api: Partial<AssetsResourceApi> = {}) {
-  const resourceApi = { getInstance: vi.fn().mockResolvedValue(instance), getVPC: vi.fn().mockResolvedValue(vpc), getDatabase: vi.fn().mockResolvedValue(database), getFirewall: vi.fn().mockResolvedValue(firewall), getSubnet: vi.fn().mockResolvedValue(subnet), listSubnets: vi.fn().mockResolvedValue({ items: [], total: 0 }), ...api }
+  const resourceApi = { getInstance: vi.fn().mockResolvedValue(instance), getVPC: vi.fn().mockResolvedValue(vpc), getDatabase: vi.fn().mockResolvedValue(database), getFirewall: vi.fn().mockResolvedValue(firewall), getSubnet: vi.fn().mockResolvedValue(subnet), listSubnets: vi.fn().mockResolvedValue({ items: [], total: 0 }), getRelated: vi.fn().mockResolvedValue({ ...related(), groups: [] }), ...api }
   const state = { values: {}, scrollTop: 0, scrollLeft: 0 }
   const historyApi = { getTimeline: vi.fn().mockResolvedValue(timeline) }
   const wrapper = mount(AssetDetail, { props, global: { provide: { assetsResourceApi: resourceApi, assetsHistoryApi: historyApi, [pageStateKey as symbol]: state }, stubs } })
   return { wrapper, api: resourceApi, historyApi, state }
+}
+function related(key = 'gcp:instance:42', name = 'related-neighbour'): RelatedResponse {
+  return { as_of: '2026-12-31T10:00:00.000000Z', asset_key: key as RelatedResponse['asset_key'], groups: [{ relation: 'R1', group: 'R1', name: 'vpc', direction: 'forward', class: 'source_owned', target_family: 'vpc', capability: 'supported', status: 'ok', total: 1, unknown_candidates: 0, items: [{ visible: true, ref: 'vpc-1', asset_key: 'gcp:vpc:1', name }], drill_down: null }] }
 }
 const timeline: TimelineResponse = {
   as_of: '2026-12-30T10:00:00.000000Z', asset: { asset_key: 'aws:instance:1', name: 'web-1', deleted: false }, items: [], older_cursor: null, newer_cursor: null,
@@ -432,6 +435,78 @@ describe('history tab', () => {
     expect(get).toHaveBeenCalledOnce()
     expect(get).toHaveBeenCalledWith('/assets/instances/aws%3Ainstance%3A1/changes', { params: {} })
     expect(wrapper.find('[data-testid="history-facts"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
+describe('related card on details', () => {
+  const follows = (first: Element, second: Element) => (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+  it.each([
+    ['instance', 'gcp:instance:42', '[data-section]'],
+    ['firewall', 'gcp:firewall:42', '[data-rule]'],
+    ['vpc', 'gcp:vpc:42', '[data-testid="vpc-subnets"]'],
+  ] as const)('renders the %s card on the details tab below the facts', async (family, key, before) => {
+    const { wrapper, api } = setup({ family, assetKey: key }, { getRelated: vi.fn().mockResolvedValue(related(key)) })
+    await flushPromises()
+    expect(api.getRelated).toHaveBeenCalledOnce()
+    expect(api.getRelated).toHaveBeenCalledWith(family, key)
+    const card = wrapper.get('[data-testid="asset-related"]')
+    expect(card.text()).toContain('related-neighbour')
+    for (const node of wrapper.findAll(before)) expect(follows(node.element, card.element)).toBe(true)
+    wrapper.unmount()
+  })
+  it('renders no card and sends no related request for a deleted detail', async () => {
+    const { wrapper, api } = setup({ family: 'instance', assetKey: 'gcp:instance:42' }, { getInstance: vi.fn().mockResolvedValue({ ...instance, deleted: true }) })
+    await flushPromises()
+    expect(wrapper.text()).toContain('observed-resource')
+    expect(wrapper.find('[data-testid="asset-related"]').exists()).toBe(false)
+    expect(api.getRelated).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+  it('shows load_failed in the card without hiding the facts', async () => {
+    const { wrapper } = setup({ family: 'instance', assetKey: 'gcp:instance:42' }, { getRelated: vi.fn().mockRejectedValue(new BizError(50001, 'raw related failure')) })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="asset-related"] [role="alert"]').text()).toBe('assets.related.load_failed')
+    expect(wrapper.text()).toContain('observed-resource')
+    expect(wrapper.text()).not.toContain('raw related failure')
+    wrapper.unmount()
+  })
+  it('never shows the first user\'s pending detail or deleted flag after a same-codes swap', async () => {
+    const forA = deferred<InstanceSummary>()
+    const getInstance = vi.fn().mockReturnValueOnce(forA.promise).mockResolvedValueOnce({ ...instance, name: 'for-user-b' })
+    const { wrapper, api } = setup({ family: 'instance', assetKey: 'gcp:instance:42' }, { getInstance })
+    useAuthStore().setUser({ id: 2 } as never)
+    await flushPromises()
+    forA.resolve({ ...instance, name: 'for-user-a', deleted: true }); await flushPromises()
+    expect(getInstance).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('for-user-b')
+    expect(wrapper.text()).not.toContain('for-user-a')
+    expect(wrapper.find('[data-field="deleted"] dd').text()).toBe('assets.detail.no')
+    expect(api.getRelated).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+  it('clears the detail synchronously on a user swap', async () => {
+    const getInstance = vi.fn().mockResolvedValueOnce(instance).mockReturnValueOnce(deferred<InstanceSummary>().promise)
+    const { wrapper } = setup({ family: 'instance', assetKey: 'gcp:instance:42' }, { getInstance, getRelated: vi.fn().mockResolvedValue(related()) })
+    await flushPromises()
+    expect(wrapper.text()).toContain('related-neighbour')
+    useAuthStore().setUser({ id: 2 } as never)
+    await flushPromises()
+    expect(getInstance).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).not.toContain('observed-resource')
+    expect(wrapper.text()).not.toContain('related-neighbour')
+    wrapper.unmount()
+  })
+  it('sends no detail or related request on a signed-out mount', async () => {
+    useAuthStore().setUser(null)
+    const { wrapper, api } = setup({ family: 'instance', assetKey: 'gcp:instance:42' })
+    await flushPromises()
+    expect(api.getInstance).not.toHaveBeenCalled()
+    expect(api.getRelated).not.toHaveBeenCalled()
+    expect(wrapper.text()).not.toContain('observed-resource')
+    useAuthStore().setUser({ id: 3 } as never)
+    await flushPromises()
+    expect(api.getInstance).toHaveBeenCalledOnce()
+    expect(api.getRelated).toHaveBeenCalledOnce()
     wrapper.unmount()
   })
 })

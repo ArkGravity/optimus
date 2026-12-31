@@ -19,11 +19,15 @@
             </dd>
           </dl>
           <FirewallRules v-if="detail.family === 'firewall'" :firewall="detail.data" />
-          <VPCSubnets v-if="detail.family === 'vpc'" :key="detail.data.asset_key" :asset-key="detail.data.asset_key" />
+          <VPCSubnets v-if="detail.family === 'vpc'" :key="detail.data.asset_key" data-testid="vpc-subnets" :asset-key="detail.data.asset_key" />
+          <!-- Live sources only: a deleted detail shows no card and sends no
+               related request. Mounted only while the tab is active, like
+               the timeline. -->
+          <AssetRelated v-if="tab === 'details' && !detail.data.deleted" :key="`${detail.family}:${detail.data.asset_key}`" :family="detail.family" :asset-key="detail.data.asset_key" />
         </a-tab-pane>
         <a-tab-pane key="history" :tab="t('assets.detail.tabs.history')">
           <!-- Mounted only while active, so the timeline loads lazily. -->
-          <AssetHistory v-if="tab === 'history' && historyKey !== undefined" :family="timelineFamily[family]" :asset-key="historyKey" />
+          <AssetHistory v-if="tab === 'history' && historyKey !== undefined" :family="familySegment[family]" :asset-key="historyKey" />
         </a-tab-pane>
       </a-tabs>
     </a-spin>
@@ -37,39 +41,29 @@ import type { AssetsResourceApi } from '@/api/assets/resource'
 import PageHeader from '@/components/PageHeader.vue'
 import { useI18n } from '@/hooks/useI18n'
 import { usePermission } from '@/hooks/usePermission'
-import type { TimelineFamily } from '@/types/assets'
+import { useAuthStore } from '@/stores/auth'
 import { isBizError } from '@/utils/http-error'
 import AssetHistory from './AssetHistory.vue'
+import AssetRelated from './AssetRelated.vue'
 import DetailSections from './DetailSections.vue'
 import FirewallRules from './FirewallRules.vue'
 import VPCSubnets from './VPCSubnets.vue'
 import { detailReturnPath, searchFromState } from './detail-back'
 import { detailSections, parseDetailKey, type DetailFamily, type DetailRecord } from './detail-fields'
-
-const listPathByFamily: Record<DetailFamily, string> = {
-  instance: '/assets/inventory/compute',
-  vpc: '/assets/inventory/network/vpcs',
-  subnet: '/assets/inventory/network/subnets',
-  database: '/assets/inventory/databases',
-  firewall: '/assets/inventory/network/firewalls',
-}
-
-const timelineFamily: Record<DetailFamily, TimelineFamily> = {
-  instance: 'instances',
-  vpc: 'vpcs',
-  subnet: 'subnets',
-  database: 'databases',
-  firewall: 'firewalls',
-}
+import { familySegment } from './related'
+import { listPaths } from '../overview/model'
 
 const props = withDefaults(defineProps<{ family: DetailFamily; assetKey?: string | number; open?: boolean }>(), { open: true, assetKey: undefined })
 const { t } = useI18n()
 const router = useRouter()
 const { has } = usePermission()
 const canRead = computed(() => has('assets:resource:read'))
+const auth = useAuthStore()
+// The detail belongs to one user and permission set.
+const identity = computed(() => `${auth.user?.id ?? ''}|${auth.permissions.join('|')}`)
 const api = inject<AssetsResourceApi>('assetsResourceApi')!
 // Back returns to the search that opened this detail, else to the family list.
-function goBack() { void router.push(detailReturnPath(router.options?.history?.state) ?? listPathByFamily[props.family]) }
+function goBack() { void router.push(detailReturnPath(router.options?.history?.state) ?? listPaths[props.family]) }
 const route = useRoute()
 type DetailTab = 'details' | 'history'
 const tab = computed<DetailTab>(() => route.query.tab === 'history' ? 'history' : 'details')
@@ -91,12 +85,21 @@ const sections = computed(() => detail.value ? detailSections(detail.value) : []
 let generation = 0
 let alive = true
 
-async function load() {
-  const token = ++generation
+// Drops the detail (and with it the deleted flag), the error and every
+// pending continuation.
+function invalidate() {
+  generation += 1
   detail.value = undefined
   error.value = ''
   loading.value = false
-  if (!props.open) return
+}
+
+async function load() {
+  invalidate()
+  const token = generation
+  // Closed or signed out (codes left over after a null user included):
+  // nothing is shown and nothing is sent.
+  if (!alive || !props.open || !auth.user) return
   if (!canRead.value) { error.value = t('assets.detail.forbidden'); return }
   const key = parseDetailKey(props.assetKey, props.family)
   if (key === undefined) { error.value = t('assets.detail.invalid_key'); return }
@@ -119,7 +122,13 @@ async function load() {
     if (current()) loading.value = false
   }
 }
-watch([() => props.family, () => props.assetKey, () => props.open, canRead], () => { void load() }, { immediate: true, flush: 'sync' })
+const inputs = [() => props.family, () => props.assetKey, () => props.open, canRead, identity] as const
+// Synchronous: any change clears at once, before the reload.
+watch(inputs, invalidate, { flush: 'sync' })
+// Batched: one reload after the store has settled (sign-out and sign-in
+// write the user and the codes separately).
+watch(inputs, () => { void load() })
+void load()
 onBeforeUnmount(() => { alive = false; generation += 1; detail.value = undefined; error.value = ''; loading.value = false })
 </script>
 

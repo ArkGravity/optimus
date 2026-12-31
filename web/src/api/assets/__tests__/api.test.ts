@@ -227,4 +227,17 @@ describe('account sync history flag', () => {
     await api.listStandaloneSubnets({ q: '', region: undefined, tag_key: '', include_deleted: false, page: 1, size: 20 })
     expect(methods.get).toHaveBeenLastCalledWith('/assets/subnets', { params: { include_deleted: false, page: 1, size: 20 } })
   })
+
+  it('reads related groups on the plural family segment with no params', async () => {
+    const { methods, client } = makeClient()
+    methods.get.mockResolvedValue(envelope({ as_of: 'x', asset_key: 'aws:vpc:9', groups: [] }))
+    const api = makeAssetsResourceApi(client)
+    for (const [family, segment] of [['instance', 'instances'], ['vpc', 'vpcs'], ['subnet', 'subnets'], ['firewall', 'firewalls'], ['database', 'databases']] as const) {
+      await api.getRelated(family, `gcp:${family}:9007199254740993`)
+      expect(methods.get).toHaveBeenLastCalledWith(`/assets/${segment}/gcp%3A${family}%3A9007199254740993/related`)
+    }
+    await api.getRelated('vpc', 42)
+    expect(methods.get).toHaveBeenLastCalledWith('/assets/vpcs/42/related')
+    expect(methods.get.mock.calls.every(call => call.length === 1)).toBe(true)
+  })
 })

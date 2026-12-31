@@ -2,6 +2,8 @@
 import { defineComponent, h } from 'vue'
 import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { useAuthStore } from '@/stores/auth'
 
 import Detail from '../Detail.vue'
 import { vpc } from '../../components/__tests__/fixtures'
@@ -29,13 +31,13 @@ const stubs = {
 }
 
 describe('Assets VPC detail', () => {
-  beforeEach(() => { routeID = '12'; showError.mockClear() })
+  beforeEach(() => { routeID = '12'; showError.mockClear(); setActivePinia(createPinia()); useAuthStore().setUser({ id: 1 } as never) })
 
   it('loads the native VPC detail and scopes subnets to the returned server key', async () => {
     routeID = 'gcp:vpc:42'
     const api = {
       getVPC: vi.fn().mockResolvedValue({ asset_key: 'gcp:vpc:42', provider: 'gcp', project_id: 'host-project', location_type: 'global', location: '', zone: '', native_id: '9223372036854775807', native_status: '', cloud_account_id: 7, name: 'shared-network', tags: {}, tags_observed_at: null, tag_status: 'not_applicable', cidr_blocks: [], network_ref: 'projects/host-project/global/networks/shared-network', native_details: { auto_create_subnetworks: false, mtu: 0 }, is_default: null }),
-      listSubnets: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+      listSubnets: vi.fn().mockResolvedValue({ items: [], total: 0 }), getRelated: vi.fn().mockResolvedValue({ as_of: '2026-12-31T10:00:00.000000Z', asset_key: 'gcp:vpc:42', groups: [] }),
     }
     const wrapper = mount(Detail, { global: { provide: { assetsResourceApi: api }, stubs } })
     await vi.waitFor(() => expect(api.getVPC).toHaveBeenCalledWith('gcp:vpc:42', { include_deleted: true }))
@@ -47,7 +49,7 @@ describe('Assets VPC detail', () => {
   })
 
   it('preserves numeric AWS detail compatibility and paginates/filters using the returned canonical key', async () => {
-    const api = { getVPC: vi.fn().mockResolvedValue({ ...vpc, asset_key: 'aws:vpc:12', provider: 'aws' }), listSubnets: vi.fn().mockResolvedValue({ items: [], total: 0 }) }
+    const api = { getVPC: vi.fn().mockResolvedValue({ ...vpc, asset_key: 'aws:vpc:12', provider: 'aws' }), listSubnets: vi.fn().mockResolvedValue({ items: [], total: 0 }), getRelated: vi.fn().mockResolvedValue({ as_of: '2026-12-31T10:00:00.000000Z', asset_key: 'gcp:vpc:42', groups: [] }) }
     const wrapper = mount(Detail, { global: { provide: { assetsResourceApi: api }, stubs } })
     await vi.waitFor(() => expect(api.getVPC).toHaveBeenCalledWith(12, { include_deleted: true }))
     await vi.waitFor(() => expect(api.listSubnets).toHaveBeenCalledWith('aws:vpc:12', { page: 1, size: 20 }))
