@@ -25,6 +25,11 @@ const (
 	reapHeads   = 2
 )
 
+// openHead selects the open successful planned heads of pass 2 (alias r).
+// Its has-plan condition is the open-head index predicate of 00030, so the
+// index stays usable.
+var openHead = `r.resource_type = 'planning' AND r.status = 'success' AND ` + hasPlanSQL("r") + ` AND r.closed_at IS NULL`
+
 // reapBatchLocked is a test seam, nil in production: it runs inside a reaper
 // batch transaction after a non-empty batch is locked and before it is
 // updated.
@@ -90,7 +95,6 @@ ORDER BY r.id LIMIT ? FOR UPDATE OF r SKIP LOCKED`
 WHERE r.id IN ? AND r.status = 'running' AND (` + expired + `)`
 		updateArgs = interruptArgs()
 	case reapHeads:
-		const openHead = `r.resource_type = 'planning' AND r.status = 'success' AND r.planned_units IS NOT NULL AND r.closed_at IS NULL`
 		const settled = `NOT EXISTS (SELECT 1 FROM assets_sync_runs c WHERE c.parent_run_id = r.id AND c.status = 'running')`
 		selectSQL = `SELECT r.id FROM assets_sync_runs r
 WHERE ` + openHead + ` AND (` + expired + `) AND ` + settled + `

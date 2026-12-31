@@ -111,8 +111,9 @@ func lockRunTx(tx *gorm.DB, id uint64) (lockedRun, bool, error) {
 }
 
 // interruptSetSQL is the SET list of the interruption transition, shared by
-// interruptTx and the reaper; interruptArgs binds its placeholders.
-const interruptSetSQL = `status = 'failed', finished_at = clock_timestamp(), error_code = ?, error = ?,
+// interruptTx and the reaper; interruptArgs binds its placeholders. It is a
+// var because finalZeroSQL is built at init.
+var interruptSetSQL = `status = 'failed', finished_at = clock_timestamp(), error_code = ?, error = ?,
     closed_at = CASE WHEN resource_type = 'planning' THEN clock_timestamp() END,
     close_reason = CASE WHEN resource_type = 'planning' THEN 'expired' END,
     ` + finalZeroSQL

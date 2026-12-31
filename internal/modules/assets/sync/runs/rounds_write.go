@@ -75,10 +75,10 @@ func (r *Repo) CloseRound(ctx context.Context, headID uint64, stop StopEvent) (O
 		}
 		expired, args := r.expiredSQL("h", "clock_timestamp()")
 		var heads []lockedHead
-		err := tx.Raw(`SELECT h.resource_type, h.status, h.planned_units IS NOT NULL AS has_plan, h.closed_at IS NOT NULL AS closed,
+		err := tx.Raw(`SELECT h.resource_type, h.status, `+hasPlanSQL("h")+` AS has_plan, h.closed_at IS NOT NULL AS closed,
        (`+expired+`) AS expired,
        NOT EXISTS (
-         SELECT 1 FROM unnest(COALESCE(h.planned_units, '{}'::text[])) AS p(e)
+         SELECT 1 FROM unnest(COALESCE(`+effectivePlanSQL("h")+`, '{}'::text[])) AS p(e)
          WHERE NOT EXISTS (
            SELECT 1 FROM assets_sync_runs c
            WHERE c.parent_run_id = h.id AND c.status <> 'running'
@@ -112,7 +112,7 @@ FROM assets_sync_runs h WHERE h.id = ?`, append(args, headID)...).Scan(&heads).E
 		result := tx.Exec(`UPDATE assets_sync_runs h
 SET closed_at = clock_timestamp(), close_reason = ?, `+finalSetSQL+`
 `+from+`
-WHERE h.id = f.head_id AND h.id = ? AND h.resource_type = 'planning' AND h.status = 'success' AND h.planned_units IS NOT NULL AND h.closed_at IS NULL`,
+WHERE h.id = f.head_id AND h.id = ? AND h.resource_type = 'planning' AND h.status = 'success' AND `+hasPlanSQL("h")+` AND h.closed_at IS NULL`,
 			append(append([]any{reason}, fromArgs...), headID)...)
 		if result.Error != nil {
 			return result.Error

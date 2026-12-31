@@ -803,7 +803,7 @@ WHERE id IN ?`
 	rep.plan("reaper pass 1 select (500 eligible)", explain(t, gdb, `SELECT r.id FROM assets_sync_runs r
 WHERE r.status = 'running' AND (`+expired+`) ORDER BY r.id LIMIT 500 FOR UPDATE OF r SKIP LOCKED`, expiredArgs...))
 	pass2SQL := `SELECT r.id FROM assets_sync_runs r
-WHERE r.resource_type = 'planning' AND r.status = 'success' AND r.planned_units IS NOT NULL AND r.closed_at IS NULL AND (` + expired + `)
+WHERE r.resource_type = 'planning' AND r.status = 'success' AND (r.planned_units IS NOT NULL OR r.plan_id IS NOT NULL) AND r.closed_at IS NULL AND (` + expired + `)
   AND NOT EXISTS (SELECT 1 FROM assets_sync_runs c WHERE c.parent_run_id = r.id AND c.status = 'running')
 ORDER BY r.id LIMIT 500 FOR UPDATE OF r SKIP LOCKED`
 	rep.plan("reaper pass 2 select (500 eligible)", explain(t, gdb, pass2SQL, expiredArgs...))

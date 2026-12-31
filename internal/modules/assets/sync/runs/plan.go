@@ -50,3 +50,48 @@ func PlanHash(canonical []string) []byte {
 	}
 	return h.Sum(nil)
 }
+
+// The fragments below are the only place SQL names the plan columns and
+// the plan table (TestPlanColumnsOnlyThroughFragment). A head's effective
+// plan is its plan row's units, else its inline planned_units: heads
+// written before the plan writer (and the inline regression fixtures) keep
+// an inline plan, every other planned head references a plan row.
+
+// effectivePlanSQL renders the effective plan (text[] or NULL) of the head
+// with alias a: COALESCE((SELECT p.units FROM assets_sync_plans p WHERE p.id = a.plan_id), a.planned_units).
+// The correlated primary-key lookup fits every statement shape (unnest, ANY,
+// UPDATE … FROM) without changing its FROM clause; the inner alias p is
+// scoped to the lookup.
+func effectivePlanSQL(a string) string {
+	return "COALESCE((SELECT p.units FROM assets_sync_plans p WHERE p.id = " + a + ".plan_id), " + a + ".planned_units)"
+}
+
+// hasPlanSQL renders "(a.planned_units IS NOT NULL OR a.plan_id IS NOT NULL)";
+// a == "" renders unqualified columns (SET lists). The order matches the
+// open-head index predicate of 00030, so the index stays usable.
+func hasPlanSQL(a string) string {
+	if a != "" {
+		a += "."
+	}
+	return "(" + a + "planned_units IS NOT NULL OR " + a + "plan_id IS NOT NULL)"
+}
+
+// planColumnsSQL is the head column list a locking CTE must carry for the
+// fragments: "plan_id, planned_units".
+const planColumnsSQL = "plan_id, planned_units"
+
+// stalePlanSQL renders "COALESCE(a.plan_id IS NOT NULL AND a.<planCol> IS NULL, FALSE)":
+// the head references a plan row its statement's snapshot cannot see (the
+// row was inserted by the transaction that attached it, committed while
+// the statement waited on the head lock).
+func stalePlanSQL(a, planCol string) string {
+	return "COALESCE(" + a + ".plan_id IS NOT NULL AND " + a + "." + planCol + " IS NULL, FALSE)"
+}
+
+// inlinePlanSetSQL is the temporary inline plan SET of the writer; Task 5 removes it.
+const inlinePlanSetSQL = "planned_units = ?::text[]"
+
+// insertUnitAttempt is a test seam, nil in production: called after each
+// InsertUnit attempt that inserted no row, with the observed stale flag;
+// its result replaces the flag (tests force repeated stale results).
+var insertUnitAttempt func(attempt int, stale bool) bool

@@ -193,8 +193,8 @@ func (r *Repo) headWhere(q *sqlBuf, src roundsSource) {
 // unitsSQL renders the per-planned-identity unit states: one row per
 // planned identity of head h with its child, if any. With rel set the heads
 // come from rel (alias h); with rel empty, h is an outer (LATERAL) reference.
-// h must have id and the columns omittedWhen reads; the plan is read by id,
-// so a head relation need not carry planned_units. A missing child reads
+// h must have id and the columns omittedWhen reads; the effective plan is
+// read by id, so a head relation need not carry the plan columns. A missing child reads
 // 'omitted' when omittedWhen holds (the head is closed or treated as closed),
 // else 'pending'. where, when not empty, filters the rows (an outer-only
 // condition gates the whole subquery). Placeholders: the child interruption
@@ -213,8 +213,8 @@ func (r *Repo) unitsSQL(rel, omittedWhen string, at sqlAt, where string, whereAr
          WHEN ` + childInterrupted + ` THEN 'interrupted'
          WHEN c.status = 'running' THEN 'running'
          ELSE 'failed' END AS state
-  ` + from + `(SELECT hp.planned_units FROM assets_sync_runs hp WHERE hp.id = h.id) hp
-  CROSS JOIN LATERAL unnest(COALESCE(hp.planned_units, '{}'::text[])) WITH ORDINALITY AS p(e, ord)
+  ` + from + `(SELECT ` + effectivePlanSQL("hp") + ` AS units FROM assets_sync_runs hp WHERE hp.id = h.id) hp
+  CROSS JOIN LATERAL unnest(COALESCE(hp.units, '{}'::text[])) WITH ORDINALITY AS p(e, ord)
   LEFT JOIN assets_sync_runs c ON c.parent_run_id = h.id
     AND c.resource_type = split_part(p.e, '/', 1) AND c.location_type = split_part(p.e, '/', 2)
     AND c.location = split_part(p.e, '/', 3)`
@@ -263,13 +263,16 @@ const finalSetSQL = `final_planned = CASE WHEN f.unsettled = 0 THEN f.planned EN
 // finalZeroSQL is the SET list for closing a planning head that has no plan
 // (planning failed, interrupted or skipped): all counts are zero. It is a
 // no-op on unit runs and on a head that somehow carries a plan (left to the
-// live derivation).
-const finalZeroSQL = `final_planned = CASE WHEN resource_type = 'planning' AND planned_units IS NULL THEN 0 END,
-    final_succeeded = CASE WHEN resource_type = 'planning' AND planned_units IS NULL THEN 0 END,
-    final_empty = CASE WHEN resource_type = 'planning' AND planned_units IS NULL THEN 0 END,
-    final_failed = CASE WHEN resource_type = 'planning' AND planned_units IS NULL THEN 0 END,
-    final_interrupted = CASE WHEN resource_type = 'planning' AND planned_units IS NULL THEN 0 END,
-    final_omitted = CASE WHEN resource_type = 'planning' AND planned_units IS NULL THEN 0 END`
+// live derivation). Built once at init from the has-plan fragment.
+var finalZeroSQL = func() string {
+	cond := "resource_type = 'planning' AND NOT " + hasPlanSQL("")
+	cols := []string{"final_planned", "final_succeeded", "final_empty", "final_failed", "final_interrupted", "final_omitted"}
+	sets := make([]string, len(cols))
+	for i, c := range cols {
+		sets[i] = c + " = CASE WHEN " + cond + " THEN 0 END"
+	}
+	return strings.Join(sets, ",\n    ")
+}()
 
 // roundsDerive appends the one shared derivation over the relation named
 // rel (which must have the heads columns) as CTEs "resolved" and "derived":
@@ -577,7 +580,7 @@ FROM assets_sync_runs c
 JOIN assets_sync_runs h ON h.id = c.parent_run_id
 JOIN cloud_accounts a ON a.id = c.cloud_account_id
 WHERE c.parent_run_id = ? AND NOT EXISTS (
-  SELECT 1 FROM unnest(COALESCE(h.planned_units, '{}'::text[])) AS p(e)
+  SELECT 1 FROM unnest(COALESCE(`+effectivePlanSQL("h")+`, '{}'::text[])) AS p(e)
   WHERE c.resource_type = split_part(p.e, '/', 1) AND c.location_type = split_part(p.e, '/', 2)
     AND c.location = split_part(p.e, '/', 3))
 ORDER BY c.id`, append(stateArgs, id)...).Scan(&stray).Error
