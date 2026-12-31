@@ -19,13 +19,19 @@ func TestExpectRounds(t *testing.T) {
 		units                                          int
 		all, latest, partial, latestComplete           int64
 		sumComplete, sumPartial, sumRunning, sumFailed int64
+		// star is A* (the lowest account with a complete latest round) and
+		// starPartial its state=partial total, as measured in Task 1.
+		star        uint64
+		starPartial int64
 	}{
-		{"model20", model20, 20, 172_800, 20, 65_195, 10, 10, 4, 5, 1},
-		{"model25", model25, 25, 172_800, 20, 79_031, 9, 9, 5, 5, 1},
+		{"model20", model20, 20, 172_800, 20, 65_195, 10, 10, 4, 5, 1, 2, 3_259},
+		{"model25", model25, 25, 172_800, 20, 79_031, 9, 9, 5, 5, 1, 1, 3_951},
+		{"model25PlanID", model25PlanID, 25, 172_800, 20, 79_031, 9, 9, 5, 5, 1, 1, 3_951},
 	}
 	// Each model seeds its own shared fixture, keyed by layout and types.
 	require.Equal(t, "inline|instance,network,database,security_group", model20.key())
 	require.Equal(t, "inline|instance,network,database,security_group,network_edge", model25.key())
+	require.Equal(t, "plan_id|instance,network,database,security_group,network_edge", model25PlanID.key())
 	require.Equal(t, resourceTypes, model20.Types, "model25 must not alias resourceTypes")
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -47,12 +53,21 @@ func TestExpectRounds(t *testing.T) {
 
 			require.Len(t, exp.Accounts, 20)
 			states := map[string]int64{}
+			var partial int64
+			star := uint64(0)
 			for _, id := range ids {
 				a, ok := exp.Accounts[id]
 				require.True(t, ok, "account %d", id)
 				require.Equal(t, int64(8_640), a.Heads, "account %d", id)
 				states[a.LatestState]++
+				partial += a.Partial
+				if a.LatestState == "complete" && star == 0 {
+					star = id
+				}
 			}
+			require.Equal(t, exp.Partial, partial, "per-account partial totals sum to the whole")
+			require.Equal(t, c.star, star, "A*")
+			require.Equal(t, c.starPartial, exp.Accounts[star].Partial, "A* partial")
 			var sum int64
 			for _, n := range states {
 				sum += n

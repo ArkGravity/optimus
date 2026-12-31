@@ -4,6 +4,7 @@ package perf
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -170,17 +171,30 @@ func accountIDsOf(accounts []models.CloudAccount) []uint64 {
 // for failed planning), computed from the same child rule. Whether a head is
 // planned comes from its kind (stored as status <> 'failed'), never from
 // planned_units, so the counts do not depend on the plan's storage layout.
+//
+// Layout "inline" stores each planned head's plan in planned_units (valid at
+// every head from 00027 on). Layout "plan_id" (00030) first inserts one
+// assets_sync_plans row per distinct account plan (every account plans the
+// same units, so one row; hash via runs.PlanHash over the canonical plan),
+// then the planned heads reference it through plan_id.
 func insertRounds(t *testing.T, gdb *gorm.DB, m roundModel, accountIDs []uint64) {
 	require.NotEmpty(t, accountIDs)
-	require.Equal(t, "inline", m.Layout, "only the inline plan layout is seeded here")
 	units, stride := m.units(), m.stride()
+	planCol, planExpr, planArg := "planned_units", "?::text[]", any(pgArray(plannedElements(m)))
+	switch m.Layout {
+	case "inline":
+	case "plan_id":
+		planCol, planExpr, planArg = "plan_id", "?::bigint", insertPlan(t, gdb, plannedElements(m))
+	default:
+		t.Fatalf("unknown plan layout %q", m.Layout)
+	}
 	require.NoError(t, gdb.Exec(`
 INSERT INTO assets_sync_runs (id, cloud_account_id, provider, location_type, location, region, scope_revision, resource_type,
-  started_at, finished_at, status, error_code, error, trigger, expires_at, closed_at, close_reason, round_version, planned_units,
+  started_at, finished_at, status, error_code, error, trigger, expires_at, closed_at, close_reason, round_version, `+planCol+`,
   final_planned, final_succeeded, final_empty, final_failed, final_interrupted, final_omitted)
 SELECT x.id, x.cloud_account_id, x.provider, x.location_type, x.location, x.region, x.scope_revision, x.resource_type,
   x.started_at, x.finished_at, x.status, x.error_code, x.error, x.trigger, x.expires_at, x.closed_at, x.close_reason,
-  x.round_version, x.planned_units,
+  x.round_version, x.`+planCol+`,
   CASE WHEN x.closed_at IS NULL THEN NULL WHEN NOT x.planned THEN 0 ELSE ?::int END,
   CASE WHEN x.closed_at IS NULL THEN NULL WHEN NOT x.planned THEN 0 ELSE ?::int - fc.failed - fc.interrupted END,
   CASE WHEN x.closed_at IS NULL THEN NULL WHEN NOT x.planned THEN 0 ELSE fc.empty END,
@@ -199,7 +213,7 @@ SELECT (row_number() OVER (ORDER BY g DESC, a.id) - 1) * ?::bigint + 1 AS id, a.
   CASE k.kind WHEN 'run' THEN NULL WHEN 'fail' THEN s.t + interval '5 seconds' ELSE s.t + interval '3 minutes' END AS closed_at,
   CASE k.kind WHEN 'run' THEN NULL WHEN 'fail' THEN 'planning_failed' ELSE 'completed' END AS close_reason,
   1 AS round_version,
-  CASE WHEN k.kind = 'fail' THEN NULL ELSE ?::text[] END AS planned_units,
+  CASE WHEN k.kind = 'fail' THEN NULL ELSE `+planExpr+` END AS `+planCol+`,
   k.kind <> 'fail' AS planned
 FROM generate_series(?, 0, -1) g
 CROSS JOIN (SELECT * FROM cloud_accounts WHERE id = ANY(?::bigint[])) a
@@ -213,7 +227,7 @@ CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE (x.id + u) % 97 = 1) AS failed
                            count(*) FILTER (WHERE (x.id + u) % 97 <> 1 AND (x.id + u) % 89 = 3) AS interrupted,
                            count(*) FILTER (WHERE (x.id + u) % 97 <> 1 AND (x.id + u) % 89 <> 3 AND u % 5 = 1) AS empty
                     FROM generate_series(0, ?::int - 1) u) fc
-ORDER BY x.id`, units, units, stride, pgArray(plannedElements(m)), roundsPerAcct-1, "{"+joinIDs(accountIDs)+"}", units).Error)
+ORDER BY x.id`, units, units, stride, planArg, roundsPerAcct-1, "{"+joinIDs(accountIDs)+"}", units).Error)
 	// Statistics on the heads keep the child insert's plan stable.
 	require.NoError(t, gdb.Exec("ANALYZE assets_sync_runs").Error)
 	// Children of every planned head (stored status <> 'failed'): unit u is
@@ -250,10 +264,25 @@ ORDER BY h.id, u.u`, pgArray(regions), pgArray(m.Types), len(regions)).Error)
 // stored finals agree with the children, the population equals the Go
 // oracle, every planned head plans units distinct identities, every
 // completed planned head has units children, and failed planning stores no
-// plan. Planned-ness is the stored status (status <> 'failed').
+// plan. Planned-ness is the stored status (status <> 'failed'). Plans are read
+// in m's layout: planned_units, or the referenced assets_sync_plans row (the
+// plan_id layout also stores no inline plan and exactly one plan row).
 func selfCheckRounds(t *testing.T, gdb *gorm.DB, m roundModel, accountIDs []uint64) {
 	t.Helper()
 	units := m.units()
+	planOf, hasPlan := "h.planned_units", "h.planned_units IS NOT NULL"
+	if m.Layout == "plan_id" {
+		planOf = "(SELECT p.units FROM assets_sync_plans p WHERE p.id = h.plan_id)"
+		hasPlan = "(h.planned_units IS NOT NULL OR h.plan_id IS NOT NULL)"
+		var inline, plans, unplanned int64
+		require.NoError(t, gdb.Raw(`SELECT count(*) FROM assets_sync_runs WHERE planned_units IS NOT NULL`).Scan(&inline).Error)
+		require.Zero(t, inline, "plan_id layout stores no inline plan")
+		require.NoError(t, gdb.Raw(`SELECT count(*) FROM assets_sync_plans`).Scan(&plans).Error)
+		require.Equal(t, int64(1), plans, "one plan row per distinct account plan")
+		require.NoError(t, gdb.Raw(`SELECT count(*) FROM assets_sync_runs h
+WHERE h.resource_type = 'planning' AND h.parent_run_id IS NULL AND h.status <> 'failed' AND h.plan_id IS NULL`).Scan(&unplanned).Error)
+		require.Zero(t, unplanned, "every planned head references the plan row")
+	}
 	const heads = `h.resource_type = 'planning' AND h.parent_run_id IS NULL`
 	var mismatched int64
 	require.NoError(t, gdb.Raw(`SELECT count(*) FROM assets_sync_runs h
@@ -290,7 +319,7 @@ FROM assets_sync_runs h`).Scan(&got).Error)
 	require.NoError(t, gdb.Raw(`SELECT count(*) FROM assets_sync_runs h
 WHERE `+heads+` AND h.status <> 'failed'
   AND (SELECT count(DISTINCT split_part(e, '/', 1) || '/' || split_part(e, '/', 2) || '/' || split_part(e, '/', 3))
-       FROM unnest(h.planned_units) e) <> ?`, units).Scan(&badPlans).Error)
+       FROM unnest(`+planOf+`) e) <> ?`, units).Scan(&badPlans).Error)
 	require.Zero(t, badPlans, "planned heads without exactly %d distinct identities", units)
 
 	var shortRounds int64
@@ -302,8 +331,21 @@ WHERE `+heads+` AND h.status <> 'failed' AND h.closed_at IS NOT NULL AND COALESC
 
 	var failedWithPlan int64
 	require.NoError(t, gdb.Raw(`SELECT count(*) FROM assets_sync_runs h
-WHERE `+heads+` AND h.status = 'failed' AND h.planned_units IS NOT NULL`).Scan(&failedWithPlan).Error)
+WHERE `+heads+` AND h.status = 'failed' AND `+hasPlan+``).Scan(&failedWithPlan).Error)
 	require.Zero(t, failedWithPlan, "failed-planning heads store a plan")
+}
+
+// insertPlan stores units as one assets_sync_plans row (canonical order,
+// runs.PlanHash) and returns its ID. The hash is bound in a SELECT list:
+// GORM expands a []byte placeholder that directly follows "(".
+func insertPlan(t *testing.T, gdb *gorm.DB, units []string) int64 {
+	t.Helper()
+	canonical, err := runs.CanonicalPlan(units)
+	require.NoError(t, err)
+	var id int64
+	require.NoError(t, gdb.Raw(`INSERT INTO assets_sync_plans (plan_hash, units) SELECT ?::bytea, ?::text[] RETURNING id`,
+		runs.PlanHash(canonical), models.StringArray(canonical)).Row().Scan(&id))
+	return id
 }
 
 type relSizes struct {
@@ -334,6 +376,36 @@ func planStorage(t *testing.T, tx *gorm.DB) (bytes, heads int64) {
 	require.NoError(t, tx.Raw(`SELECT COALESCE(sum(pg_column_size(planned_units)), 0) AS bytes,
   count(*) FILTER (WHERE planned_units IS NOT NULL) AS heads FROM assets_sync_runs`).Scan(&r).Error)
 	return r.Bytes, r.Heads
+}
+
+// reportPlanStorage reports the plan_id layout's storage: the plan table
+// (heap, TOAST, indexes, units bytes), the plan_id index on the runs table,
+// and, beside them, the inline planned_units sum of the model25 fixture
+// (variant A of the same run) and that fixture's heap.
+func reportPlanStorage(t *testing.T, gdb *gorm.DB, rep *report, m roundModel, exp roundExpect, s relSizes) {
+	t.Helper()
+	var p struct {
+		Plans, Heads, Units, Total, Heap, Indexes, PlanIndex int64
+	}
+	require.NoError(t, gdb.Raw(`SELECT (SELECT count(*) FROM assets_sync_plans) AS plans,
+  (SELECT count(*) FROM assets_sync_runs WHERE plan_id IS NOT NULL) AS heads,
+  (SELECT COALESCE(sum(pg_column_size(units)), 0) FROM assets_sync_plans) AS units,
+  pg_total_relation_size('assets_sync_plans') AS total,
+  pg_relation_size('assets_sync_plans') AS heap,
+  pg_indexes_size('assets_sync_plans') AS indexes,
+  pg_relation_size('idx_assets_sync_runs_plan') AS plan_index`).Scan(&p).Error)
+	require.Equal(t, int64(1), p.Plans, "one plan row")
+	require.Equal(t, exp.PlannedHeads, p.Heads, "every planned head references the plan")
+	inlineDB, _ := roundsDB(t, model25)
+	inline := runSizes(t, inlineDB)
+	rep.printf("assets_sync_plans: %d plan (%d units), units bytes %d B, heap %d B, indexes %d B, total (heap + TOAST + indexes) %d B (%s)",
+		p.Plans, m.units(), p.Units, p.Heap, p.Indexes, p.Total, mib(p.Total))
+	rep.printf("heads referencing a plan: %d; idx_assets_sync_runs_plan %d B (%s), %.1f B per planned head",
+		p.Heads, p.PlanIndex, mib(p.PlanIndex), float64(p.PlanIndex)/float64(max(1, p.Heads)))
+	rep.printf("plan storage plan_id layout (plan table total + plan index) %d B (%s) vs inline model25 sum(pg_column_size(planned_units)) %d B (%s)",
+		p.Total+p.PlanIndex, mib(p.Total+p.PlanIndex), inline.Planned, mib(inline.Planned))
+	rep.printf("assets_sync_runs heap plan_id %d B (%s) vs inline model25 %d B (%s); indexes %d B vs %d B",
+		s.Heap, mib(s.Heap), inline.Heap, mib(inline.Heap), s.Indexes, inline.Indexes)
 }
 
 // captureLogger keeps the interpolated SQL of every statement.
@@ -374,7 +446,9 @@ func dataStatements(sqls []string) []string {
 // TestPerfRoundsStorage is the PR 4 rounds-storage decision: it measures
 // the inline plan storage of the 20-unit (1B reference) and 25-unit models,
 // and on model25 the plan-every-head probe (variant B) that decides between
-// planned_units and assets_sync_plans. It reports; it never fails on size.
+// planned_units and assets_sync_plans. model25PlanID is the decided layout:
+// its plan table and plan index beside the inline sum, and its rounds reads
+// (the gated arm). It never fails on size.
 func TestPerfRoundsStorage(t *testing.T) {
 	requirePerf(t)
 	t.Run("model20", func(t *testing.T) { roundsStorage(t, "model20", model20, false) })
@@ -382,6 +456,7 @@ func TestPerfRoundsStorage(t *testing.T) {
 		// roundsDB widens the run CHECK before seeding (network_edge units).
 		roundsStorage(t, "model25", model25, true)
 	})
+	t.Run("model25PlanID", func(t *testing.T) { roundsStorage(t, "model25-plan-id", model25PlanID, false) })
 }
 
 func roundsStorage(t *testing.T, name string, m roundModel, probeB bool) {
@@ -395,13 +470,20 @@ func roundsStorage(t *testing.T, name string, m roundModel, probeB bool) {
 	s := runSizes(t, gdb)
 	require.Equal(t, exp.Heads, s.Heads)
 	require.Equal(t, exp.Children, s.Children)
-	require.Equal(t, exp.PlannedHeads, s.PlannedHeads, "variant A: every planned head stores its plan, failed planning none")
-	rep.printf("## Rounds storage, %s (%d units per round, planned_units layout)\n", name, m.units())
-	rep.printf("rows %d (heads %d, children %d; planned heads %d, failed-planning heads %d)", s.Rows, s.Heads, s.Children, s.PlannedHeads, exp.FailedHeads)
+	layout := map[string]string{"inline": "planned_units layout", "plan_id": "plan_id layout"}[m.Layout]
+	rep.printf("## Rounds storage, %s (%d units per round, %s)\n", name, m.units(), layout)
+	rep.printf("rows %d (heads %d, children %d; planned heads %d, failed-planning heads %d)", s.Rows, s.Heads, s.Children, exp.PlannedHeads, exp.FailedHeads)
 	rep.printf("assets_sync_runs: heap %d B (%s), TOAST %d B (%s), indexes %d B (%s), total %d B (%s)",
 		s.Heap, mib(s.Heap), s.Toast, mib(s.Toast), s.Indexes, mib(s.Indexes), s.Heap+s.Toast+s.Indexes, mib(s.Heap+s.Toast+s.Indexes))
-	rep.printf("variant A (failed planning stores no plan): sum(pg_column_size(planned_units)) %d B (%s), %.1f%% of heap+TOAST, %.1f B per planned head (%d)",
-		s.Planned, mib(s.Planned), 100*float64(s.Planned)/float64(s.Heap+s.Toast), float64(s.Planned)/float64(max(1, s.PlannedHeads)), s.PlannedHeads)
+	switch m.Layout {
+	case "inline":
+		require.Equal(t, exp.PlannedHeads, s.PlannedHeads, "variant A: every planned head stores its plan, failed planning none")
+		rep.printf("variant A (failed planning stores no plan): sum(pg_column_size(planned_units)) %d B (%s), %.1f%% of heap+TOAST, %.1f B per planned head (%d)",
+			s.Planned, mib(s.Planned), 100*float64(s.Planned)/float64(s.Heap+s.Toast), float64(s.Planned)/float64(max(1, s.PlannedHeads)), s.PlannedHeads)
+	case "plan_id":
+		require.Zero(t, s.PlannedHeads, "plan_id layout: no inline plan")
+		reportPlanStorage(t, gdb, rep, m, exp, s)
+	}
 	var idx []struct {
 		Name string
 		Size int64
@@ -441,6 +523,10 @@ WHERE resource_type = 'planning' AND parent_run_id IS NULL AND planned_units IS 
 	backA, backHeads := planStorage(t, gdb)
 	require.Equal(t, aHeads, backHeads, "rollback restores variant A's planned heads")
 	require.Equal(t, a, backA, "rollback restores variant A's bytes")
+	// The rolled-back UPDATE left 3,261 dead tuples (and their TOAST); the
+	// fixture is reused by the later tests, so reclaim them and refresh the
+	// visibility map the index-only rounds reads rely on.
+	require.NoError(t, gdb.Exec("VACUUM ANALYZE assets_sync_runs").Error)
 
 	rep.printf("\n## Variant B (plan-only size probe, rolled back)\n")
 	rep.printf("variant B (every head stores the plan): sum(pg_column_size(planned_units)) %d B (%s), %.1f B per planned head (%d)",
@@ -531,9 +617,7 @@ func assertRoundsReads(t *testing.T, repo *runs.Repo, m roundModel, accounts []m
 					require.Equal(t, int64(1), total, label)
 					require.Equal(t, 1, n, label)
 				case 2:
-					// The per-account partial count is not part of the
-					// oracle; the read must still be populated.
-					require.Positive(t, total, label)
+					require.Equal(t, exp.Accounts[star].Partial, total, label)
 					require.Equal(t, int(min(20, total)), n, label)
 				}
 			default:
@@ -610,19 +694,27 @@ func timeRoundsReads(t *testing.T, gdb *gorm.DB, rep *report, m roundModel, acco
 	}
 }
 
-// writePath measures the 1B-1 write overhead on account acc: planning
-// insert, child insert (admission guard), settlement (guarded unit success
-// inside a transaction, statement time only), a fenced empty publish and the
-// closure, over n iterations. Each iteration opens a fresh round with a
-// two-unit plan.
+// writeTimings are the write-path quantiles of one arm.
 type writeTimings struct {
 	Planning, Child, Settle, Publish, Closure [2]time.Duration // p50, p95
+	// PlanAttach is the planning success with the plan (head lock, status
+	// check, expiry guard, plan write), timed inside its own transaction.
+	// Only writePathModel times it (PlanAttachTimed); two-unit rows report
+	// N/A, never a zero value.
+	PlanAttach      [2]time.Duration
+	PlanAttachTimed bool
 	// RoundTrip is one "SELECT 1" per iteration: the transport floor every
 	// statement pays (dockertest port forwarding through the Colima VM).
 	RoundTrip [2]time.Duration
 }
 
-func writePath(t *testing.T, gdb *gorm.DB, acc models.CloudAccount, n int) writeTimings {
+// writePathTwoUnit is the 084bbba writePath, unchanged (health index and
+// the 1B-comparable two-unit row). It measures the 1B-1 write overhead on
+// account acc: planning insert, child insert (admission guard), settlement
+// (guarded unit success inside a transaction, statement time only), a
+// fenced empty publish and the closure, over n iterations. Each iteration
+// opens a fresh round with a two-unit plan.
+func writePathTwoUnit(t *testing.T, gdb *gorm.DB, acc models.CloudAccount, n int) writeTimings {
 	t.Helper()
 	ctx := context.Background()
 	repo := runs.NewRepo(gdb)
@@ -687,6 +779,168 @@ func writePath(t *testing.T, gdb *gorm.DB, acc models.CloudAccount, n int) write
 	return w
 }
 
+// writePathModel opens rounds with m's full plan (20 or 25 units). Per
+// iteration it times planning insert, plan attach, one child insert, its
+// settlement, the fenced empty publish of the region's database unit (as in
+// 084bbba, so Publish stays populated), and closure. The other units are
+// admitted and settled outside the timer, edge children included.
+//
+// Plan attach is FinishPlanningSuccessTx on the plan_id layout and the
+// frozen 084bbba inline writer (inlinePlanningSuccessTx) on the inline
+// layout, each timed as the call inside its own transaction (statement
+// time, like settlement). The closure must apply and store the finals the
+// settled children give.
+func writePathModel(t *testing.T, gdb *gorm.DB, m roundModel, acc models.CloudAccount, n int) writeTimings {
+	t.Helper()
+	ctx := context.Background()
+	repo := runs.NewRepo(gdb)
+	sc := account.CaptureScope(acc)
+	for _, r := range regions {
+		require.Contains(t, []string(acc.EnabledRegions), r, "the account enables every model region")
+	}
+	region := acc.EnabledRegions[0]
+	plan := plannedElements(m)
+	attach := func(tx *gorm.DB, headID uint64) error {
+		switch m.Layout {
+		case "plan_id":
+			return repo.FinishPlanningSuccessTx(ctx, tx, headID, plan)
+		case "inline":
+			return inlinePlanningSuccessTx(tx, headID, plan)
+		}
+		return fmt.Errorf("unknown plan layout %q", m.Layout)
+	}
+	request := func(headID uint64, rt, r string) runs.UnitRequest {
+		return runs.UnitRequest{ParentRunID: headID, CloudAccountID: acc.ID, Provider: "aws", ScopeRevision: acc.ScopeRevision,
+			ResourceType: rt, LocationType: "region", Location: r, Region: r, Trigger: "manual"}
+	}
+	settle := func(run runs.UnitRun) time.Duration {
+		tx := gdb.Begin()
+		require.NoError(t, tx.Error)
+		start := time.Now()
+		err := repo.FinishUnitSuccessTx(ctx, tx, run.ID, run.Attempt, 0, 0)
+		d := time.Since(start)
+		if err != nil {
+			tx.Rollback()
+			require.NoError(t, err)
+		}
+		require.NoError(t, tx.Commit().Error)
+		return d
+	}
+	var planning, planAttach, child, settleD, publish, closure, roundTrip []time.Duration
+	for i := 0; i < n; i++ {
+		start := time.Now()
+		require.NoError(t, gdb.Exec(`SELECT 1`).Error)
+		roundTrip = append(roundTrip, time.Since(start))
+
+		start = time.Now()
+		head, err := repo.InsertPlanning(ctx, runs.PlanningRequest{CloudAccountID: acc.ID, Provider: "aws", ScopeRevision: acc.ScopeRevision, Trigger: "manual", Timeout: 15 * time.Minute})
+		planning = append(planning, time.Since(start))
+		require.NoError(t, err)
+
+		tx := gdb.Begin()
+		require.NoError(t, tx.Error)
+		start = time.Now()
+		err = attach(tx, head.ID)
+		planAttach = append(planAttach, time.Since(start))
+		if err != nil {
+			tx.Rollback()
+			require.NoError(t, err)
+		}
+		require.NoError(t, tx.Commit().Error)
+
+		start = time.Now()
+		timed, err := repo.InsertUnit(ctx, request(head.ID, "instance", region))
+		child = append(child, time.Since(start))
+		require.NoError(t, err)
+
+		// The other units, admitted outside the timer: the database unit
+		// is settled by the timed publish, the rest before the closure.
+		var others []runs.UnitRun
+		var dbRun runs.UnitRun
+		for _, rt := range m.Types {
+			for _, r := range regions {
+				if r == region && rt == "instance" {
+					continue
+				}
+				run, err := repo.InsertUnit(ctx, request(head.ID, rt, r))
+				require.NoError(t, err, "admit %s/%s", rt, r)
+				if r == region && rt == "database" {
+					dbRun = run
+					continue
+				}
+				others = append(others, run)
+			}
+		}
+		require.Len(t, others, m.units()-2)
+		require.NotZero(t, dbRun.ID)
+
+		settleD = append(settleD, settle(timed))
+
+		unit := assetsync.Unit{Key: "database/" + region, ResourceType: "database", LocationType: "region", Location: region, Region: region, Scope: sc, Attempt: dbRun.Attempt, SweepAt: dbRun.StartedAt}
+		snap := assetsync.Snapshot{Complete: true, Attempt: dbRun.Attempt, SweepAt: dbRun.StartedAt, Publish: func(ctx context.Context, tx *gorm.DB) (assetsync.Stats, error) {
+			deleted, err := assetsync.UpsertDatabasesTx(ctx, tx, acc.ID, region, dbRun.StartedAt, nil)
+			return assetsync.Stats{SoftDeleted: deleted}, err
+		}}
+		start = time.Now()
+		_, err = assetsync.PublishSnapshot(ctx, gdb, assetsync.PublishDeps{Runs: repo}, unit, snap, assetsync.Settlement{RunID: dbRun.ID, Attempt: dbRun.Attempt, SweepAt: dbRun.StartedAt})
+		publish = append(publish, time.Since(start))
+		require.NoError(t, err)
+
+		for _, run := range others {
+			settle(run)
+		}
+
+		start = time.Now()
+		outcome, err := repo.CloseRound(ctx, head.ID, runs.StopNone)
+		closure = append(closure, time.Since(start))
+		require.NoError(t, err)
+		require.Equal(t, runs.OutcomeApplied, outcome)
+		requireStoredFinals(t, gdb, head.ID, m.units())
+	}
+	var w writeTimings
+	w.Planning[0], w.Planning[1] = quantiles(planning)
+	w.PlanAttach[0], w.PlanAttach[1] = quantiles(planAttach)
+	w.PlanAttachTimed = true
+	w.Child[0], w.Child[1] = quantiles(child)
+	w.Settle[0], w.Settle[1] = quantiles(settleD)
+	w.Publish[0], w.Publish[1] = quantiles(publish)
+	w.Closure[0], w.Closure[1] = quantiles(closure)
+	w.RoundTrip[0], w.RoundTrip[1] = quantiles(roundTrip)
+	return w
+}
+
+// requireStoredFinals checks a closed head's stored final counts against
+// its settled children: every planned unit has a successful child, and the
+// finals equal the children's aggregate.
+func requireStoredFinals(t *testing.T, gdb *gorm.DB, headID uint64, units int) {
+	t.Helper()
+	var r struct {
+		Closed                                                  bool
+		Planned, Succeeded, Empty, Failed, Interrupted, Omitted *int64
+		Children, ChildSucceeded, ChildEmpty, ChildFailed       int64
+		ChildInterrupted                                        int64
+	}
+	require.NoError(t, gdb.Raw(`SELECT h.closed_at IS NOT NULL AS closed, h.final_planned AS planned, h.final_succeeded AS succeeded,
+  h.final_empty AS empty, h.final_failed AS failed, h.final_interrupted AS interrupted, h.final_omitted AS omitted,
+  n.children, n.succeeded AS child_succeeded, n.empty AS child_empty, n.failed AS child_failed, n.interrupted AS child_interrupted
+FROM assets_sync_runs h
+CROSS JOIN LATERAL (SELECT count(*) AS children,
+    count(*) FILTER (WHERE c.status = 'success') AS succeeded,
+    count(*) FILTER (WHERE c.status = 'success' AND c.items_seen = 0) AS empty,
+    count(*) FILTER (WHERE c.status = 'failed' AND c.error_code <> 43211) AS failed,
+    count(*) FILTER (WHERE c.status = 'failed' AND c.error_code = 43211) AS interrupted
+  FROM assets_sync_runs c WHERE c.parent_run_id = h.id) n
+WHERE h.id = ?`, headID).Scan(&r).Error)
+	require.True(t, r.Closed, "head %d closed", headID)
+	require.EqualValues(t, units, r.Children, "one child per planned unit")
+	require.EqualValues(t, units, r.ChildSucceeded, "every child settled successfully")
+	for name, v := range map[string]*int64{"planned": r.Planned, "succeeded": r.Succeeded, "empty": r.Empty, "failed": r.Failed, "interrupted": r.Interrupted, "omitted": r.Omitted} {
+		require.NotNil(t, v, "final %s stored", name)
+	}
+	require.Equal(t, []int64{int64(units), r.ChildSucceeded, r.ChildEmpty, r.ChildFailed, r.ChildInterrupted, int64(units) - r.Children},
+		[]int64{*r.Planned, *r.Succeeded, *r.Empty, *r.Failed, *r.Interrupted, *r.Omitted}, "stored finals equal the settled children")
+}
+
 // writeBudgetEnforced: the < 1 ms write budgets are a few database round
 // trips each, so the race detector's instrumentation of the driver is a
 // visible share of them. They fail the test only in instrumentation-free
@@ -721,16 +975,54 @@ func reportWritePath(t *testing.T, rep *report, label string, w writeTimings, en
 	gate("planning insert", w.Planning, true)
 	gate("child insert (admission guard)", w.Child, true)
 	gate("settlement (guarded unit success, in transaction)", w.Settle, true)
+	if w.PlanAttachTimed {
+		rep.printf("- plan attach (planning success with the plan, in its own transaction; reported): p50 %s, p95 %s", ms(w.PlanAttach[0]), ms(w.PlanAttach[1]))
+	} else {
+		rep.printf("- plan attach: N/A (two-unit row, not timed)")
+	}
 	gate("closure (plan target, not a spec budget)", w.Closure, false)
 	rep.printf("- fenced empty publish (scope lock, fence, verify, advance, settlement, commit; reference): p50 %s, p95 %s", ms(w.Publish[0]), ms(w.Publish[1]))
 }
 
+// TestPerfFenceAdmissionSettlement measures the write path at head 30 on
+// three rounds fixtures: model20 with the two-unit workload (the
+// 1B-comparable row), and model25 inline against model25PlanID with real
+// 25-unit plans. The plan_id arm is gated (ruling 10: planning insert,
+// child insert and settlement p50 < 1 ms in instrumentation-free runs), as
+// is the 1B-comparable row (its 1B budget); the inline arm is the same-run
+// comparison and reported only.
 func TestPerfFenceAdmissionSettlement(t *testing.T) {
 	requirePerf(t)
-	gdb, accounts := roundsDB(t, model20)
 	rep := newReport(t, "fence-admission-settlement")
-	writePath(t, gdb, accounts[1], 5) // warm-up
-	reportWritePath(t, rep, "final 00027, rounds dataset (3.46 M children)", writePath(t, gdb, accounts[1], iterations), writeBudgetEnforced)
+
+	gdb20, acc20 := roundsDB(t, model20)
+	writePathTwoUnit(t, gdb20, acc20[1], 5) // warm-up
+	two := writePathTwoUnit(t, gdb20, acc20[1], iterations)
+	reportWritePath(t, rep, "model20, two-unit plan (1B-comparable row), head 30, rounds dataset (3.39 M children)", two, writeBudgetEnforced)
+
+	gdbInline, accInline := roundsDB(t, model25)
+	writePathModel(t, gdbInline, model25, accInline[1], 5) // warm-up
+	inline := writePathModel(t, gdbInline, model25, accInline[1], iterations)
+	reportWritePath(t, rep, "model25 inline (planned_units), 25-unit plan, head 30, rounds dataset (4.24 M children)", inline, false)
+
+	gdbPlan, accPlan := roundsDB(t, model25PlanID)
+	writePathModel(t, gdbPlan, model25PlanID, accPlan[1], 5) // warm-up
+	planID := writePathModel(t, gdbPlan, model25PlanID, accPlan[1], iterations)
+	reportWritePath(t, rep, "model25PlanID (plan_id, gated arm), 25-unit plan, head 30, rounds dataset (4.24 M children)", planID, writeBudgetEnforced)
+
+	rep.printf("\n## plan_id vs inline (p50 / p95; 1B recorded on the two-unit workload)\n")
+	row := func(name string, p, i, two [2]time.Duration, oneB string) {
+		rep.printf("- %s: plan_id %s / %s vs inline %s / %s (two-unit row %s / %s; 1B %s)", name,
+			ms(p[0]), ms(p[1]), ms(i[0]), ms(i[1]), ms(two[0]), ms(two[1]), oneB)
+	}
+	row("planning insert", planID.Planning, inline.Planning, two.Planning, "0.73 / 0.89 ms")
+	rep.printf("- plan attach: plan_id %s / %s vs inline %s / %s (two-unit row N/A; 1B N/A)",
+		ms(planID.PlanAttach[0]), ms(planID.PlanAttach[1]), ms(inline.PlanAttach[0]), ms(inline.PlanAttach[1]))
+	row("child insert", planID.Child, inline.Child, two.Child, "0.62 / 0.93 ms")
+	row("settlement", planID.Settle, inline.Settle, two.Settle, "0.76 / 1.14 ms")
+	row("closure", planID.Closure, inline.Closure, two.Closure, "2.04 / 3.04 ms")
+	row("fenced empty publish", planID.Publish, inline.Publish, two.Publish, "3.69 / 4.77 ms")
+	row("transport floor", planID.RoundTrip, inline.RoundTrip, two.RoundTrip, "0.33 ms p50")
 }
 
 // timeReap runs one ReapExpired call and returns its duration and counts.
@@ -743,12 +1035,44 @@ func timeReap(t *testing.T, repo *runs.Repo) (time.Duration, runs.ReapResult) {
 	return d, res
 }
 
+// TestPerfReapAndPrune measures the reaper and prune on three arms of the
+// same run: model20 (the 1B-comparable arm, 084bbba prune root selection),
+// model25 inline and model25PlanID (like-for-like roots: successful planned
+// closed heads). The plan_id arm also prunes real exclusive plans and times
+// the plan sweep; those rows are N/A on the other arms. It reports; only
+// the pass 2 index use is asserted.
 func TestPerfReapAndPrune(t *testing.T) {
 	requirePerf(t)
-	gdb, _ := roundsDB(t, model20)
-	rep := newReport(t, "reap-and-prune")
+	t.Run("model20", func(t *testing.T) { reapAndPrune(t, "model20", model20) })
+	t.Run("model25", func(t *testing.T) { reapAndPrune(t, "model25", model25) })
+	t.Run("model25PlanID", func(t *testing.T) { reapAndPrune(t, "model25-plan-id", model25PlanID) })
+}
+
+// planSweepCopy is the text of runs.planSweepSQL (Task 6), which package
+// perf cannot see; reapAndPrune asserts that production Prune sends exactly
+// this statement before timing it.
+const planSweepCopy = `WITH dead AS (
+  SELECT p.id FROM assets_sync_plans p
+  WHERE NOT EXISTS (SELECT 1 FROM assets_sync_runs h WHERE h.plan_id = p.id)
+  ORDER BY p.id LIMIT ? FOR UPDATE OF p SKIP LOCKED)
+DELETE FROM assets_sync_plans d USING dead WHERE d.id = dead.id`
+
+func idArray(ids []uint64) string { return "{" + joinIDs(ids) + "}" }
+
+func countSQL(t *testing.T, gdb *gorm.DB, sql string, args ...any) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t, gdb.Raw(sql, args...).Scan(&n).Error)
+	return n
+}
+
+func reapAndPrune(t *testing.T, name string, m roundModel) {
+	gdb, _ := roundsDB(t, m)
+	rep := newReport(t, "reap-and-prune-"+name)
 	repo := runs.NewRepo(gdb)
 	ctx := context.Background()
+	planID := m.Layout == "plan_id"
+	rep.printf("# Reaper and prune, %s (%d units per round, %s layout)\n", name, m.units(), m.Layout)
 
 	// Probe: nothing to reap. Both passes run one empty batch each.
 	var probe []time.Duration
@@ -785,13 +1109,19 @@ WHERE h.closed_at IS NOT NULL AND c.status = 'success' AND c.expires_at < now() 
 	require.Len(t, openHeads, runs.ReapBatch)
 	// Reopening clears the stored final counts too (a closed head stores
 	// all of them or none, ck_assets_sync_run_final); the reaper's closure
-	// stores them again.
+	// stores them again. It keeps the plan reference (plan_id or
+	// planned_units) untouched.
 	const reopenHeads = `UPDATE assets_sync_runs SET closed_at = NULL, close_reason = NULL,
   final_planned = NULL, final_succeeded = NULL, final_empty = NULL, final_failed = NULL, final_interrupted = NULL, final_omitted = NULL
 WHERE id IN ?`
+	planCol := map[bool]string{false: "planned_units", true: "plan_id"}[planID]
 	var pass2 []time.Duration
 	for i := 0; i < iterations; i++ {
 		require.NoError(t, gdb.Exec(reopenHeads, openHeads).Error)
+		if i == 0 {
+			require.Equal(t, int64(runs.ReapBatch), countSQL(t, gdb, `SELECT count(*) FROM assets_sync_runs WHERE id IN ? AND closed_at IS NULL AND `+planCol+` IS NOT NULL`, openHeads),
+				"reopened heads keep their %s", planCol)
+		}
 		d, res := timeReap(t, repo)
 		require.Equal(t, runs.ReapResult{Heads: runs.ReapBatch}, res)
 		pass2 = append(pass2, d)
@@ -806,48 +1136,127 @@ WHERE r.status = 'running' AND (`+expired+`) ORDER BY r.id LIMIT 500 FOR UPDATE 
 WHERE r.resource_type = 'planning' AND r.status = 'success' AND (r.planned_units IS NOT NULL OR r.plan_id IS NOT NULL) AND r.closed_at IS NULL AND (` + expired + `)
   AND NOT EXISTS (SELECT 1 FROM assets_sync_runs c WHERE c.parent_run_id = r.id AND c.status = 'running')
 ORDER BY r.id LIMIT 500 FOR UPDATE OF r SKIP LOCKED`
-	rep.plan("reaper pass 2 select (500 eligible)", explain(t, gdb, pass2SQL, expiredArgs...))
+	pass2Plan := explain(t, gdb, pass2SQL, expiredArgs...)
+	rep.plan("reaper pass 2 select (500 eligible)", pass2Plan)
+	require.Contains(t, pass2Plan, "idx_assets_sync_runs_open_heads", "pass 2 (500 eligible) must read the open-head index")
 	// Close them again through the reaper (storing the final counts), then
 	// restore the fixture's closure time and reason.
 	_, res := timeReap(t, repo)
 	require.Equal(t, runs.ReapResult{Heads: runs.ReapBatch}, res)
 	require.NoError(t, gdb.Exec(`UPDATE assets_sync_runs SET closed_at = started_at + interval '3 minutes', close_reason = 'completed' WHERE id IN ?`, openHeads).Error)
-	rep.plan("reaper pass 2 select (probe, none eligible)", explain(t, gdb, pass2SQL, expiredArgs...))
+	pass2Probe := explain(t, gdb, pass2SQL, expiredArgs...)
+	rep.plan("reaper pass 2 select (probe, none eligible)", pass2Probe)
+	require.Contains(t, pass2Probe, "idx_assets_sync_runs_open_heads", "pass 2 (probe) must read the open-head index")
 
 	// Prune: 500 closed rounds made 100 days old (heads and children), staged
 	// so every iteration restores them outside the timing. Retention 91 days
 	// keeps the rest of the 90-day fixture out of reach for the whole run.
+	// model20 keeps the 084bbba root selection (comparable with 1B); the
+	// 25-unit arms take successful planned heads only (like for like, and
+	// failed planning keeps no plan).
 	const retention = 91
+	rootSel := `SELECT id FROM assets_sync_runs WHERE resource_type = 'planning' AND closed_at IS NOT NULL ORDER BY id LIMIT ?`
+	selection := "oldest closed planning heads (084bbba selection)"
+	if m.units() == model25.units() {
+		rootSel = `SELECT id FROM assets_sync_runs WHERE resource_type = 'planning' AND parent_run_id IS NULL AND status = 'success'
+  AND ` + planCol + ` IS NOT NULL AND closed_at IS NOT NULL ORDER BY id LIMIT ?`
+		selection = "oldest successful planned closed heads (" + planCol + " IS NOT NULL)"
+	}
 	var oldRoots []uint64
-	require.NoError(t, gdb.Raw(`SELECT id FROM assets_sync_runs WHERE resource_type = 'planning' AND closed_at IS NOT NULL ORDER BY id LIMIT ?`, runs.PruneBatch).Scan(&oldRoots).Error)
+	require.NoError(t, gdb.Raw(rootSel, runs.PruneBatch).Scan(&oldRoots).Error)
 	require.Len(t, oldRoots, runs.PruneBatch)
+
+	// Plan-ID arm: 50 exclusive plans E1…E50, each the base plan with one
+	// element's region field marked (~e<k>; fixture markers, never read
+	// through Round or admission). Identities and stored finals are
+	// unchanged. Root i references E(i mod 50 + 1).
+	var basePlan int64
+	var exclusive []uint64
+	if planID {
+		canonical, err := runs.CanonicalPlan(plannedElements(m))
+		require.NoError(t, err)
+		require.NoError(t, gdb.Raw(`SELECT id FROM assets_sync_plans WHERE plan_hash = ?::bytea`, runs.PlanHash(canonical)).Row().Scan(&basePlan))
+		for k := 1; k <= 50; k++ {
+			units := slices.Clone(canonical)
+			units[(k-1)%len(units)] += fmt.Sprintf("~e%d", k)
+			exclusive = append(exclusive, uint64(insertPlan(t, gdb, units)))
+		}
+		targets := make([]uint64, len(oldRoots))
+		for i := range oldRoots {
+			targets[i] = exclusive[i%50]
+		}
+		res := gdb.Exec(`UPDATE assets_sync_runs r SET plan_id = x.p FROM unnest(?::bigint[], ?::bigint[]) AS x(id, p) WHERE r.id = x.id`,
+			idArray(oldRoots), idArray(targets))
+		require.NoError(t, res.Error)
+		require.EqualValues(t, runs.PruneBatch, res.RowsAffected)
+		require.Zero(t, countSQL(t, gdb, `SELECT count(*) FROM assets_sync_runs WHERE plan_id = ANY(?::bigint[]) AND NOT (id = ANY(?::bigint[]))`,
+			idArray(exclusive), idArray(oldRoots)), "no other head references an exclusive plan")
+		require.Equal(t, int64(runs.PruneBatch), countSQL(t, gdb, `SELECT count(*) FROM assets_sync_runs WHERE plan_id = ANY(?::bigint[])`, idArray(exclusive)))
+	}
+
 	require.NoError(t, gdb.Exec(`UPDATE assets_sync_runs SET started_at = started_at - interval '100 days', finished_at = finished_at - interval '100 days',
   closed_at = closed_at - interval '100 days', expires_at = expires_at - interval '100 days'
 WHERE id IN ? OR parent_run_id IN ?`, oldRoots, oldRoots).Error)
 	require.NoError(t, gdb.Exec(`DROP TABLE IF EXISTS perf_prune_stage`).Error)
+	require.NoError(t, gdb.Exec(`DROP TABLE IF EXISTS perf_plan_stage`).Error)
+	if planID {
+		require.NoError(t, gdb.Exec(`CREATE TABLE perf_plan_stage AS SELECT * FROM assets_sync_plans WHERE id = ANY(?::bigint[])`, idArray(exclusive)).Error)
+		require.Equal(t, int64(50), countSQL(t, gdb, `SELECT count(*) FROM perf_plan_stage`))
+	}
 	require.NoError(t, gdb.Exec(`CREATE TABLE perf_prune_stage AS SELECT * FROM assets_sync_runs WHERE id IN ? OR parent_run_id IN ?`, oldRoots, oldRoots).Error)
-	var staged int64
-	require.NoError(t, gdb.Raw(`SELECT count(*) FROM perf_prune_stage`).Scan(&staged).Error)
+	staged := countSQL(t, gdb, `SELECT count(*) FROM perf_prune_stage`)
+	stagedPlans := countSQL(t, gdb, `SELECT count(*) FROM perf_prune_stage WHERE id IN ? AND `+planCol+` IS NOT NULL`, oldRoots)
+	if m.units() == model25.units() {
+		require.Equal(t, int64(runs.PruneBatch), stagedPlans, "the staged roots keep their %s", planCol)
+	}
+	restore := func() {
+		if planID {
+			require.NoError(t, gdb.Exec(`INSERT INTO assets_sync_plans SELECT * FROM perf_plan_stage`).Error)
+		}
+		require.NoError(t, gdb.Exec(`INSERT INTO assets_sync_runs SELECT * FROM perf_prune_stage`).Error)
+	}
+	exclusiveLeft := func() int64 {
+		return countSQL(t, gdb, `SELECT count(*) FROM assets_sync_plans WHERE id = ANY(?::bigint[])`, idArray(exclusive))
+	}
+	rootsLeft := func() int64 { return countSQL(t, gdb, `SELECT count(*) FROM assets_sync_runs WHERE id IN ?`, oldRoots) }
+	planCount := func() int64 { return countSQL(t, gdb, `SELECT count(*) FROM assets_sync_plans`) }
 	pruneProbe := func() time.Duration {
+		before := planCount()
 		start := time.Now()
 		n, err := repo.Prune(ctx, retention)
 		d := time.Since(start)
 		require.NoError(t, err)
 		require.Zero(t, n)
+		require.Equal(t, before, planCount(), "an empty prune deletes no plan")
 		return d
 	}
 	var prune []time.Duration
 	for i := 0; i < iterations; i++ {
+		require.Equal(t, int64(runs.PruneBatch), rootsLeft())
+		if planID {
+			require.Equal(t, int64(50), exclusiveLeft())
+		}
 		start := time.Now()
 		n, err := repo.Prune(ctx, retention)
 		prune = append(prune, time.Since(start))
 		require.NoError(t, err)
 		require.Equal(t, int64(runs.PruneBatch), n)
-		require.NoError(t, gdb.Exec(`INSERT INTO assets_sync_runs SELECT * FROM perf_prune_stage`).Error)
+		require.Zero(t, rootsLeft())
+		if planID {
+			require.Zero(t, exclusiveLeft(), "the sweep deleted every exclusive plan")
+			require.Equal(t, int64(1), countSQL(t, gdb, `SELECT count(*) FROM assets_sync_plans WHERE id = ?`, basePlan), "the base plan survives")
+			require.Equal(t, int64(1), countSQL(t, gdb, `SELECT count(*) FROM (SELECT 1 FROM assets_sync_runs WHERE plan_id = ? LIMIT 1) x`, basePlan), "the base plan is still referenced")
+		}
+		restore()
 	}
 	p50, p95 = quantiles(prune)
 	rep.printf("\n## Prune (%d iterations, retention %d days)\n", iterations, retention)
-	rep.printf("- one batch of %d roots (%d rows with children; + empty rounds and legacy probes): p50 %s, p95 %s", runs.PruneBatch, staged, ms(p50), ms(p95))
+	rep.printf("- roots: %s", selection)
+	if planID {
+		rep.printf("- one call: one rounds batch of %d roots (%d rows with children) + the plans branch sweeping their 50 exclusive plans (+ empty rounds, legacy and plans probes): p50 %s, p95 %s", runs.PruneBatch, staged, ms(p50), ms(p95))
+	} else {
+		rep.printf("- one call: one rounds batch of %d roots (%d rows with children; + empty rounds and legacy probes and an empty plans sweep): p50 %s, p95 %s", runs.PruneBatch, staged, ms(p50), ms(p95))
+	}
 	rounds := `WITH roots AS (
   SELECT h.id FROM assets_sync_runs h
   WHERE h.resource_type = 'planning' AND h.parent_run_id IS NULL AND h.closed_at IS NOT NULL AND h.round_version IS NOT NULL
@@ -871,20 +1280,116 @@ DELETE FROM assets_sync_runs d USING roots WHERE d.id = roots.id`
   ORDER BY l.id LIMIT ? FOR UPDATE OF l SKIP LOCKED)
 DELETE FROM assets_sync_runs d USING old WHERE d.id = old.id`
 	rep.plan("prune rounds branch (500 eligible; rolled back)", explain(t, gdb, rounds, retention, retention, runs.PruneBatch))
+	// The standalone rounds-branch batch (the 1B lock-hold measurement)
+	// commits the deletion of the 500 roots; on the plan-ID arm it leaves
+	// the 50 exclusive plans orphaned, so they are deleted by ID before the
+	// empty probes (whose sweep would otherwise collect them).
 	start := time.Now()
 	batchTx := gdb.Exec(rounds, retention, retention, runs.PruneBatch)
 	batch := time.Since(start)
 	require.NoError(t, batchTx.Error)
 	require.Equal(t, int64(runs.PruneBatch), batchTx.RowsAffected)
 	rep.printf("- rounds branch batch statement alone (lock hold of one batch): %s", ms(batch))
+	if planID {
+		require.Equal(t, int64(50), exclusiveLeft(), "the rounds branch leaves the exclusive plans")
+		del := gdb.Exec(`DELETE FROM assets_sync_plans WHERE id = ANY(?::bigint[])`, idArray(exclusive))
+		require.NoError(t, del.Error)
+		require.EqualValues(t, 50, del.RowsAffected)
+		require.Zero(t, exclusiveLeft())
+	}
 	var probes []time.Duration
 	for i := 0; i < iterations; i++ {
 		probes = append(probes, pruneProbe())
 	}
 	p50, p95 = quantiles(probes)
-	rep.printf("- probe, nothing eligible (rounds + legacy branches): p50 %s, p95 %s", ms(p50), ms(p95))
+	rep.printf("- probe, nothing eligible (rounds + legacy branches + plans sweep): p50 %s, p95 %s", ms(p50), ms(p95))
 	rep.plan("prune rounds branch (probe, none eligible)", explain(t, gdb, rounds, retention, retention, runs.PruneBatch))
 	rep.plan("prune legacy branch (probe, none eligible)", explain(t, gdb, legacy, retention, runs.PruneBatch))
-	require.NoError(t, gdb.Exec(`INSERT INTO assets_sync_runs SELECT * FROM perf_prune_stage`).Error)
+	if planID {
+		rep.plan("prune plans branch (probe, none unreferenced; rolled back)", explain(t, gdb, planSweepCopy, runs.PruneBatch))
+		// Production Prune sends exactly the copied sweep statement (drift
+		// guard for the sweep samples), checked on one more empty call.
+		capture := &captureLogger{Interface: logger.Discard}
+		n, err := runs.NewRepo(gdb.Session(&gorm.Session{Logger: capture})).Prune(ctx, retention)
+		require.NoError(t, err)
+		require.Zero(t, n)
+		want := strings.Replace(planSweepCopy, "LIMIT ?", fmt.Sprintf("LIMIT %d", runs.PruneBatch), 1)
+		require.True(t, slices.Contains(capture.take(), want), "Prune's sweep statement differs from planSweepCopy")
+	}
+	restore()
+	require.Equal(t, int64(runs.PruneBatch), rootsLeft())
+	if planID {
+		require.Equal(t, int64(50), exclusiveLeft())
+	}
 	require.NoError(t, gdb.Exec(`DROP TABLE perf_prune_stage`).Error)
+	require.NoError(t, gdb.Exec(`DROP TABLE IF EXISTS perf_plan_stage`).Error)
+
+	if !planID {
+		rep.printf("\n## Plan sweep\n")
+		rep.printf("- plans branch batch and sweep: N/A (%s layout)", m.Layout)
+		return
+	}
+	sweepSamples(t, gdb, rep)
+}
+
+// sweepSamples times the plans branch on its own (independent of the prune
+// fixture): each sample inserts 500 fresh unreferenced single-element plans
+// (route/global/global/o<sample>-<k>, distinct hashes) untimed, then runs
+// the Task 6 statement in its own transaction with SET LOCAL lock_timeout
+// and the savepoint, and asserts 500 deleted and no orphan left.
+func sweepSamples(t *testing.T, gdb *gorm.DB, rep *report) {
+	t.Helper()
+	orphans := func() int64 {
+		return countSQL(t, gdb, `SELECT count(*) FROM assets_sync_plans p WHERE NOT EXISTS (SELECT 1 FROM assets_sync_runs h WHERE h.plan_id = p.id)`)
+	}
+	seed := func(sample string) {
+		hexes := make([]string, 0, runs.PruneBatch)
+		elems := make([]string, 0, runs.PruneBatch)
+		for k := 0; k < runs.PruneBatch; k++ {
+			e := fmt.Sprintf("route/global/global/o%s-%d", sample, k)
+			elems = append(elems, e)
+			hexes = append(hexes, hex.EncodeToString(runs.PlanHash([]string{e})))
+		}
+		res := gdb.Exec(`INSERT INTO assets_sync_plans (plan_hash, units) SELECT decode(x.h, 'hex'), ARRAY[x.u] FROM unnest(?::text[], ?::text[]) AS x(h, u)`,
+			pgArray(hexes), pgArray(elems))
+		require.NoError(t, res.Error)
+		require.EqualValues(t, runs.PruneBatch, res.RowsAffected)
+		require.Equal(t, int64(runs.PruneBatch), orphans())
+	}
+	type sweepTiming struct{ stmt, batch time.Duration }
+	sweep := func() sweepTiming {
+		start := time.Now()
+		tx := gdb.Begin()
+		require.NoError(t, tx.Error)
+		defer tx.Rollback()
+		require.NoError(t, tx.Exec(`SET LOCAL lock_timeout = '2s'`).Error)
+		require.NoError(t, tx.Exec(`SAVEPOINT plan_sweep`).Error)
+		s0 := time.Now()
+		res := tx.Exec(planSweepCopy, runs.PruneBatch)
+		stmt := time.Since(s0)
+		require.NoError(t, res.Error)
+		require.EqualValues(t, runs.PruneBatch, res.RowsAffected)
+		require.NoError(t, tx.Commit().Error)
+		b := time.Since(start)
+		require.Zero(t, orphans())
+		return sweepTiming{stmt, b}
+	}
+
+	// One rolled-back EXPLAIN on a seeded batch, then an untimed warm-up.
+	seed("explain")
+	rep.printf("\n## Plan sweep (%d samples of %d fresh unreferenced plans)\n", iterations, runs.PruneBatch)
+	rep.plan("plans branch sweep (500 unreferenced; rolled back)", explain(t, gdb, planSweepCopy, runs.PruneBatch))
+	sweep()
+
+	var stmts, batches []time.Duration
+	for i := 0; i < iterations; i++ {
+		seed(fmt.Sprint(i))
+		s := sweep()
+		stmts = append(stmts, s.stmt)
+		batches = append(batches, s.batch)
+	}
+	p50, p95 := quantiles(stmts)
+	rep.printf("- sweep statement alone (one batch of %d): p50 %s, p95 %s", runs.PruneBatch, ms(p50), ms(p95))
+	p50, p95 = quantiles(batches)
+	rep.printf("- plans branch batch (BEGIN, SET LOCAL lock_timeout, SAVEPOINT, sweep, COMMIT; its lock hold): p50 %s, p95 %s", ms(p50), ms(p95))
 }

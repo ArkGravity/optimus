@@ -1967,12 +1967,13 @@ so **the plan moves to the deduplicated `assets_sync_plans` table
 (triggered)**. Both variants equal the spec estimates.
 
 The rounds reads (`System()`, all accounts with four families, and a
-one-account whole-account reader) stay within 100 ms p95 on both models in
-the deciding run. The slowest read is `state=partial` on 25 units, at
-90.7 ms p95 (79,031 matches). In an earlier identical run, the same read
-under the all-accounts scope measured 105.2 ms p95 (p50 77.2 ms), over the
-budget; the same statement under `System()` in that run took 85.6 ms p95.
-The conditional reader is denied and gets empty pages in under 1 ms.
+one-account whole-account reader) were run twice, unchanged. The slowest
+read is `state=partial` on 25 units (79,031 matches). Under the
+all-accounts scope, the read gate failed in run 1 (105.2 ms p95, p50
+77.2 ms) and passed in run 2 (81.9 ms); the same statement under
+`System()` took 85.6 ms p95 in run 1 and 90.7 ms in run 2. Every other
+read stayed within 100 ms p95 on both models in both runs. The conditional
+reader is denied and gets empty pages in under 1 ms.
 
 ## Decisions
 

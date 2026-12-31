@@ -20,7 +20,7 @@ const roundsPerAcct = 96 * 90
 // roundModel parameterises the 1B rounds fixture.
 type roundModel struct {
 	Types  []string // resource types per region, in plan order
-	Layout string   // "inline" | "plan_id" (plan_id only from Task 8)
+	Layout string   // "inline" (planned_units) | "plan_id" (assets_sync_plans)
 }
 
 // units is the planned unit count of every planned head.
@@ -34,9 +34,12 @@ func (m roundModel) key() string { return m.Layout + "|" + strings.Join(m.Types,
 
 // model20 is the 1B model (20 units per round); model25 adds one
 // network_edge unit per region (25 units, the edge-era plan).
+// model25PlanID is model25 with every plan stored once in assets_sync_plans
+// and referenced by plan_id (the PR 4 layout, the gated arm).
 var (
-	model20 = roundModel{Types: resourceTypes, Layout: "inline"}
-	model25 = roundModel{Types: append(slices.Clone(resourceTypes), "network_edge"), Layout: "inline"}
+	model20       = roundModel{Types: resourceTypes, Layout: "inline"}
+	model25       = roundModel{Types: append(slices.Clone(resourceTypes), "network_edge"), Layout: "inline"}
+	model25PlanID = roundModel{Types: model25.Types, Layout: "plan_id"}
 )
 
 // roundExpect is the fixture's expected population and read results,
@@ -57,7 +60,9 @@ type roundExpect struct {
 }
 
 type accountExpect struct {
-	Heads       int64
+	Heads int64
+	// Partial is the account's state=partial total over all its heads.
+	Partial     int64
 	LatestState string // complete | partial | running | planning_failed
 }
 
@@ -121,11 +126,12 @@ func expectRounds(m roundModel, accountIDs []uint64) roundExpect {
 				}
 			}
 			exp.All++
-			if state == "partial" {
-				exp.Partial++
-			}
 			acc := exp.Accounts[a]
 			acc.Heads++
+			if state == "partial" {
+				exp.Partial++
+				acc.Partial++
+			}
 			if g == 0 {
 				acc.LatestState = state
 				exp.Latest++

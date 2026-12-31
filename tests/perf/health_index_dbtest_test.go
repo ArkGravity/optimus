@@ -126,8 +126,8 @@ func TestPerfHealthIndex(t *testing.T) {
 			for i, p := range candidate.plans {
 				rep.plan(fmt.Sprintf("(b) candidate, statement %d (%s)", i+1, []string{"count", "page"}[i]), p)
 			}
-			writePath(t, gdb, accounts[1], 5) // warm-up
-			w := writePath(t, gdb, accounts[1], iterations)
+			writePathTwoUnit(t, gdb, accounts[1], 5) // warm-up
+			w := writePathTwoUnit(t, gdb, accounts[1], iterations)
 			// A decision input, not the final gate: the budget feeds the decision below.
 			reportWritePath(t, rep, fmt.Sprintf("with the candidate index, rows=%d", rows), w, false)
 			if rows == 50_000 {

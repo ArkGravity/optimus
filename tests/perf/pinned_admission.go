@@ -4,6 +4,7 @@ package perf
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -20,8 +21,10 @@ import (
 // below are the production SQL at 084bbba (runs.FinishPlanningSuccessTx and
 // runs.InsertUnit before Phase 2 PR 4). They serve TestRefsPublishPerf's
 // head-28 control and head-29 production arms, whose schemas have no
-// plan_id column, so the PR 4 admission cannot run there. Production code
-// gains no schema-version detection; do not "update" these statements.
+// plan_id column, so the PR 4 admission cannot run there, and the inline
+// arm of the head-30 write-path cost tests (inlinePlanningSuccessTx).
+// Production code gains no schema-version detection; do not "update" these
+// statements.
 
 // pinnedPlanSQL is the 084bbba guarded plan UPDATE (inline planned_units).
 const pinnedPlanSQL = `UPDATE assets_sync_runs r
@@ -78,4 +81,32 @@ func pinnedAdmit(t *testing.T, gdb *gorm.DB, acc models.CloudAccount, u unitspec
 		acc.ID, acc.Provider, revision, element, legacy).Scan(&rows).Error)
 	require.Len(t, rows, 1, "pinned admission inserted the child")
 	return assetstest.Admitted{HeadID: head.ID, RunID: rows[0].ID, Unit: u, Attempt: rows[0].Attempt, SweepAt: rows[0].StartedAt}
+}
+
+// inlinePlanningSuccessTx replicates the 084bbba FinishPlanningSuccessTx
+// (head FOR UPDATE, status check, guarded UPDATE with the expiry
+// predicate, planned_units) for the inline arm at head 30, where the
+// inline layout is still valid (ck_assets_sync_run_planned) and the PR 4
+// readers resolve it as the effective plan. The lock statement is the
+// 084bbba lockRunTx; the caller passes the plan sorted, as 084bbba's
+// engine did.
+func inlinePlanningSuccessTx(tx *gorm.DB, headID uint64, planned []string) error {
+	if len(planned) == 0 {
+		return errors.New("planning success needs a non-empty plan")
+	}
+	var locked []struct{ Status, ResourceType string }
+	if err := tx.Raw(`SELECT status, resource_type, attempt, error_code FROM assets_sync_runs WHERE id = ? FOR UPDATE`, headID).Scan(&locked).Error; err != nil {
+		return err
+	}
+	if len(locked) != 1 || locked[0].ResourceType != "planning" || locked[0].Status != "running" {
+		return runs.ErrRunNotRunning
+	}
+	result := tx.Exec(pinnedPlanSQL, models.StringArray(planned), headID, runs.DefaultLegacyBound.Seconds())
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return runs.ErrRunInterrupted
+	}
+	return nil
 }
