@@ -1875,11 +1875,28 @@ zero grants, a 40401 for an instance-only reader on V, all groups
 `out_of_scope`, and E.
 
 **Reverse firewall groups without GIN** (spike, 30 iterations, all-accounts
-scope; harness kept outside the tree). In the worst case, a security group
-in an account and region holding 50,000 instances and 50,000 databases, the
-related read takes 79.4 ms p95 without GIN, against 38.8 ms with it. The
-`R3.rev` and `R7.rev` drill-down lists take 145–310 ms p95 with or without
-GIN; their time is in the list page statement.
+scope; harness kept outside the tree). In a broad sparse scan, a security
+group in an account and region holding 50,000 instances and 50,000
+databases but matched by one instance and one database (match density
+0.002 %, zero unknown candidates), the related read takes 79.4 ms p95
+without GIN, against 38.8 ms with it. The `R3.rev` and `R7.rev` drill-down
+lists take 145–310 ms p95 with or without GIN; their time is in the list
+page statement. This case measures the candidate scan, not the cost of
+counting and sorting a heavily shared group's members.
+
+**Shared-group reverse reads** (`TestRelatedPerf`, reproducible, all-accounts
+scope, no GIN; account Z, one region with 50,000 instances and 50,000
+databases, 5 % of each with `NULL` `firewall_refs`):
+
+| Security group | Members per family (density) | Unknown per family | p50 / p95 | Verdict |
+| --- | --- | --- | --- | --- |
+| S, sparse | 1 (0.002 %) | 2,500 | 48.6 / 55.6 ms | within 150 ms (enforced) |
+| D, dense | 47,500 (95 %) | 2,500 | 196.9 / 204.2 ms | over 150 ms (report only) |
+
+The dense group exceeds the 150 ms related budget: each reverse group
+statement takes about 100 ms to count and order 47,500 members for the
+first 20. It is recorded as release-sizing evidence; the budget is not
+relaxed. None of these cases is a universal worst case.
 
 **Drill-down lists** (report only, no budget; all accounts, page 1, size
 20, from V): instances `R1.rev` (1,000) 189 ms, subnets `R9.rev` (40)
@@ -1905,10 +1922,13 @@ max(10 % of control p95, 100 ms). The first run, with spec-verbatim CHECKs
 (`aap_valid_text_array`) and three `firewall_refs` GIN indexes, breached it
 at +2,255 ms (instances) and +3,407 ms (databases). The CHECK function cost
 about 2.0 s and 1.7 s per 50,000 rows, and the GIN indexes about 0.5–0.7 s.
-No variant met the 10 % gate: with no CHECK and no 00029 index at all,
-writing the populated columns alone cost +356 ms and +531 ms. The shipped
-00029 therefore uses shape-only CHECKs without GIN, and the budget was
-revised to 40 %. The related budget is unchanged. Because 00029 is
+None of the tested variants passed the original gate for both families.
+In a ten-sample spike (10 interleaved samples per arm, so its p95 is the
+sample maximum), writing the populated columns with no CHECK and no 00029
+index at all cost +356 ms and +531 ms. The final 30-sample run of the
+shipped 00029 passes 10 % for instances (+207 ms against 248 ms) but not
+for databases (+474 ms against 184 ms). The shipped 00029 therefore uses
+shape-only CHECKs without GIN, and the budget was revised to 40 %. The related budget is unchanged. Because 00029 is
 unreleased, the operator can still restore stricter CHECKs or GIN indexes
 before the release.
 
@@ -2027,9 +2047,12 @@ before the release.
   elements and the 128-character bound are enforced by
   `resource.CanonicalRefs` in every collector rather than by a per-row
   CHECK. The PR 3 publish budget is max(40 % of control p95, 100 ms)
-  instead of the spec's 10 %, which no design storing the columns met
-  ([measurements](#phase-2-pr-3-measurements)). Reverse firewall reads stay
-  at 79 ms p95 or less without GIN.
+  instead of the spec's 10 %; none of the tested variants passed the
+  original gate for both families
+  ([measurements](#phase-2-pr-3-measurements)). Without GIN, the measured
+  reverse firewall reads stay within 150 ms p95 (79 ms in the sparse
+  spike), except a densely shared group (95 % of 50,000 candidates), which
+  takes 204 ms p95 and is report-only.
 - **IP search index deferred to Phase 2** (owner: the Phase 2
   relationships / `assets.Consumer` design): a stored address array would
   need a column on the six instance/database tables, every publisher and a

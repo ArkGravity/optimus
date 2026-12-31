@@ -520,7 +520,123 @@ func TestRelatedPerf(t *testing.T) {
 	}
 
 	b.drillDowns(m, vKey)
+	b.sharedGroups(m)
 	rep.printf("\n%d plans captured (EXPLAIN (ANALYZE, BUFFERS), replayed outside the timed loops).", b.plans)
+}
+
+// Shared-group model (final review M3): a separate account Z, region R1,
+// seeded after every main-model timing so the main model stays as above.
+// Z/R1 holds relShared instances and relShared databases; every 20th of
+// each has NULL firewall_refs (the unknown candidates).
+//
+//   - Sparse SG S: referenced by exactly one instance and one database, so
+//     the reverse groups scan relShared candidates per family for one match.
+//   - Dense SG D: referenced by every non-NULL instance and database (95 %
+//     of the candidates), so the reverse groups count and sort a heavily
+//     shared group's members before the first 20.
+const (
+	relShared       = 50_000
+	relSharedSparse = relLive + 1
+	relSharedDense  = relLive + 2
+)
+
+func (m *relModel) seedShared(t *testing.T) uint64 {
+	gdb := m.gdb
+	key := dbtest.SeedCloudKey(t, gdb, "perf-related-shared-key")
+	z := dbtest.SeedCloudAccount(t, gdb, key.ID, "perf-related-shared", regions...).ID
+	r1 := regions[0]
+	t0 := time.Now().UTC().Truncate(time.Second)
+	sparse, dense := nidOf("sg-", relSharedSparse), nidOf("sg-", relSharedDense)
+	// Byte order: S (…c351) sorts before D (…c352).
+	refs := `CASE WHEN g % 20 = 0 THEN NULL WHEN g = 1 THEN ARRAY[?::text, ?::text] ELSE ARRAY[?::text] END`
+	refArgs := []any{sparse, dense, dense}
+	const stamps = `?::timestamptz - interval '1 hour', ?::timestamptz - interval '1 hour', ?::timestamptz - interval '30 days', ?::timestamptz - interval '1 hour'`
+	stampArgs := []any{t0, t0, t0, t0}
+	exec := func(table, q string, args ...any) {
+		require.NoError(t, gdb.Exec(q, args...).Error, table)
+		require.NoError(t, gdb.Exec(fmt.Sprintf(`SELECT setval('%[1]s_id_seq', (SELECT max(id) FROM %[1]s))`, table)).Error)
+	}
+	exec("aws_instances", `INSERT INTO aws_instances (id, cloud_account_id, region, instance_id, name, instance_type, state, private_ip, vpc_id, subnet_id,
+  availability_zone, firewall_refs, tags, tags_observed_at, last_seen_at, created_at, updated_at)
+SELECT ?::bigint + g, ?, ?, 'i-z' || lpad(to_hex(g), 12, '0'), 'zweb-' || lpad(g::text, 6, '0'), 't3.micro', 'running',
+  ('172.' || (g / 65536) % 256 || '.' || (g / 256) % 256 || '.' || g % 256)::inet, 'vpc-z', 'subnet-z', ? || 'a',
+  `+refs+`, '{}'::jsonb, `+stamps+`
+FROM generate_series(1, ?::int) g`, append(append(append([]any{relLive, z, r1, r1}, refArgs...), stampArgs...), relShared)...)
+	exec("aws_databases", `INSERT INTO aws_databases (id, cloud_account_id, region, db_instance_id, engine, engine_version, instance_class, status,
+  publicly_accessible, network_ref, subnet_refs, firewall_refs, tags, tags_observed_at, last_seen_at, created_at, updated_at)
+SELECT ?::bigint + g, ?, ?, 'db-z' || lpad(to_hex(g), 12, '0'), 'postgres', '16.3', 'db.t3.micro', 'available', false,
+  'vpc-z', '{}', `+refs+`, '{}'::jsonb, `+stamps+`
+FROM generate_series(1, ?::int) g`, append(append(append([]any{relLive, z, r1}, refArgs...), stampArgs...), relShared)...)
+	exec("aws_security_groups", `INSERT INTO aws_security_groups (id, cloud_account_id, region, group_id, group_name, name, vpc_id, tags,
+  tags_observed_at, last_seen_at, created_at, updated_at)
+SELECT g, ?, ?, 'sg-' || lpad(to_hex(g), 12, '0'), 'sg-' || g, 'zsg-' || g, 'vpc-z', '{}'::jsonb, `+stamps+`
+FROM generate_series(?::int, ?::int) g`, append(append([]any{z, r1}, stampArgs...), relSharedSparse, relSharedDense)...)
+	require.NoError(t, gdb.Exec("VACUUM ANALYZE").Error)
+	require.NoError(t, gdb.Exec("CHECKPOINT").Error)
+	return z
+}
+
+// sharedGroups times the sparse and dense reverse firewall reads of Z under
+// the all-accounts scope, after asserting both against plain-SQL oracles.
+func (b *relBench) sharedGroups(m *relModel) {
+	t := b.t
+	start := time.Now()
+	z := m.seedShared(t)
+	all := m.scopes()[1]
+	b.rep.printf("\n### Shared-group reverse firewall reads (Z/R1: %d instances + %d databases, %d %% NULL firewall_refs; seeded in %s; %s)\n",
+		relShared, relShared, 5, time.Since(start).Round(time.Second), all.name)
+	where := "deleted_at IS NULL AND cloud_account_id = ? AND region = ?"
+	b.rep.printf("| Source | Candidates per family | R3.rev total / unknown | R7.rev total / unknown | Match density | p50 | p95 | Budget | Verdict | Group EXPLAIN execution |\n|---|---|---|---|---|---|---|---|---|---|")
+	// The sparse read fits the 150 ms related budget and is enforced. The
+	// dense read exceeded it when measured (2026-12-31: about 205 ms p95), so
+	// it is report-only release-sizing evidence; the budget is not relaxed.
+	for _, c := range []struct {
+		name     string
+		id       int
+		budgeted bool
+	}{{"S (sparse: one member per family)", relSharedSparse, true}, {"D (dense: every non-NULL candidate, report only)", relSharedDense, false}} {
+		sg := nidOf("sg-", c.id)
+		totals, unknown := map[string]int64{}, map[string]int64{}
+		for grp, table := range map[string]string{"R3.rev": "aws_instances", "R7.rev": "aws_databases"} {
+			totals[grp] = m.count(t, "SELECT count(*) FROM "+table+" WHERE "+where+" AND ? = ANY(firewall_refs)", z, regions[0], sg)
+			unknown[grp] = m.count(t, "SELECT count(*) FROM "+table+" WHERE "+where+" AND firewall_refs IS NULL", z, regions[0])
+		}
+		require.EqualValues(t, relShared/20, unknown["R3.rev"])
+		if c.id == relSharedSparse {
+			require.EqualValues(t, 1, totals["R3.rev"])
+			require.EqualValues(t, 1, totals["R7.rev"])
+		} else {
+			require.EqualValues(t, relShared-relShared/20, totals["R3.rev"])
+			require.EqualValues(t, relShared-relShared/20, totals["R7.rev"])
+		}
+		check := func(r *related.Response) {
+			require.Equal(t, []string{"R8", "R3.rev", "R7.rev"}, groupIDs(r), c.name)
+			for _, g := range r.Groups {
+				if g.Group == "R8" {
+					continue
+				}
+				require.Equal(t, totals[g.Group], *g.Total, "%s %s total", c.name, g.Group)
+				require.Equal(t, unknown[g.Group], *g.UnknownCandidates, "%s %s unknown", c.name, g.Group)
+				require.Equal(t, query.RelatedStatusPartial, g.Status, "%s %s", c.name, g.Group)
+				require.Len(t, g.Items, int(min(*g.Total, 20)), "%s %s items", c.name, g.Group)
+			}
+		}
+		p50, p95, stmts := b.timed(all.g, "firewall", relKey("firewall", uint64(c.id)), check)
+		require.Len(t, stmts, 3, "%s: one statement per evaluated group", c.name)
+		v := &verdicts{t: t, rep: b.rep}
+		verdict := "within"
+		if c.budgeted {
+			v.check(p95 <= budgetRelated, timingBudgetsEnforced, "shared %s: p95 %s exceeds %s", c.name, ms(p95), ms(budgetRelated))
+			verdict = v.String()
+		} else if p95 > budgetRelated {
+			// Report-only by design, not because of the race detector.
+			verdict = "over (report only)"
+		}
+		exec := b.explainGroups("shared "+c.name, stmts)
+		density := fmt.Sprintf("%.3f %%", 100*float64(totals["R3.rev"])/float64(relShared))
+		b.rep.printf("| %s | %d | %d / %d | %d / %d | %s | %s | %s | ≤ %s | %s | %s |", c.name, relShared, totals["R3.rev"], unknown["R3.rev"],
+			totals["R7.rev"], unknown["R7.rev"], density, ms(p50), ms(p95), ms(budgetRelated), verdict, exec)
+	}
 }
 
 // drillDowns times one drill-down list request per target family from V

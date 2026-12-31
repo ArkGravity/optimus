@@ -699,19 +699,35 @@ evidence (dbtests, perf models and Vitest), which never substitute for it.
    -dir down` (one step, to 28) removes the added columns, constraints and
    indexes, and `-dir up` returns to 29.
 2. **Before the first sweep.** Open an instance and a database detail
-   before their units sync again. Expect: the firewall group (AWS, Aliyun)
-   and the database VPC, subnet and firewall groups read "Not collected yet —
-   available after the next sync". A VPC's Databases group reads "At least
-   N (some rows not collected yet)" while some databases in its account and
-   region are still uncollected. Run one sync of the account. Expect: the
-   same groups are populated or read "None".
+   before their units sync again. Expect: only groups backed by a supported
+   nullable reference read "Not collected yet — available after the next
+   sync": the instance firewall group (AWS, Aliyun), the database VPC group
+   (AWS, Aliyun, GCP), the database subnet group (AWS, Aliyun) and the
+   database firewall group (AWS only). A VPC's Databases group reads "At
+   least N (some rows not collected yet)" while some databases it could
+   match are still uncollected (AWS, Aliyun: in its account and region;
+   GCP: anywhere in its account, since Cloud SQL networks are global). Run
+   one sync of the account. Expect: exactly those groups are populated or
+   read "None". The permanent provider exceptions never change with a
+   sync: the Aliyun database firewall group reads "Not collected by
+   Optimus", and the GCP database subnet and firewall groups read "Not
+   applicable to this provider".
 3. **Instance neighbours, each provider.** For a real AWS, Aliyun and GCP
    instance, open its detail. Expect: the VPC, subnet and security groups
    (GCP: the firewalls whose declared targets include the instance, and the
    service-account firewalls on its network as a separate "not evaluated"
    group) match the provider console, each linking to its detail. Every link
    opens the right detail, and that detail's Related card lists the instance
-   back (VPC Instances, subnet Instances, firewall Instances).
+   back (VPC Instances, subnet Instances, firewall Instances). When the
+   reverse group has more than 20 members the instance may be beyond the
+   first 20: open "N more" and find it in the filtered list instead. A GCP
+   firewall that targets service accounts is the exception: its Instances
+   group reads "Targets service accounts (not evaluated)" and lists no
+   instances, because Optimus does not evaluate service-account membership.
+   On a GCP instance with more than 20 firewalls in a group, its "N more"
+   opens the firewall list with the banner and that group's own line below
+   it (declared targets, or service accounts "not evaluated"); the two
+   groups never show the same text.
 4. **RDS instance (AWS).** Open an RDS database in a DB subnet group with
    security groups. Expect: its VPC, every subnet of the subnet group and
    every VPC security group appear. The subnet and security-group details
@@ -721,9 +737,10 @@ evidence (dbtests, perf models and Vitest), which never substitute for it.
    and the firewall group reads "Not collected by Optimus".
 6. **Cloud SQL private IP on a Shared VPC.** Open a Cloud SQL instance with a
    private IP on a Shared VPC host network, first as a whole-account reader
-   of the service project, then as a conditional reader (a `resource_read`
-   policy with a region or tag condition on `database`, and `network` on
-   the service project only). Expect: the host network belongs to another
+   of the service project, then as a conditional reader holding two
+   separate grants on the service project only: a `resource_read` grant on
+   `database` with a region or tag condition, and an unconditional
+   `resource_read` grant on `network`. Expect: the host network belongs to another
    project's account, so VPC is a placeholder ("Not visible or not
    collected"). The whole-account reader sees the full
    `projects/<host>/global/networks/<name>` reference; the conditional
@@ -735,9 +752,10 @@ evidence (dbtests, perf models and Vitest), which never substitute for it.
    "Outside your data scope" without any reference, the firewall group also
    reads "Outside your data scope", and `GET …/vpcs/<key>/related` returns
    the same `40401` as a nonexistent VPC.
-8. **Hidden equals absent.** As a reader holding `firewall` on another
-   account only, open an instance whose security group lives in its own
-   account. Expect: the group reads "Not visible or not collected" with the
+8. **Hidden equals absent.** Use two accounts A and B. Give a reader
+   `instance` read on A and `firewall` read on B only (no `firewall` on A),
+   then open an A instance whose security group lives in A. Expect: the
+   group reads "Not visible or not collected" with the
    security-group ID, and the response item (browser devtools) is exactly
    `{"visible":false,"ref":"sg-…"}`, with no name, region or status.
 9. **"N more".** Open a VPC (or a firewall) with more than 20 instances.

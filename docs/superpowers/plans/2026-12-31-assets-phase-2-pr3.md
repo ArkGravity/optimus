@@ -747,12 +747,15 @@ other keys in Task 10.
   used `CHECK (<col> IS NULL OR aap_valid_text_array(<col>, 128, true))` and
   three `firewall_refs` GIN indexes. Task 9 measured the 50k zero-change
   publish overhead at +2,255 ms (instances) and +3,407 ms (databases)
-  against a 10 % budget; with no CHECK and no index the populated columns
-  alone cost +356 ms and +531 ms. The controller ruled the shape-only
+  against a 10 % budget; in a ten-sample spike (p95 = sample maximum) the
+  populated columns alone, with no CHECK and no index, cost +356 ms and
+  +531 ms, so none of the tested variants passed the original gate for
+  both families. The controller ruled the shape-only
   CHECKs below, no GIN, canonical form enforced by `resource.CanonicalRefs`
   in every collector, and a publish budget of max(40 % of control p95,
   100 ms). Shipped (`e7491eb`): publish +207 ms (instances) and +474 ms
-  (databases); related ≤ 13.3 ms p95; worst no-GIN reverse read 79 ms;
+  (databases); related ≤ 13.3 ms p95; sparse no-GIN reverse scan 79 ms (one match among 50,000 candidates per
+  family), dense shared group 204 ms (95 % of 50,000, report only);
   `R3.rev`/`R7.rev` drill-downs 145–310 ms (spike, `tmp/perf/pr3-spike`);
   other drill-downs 125–189 ms (report only). The shipped content is:
 

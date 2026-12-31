@@ -78,7 +78,11 @@ Assets / 资产管理 has three built-in sidebar children, in this order:
   `/assets/inventory/compute` (`defaultSection`), never the generic first
   readable tab, while the header search box keeps opening Search. Each
   section has a direct URL under `/assets/inventory/<section>`. Lists stay
-  cross-account and keep the existing provider and account filters.
+  cross-account and keep the existing provider and account filters. A
+  family list loads its account choices only for a signed-in user holding
+  both `assets:resource:read` and `assets:account:read`; losing either
+  clears the choices, drops any pending account page and sends no account
+  or sync-run lookup.
 - Network (`/assets/inventory/network`) has an in-page type switch above
   the toolbar, always shown: VPCs (`vpcs`) and Subnets (`subnets`) need the
   `network` family, Firewalls (`firewalls`) the `firewall` family. Choosing
@@ -141,6 +145,12 @@ Assets / 资产管理 has three built-in sidebar children, in this order:
     An invalid or half pair is removed by replace (other keys and the hash
     are kept), and the list then requests without it. A bare numeric AWS
     key is rewritten to `aws:<source family>:<id>` by replace.
+  - **Banner.** The list shows "Showing <family> related to <source key>".
+    The two GCP instance → firewall groups add the group's own line below
+    it, the same copy as on the Related card: `R3.declared` "Firewalls whose
+    declared targets include this instance (reachability not evaluated)"
+    and `R3.service_accounts` "Firewalls on this network targeting service
+    accounts (not evaluated)". Ordinary reverse links have no second line.
   - **Clear.** "Clear relation" in the banner removes the pair by replace,
     keeps the current filters at page 1 and retains them from then on. Back
     afterwards goes to the page before the drill-down.

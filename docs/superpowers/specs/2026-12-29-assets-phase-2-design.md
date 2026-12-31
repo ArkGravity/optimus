@@ -723,12 +723,17 @@ including the missing-scope and disabled-recording states.
 > elements and the 128-character bound are enforced by
 > `resource.CanonicalRefs` in every collector. Reason: with the original
 > design the 50k zero-change publish overhead was +2,255 ms (instances) and
-> +3,407 ms (databases); no variant met the 10 % budget, since writing the
-> populated columns alone, with no CHECK and no index, cost +356 ms and
-> +531 ms. Shipped: publish +207 ms (instances) and +474 ms (databases);
-> related reads ≤ 13.3 ms p95; the worst no-GIN reverse firewall read
-> 79 ms p95; `R3.rev`/`R7.rev` drill-downs 145–310 ms p95 (spike,
-> `tmp/perf/pr3-spike`); other drill-downs 125–189 ms p95 (report only).
+> +3,407 ms (databases). None of the tested variants passed the 10 % budget
+> for both families: in a ten-sample spike (p95 = sample maximum), writing
+> the populated columns alone, with no CHECK and no index, cost +356 ms and
+> +531 ms. Shipped (30 samples): publish +207 ms (instances, which passes
+> 10 %) and +474 ms (databases, which does not); related reads ≤ 13.3 ms
+> p95; a sparse no-GIN reverse firewall scan (one match among 50,000
+> candidates per family) 79 ms p95 (spike, `tmp/perf/pr3-spike`); a dense
+> shared group (95 % of 50,000 candidates, `TestRelatedPerf`) 204 ms p95,
+> over the 150 ms related budget and report-only; `R3.rev`/`R7.rev`
+> drill-downs 145–310 ms p95 (spike); other drill-downs 125–189 ms p95
+> (report only).
 > The PR 3 publish budget is revised accordingly
 > ([Performance budgets](#performance-budgets-and-measurement-method)).
 > Because 00029 is unreleased, stricter CHECKs or the GIN indexes can still
@@ -2098,7 +2103,7 @@ network and edge-family grants. Results go into
 | 2 | `GET /overview`, combined model N = 5,000 | ≤ 300 ms |
 | 2 | `GET /overview`, combined model N = 50,000 | ≤ 1.5 s (gate); a breach triggers the per-family fallback, not a relaxed budget |
 | 3 | `/related` instance (all groups) and VPC with 1,000 instances, incl. unknown-candidate counts | ≤ 150 ms each, at N = 50,000 |
-| 3 | Instance and database publish and change capture with the new columns vs PR 2 baseline, 50k zero-change; overhead = p95 publish wall time with the columns written minus without, same dataset and scope | ≤ max(40 % of off p95, 100 ms). **Deviation (2026-12-31, pending operator sign-off):** the original budget was max(10 % of off p95, 100 ms), which no design storing the columns met; measured +207 ms (instances, allowed 994 ms) and +474 ms (databases, allowed 734 ms) with the shipped 00029 ([Migration 00029](#migration-00029_add_asset_relation_refssql)) |
+| 3 | Instance and database publish and change capture with the new columns vs PR 2 baseline, 50k zero-change; overhead = p95 publish wall time with the columns written minus without, same dataset and scope | ≤ max(40 % of off p95, 100 ms). **Deviation (2026-12-31, pending operator sign-off):** the original budget was max(10 % of off p95, 100 ms), which none of the tested variants passed for both families; measured +207 ms (instances, allowed 994 ms) and +474 ms (databases, allowed 734 ms) with the shipped 00029 ([Migration 00029](#migration-00029_add_asset_relation_refssql)) |
 | 4 | Rounds storage, both variants | decision rule in [PR 4](#rounds-storage-decision) |
 | 4 | 00030 migration (CHECK swaps, plan backfill if triggered) at the 1B rounds model | 10 s reporting threshold (not a release gate; exceeding it sets the published maintenance window) |
 | 4 | Admission, closure, reaper, prune with plan IDs vs the 1B inline baselines (if triggered) | ≤ 1B budgets |

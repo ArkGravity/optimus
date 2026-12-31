@@ -90,9 +90,12 @@ Every published release upgrades the previous one in place:
       workers and any account editor), run `migrate`, then start the new
       binary. An older writer still running would keep publishing rows
       without the new columns.
-    - The new columns start `NULL`, so existing rows read "Not collected
-      yet" in the Related card (and reverse groups read "At least N") until
-      their unit's next successful sweep.
+    - The new columns start `NULL`, so groups backed by a supported
+      reference read "Not collected yet" in the Related card (and reverse
+      groups that depend on them read "At least N") until the unit's next
+      successful sweep. Groups the provider does not collect (Aliyun
+      database firewalls) or does not have (GCP database subnets and
+      firewalls) keep their fixed capability text after any sweep.
     - There is no IAM or RAM change: the references come from responses the
       collectors already receive.
     - 00029 Down is allowed: it drops the added columns, constraints and
