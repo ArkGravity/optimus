@@ -211,6 +211,25 @@ describe('family list handoff and access', () => {
     expect(wrapper.findAll('[data-row]')).toHaveLength(0)
   })
 
+  it('sends nothing after sign-out and clears rows', async () => {
+    const { wrapper, auth } = await open(computePath)
+    expect(wrapper.findAll('[data-row]')).toHaveLength(1)
+    fetcher.mockClear()
+    auth.reset()
+    await flushPromises()
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(wrapper.findAll('[data-row]')).toHaveLength(0)
+  })
+
+  it('reloads exactly once when the user and codes change together', async () => {
+    const { auth } = await open(computePath)
+    fetcher.mockClear()
+    auth.setUser({ id: 3, username: 'user-3' } as MeUser)
+    auth.setPermissions(['assets:resource:read'])
+    await flushPromises()
+    expect(fetcher).toHaveBeenCalledOnce()
+  })
+
   it('drops a late result after an identity swap with the same codes', async () => {
     const first = pending(); const second = pending()
     const { wrapper, auth } = await open(computePath, { load: vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise) })

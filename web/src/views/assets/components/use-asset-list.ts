@@ -99,8 +99,17 @@ export function useListData<T, R extends ListResponse<T> = ListResponse<T>>(cont
     void reload()
   }
   onMounted(() => { void reload() })
-  // Synchronous, so a response that settles right after the swap is dropped.
-  watch([() => auth.user?.id, () => auth.permissions.join('|')], () => { void reload() }, { flush: 'sync' })
+  const identity = [() => auth.user?.id, () => auth.permissions.join('|')]
+  // Synchronous: every store write drops the rows and any pending result at
+  // once, so a response settling right after the change is never applied.
+  watch(identity, () => {
+    items.value = []
+    total.value = 0
+    controller.invalidateRequests()
+  }, { flush: 'sync' })
+  // Batched: one reload per change, after the identity has settled (sign-out
+  // and sign-in write the user and the codes separately). No user, no load.
+  watch(identity, () => { if (auth.user) void reload() })
   return { items, total, errorMessage, reload, onPageChange }
 }
 
@@ -138,7 +147,8 @@ export function useResourceList<T>(family: AssetFamily, fetcher: (params: AssetF
   }
   const data = useListData<T>(controller, () => {
     const params: AssetFilterState & ResourceListParams = { page: controller.page.value, size: controller.pageSize.value }
-    // Every family list accepts the tag trio; only the nested subnet list refuses it.
+    // Every family list accepts the tag trio, standalone subnets included; only
+    // the nested subnet list refuses it.
     for (const key of ['provider', 'account_id', 'project_id', 'region', 'zone', 'q', 'include_deleted', 'tag_key', 'tag_op', 'tag_value', ...extraFields] as Array<keyof AssetFilterState>) {
       const value = controller.filters.value[key]
       if (value !== undefined && value !== '') Object.assign(params, { [key]: value })
