@@ -774,6 +774,40 @@ evidence (dbtests, perf models and Vitest), which never substitute for it.
     hide the source after opening a drill-down, then reload. Expect: an
     empty list, not an error.
 
+## Schema 00030
+
+Phase 2 PR 4 acceptance for the shared edge value lists and the
+deduplicated round plans. Rules: [rounds, fencing and
+expiry](../architecture/inventory.md#synchronization) and the
+[upgrade](../operations/recovery.md#upgrade-a-release). There is no
+user-visible change to check. Record each result with its expected outcome
+in an acceptance record, separately from CI and fixture evidence (dbtests
+and the perf models), which never substitute for it.
+
+1. **Drained upgrade of a populated copy.** On a copy of a populated
+   head-29 database, save the Sync Center rounds list (first page, and the
+   summary) and one round's detail. Stop every `optimus` process, time
+   `migrate`, then start the complete new binary. Expect: Goose head 30, 42
+   tables, the migration within the published window, and the rounds list,
+   summary and the same round's detail identical to the saved ones (states,
+   counts, unit rows and order). `assets_sync_plans` holds one row per
+   distinct pre-upgrade plan, and no planning head keeps `planned_units`.
+2. **An open round at upgrade time.** Stop the processes while a round is
+   still running (its head open), then upgrade and restart. Expect: the
+   round closes after restart (`expired` once its expiry passes, through
+   the reaper) and reads as closed with its stored counts; no error in the
+   server log.
+3. **Down without edge data.** On a copy with no `network_edge` or `route`
+   run, unit or plan element and no `eip`, `nat_gateway` or `route_table`
+   change row, run `optimus migrate -config <file> -dir down` (one step, to
+   29). Expect: it succeeds, every head carries its plan inline again,
+   `assets_sync_plans` is gone (41 tables), and `-dir up` returns to 30
+   with the same rounds list.
+4. **Plan reuse.** On Dev at head 30, run **Sync now** on one account, then
+   wait for the next cron round of the same account with an unchanged
+   scope. Expect: both planning heads reference the same `plan_id`, and
+   `assets_sync_plans` gains no row for the second round.
+
 ## Data permissions
 
 Run as the admin unless noted; use a disposable database.

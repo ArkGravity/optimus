@@ -1069,6 +1069,19 @@ the measured bytes are recorded; the numbering does not change either way.
   `final_*` counts, unplanned-run detection, expiry and the reaper,
   rounds/summary/health/coverage reads, pruning and the Down checks. Inline
   heads stay valid (a preserved inline regression fixture).
+
+  **Clarification (2026-12-31, pending operator sign-off).** "After the
+  head's `FOR UPDATE` lock" means ordering: membership is evaluated against
+  the head row as it stands after the lock wait. The implementation keeps
+  the 1B `FOR SHARE` lock in a materialized CTE, which conflicts with the
+  closure's `FOR UPDATE` and with the plan attach `UPDATE`, so concurrent
+  admissions of one head do not serialize. Under `READ COMMITTED` a
+  statement that waited on the lock sees the head's new `plan_id` but may
+  not see the plan row committed after its snapshot; it then admits
+  nothing and reports `stale_plan`, and the whole locking statement re-runs
+  once with a fresh snapshot that rechecks every guard (a concurrent
+  closure or expiry still wins over admission). A second stale result is
+  an error, not a refusal.
 - **Write (R3-1).** Inside the existing pin transaction
   (`sync/scoped_engine.go`), planning canonicalizes the unit list and
   computes `plan_hash` (SHA-256 of the canonical array), then runs
@@ -2135,7 +2148,11 @@ real installation, or IP search p95 > 1.5 s).
   Existing rows read `not_collected` until their unit's next successful
   sweep. No IAM change.
 - **PR 4 (00030):** no user-visible change; the drained upgrade's window
-  is measured (CHECK swaps, plan backfill if triggered).
+  is measured (CHECK swaps, plan backfill if triggered). Measured
+  (triggered): 13.5 s for the whole transaction and 1.3 s for the CHECK
+  swaps alone, one warm sample on the 25-unit model; published as a
+  drained window of at least 20 s on that host, an operator release-sizing
+  item (`docs/operations/recovery.md`).
 - **PR 5–7 (00031–00033):** fixed order AWS → Aliyun → GCP. New units are
   planned after legacy units and start in baseline mode. **Operators update
   IAM/RAM before upgrading** (AWS three EC2 actions, Aliyun four VPC actions;

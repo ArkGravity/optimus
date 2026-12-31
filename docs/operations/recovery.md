@@ -8,8 +8,8 @@ Every published release upgrades the previous one in place:
 
 1. Back up the database and keep the matching vault key and configuration.
 2. Before migrating, when the target release adds sync rounds, change
-   records or relation references (migrations 00027, 00028 and 00029, see
-   items 8–10): stop every old
+   records, relation references or edge-round preparation (migrations
+   00027, 00028, 00029 and 00030, see items 8–11): stop every old
    binary or container (with Compose `docker compose stop optimus`, never
    `down -v`) and check that
    `assets.sync_run_retention_days` × 24h exceeds 2 × `assets.sync_timeout`
@@ -104,6 +104,35 @@ Every published release upgrades the previous one in place:
       `docs/releases/vX.Y.Z.md` ([releases](../development/releases.md)).
       Verify with the
       [relationship checks](../testing/inventory.md#relationships).
+11. Upgrading to the first release with edge-round preparation (migration
+    00030, schema head 30):
+    - This is a drained-writer upgrade: stop every `optimus` process (API,
+      workers and any account editor), run `migrate`, then start the
+      **complete** new binary. The migration moves every stored round plan
+      into the deduplicated `assets_sync_plans` table. An older binary
+      reads only inline plans, so it would refuse admission to, and fail
+      to close, every round head the backfill converted, and the value-list
+      swaps hold exclusive locks on the run and change tables until commit.
+    - Plan a maintenance window. On the measured host (4 CPU / 6 GiB,
+      PostgreSQL 17 defaults, 90 days of 20 accounts at 15-minute rounds:
+      4.4 M sync runs and 1.1 M change records) the whole migration took
+      13.5 s in one warm sample, the two value-list swaps alone 1.3 s. That
+      is a lower bound: allow a drained window of **at least 20 s** there
+      and scale it with the size of `assets_sync_runs`
+      ([measurements](../architecture/inventory.md#phase-2-pr-4-measurements)).
+      Sizing the window for each installation is an operator release item.
+    - There is no user-visible change and no IAM or RAM change. Rounds that
+      were open at the stop are closed by the reaper after restart.
+    - 00030 Down is refused with `populated edge schema: restore from
+      backup` once any `network_edge` or `route` run or unit row, effective
+      plan element of those types, or `eip`, `nat_gateway` or
+      `route_table` change row exists. Without such rows it re-inlines
+      every plan and restores the previous definitions. The rollback for a
+      populated system is the pre-upgrade backup.
+    - The next release-preparation PR copies this instruction into its
+      `docs/releases/vX.Y.Z.md` ([releases](../development/releases.md)).
+      Verify with the
+      [schema 00030 checks](../testing/inventory.md#schema-00030).
 
 `seed` is idempotent: it adds new built-in menus and permissions and grants them to built-in roles. Custom roles keep their existing grants but must be granted new permissions explicitly (for example `k8s:storage:read`, `docker:environment:read`, `docker:environment:write`, `docker:compose:read`, `docker:compose:write`, `docker:compose:deploy`,
 `credentials:git_repo:read`, `credentials:git_repo:write`,
@@ -115,7 +144,7 @@ Every published release upgrades the previous one in place:
 | v0.1.3 | 00020 |
 | v0.1.4–v0.1.5 | 00021 |
 | v0.1.6 | 00023 |
-| unreleased (after v0.1.6) | 00029 |
+| unreleased (after v0.1.6) | 00030 |
 
 Keep the Compose project name and volumes stable across upgrades. Never use `docker compose down -v` to upgrade, recover or rotate passwords: it deletes the database.
 
