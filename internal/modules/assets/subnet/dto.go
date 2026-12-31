@@ -25,6 +25,14 @@ type Detail struct {
 	Parent Parent `json:"parent"`
 }
 
+// RelationQuery is the drill-down pair of the standalone subnet list (both
+// or neither). It stays out of vpc.ListQuery, which the VPC list and the
+// nested VPC subnet list share and which never drill down.
+type RelationQuery struct {
+	RelatedTo *string `form:"related_to"`
+	Relation  *string `form:"relation"`
+}
+
 // ListResponse is one page of the standalone subnet list.
 type ListResponse struct {
 	Items []vpc.SubnetSummary `json:"items"`

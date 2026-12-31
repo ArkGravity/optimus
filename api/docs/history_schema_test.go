@@ -28,14 +28,15 @@ type swaggerOp struct {
 }
 
 type swaggerParam struct {
-	Name    string   `json:"name"`
-	In      string   `json:"in"`
-	Type    string   `json:"type"`
-	Format  string   `json:"format"`
-	Enum    []string `json:"enum"`
-	Minimum *float64 `json:"minimum"`
-	Maximum *float64 `json:"maximum"`
-	Default any      `json:"default"`
+	Name     string   `json:"name"`
+	In       string   `json:"in"`
+	Type     string   `json:"type"`
+	Format   string   `json:"format"`
+	Enum     []string `json:"enum"`
+	Minimum  *float64 `json:"minimum"`
+	Maximum  *float64 `json:"maximum"`
+	Default  any      `json:"default"`
+	Required bool     `json:"required"`
 }
 
 type swaggerSchema struct {
@@ -216,7 +217,7 @@ func TestSwaggerSubnetSchema(t *testing.T) {
 	for name := range lp {
 		names = append(names, name)
 	}
-	require.ElementsMatch(t, []string{"provider", "account_id", "project_id", "region", "zone", "q", "tag_key", "tag_op", "tag_value", "include_deleted", "page", "size"}, names)
+	require.ElementsMatch(t, []string{"provider", "account_id", "project_id", "region", "zone", "q", "tag_key", "tag_op", "tag_value", "include_deleted", "related_to", "relation", "page", "size"}, names)
 	require.Equal(t, []string{"aws", "aliyun", "gcp"}, lp["provider"].Enum)
 	require.Equal(t, []string{"exists", "equals", "empty", "missing"}, lp["tag_op"].Enum)
 	require.Equal(t, "boolean", lp["include_deleted"].Type)

@@ -1,6 +1,7 @@
 <template>
   <a-card>
     <AssetFilters class="u-mb-16" :controller="controller" @change="reload" />
+    <RelationFilterBanner v-if="relation" class="u-mb-16" family="firewall" :filter="relation" @clear="clearRelation" />
     <a-alert v-if="errorMessage" type="error" :message="errorMessage" show-icon class="u-mb-16" />
     <a-table :columns="columns" :data-source="items" :loading="controller.loading.value" :pagination="false" :locale="{ emptyText }" row-key="asset_key" :scroll="{ x: 'max-content' }">
       <template #bodyCell="{ column, record }">
@@ -28,13 +29,14 @@ import type { AssetsResourceApi } from '@/api/assets/resource'
 import type { FirewallSummary } from '@/types/assets'
 import { useI18n } from '@/hooks/useI18n'
 import AssetFilters from '../components/AssetFilters.vue'
+import RelationFilterBanner from '../components/RelationFilterBanner.vue'
 import TagsCell from '../components/TagsCell.vue'
 import { useResourceList, scalarFact, locationLabel, booleanFact, accountIdentity } from '../components/use-asset-list'
 import { providerLabel } from '@/utils/cloud-provider'
 
 const { t } = useI18n()
 const api = inject<AssetsResourceApi>('assetsResourceApi')!
-const { controller, items, total, errorMessage, emptyText, reload, onPageChange } = useResourceList<FirewallSummary>('firewall', params => api.listFirewalls(params), ['network_ref'])
+const { controller, items, total, errorMessage, emptyText, reload, onPageChange, relation, clearRelation } = useResourceList<FirewallSummary>('firewall', params => api.listFirewalls(params), ['network_ref'])
 const columns = computed(() => [
   { key: 'provider', title: t('assets.filters.provider'), dataIndex: 'provider' },
   { key: 'account', title: t('assets.account.title') },

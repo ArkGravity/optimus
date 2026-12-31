@@ -33,6 +33,8 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(string) g
 // @Param tag_value query string false "tag value (requires tag_key; required by equals, refused by exists, empty and missing)"
 // @Param q query string false "search name, native ID, description or tags"
 // @Param include_deleted query bool false "include soft-deleted resources" default(false)
+// @Param related_to query string false "drill-down source asset key (canonical, or a legacy AWS row ID); requires relation"
+// @Param relation query string false "drill-down relationship group of the source; requires related_to. Lists the live readable members only (include_deleted is ignored); a hidden, deleted or absent source gives an empty page" Enums(R8.rev,R3.declared,R3.service_accounts)
 // @Param page query int false "page" default(1)
 // @Param size query int false "page size" default(20) maximum(200)
 // @Success 200 {object} response.Envelope{data=ListResponse}

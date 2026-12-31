@@ -97,5 +97,6 @@ func (f ListFilter) queryFilter() query.Filter {
 		TagKey:         f.TagKey,
 		TagOp:          f.TagOp,
 		TagValue:       f.TagValue,
+		Related:        f.Related,
 	}
 }

@@ -324,3 +324,29 @@ func TestProviderFetchUsesFencedSweep(t *testing.T) {
 		})
 	}
 }
+
+// A validation failure keeps its payload-free diagnosis through safeError, so
+// the engine can log the validating site; the public code stays 43210.
+func TestSafeErrorKeepsDiagnosis(t *testing.T) {
+	cause := errs.UnexpectedResponse()
+	want, ok := errs.DiagnosisOf(cause)
+	require.True(t, ok)
+	require.NotEmpty(t, want.Site)
+
+	safe := safeError(cause)
+	got, ok := errs.DiagnosisOf(safe)
+	require.True(t, ok, "the diagnosis survives")
+	require.Equal(t, want, got)
+	biz, ok := apperr.AsBiz(safe)
+	require.True(t, ok)
+	require.Equal(t, errs.CodeAssetsUnexpectedResponse, biz.Code)
+	require.Equal(t, "cloud API returned an unexpected response", safe.Error())
+
+	for _, ctxErr := range []error{context.Canceled, context.DeadlineExceeded} {
+		joined := safeError(errors.Join(cause, ctxErr))
+		require.ErrorIs(t, joined, ctxErr)
+		got, ok := errs.DiagnosisOf(joined)
+		require.True(t, ok)
+		require.Equal(t, want, got)
+	}
+}

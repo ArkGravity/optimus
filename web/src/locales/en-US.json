@@ -976,6 +976,37 @@
         "empty": "No tag gaps to show"
       },
       "no_access": "You do not have access to asset resources"
+    },
+    "related": {
+      "title": "Related",
+      "group": {
+        "vpc": "VPC",
+        "subnet": "Subnet",
+        "firewall": "Firewall",
+        "firewall_declared_targets": "Firewalls whose declared targets include this instance (reachability not evaluated)",
+        "firewall_service_accounts": "Firewalls on this network targeting service accounts (not evaluated)",
+        "subnets": "Subnets",
+        "instances": "Instances",
+        "databases": "Databases",
+        "firewalls": "Firewalls"
+      },
+      "not_visible": "Not visible or not collected",
+      "not_collected_yet": "Not collected yet — available after the next sync",
+      "partial_at_least": "At least {n} (some rows not collected yet)",
+      "out_of_scope": "Outside your data scope",
+      "capability": {
+        "not_collected": "Not collected by Optimus",
+        "not_applicable": "Not applicable to this provider"
+      },
+      "empty": "None",
+      "more": "{n} more",
+      "targets_service_accounts": "Targets service accounts (not evaluated)",
+      "load_failed": "Related resources could not be loaded",
+      "status_unavailable": "Status unavailable",
+      "filter": {
+        "banner": "Showing {group} related to {source}",
+        "clear": "Clear relation"
+      }
     }
   },
   "form": {

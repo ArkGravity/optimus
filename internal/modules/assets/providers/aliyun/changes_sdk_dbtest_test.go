@@ -12,9 +12,11 @@ import (
 	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/assetstest"
 	"github.com/ArkGravity/optimus/internal/modules/assets/changes"
+	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
 	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // TestChangesSDKRecording drives every Aliyun unit through the production
@@ -100,6 +102,14 @@ func TestChangesSDKRecording(t *testing.T) {
 	check(r2, "network", firstSeen(vpcs, "vpc-a", ""), firstSeen(vpcs, "vpc-b", ""), firstSeen(vswitches, "vsw-a", ""))
 	check(r2, "database", firstSeen(databases, "rm-a", proj["rm-a"]), firstSeen(databases, "rm-b", proj["rm-b"]))
 	check(r2, "security_group", firstSeen(groups, "sg-a", ""))
+	requireBaseSentinels := func() {
+		t.Helper()
+		require.Equal(t, aliyunRefRow{FirewallRefs: refText("{sg-sentinel-a,sg-sentinel-b}"), Live: true}, readAliyunRefs(t, gdb, instances, "instance_id", "i-a"))
+		require.Equal(t, aliyunRefRow{FirewallRefs: refText("{}"), Live: true}, readAliyunRefs(t, gdb, instances, "instance_id", "i-b"))
+		require.Equal(t, aliyunRefRow{NetworkRef: refText("vpc-sentinel-a"), SubnetRefs: refText("{vsw-sentinel-a,vsw-sentinel-b}"), Live: true}, readAliyunRefs(t, gdb, databases, "database_id", "rm-a"))
+		require.Equal(t, aliyunRefRow{NetworkRef: refText(""), SubnetRefs: refText("{}"), Live: true}, readAliyunRefs(t, gdb, databases, "database_id", "rm-b"))
+	}
+	requireBaseSentinels()
 
 	// 3. Changed: instance and database governed fields change; one
 	// instance, one VPC and one database are replaced. VSwitches stay as
@@ -116,6 +126,9 @@ func TestChangesSDKRecording(t *testing.T) {
 		missing(databases, "rm-b", proj["rm-b"], r2["database"]),
 		firstSeen(databases, "rm-c", proj["rm-c"]))
 	check(r3, "security_group")
+	// The changed sentinels are stored, yet produce no changed field above.
+	require.Equal(t, aliyunRefRow{FirewallRefs: refText("{sg-sentinel-c}"), Live: true}, readAliyunRefs(t, gdb, instances, "instance_id", "i-a"))
+	require.Equal(t, aliyunRefRow{NetworkRef: refText("vpc-sentinel-c"), SubnetRefs: refText("{vsw-sentinel-c}"), Live: true}, readAliyunRefs(t, gdb, databases, "database_id", "rm-a"))
 
 	// 4. Empty: every live resource disappears with its last projection.
 	r4 := round("empty")
@@ -130,6 +143,29 @@ func TestChangesSDKRecording(t *testing.T) {
 	check(r5, "network", reappeared(vpcs, "vpc-a", "", r4["network"]), reappeared(vpcs, "vpc-b", "", r3["network"]), reappeared(vswitches, "vsw-a", "", r4["network"]))
 	check(r5, "database", reappeared(databases, "rm-a", proj["rm-a"], r4["database"]), reappeared(databases, "rm-b", proj["rm-b"], r3["database"]))
 	check(r5, "security_group", reappeared(groups, "sg-a", "", r4["security_group"]))
+	requireBaseSentinels()
+
+	// 6. Malformed sentinels fail the instance and database units with the
+	// fixed 43210 text; nothing is published, so the stored refs survive.
+	mode = "malformed"
+	require.Error(t, engine.RunAccount(context.Background(), row.ID, "cron", nil))
+	r6 := assetstest.LatestRoundAnyStatus(t, gdb, row.ID)
+	require.Len(t, r6, 4)
+	for rt, run := range r6 {
+		if rt == "instance" || rt == "database" {
+			require.Equal(t, "failed", run.Status, rt)
+			require.EqualValues(t, errs.CodeAssetsUnexpectedResponse, run.ErrorCode, rt)
+			require.Equal(t, "cloud API returned an unexpected response", run.Error, rt)
+		} else {
+			require.Equal(t, "success", run.Status, rt)
+		}
+		require.NotContains(t, run.Error, "sentinel")
+	}
+	requireBaseSentinels()
+	for _, kind := range []string{"instance", "database"} {
+		_, err := provider.Fetch(context.Background(), fixtureUnit(kind), fixtureKey())
+		requireUnexpectedResponse(t, err, "sentinel")
+	}
 
 	var total int64
 	require.NoError(t, gdb.Model(&models.AssetsChange{}).Where("cloud_account_id = ?", row.ID).Count(&total).Error)
@@ -140,7 +176,9 @@ func TestChangesSDKRecording(t *testing.T) {
 // recording round. "base" keeps the fixtures, "empty" returns complete empty
 // lists for every table and "changed" edits governed fields, replaces one
 // instance, VPC and database, keeps the VSwitches and renames the security
-// group only.
+// group only; it also changes the instance and database reference sentinels,
+// which must be stored without producing a changed field. "malformed" breaks
+// one sentinel per unit.
 func sdkRecordingResponse(mode string, r *http.Request) (string, bool) {
 	action := r.Header.Get("x-acs-action")
 	page2 := r.FormValue("PageNumber") == "2"
@@ -163,7 +201,7 @@ func sdkRecordingResponse(mode string, r *http.Request) (string, bool) {
 		case action == "DescribeInstances" && page2:
 			return strings.Replace(secondInstances, `"i-c"`, `"i-d"`, 1), true
 		case action == "DescribeInstances":
-			return strings.Replace(firstInstances, `"Status":"Stopped"`, `"Status":"Running"`, 1), true
+			return strings.NewReplacer(`"Status":"Stopped"`, `"Status":"Running"`, `["sg-sentinel-b","sg-sentinel-a"]`, `["sg-sentinel-c"]`).Replace(firstInstances), true
 		case action == "DescribeNetworkInterfaces" && r.FormValue("InstanceId") == "i-a":
 			return strings.Replace(firstNICs, "198.51.100.11", "198.51.100.12", 1), true
 		case action == "DescribeVpcs" && page2:
@@ -174,6 +212,8 @@ func sdkRecordingResponse(mode string, r *http.Request) (string, bool) {
 			return strings.Replace(sgList, `"synthetic group"`, `"renamed group"`, 1), true
 		case action == "DescribeDBInstances" && page2:
 			return strings.Replace(dbList2, `"rm-b"`, `"rm-c"`, 1), true
+		case action == "DescribeDBInstances":
+			return strings.NewReplacer(`"vpc-sentinel-a"`, `"vpc-sentinel-c"`, `"vsw-sentinel-b,vsw-sentinel-a"`, `"vsw-sentinel-c"`).Replace(dbList), true
 		case action == "DescribeDBInstanceAttribute" && r.FormValue("DBInstanceId") == "rm-a":
 			return strings.Replace(dbAttribute, `"EngineVersion":"8.0"`, `"EngineVersion":"8.0.36"`, 1), true
 		case action == "DescribeDBInstanceAttribute" && r.FormValue("DBInstanceId") == "rm-c":
@@ -181,6 +221,126 @@ func sdkRecordingResponse(mode string, r *http.Request) (string, bool) {
 		case action == "DescribeDBInstanceNetInfo" && r.FormValue("DBInstanceId") == "rm-a":
 			return `{"DBInstanceNetInfos":{"DBInstanceNetInfo":[{"ConnectionString":"internal.example","Port":"3306","IPType":"Private"}]}}`, true
 		}
+	case "malformed":
+		switch {
+		case action == "DescribeInstances" && !page2:
+			return strings.Replace(firstInstances, `["sg-sentinel-b","sg-sentinel-a"]`, `["sg-sentinel-bad",""]`, 1), true
+		case action == "DescribeDBInstances" && !page2:
+			return strings.Replace(dbList, `"vsw-sentinel-b,vsw-sentinel-a"`, `"vsw-sentinel-bad,"`, 1), true
+		}
 	}
 	return "", false
+}
+
+// sdkEngine runs the production Provider over the shared SDK fixtures, with
+// respond overriding individual responses, through the real engine.
+func sdkEngine(t *testing.T, respond func(*http.Request) (string, bool)) (*gorm.DB, models.CloudAccount, *assetsync.Engine) {
+	t.Helper()
+	gdb, row := setupPersistence(t)
+	row.EnabledRegions = models.StringArray{"cn-hangzhou"}
+	require.NoError(t, gdb.Model(&row).Update("enabled_regions", row.EnabledRegions).Error)
+	provider := New(Options{Transport: allFamiliesFixture(t, func(w http.ResponseWriter, r *http.Request) bool {
+		body, ok := respond(r)
+		if ok {
+			_, _ = w.Write([]byte(body))
+		}
+		return ok
+	})})
+	registry, err := assetsync.NewRegistry(provider)
+	require.NoError(t, err)
+	return gdb, row, assetsync.NewProviderEngine(gdb, runs.NewRepo(gdb), registry, &engineConsumer{}, time.Second, time.Minute)
+}
+
+// TestAliyunValidationLaterPage: a malformed reference on page 2 fails the
+// whole unit, although page 1 changed refs and omitted a live row.
+func TestAliyunValidationLaterPage(t *testing.T) {
+	mode := "base"
+	gdb, row, engine := sdkEngine(t, func(r *http.Request) (string, bool) {
+		if mode != "invalid" {
+			return "", false
+		}
+		page2 := r.FormValue("PageNumber") == "2"
+		switch action := r.Header.Get("x-acs-action"); {
+		case action == "DescribeInstances" && page2:
+			return strings.Replace(secondInstances, `"Status":"Running"`, `"Status":"Running","InstanceNetworkType":"vpc","SecurityGroupIds":{"SecurityGroupId":["sg-c",""]}`, 1), true
+		case action == "DescribeInstances":
+			return strings.NewReplacer(`["sg-sentinel-b","sg-sentinel-a"]`, `["sg-new"]`, `"i-b"`, `"i-e"`).Replace(firstInstances), true
+		case action == "DescribeDBInstances" && page2:
+			return strings.Replace(dbList2, `"rm-b"`, `"rm-b","VpcId":"vpc-b","VSwitchId":"vsw-b,"`, 1), true
+		case action == "DescribeDBInstances":
+			return strings.Replace(dbList, `"vpc-sentinel-a"`, `"vpc-new"`, 1), true
+		}
+		return "", false
+	})
+	require.NoError(t, engine.RunAccount(context.Background(), row.ID, "cron", nil))
+	instancesBefore, databasesBefore := assetstest.TableText(t, gdb, "aliyun_instances"), assetstest.TableText(t, gdb, "aliyun_databases")
+	require.Len(t, instancesBefore, 3)
+	require.Len(t, databasesBefore, 2)
+
+	mode = "invalid"
+	require.Error(t, engine.RunAccount(context.Background(), row.ID, "cron", nil))
+	round := assetstest.LatestRoundAnyStatus(t, gdb, row.ID)
+	for _, rt := range []string{"instance", "database"} {
+		require.Equal(t, "failed", round[rt].Status, rt)
+		require.EqualValues(t, errs.CodeAssetsUnexpectedResponse, round[rt].ErrorCode, rt)
+		require.Equal(t, "cloud API returned an unexpected response", round[rt].Error, rt)
+	}
+	require.Equal(t, instancesBefore, assetstest.TableText(t, gdb, "aliyun_instances"), "no partial publication and no deletion")
+	require.Equal(t, databasesBefore, assetstest.TableText(t, gdb, "aliyun_databases"), "no partial publication and no deletion")
+	require.Equal(t, aliyunRefRow{FirewallRefs: refText("{sg-sentinel-a,sg-sentinel-b}"), Live: true}, readAliyunRefs(t, gdb, "aliyun_instances", "instance_id", "i-a"))
+	require.True(t, readAliyunRefs(t, gdb, "aliyun_instances", "instance_id", "i-b").Live)
+	require.Equal(t, aliyunRefRow{NetworkRef: refText("vpc-sentinel-a"), SubnetRefs: refText("{vsw-sentinel-a,vsw-sentinel-b}"), Live: true}, readAliyunRefs(t, gdb, "aliyun_databases", "database_id", "rm-a"))
+}
+
+// TestAliyunRefsNotProjected: a republish that changes only reference
+// columns stores them and records no change rows; a control round that
+// changes projected fields on the same harness is recorded.
+func TestAliyunRefsNotProjected(t *testing.T) {
+	mode := "base"
+	gdb, row, engine := sdkEngine(t, func(r *http.Request) (string, bool) {
+		if mode == "base" {
+			return "", false
+		}
+		page2 := r.FormValue("PageNumber") == "2"
+		switch action := r.Header.Get("x-acs-action"); {
+		case action == "DescribeInstances" && !page2:
+			refs := strings.Replace(firstInstances, `["sg-sentinel-b","sg-sentinel-a"]`, `["sg-other"]`, 1)
+			if mode == "control" {
+				refs = strings.Replace(refs, `"Status":"Stopped"`, `"Status":"Running"`, 1)
+			}
+			return refs, true
+		case action == "DescribeDBInstances" && page2:
+			return strings.Replace(dbList2, `"rm-b"`, `"rm-b","VpcId":"vpc-b","VSwitchId":"vsw-b"`, 1), true
+		case action == "DescribeDBInstances":
+			return strings.NewReplacer(`"vpc-sentinel-a"`, `"vpc-other"`, `"vsw-sentinel-b,vsw-sentinel-a"`, `"vsw-other"`).Replace(dbList), true
+		case action == "DescribeDBInstanceAttribute" && mode == "control" && r.FormValue("DBInstanceId") == "rm-a":
+			return strings.Replace(dbAttribute, `"EngineVersion":"8.0"`, `"EngineVersion":"8.0.36"`, 1), true
+		}
+		return "", false
+	})
+	engine.SetChangeRecorder(changes.NewRecorder(true))
+	count := func() int64 {
+		t.Helper()
+		var n int64
+		require.NoError(t, gdb.Model(&models.AssetsChange{}).Where("cloud_account_id = ?", row.ID).Count(&n).Error)
+		return n
+	}
+	run := func(m string) {
+		t.Helper()
+		mode = m
+		require.NoError(t, engine.RunAccount(context.Background(), row.ID, "cron", nil))
+	}
+
+	// The first success is the baseline and records nothing.
+	run("base")
+	baseline := count()
+
+	run("refs")
+	require.Equal(t, aliyunRefRow{FirewallRefs: refText("{sg-other}"), Live: true}, readAliyunRefs(t, gdb, "aliyun_instances", "instance_id", "i-a"))
+	require.Equal(t, aliyunRefRow{NetworkRef: refText("vpc-other"), SubnetRefs: refText("{vsw-other}"), Live: true}, readAliyunRefs(t, gdb, "aliyun_databases", "database_id", "rm-a"))
+	require.Equal(t, aliyunRefRow{NetworkRef: refText("vpc-b"), SubnetRefs: refText("{vsw-b}"), Live: true}, readAliyunRefs(t, gdb, "aliyun_databases", "database_id", "rm-b"))
+	require.Equal(t, baseline, count(), "reference columns produce no change rows")
+
+	run("control")
+	require.Equal(t, baseline+2, count(), "recording is on: one instance and one database update")
 }

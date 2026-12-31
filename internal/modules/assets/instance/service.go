@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/modules/assets/query"
 	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
 	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
@@ -36,6 +37,10 @@ func (s *Service) List(ctx context.Context, query ListQuery) (*ListResponse, err
 }
 
 func validateListQuery(input ListQuery) (ListFilter, error) {
+	related, err := query.ParseRelationParams(input.RelatedTo, input.Relation, "instance")
+	if err != nil {
+		return ListFilter{}, err
+	}
 	if input.Page == 0 {
 		input.Page = 1
 	}
@@ -58,6 +63,7 @@ func validateListQuery(input ListQuery) (ListFilter, error) {
 		TagKey:         strings.TrimSpace(input.TagKey),
 		TagOp:          strings.TrimSpace(input.TagOp),
 		TagValue:       strings.TrimSpace(input.TagValue),
+		Related:        related,
 	}
 	if err := f.queryFilter().Validate(); err != nil {
 		return ListFilter{}, err

@@ -40,17 +40,36 @@ type WantChange struct {
 // resource type, and fails unless every one succeeded.
 func LatestRound(t *testing.T, db *gorm.DB, accountID uint64) map[string]models.AssetsSyncRun {
 	t.Helper()
+	out := LatestRoundAnyStatus(t, db, accountID)
+	for _, run := range out {
+		require.Equal(t, "success", run.Status, "%s run %d", run.ResourceType, run.ID)
+	}
+	return out
+}
+
+// LatestRoundAnyStatus returns the unit runs of the account's newest round,
+// keyed by resource type, whatever their status, so a failed round can be
+// read.
+func LatestRoundAnyStatus(t *testing.T, db *gorm.DB, accountID uint64) map[string]models.AssetsSyncRun {
+	t.Helper()
 	var head models.AssetsSyncRun
 	require.NoError(t, db.Where("cloud_account_id = ? AND parent_run_id IS NULL", accountID).Order("id DESC").First(&head).Error)
 	var children []models.AssetsSyncRun
 	require.NoError(t, db.Where("parent_run_id = ?", head.ID).Order("id").Find(&children).Error)
 	out := map[string]models.AssetsSyncRun{}
 	for _, run := range children {
-		require.Equal(t, "success", run.Status, "%s run %d", run.ResourceType, run.ID)
-		_, dup := out[run.ResourceType]
-		require.False(t, dup, "one %s unit per round", run.ResourceType)
 		out[run.ResourceType] = run
 	}
+	require.Len(t, out, len(children), "one unit per resource type")
+	return out
+}
+
+// TableText returns every row of table as text, ordered by id, so a failed
+// unit can be shown to leave the table byte-identical.
+func TableText(t *testing.T, db *gorm.DB, table string) []string {
+	t.Helper()
+	var out []string
+	require.NoError(t, db.Raw(`SELECT t::text FROM `+table+` t ORDER BY id`).Scan(&out).Error)
 	return out
 }
 

@@ -57,7 +57,8 @@ export function familyGrid(
   return grid
 }
 
-const listPaths: Record<OverviewFamily, string> = {
+// The canonical list path of each family.
+export const listPaths: Record<OverviewFamily, string> = {
   instance: '/assets/inventory/compute',
   vpc: '/assets/inventory/network/vpcs',
   subnet: '/assets/inventory/network/subnets',

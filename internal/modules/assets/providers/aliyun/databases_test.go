@@ -10,13 +10,14 @@ import (
 	"testing"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
+	"github.com/ArkGravity/optimus/internal/models"
 	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
 	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
 	"github.com/stretchr/testify/require"
 )
 
-const dbList = `{"PageNumber":1,"PageRecordCount":1,"TotalRecordCount":2,"Items":{"DBInstance":[{"DBInstanceId":"rm-a","RegionId":"cn-hangzhou"}]}}`
+const dbList = `{"PageNumber":1,"PageRecordCount":1,"TotalRecordCount":2,"Items":{"DBInstance":[{"DBInstanceId":"rm-a","RegionId":"cn-hangzhou","VpcId":"vpc-sentinel-a","VSwitchId":"vsw-sentinel-b,vsw-sentinel-a"}]}}`
 const dbList2 = `{"PageNumber":2,"PageRecordCount":1,"TotalRecordCount":2,"Items":{"DBInstance":[{"DBInstanceId":"rm-b"}]}}`
 const dbAttribute = `{"Items":{"DBInstanceAttribute":[{"DBInstanceId":"rm-a","DBInstanceDescription":"db name","Engine":"MySQL","EngineVersion":"8.0","DBInstanceClass":"unknown.large","DBInstanceStatus":"Running","RegionId":"cn-hangzhou","ZoneId":"cn-hangzhou-b","DBInstanceCPU":"8","DBInstanceMemory":8589934592,"DBInstanceStorage":500,"Category":"HighAvailability","DBInstanceType":"Primary","DBInstanceStorageType":"cloud_essd","Password":"discard-me"}]}}`
 const dbTags = `{"RequestId":"r","TagResources":{"TagResource":[{"ResourceId":"rm-a","ResourceType":"INSTANCE","TagKey":"env","TagValue":"prod"},{"ResourceId":"rm-a","ResourceType":"INSTANCE","TagKey":"empty","TagValue":""}]}}`
@@ -443,4 +444,85 @@ func TestDatabaseTagsThrottleFailsUnit(t *testing.T) {
 	require.False(t, snapshot.Complete)
 	require.Nil(t, snapshot.Publish)
 	require.Empty(t, snapshot.Warnings)
+}
+
+func TestAliyunDatabaseSubnetRefsSplit(t *testing.T) {
+	long := strings.Repeat("v", resource.MaxRefLength+1)
+	for raw, want := range map[string][]string{
+		"":               {},
+		"vsw-a":          {"vsw-a"},
+		" vsw-b , vsw-a": {"vsw-a", "vsw-b"},
+		"vsw-a,vsw-a":    {"vsw-a"},
+		"vsw-a,":         nil,
+		",vsw-a":         nil,
+		"vsw-a,,vsw-b":   nil,
+		" , ":            nil,
+		" ":              nil,
+		"vsw-a," + long:  nil,
+	} {
+		got, err := splitVSwitches(raw)
+		if want == nil {
+			requireUnexpectedResponse(t, err, "vsw-")
+			require.Nil(t, got, "raw %q", raw)
+			continue
+		}
+		require.NoError(t, err, "raw %q", raw)
+		require.NotNil(t, got, "raw %q", raw)
+		require.Equal(t, want, got, "raw %q", raw)
+	}
+}
+
+func TestAliyunDatabaseSubnetRefs(t *testing.T) {
+	cases := []struct {
+		name, fields, attribute string
+		network                 string
+		subnets                 models.StringArray
+	}{
+		{"trimmed multi-zone", `,"VpcId":"vpc-a","VSwitchId":" vsw-b , vsw-a"`, "", "vpc-a", models.StringArray{"vsw-a", "vsw-b"}},
+		{"trailing comma", `,"VpcId":"vpc-a","VSwitchId":"vsw-a,"`, "", "", nil},
+		{"empty vswitch", `,"VpcId":"vpc-a","VSwitchId":""`, "", "vpc-a", models.StringArray{}},
+		{"empty vpc", `,"VpcId":"","VSwitchId":""`, "", "", models.StringArray{}},
+		{"absent fields", ``, "", "", models.StringArray{}},
+		{"attribute values ignored", `,"VpcId":"vpc-list","VSwitchId":"vsw-list"`, `"VpcId":"vpc-attr","VSwitchId":"vsw-attr",`, "vpc-list", models.StringArray{"vsw-list"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			list := `{"PageNumber":1,"PageRecordCount":1,"TotalRecordCount":1,"Items":{"DBInstance":[{"DBInstanceId":"rm-a","RegionId":"cn-hangzhou"` + tc.fields + `}]}}`
+			p := New(Options{Transport: databaseFixture(t, func(w http.ResponseWriter, r *http.Request) bool {
+				switch r.Header.Get("x-acs-action") {
+				case "DescribeDBInstances":
+					_, _ = w.Write([]byte(list))
+					return true
+				case "DescribeDBInstanceAttribute":
+					if tc.attribute != "" {
+						_, _ = w.Write([]byte(strings.Replace(dbAttribute, `"DBInstanceId":"rm-a",`, `"DBInstanceId":"rm-a",`+tc.attribute, 1)))
+						return true
+					}
+				}
+				return false
+			})})
+			rows, _, err := p.databases(context.Background(), fixtureKey(), "cn-hangzhou")
+			if tc.subnets == nil {
+				requireUnexpectedResponse(t, err, "vsw-a")
+				require.Empty(t, rows)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.NotNil(t, rows[0].NetworkRef)
+			require.Equal(t, tc.network, *rows[0].NetworkRef)
+			require.NotNil(t, rows[0].SubnetRefs)
+			require.Equal(t, tc.subnets, rows[0].SubnetRefs)
+		})
+	}
+}
+
+func TestAliyunDatabaseFixtureSubnetRefs(t *testing.T) {
+	rows, _, err := New(Options{Transport: databaseFixture(t, nil)}).databases(context.Background(), fixtureKey(), "cn-hangzhou")
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.Equal(t, "vpc-sentinel-a", *rows[0].NetworkRef)
+	require.Equal(t, models.StringArray{"vsw-sentinel-a", "vsw-sentinel-b"}, rows[0].SubnetRefs)
+	require.Equal(t, "", *rows[1].NetworkRef)
+	require.Equal(t, models.StringArray{}, rows[1].SubnetRefs)
 }

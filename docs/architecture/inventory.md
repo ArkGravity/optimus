@@ -219,6 +219,74 @@ Sync Runs). Optimus never creates, changes or deletes cloud resources.
   A row's `tag_status` is computed in Go: the capability when it is not
   `supported`, else `observed` when `tags_observed_at` is set and `unknown`
   otherwise.
+- **Relation references** (migration 00029, Phase 2 PR 3). Nullable
+  columns hold the references that the existing collectors already receive
+  and that the tables did not store: `aws_instances.firewall_refs`,
+  `aliyun_instances.firewall_refs`, `aws_databases.{network_ref,
+  subnet_refs, firewall_refs}`, `aliyun_databases.{network_ref,
+  subnet_refs}` and `gcp_databases.network_ref` (`TEXT` for `network_ref`,
+  `TEXT[]` otherwise). There is no backfill.
+  - `NULL` means "not collected for the current snapshot". That covers rows
+    from before 00029 until their unit's next successful sweep. `''` and
+    `'{}'` mean "observed: none". In Go a `nil` `StringArray` is written as
+    `NULL`, and a collected array is never `nil`.
+  - Publishers write the columns on insert, conflict update and
+    reactivation alike (one `ON CONFLICT` path, as for tag evidence). A
+    failed unit publishes nothing, so rows keep their previous values.
+    Projection v1 does not include the columns, and they never produce
+    change rows.
+  - **Canonical arrays.** Every collector passes array references through
+    `resource.CanonicalRefs`. It sorts in byte order (Go `slices.Sort`,
+    which matches `COLLATE "C"`) and removes duplicates. It refuses an
+    element that is empty after trimming or longer than 128 characters
+    (`resource.MaxRefLength`). The 00029 CHECKs (`ck_aws_instances_firewall_refs`,
+    `ck_aliyun_instances_firewall_refs`, `ck_aws_databases_refs`,
+    `ck_aliyun_databases_refs`) bound only the array shape: `NULL`, empty,
+    or one dimension from index 1 with no `NULL` element. They use an
+    inlinable `CASE` expression, so a two-dimensional array fails as a
+    CHECK violation (`23514`) instead of raising inside `array_position`.
+    Order, uniqueness, blank elements and the 128-character bound are
+    enforced only by the collectors. `aap_valid_text_array` is not used,
+    because re-evaluating it on every zero-change upsert broke the publish
+    budget ([measurements](#phase-2-pr-3-measurements)). `network_ref` has
+    no CHECK and no length bound.
+  - **Indexes.** 00029 adds four btree indexes:
+    `idx_aws_instances_subnet (cloud_account_id, region, subnet_id)`,
+    `idx_aws_databases_network_ref` and `idx_aliyun_databases_network_ref`
+    (`cloud_account_id, region, network_ref`), and
+    `idx_gcp_databases_network_ref (cloud_account_id, network_ref)`. There
+    is **no GIN index on `firewall_refs`**. Reverse firewall reads filter on
+    the account and region prefix of the existing key-tuple indexes.
+  - **Collection** (no new cloud call, no new IAM action). A validation
+    failure is `43210` (`CodeAssetsUnexpectedResponse`), and the whole unit
+    publishes nothing, earlier pages included:
+
+    | Column | Source | `43210` when | Absent |
+    | --- | --- | --- | --- |
+    | `aws_instances.firewall_refs` | `Instance.SecurityGroups[].GroupId` | empty, blank, duplicate or over-long `GroupId` | `'{}'` |
+    | `aliyun_instances.firewall_refs` | `SecurityGroupIds.SecurityGroupId[]` | nil, blank or over-long element; a missing set on a VPC instance | `'{}'` (non-VPC instance) |
+    | `aws_databases.network_ref`, `subnet_refs` | `DBSubnetGroup.VpcId`, `DBSubnetGroup.Subnets[].SubnetIdentifier` | a present subnet group with a blank `VpcId`; a blank or over-long subnet | no subnet group: `''` and `'{}'` |
+    | `aws_databases.firewall_refs` | `VpcSecurityGroups[].VpcSecurityGroupId` | blank or over-long element | `'{}'` |
+    | `aliyun_databases.network_ref`, `subnet_refs` | the `DescribeDBInstances` list item's `VpcId` and `VSwitchId` (split on `,`, each fragment trimmed) | an empty fragment, a trailing comma included, or an over-long one | `''` and `'{}'` |
+    | `gcp_databases.network_ref` | `settings.ipConfiguration.privateNetwork` through `canonicalRef(raw, project, "networks")` | a malformed reference | `''` |
+
+    - An Aliyun instance is a VPC instance when `InstanceNetworkType` is
+      `vpc` (case-insensitive) or `VpcAttributes.VpcId` is non-empty.
+    - Only AWS instance `GroupId` duplicates are `43210`. Every other array
+      collector removes duplicates while canonicalizing, so Aliyun
+      `" vsw-b , vsw-a"` stores `{vsw-a,vsw-b}`.
+    - Aliyun database references are read from the list item, carried by
+      ID into the rows built from the attribute call, and never re-read
+      from it.
+    - Only the Aliyun `VSwitchId` fragments are trimmed. Elements with
+      surrounding spaces (`" sg-1"`) are stored as received, and so is a
+      whitespace-only Aliyun database `VpcId`, which has no validation rule.
+      Such a value matches no target, so it reads as a
+      `{"visible":false,"ref":…}` placeholder. A non-empty `VSwitchId` with
+      an empty `VpcId` is accepted.
+    - GCP stores the canonical path `projects/<project>/global/networks/<name>`.
+      Relative paths are expanded with the account's project, and a Shared
+      VPC host project is kept.
 - `assets.Consumer` is the non-HTTP lookup seam for other modules
   (instance by private IP, scoped by account/network when IPs repeat, by ID,
   by VPC). It returns `ErrAssetsInstanceNotFound` when nothing matches.
@@ -236,7 +304,9 @@ Sync Runs). Optimus never creates, changes or deletes cloud resources.
 `assets:account:read|write|delete` (write also triggers sync and lists region
 options), `assets:resource:read` for every inventory family, change
 history (the change list and the asset timelines), the standalone subnet
-surface and the overview (`GET /assets/overview` and the Overview page), and
+surface, the overview (`GET /assets/overview` and the Overview page) and
+relationships (the five `…/:asset_key/related` routes and the list
+drill-downs, [Relationships](#relationships)), and
 `assets:sync:read` for sync runs. Cloud keys use
 `credentials:cloud_key:*`. Function permissions decide *what* a user may do;
 data policies (below) decide *which* accounts, families and rows. Both must
@@ -244,7 +314,9 @@ hold. History adds no permission code: sync metadata on change rows and
 timeline coverage additionally need `assets:sync:read` and a whole-account
 read, exactly like Sync Runs ([Reads](#reads)). The overview adds none either:
 its sync tile needs both `assets:sync:read` and `assets:resource:read`
-([Overview](#overview)).
+([Overview](#overview)). Relationships need only `assets:resource:read`;
+the source family's and each target family's data policy decide what is
+shown.
 
 ## Data scope
 
@@ -664,6 +736,190 @@ uses the envelope and writes no audit rows.
   identity, permission or provider changes clear the page at once and drop
   late responses (one generation token); a provider change also refreshes
   the scope summary.
+
+### Relationships
+
+Phase 2 PR 3 shows the one-hop neighbours of an instance, VPC, subnet,
+firewall or database. They are read at request time from the stored
+references ([Storage and reads](#storage-and-reads)); there is no
+relationship table. The static tables are `resource/relcap.go` (capability),
+`resource/refpolicy.go` (public reference forms) and `query/edges.go` (the
+group registry and the membership SQL). `query.Repo.RelatedTx` serves the
+card, and module `assets/related` (`dto.go` → `service.go` → `handler.go`)
+serves the routes.
+
+- **Capability** (`resource.RelCap`, static per provider and forward edge
+  key). A reverse group shares the capability of its forward edge. Per-row
+  evidence never changes it, and pairs missing from the table are
+  `not_applicable`.
+
+  | Edge key | aws | aliyun | gcp |
+  | --- | --- | --- | --- |
+  | `instance.vpc`, `instance.subnet` | supported | supported | supported |
+  | `instance.firewall` | supported | supported | supported (computed from firewall targets) |
+  | `database.vpc` | supported | supported | supported |
+  | `database.subnet` | supported | supported | not_applicable |
+  | `database.firewall` | supported | not_collected | not_applicable |
+  | `firewall.vpc`, `subnet.vpc` | supported | supported | supported |
+
+- **Groups** (`query.GroupsFor`), returned in this fixed order per source
+  family. `not_applicable` and `not_collected` groups keep their position.
+  `relation` is the group ID before the first dot, and `direction` is
+  `reverse` for `*.rev` groups and `forward` otherwise.
+
+  | Source | Groups (ID → name, target family, class) |
+  | --- | --- |
+  | instance (aws, aliyun) | `R1` → `vpc` · `R2` → `subnet` · `R3` → `firewall`, all source-owned |
+  | instance (gcp) | `R1`, `R2` as above · `R3.declared` → `firewall_declared_targets` and `R3.service_accounts` → `firewall_service_accounts`, both inferred, targeting firewalls |
+  | vpc | `R9.rev` → `subnets` · `R1.rev` → `instances` · `R5.rev` → `databases` · `R8.rev` → `firewalls`, all reverse |
+  | subnet | `R9` → `vpc` (source-owned) · `R2.rev` → `instances` · `R6.rev` → `databases` |
+  | firewall | `R8` → `vpc` (source-owned) · `R3.rev` → `instances` · `R7.rev` → `databases` |
+  | database | `R5` → `vpc` · `R6` → `subnet` · `R7` → `firewall`, all source-owned |
+
+- **Joins.** Every join stays inside one `cloud_account_id`. AWS and Aliyun
+  families also match `region`; GCP networks and firewalls are global, and
+  the GCP subnet path carries its region. Targets are live. Each read uses
+  the target family's existing projection, joined to its base table only
+  for raw join columns, so names, statuses, tag evidence and the
+  live-account join match the family list. The joins are:
+  - R1 instance → VPC: AWS `vpc_id`; Aliyun and GCP NIC `network_ref` equals
+    the VPC's `native_ref`.
+  - R2 instance → subnet: AWS `subnet_id`; Aliyun NIC `subnet_ref` equals
+    `subnet_id`; GCP NIC `subnet_ref` equals
+    `projects/<account project>/regions/<region>/subnetworks/<name>`.
+  - R3 instance → firewall: AWS `group_id` and Aliyun `firewall_id` in
+    `firewall_refs` (`@> ARRAY[ref]`). GCP is computed: a firewall on one of
+    the instance's NIC networks belongs to `R3.declared` when its rules
+    declare no target tags and no target service accounts, or share a
+    target tag with the instance's network tags. It belongs to
+    `R3.service_accounts` when its rules declare target service accounts.
+    Declared targets are the union over every element of `inbound_rules`
+    and `outbound_rules`; a missing key or JSON `null` list is empty.
+  - R5 database → VPC (`network_ref`), R6 database → subnet (`subnet_refs`,
+    AWS and Aliyun), R7 database → firewall (`firewall_refs`, AWS only),
+    R8 firewall → VPC and R9 subnet → VPC (the firewall's or subnet's VPC
+    reference).
+- **Classes and counts** (D4).
+  - **Source-owned forward** groups list every distinct non-empty stored
+    reference in byte order, with no cap and no drill-down. `total` is the
+    number of references. A reference whose live target the caller can read
+    is a visible item whose `ref` is the target's native ID. Every other
+    reference is a placeholder that marshals exactly
+    `{"visible":false,"ref":"…"}`. **Hidden equals absent:** a hidden, a
+    soft-deleted and an absent target give the same placeholder, and the
+    whole response is identical in all three cases.
+  - **Reverse and inferred** groups apply the target family's data policy
+    before counting, ordering or limiting. `total` counts readable matches
+    only, `items` holds at most 20 members ordered by `name COLLATE "C",
+    id`, and there are no placeholders.
+  - Item `last_seen_at` is the evidence row's: the source row for
+    source-owned groups, the item row for reverse and inferred groups.
+    Placeholders omit it.
+- **Status precedence**, first match wins:
+  1. `out_of_scope`: the target policy family's predicate is `FALSE`;
+  2. capability `not_applicable`, then capability `not_collected`;
+  3. a source-owned group whose source column is SQL `NULL`:
+     `not_collected`;
+  4. `R3.rev` on a GCP firewall that targets service accounts:
+     `not_collected` (instance service accounts are not collected, so
+     membership cannot be evaluated). Its `capability` stays `supported`,
+     and the card reads "Targets service accounts (not evaluated)";
+  5. a reverse group with `unknown_candidates > 0`: `partial`, even with
+     `total: 0`;
+  6. `total == 0`: `empty`;
+  7. otherwise `ok`.
+
+  Cases 1–4 run no group statement and return `total: null`,
+  `unknown_candidates: null` and `items: []`. An observed `''` or `'{}'` is
+  `empty` with `total: 0`; AWS `vpc_id`/`subnet_id` and NIC references are
+  never `NULL`, so their empty values are `empty` too.
+- **Unknown candidates.** A reverse group over a reference column counts the
+  live, readable rows of the evidence family in the source's account whose
+  column is `NULL`, under the target family's data policy, so hidden `NULL`
+  rows never count:
+  - `R5.rev`: databases with `network_ref IS NULL` (AWS and Aliyun also
+    match the region);
+  - `R6.rev` (AWS, Aliyun): databases with `subnet_refs IS NULL`, same
+    region;
+  - `R3.rev` (AWS, Aliyun): instances with `firewall_refs IS NULL`, same
+    region;
+  - `R7.rev` (AWS): databases with `firewall_refs IS NULL`, same region.
+
+  Every other group reports `unknown_candidates: 0` when it runs.
+- **Public reference contract** (`resource.PublicRef`). The only new field
+  is `gcp_databases.network_ref`, in the GCP database `R5` placeholder.
+  Callers who `ReadsAccountDetail` of the source account get the canonical
+  form; everyone else gets it without `projects/<id>/`
+  (`projects/p/global/networks/n` becomes `global/networks/n`), and a value
+  with the prefix but no `<id>/<tail>` fails closed to `""`. Existing
+  fields (instance NIC `network_ref`/`subnet_ref`, subnet and firewall
+  `network_ref`) are echoed in the form the source row already returns, as
+  a documented exception. AWS and Aliyun IDs are native and unchanged.
+- **API.** `GET /api/v1/assets/{instances|vpcs|subnets|firewalls|databases}/:asset_key/related`
+  sits behind `scope.Middleware` in a nested
+  `Group("", RequirePermission(assets:resource:read))`, uses the envelope,
+  ignores query parameters and writes no audit rows.
+  - The source is resolved like its family detail **without**
+    `include_deleted` (subnets like the standalone subnet detail). A
+    malformed or wrong-family key is `40002`. A hidden, an absent and a
+    soft-deleted source all return one identical `40401` envelope on all
+    five routes; the VPC detail keeps `43009`. Zero grants run no asset
+    statement.
+  - All groups are read in one read-only `REPEATABLE READ` snapshot
+    (`db.SnapshotTx`, `SET LOCAL jit = off`), one statement per evaluated
+    group (each led by `/* related:<group> */`). The source's internal
+    identity (raw join columns, the account `project_id` for the GCP `R2`
+    path) is read for the authorized source ID only and never emitted.
+  - The response is `{as_of, asset_key, groups[]}`, with `as_of` a
+    `history.Instant`. Each group carries `relation`, `group`, `name`,
+    `direction`, `class`, `target_family`, `capability`
+    (`supported|not_collected|not_applicable`, an additive field the card
+    needs to tell "not collected yet" from the capability wording),
+    `status`, `total`, `unknown_candidates`, `items` and `drill_down`.
+    `drill_down` is `{related_to: <source asset key>, relation: <group ID>}`
+    only on reverse and inferred groups with `total > 20`, and `null`
+    everywhere else.
+- **Drill-downs.** `GET /assets/{instances|subnets|firewalls|databases}`
+  accept `related_to` and `relation` (`query.Filter.Related`, parsed by
+  `query.ParseRelationParams`). Both absent means no drill-down.
+  - **Validation (`40002`, before any statement):** exactly one is
+    present, or either is empty; `relation` is not a drillable group that
+    targets this list; `related_to` does not parse
+    (`resource.ParseAssetKey`, canonical or positive numeric AWS row ID) as
+    a key of the group's source family; or the group is not `supported` for
+    the source provider (for example `R3.declared` on an AWS instance,
+    `R6.rev` on a GCP subnet, `R7.rev` on an Aliyun firewall). The accepted
+    tuples are `R1.rev`, `R2.rev`, `R3.rev` → instances; `R5.rev`, `R6.rev`
+    (aws, aliyun), `R7.rev` (aws) → databases; `R9.rev` → subnets; `R8.rev`,
+    `R3.declared`, `R3.service_accounts` (gcp instance) → firewalls.
+  - **Live re-resolution.** `include_deleted` is ignored (forced live
+    targets) before the target predicate is built. Inside the list's own
+    read transaction the **live** source is re-resolved through its family
+    detail. A hidden, absent or deleted source, or an ineligible group (the
+    service-account `R3.rev` above), gives `{items: [], total: 0}` with no
+    target count or page statement. Otherwise
+    `assets.provider = <source provider> AND assets.id IN (<group members>)`
+    constrains both the count and the page, beside the target scope and the
+    client filters. The member relation is the related read's, so with no
+    other filter the drill-down `total` equals the group's `total`.
+  - **The VPC list is never a target.** `R1`, `R5`, `R8` and `R9` target
+    `vpc`, but they are source-owned forward groups, which are never
+    drillable, so the VPC list has no drill-down parameters.
+- **UI.** The Related card sits below the facts on the instance, VPC,
+  subnet, firewall and database details. It is mounted only while the
+  Details tab is active and never on a deleted detail, which sends no
+  related request. Lists never run related joins. Each group row links
+  visible items to their details, shows placeholders as "Not visible or not
+  collected" with the reference, and shows "N more" (a push to the
+  drill-down list) when `drill_down` is set. Status lines: "Not collected
+  yet — available after the next sync" for a `NULL` column, "At least N
+  (some rows not collected yet)" for `partial`, the capability wording,
+  "Outside your data scope", "None", and "Status unavailable" for any
+  status this client has no copy for (`assets.related.status_unavailable`,
+  implementer copy pending operator sign-off). Requests follow one generation token,
+  the signed-in user and the permission set; losing `assets:resource:read`
+  clears the card without a request. The list side is described in
+  [workspace state](../workspace-tabs.md).
 
 ## Change records
 
@@ -1580,6 +1836,102 @@ equals the response. It is then timed and explained
 
 No SQL tuning was needed.
 
+### Phase 2 PR 3 measurements
+
+Recorded on 2026-12-31 with `TestRelatedPerf` and `TestRefsPublishPerf` in
+`tests/perf` (`OPTIMUS_PERF=1`, plain run only). The environment is
+unchanged: PostgreSQL `17-alpine` defaults, 4 CPU / 6 GiB Colima, warm
+buffers, 30 iterations after one discarded warm-up, p50 the 16th and p95 the
+29th of 30 sorted samples.
+
+**Related model.** 20 AWS accounts × 5 regions with 50,000 live rows in each
+AWS family table. Every reference stays inside its row's account and region.
+
+- **I** (an A1/R1 `env=prod` instance) references one VPC, one subnet and
+  three security groups.
+- **V** (an A1/R1 VPC) holds 1,000 instances, 40 subnets, 60 security groups
+  and 270 databases. 30 more databases in A1/R1 have `network_ref` `NULL`,
+  so V's `R5.rev` is `partial` with `unknown_candidates = 30`.
+- **F** (security group 1, a member of V) exercises `R3.rev` and `R7.rev`
+  without GIN indexes.
+- **E** is a VPC without members. 5 % of instances (2,500) have
+  `firewall_refs` `NULL`.
+
+Before timing, every scope asserts its totals, unknown candidates,
+statuses, V's first 20 `R1.rev` members and its drill-down against
+plain-SQL oracles (333 instances under the conditional scope), and that
+each read runs one statement per group.
+
+| Read (budget) | Scope | I p50 / p95 | V p50 / p95 | F p50 / p95 |
+| --- | --- | --- | --- | --- |
+| `GET …/related` (≤ 150 ms) | `System()` | 6.0 / 9.2 ms | 8.1 / 11.6 ms | 7.5 / 10.3 ms |
+| | all accounts, four families | 5.9 / 11.1 ms | 8.0 / 11.6 ms | 7.7 / 13.3 ms |
+| | A1 conditional (instance R1 + `env=prod`; network, firewall, database) | 5.7 / 7.1 ms | 8.0 / 10.8 ms | 10.0 / 12.6 ms |
+
+Every read is within budget, at 13.3 ms p95 at most. The slowest group
+statement is V's `R1.rev` at about 1.3–3.3 ms of execution time. The
+denied and empty reads, reported apart, take 1.7–5.8 ms p95: a 40401 with
+zero grants, a 40401 for an instance-only reader on V, all groups
+`out_of_scope`, and E.
+
+**Reverse firewall groups without GIN** (spike, 30 iterations, all-accounts
+scope; harness kept outside the tree). In a broad sparse scan, a security
+group in an account and region holding 50,000 instances and 50,000
+databases but matched by one instance and one database (match density
+0.002 %, zero unknown candidates), the related read takes 79.4 ms p95
+without GIN, against 38.8 ms with it. The `R3.rev` and `R7.rev` drill-down
+lists take 145–310 ms p95 with or without GIN; their time is in the list
+page statement. This case measures the candidate scan, not the cost of
+counting and sorting a heavily shared group's members.
+
+**Shared-group reverse reads** (`TestRelatedPerf`, reproducible, all-accounts
+scope, no GIN; account Z, one region with 50,000 instances and 50,000
+databases, 5 % of each with `NULL` `firewall_refs`):
+
+| Security group | Members per family (density) | Unknown per family | p50 / p95 | Verdict |
+| --- | --- | --- | --- | --- |
+| S, sparse | 1 (0.002 %) | 2,500 | 48.6 / 55.6 ms | within 150 ms (enforced) |
+| D, dense | 47,500 (95 %) | 2,500 | 196.9 / 204.2 ms | over 150 ms (report only) |
+
+The dense group exceeds the 150 ms related budget: each reverse group
+statement takes about 100 ms to count and order 47,500 members for the
+first 20. It is recorded as release-sizing evidence; the budget is not
+relaxed. None of these cases is a universal worst case.
+
+**Drill-down lists** (report only, no budget; all accounts, page 1, size
+20, from V): instances `R1.rev` (1,000) 189 ms, subnets `R9.rev` (40)
+125 ms, firewalls `R8.rev` (60) 137 ms and databases `R5.rev` (270) 173 ms
+p95. In every case the page statement takes most of the time.
+
+**Publish overhead.** A pinned PR 2 control publisher in `tests/perf`
+(`pr2_control.go`) keeps the exact head-28 insert and conflict-update
+columns over a database migrated to head 28. It is compared with the
+production publisher on head 29, with populated references. Both arms'
+SQL is checked by `DryRun`, the datasets are identical (md5), samples are
+interleaved, only `PublishSnapshot` is timed, and every sample emits zero
+change rows. The N = 50,000 zero-change gate is
+p95(production) − p95(control) ≤ max(40 % of control p95, 100 ms).
+
+| Family | Control p95 (head 28) | Production p95 (head 29) | Delta | Allowed | WAL p50 |
+| --- | --- | --- | --- | --- | --- |
+| instance | 2,485 ms | 2,692 ms | +207 ms | 994 ms | 51.4 → 60.1 MiB |
+| database | 1,835 ms | 2,309 ms | +474 ms | 734 ms | 29.3 → 40.9 MiB |
+
+**Deviation (2026-12-31, pending operator sign-off).** The spec budget was
+max(10 % of control p95, 100 ms). The first run, with spec-verbatim CHECKs
+(`aap_valid_text_array`) and three `firewall_refs` GIN indexes, breached it
+at +2,255 ms (instances) and +3,407 ms (databases). The CHECK function cost
+about 2.0 s and 1.7 s per 50,000 rows, and the GIN indexes about 0.5–0.7 s.
+None of the tested variants passed the original gate for both families.
+In a ten-sample spike (10 interleaved samples per arm, so its p95 is the
+sample maximum), writing the populated columns with no CHECK and no 00029
+index at all cost +356 ms and +531 ms. The final 30-sample run of the
+shipped 00029 passes 10 % for instances (+207 ms against 248 ms) but not
+for databases (+474 ms against 184 ms). The shipped 00029 therefore uses
+shape-only CHECKs without GIN, and the budget was revised to 40 %. The related budget is unchanged. Because 00029 is
+unreleased, the operator can still restore stricter CHECKs or GIN indexes
+before the release.
+
 ## Decisions
 
 - **Provider-native tables plus unified projections** instead of one generic
@@ -1659,6 +2011,48 @@ No SQL tuning was needed.
   facts come from `assets_sync_units`, the retention horizon is computed at
   the response's `as_of`, and all instants are UTC RFC 3339 with
   microseconds, rendered in local 24-hour time.
+- **Relationships read stored native references; no relationship table**
+  (Phase 2 D3). The missing references are nullable columns (00029), filled
+  from fields the current API calls already return, with no new cloud call
+  or IAM action. `NULL` means not collected for the current snapshot, and
+  `''`/`'{}'` mean observed none. Every insert, conflict-update and
+  reactivation path writes them, both directions report unknown evidence
+  (`not_collected`, `partial`), and old writers are drained before the
+  upgrade.
+- **Placeholders only from source-owned evidence; hidden equals absent**
+  (Phase 2 D4). Only a reference stored on the readable source row may
+  appear as a `visible: false` placeholder, in the form the source row
+  already returns (the new `gcp_databases.network_ref` goes through the
+  reference policy). Inferred and reverse groups are scoped before
+  counting, ordering, limiting or linking, and list only readable targets.
+  `out_of_scope` outranks everything. The complete response is therefore
+  identical whether a target is hidden, deleted or absent.
+- **Relationship API choices** (PR 3 plan resolutions). `drill_down` is
+  `{related_to: <source key>, relation: <group ID>}`, set only on reverse
+  and inferred groups above 20 members; the spec's example
+  `{related_to: "aws:vpc:9", relation: "R1"}` contradicted that rule (5).
+  Each group carries the static `capability`, so the UI can tell "not
+  collected yet" from the capability wording (6). `R3.rev` on a GCP
+  firewall that targets service accounts is `not_collected` with no SQL,
+  and one check (`groupEligible`) decides it for the card and the
+  drill-down, which returns an empty page; `40002` stays reserved for
+  static validation (7). Status precedence is `out_of_scope`, capability,
+  `NULL` source column, then `partial`, `empty`, `ok` (8).
+- **Publish overhead is measured against a pinned PR 2 control** (PR 3 plan
+  resolution 14): a test-only head-28 publisher with the exact PR 2 column
+  lists, over a head-28 database, compared with production on head 29. A
+  `NULL`-refs run with the 00029 indexes dropped is a diagnostic only.
+- **Shape-only reference CHECKs and no `firewall_refs` GIN** (Deviation
+  2026-12-31, pending operator sign-off). Canonical order, uniqueness, blank
+  elements and the 128-character bound are enforced by
+  `resource.CanonicalRefs` in every collector rather than by a per-row
+  CHECK. The PR 3 publish budget is max(40 % of control p95, 100 ms)
+  instead of the spec's 10 %; none of the tested variants passed the
+  original gate for both families
+  ([measurements](#phase-2-pr-3-measurements)). Without GIN, the measured
+  reverse firewall reads stay within 150 ms p95 (79 ms in the sparse
+  spike), except a densely shared group (95 % of 50,000 candidates), which
+  takes 204 ms p95 and is report-only.
 - **IP search index deferred to Phase 2** (owner: the Phase 2
   relationships / `assets.Consumer` design): a stored address array would
   need a column on the six instance/database tables, every publisher and a

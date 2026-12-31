@@ -141,8 +141,12 @@ func configError() *apperr.BizError {
 }
 
 func safeError(err error) error {
-	var safe *apperr.BizError
-	if biz, ok := apperr.AsBiz(err); ok {
+	var safe error
+	var diagnosed *errs.Diagnosed
+	if errors.As(err, &diagnosed) {
+		// Already fixed text plus a payload-free diagnosis: keep both.
+		safe = diagnosed
+	} else if biz, ok := apperr.AsBiz(err); ok {
 		safe = biz
 	} else {
 		code, key, message := awsclient.MapError(err)

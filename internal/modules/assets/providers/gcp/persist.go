@@ -189,7 +189,7 @@ func PublishDatabases(ctx context.Context, tx *gorm.DB, scope account.Scope, loc
 		}
 	}
 	if len(items) > 0 {
-		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "database_id"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "product", "engine", "engine_version", "instance_class", "native_status", "zone", "endpoints", "storage_gb", "ha_mode", "publicly_accessible", "tags", "tags_observed_at", "native_details", "last_seen_at", "updated_at", "deleted_at"})}).CreateInBatches(&items, batchSize).Error; err != nil {
+		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "database_id"}}, DoUpdates: clause.AssignmentColumns([]string{"name", "product", "engine", "engine_version", "instance_class", "native_status", "zone", "endpoints", "storage_gb", "ha_mode", "publicly_accessible", "tags", "tags_observed_at", "native_details", "last_seen_at", "updated_at", "deleted_at", "network_ref"})}).CreateInBatches(&items, batchSize).Error; err != nil {
 			return 0, 0, err
 		}
 	}

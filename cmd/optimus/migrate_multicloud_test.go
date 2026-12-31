@@ -150,14 +150,15 @@ func TestNativeAssetMigrationsPreserveAWSAndDowngradeOnlyOwnTables(t *testing.T)
 		require.NoError(t, database.QueryRow(fmt.Sprintf(`SELECT row_to_json(r)::text FROM %s r WHERE id=701`, table)).Scan(&snapshot))
 		snapshots[table] = snapshot
 	}
-	// afterUp is true while 00026 is applied: its nullable tags_observed_at key is
-	// dropped before comparing; once rolled back the full row must match.
+	// afterUp is true while 00026 and 00029 are applied: their nullable
+	// tags_observed_at and relation-ref keys are dropped before comparing; once
+	// rolled back the full row must match.
 	assertPreserved := func(afterUp bool) {
 		for table, snapshot := range snapshots {
 			var actual string
 			require.NoError(t, database.QueryRow(fmt.Sprintf(`SELECT row_to_json(r)::text FROM %s r WHERE id=701`, table)).Scan(&actual))
 			if afterUp {
-				actual = rowWithoutTagsObserved(t, actual)
+				actual = rowWithoutRelationRefs(t, table, rowWithoutTagsObserved(t, actual))
 				snapshot = normalizeRowJSON(t, snapshot)
 			}
 			require.Equal(t, snapshot, actual)
@@ -171,7 +172,7 @@ func TestNativeAssetMigrationsPreserveAWSAndDowngradeOnlyOwnTables(t *testing.T)
 	require.NoError(t, runGoose(database, "up"))
 	version, err := goose.GetDBVersion(database)
 	require.NoError(t, err)
-	require.EqualValues(t, 28, version)
+	require.EqualValues(t, 29, version)
 	assertPreserved(true)
 	require.NoError(t, goose.DownTo(database, ".", 17))
 	// Downgrading past 00024/00025 drops the access tables it created.
@@ -394,7 +395,9 @@ func TestNativeModelsMapEveryFamilyToItsOwnSchema(t *testing.T) {
 			if field := fields.FieldByName("CIDRBlocks"); field.IsValid() {
 				field.Set(reflect.ValueOf(datatypes.JSON(`["10.0.0.0/24","2001:db8::/64"]`)))
 			}
-			if field := fields.FieldByName("NetworkRef"); field.IsValid() {
+			// Phase 2 relation refs (*string NetworkRef on databases) stay nil:
+			// only the string-typed network_ref columns are populated here.
+			if field := fields.FieldByName("NetworkRef"); field.IsValid() && field.Kind() == reflect.String {
 				field.SetString("projects/host-project/global/networks/shared")
 			}
 			if field := fields.FieldByName("NetworkInterfaces"); field.IsValid() {

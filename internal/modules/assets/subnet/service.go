@@ -23,11 +23,22 @@ type Service struct{ repo *Repo }
 
 func NewService(r *Repo) *Service { return &Service{repo: r} }
 
-// List validates the shared list query, then reads one page under the
-// caller's scope. Grants without a network branch return an empty page
-// without SQL.
+// List reads one page without a drill-down; it delegates to
+// ListWithRelation.
 func (s *Service) List(ctx context.Context, q vpc.ListQuery) (*ListResponse, error) {
+	return s.ListWithRelation(ctx, q, RelationQuery{})
+}
+
+// ListWithRelation validates the shared list query and the drill-down
+// pair, then reads one page under the caller's scope. Grants without a
+// network branch return an empty page without SQL.
+func (s *Service) ListWithRelation(ctx context.Context, q vpc.ListQuery, r RelationQuery) (*ListResponse, error) {
+	related, err := query.ParseRelationParams(r.RelatedTo, r.Relation, "subnet")
+	if err != nil {
+		return nil, err
+	}
 	f := filterOf(q)
+	f.Related = related
 	if err := f.Validate(); err != nil {
 		return nil, err
 	}

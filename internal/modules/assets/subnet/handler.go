@@ -37,6 +37,8 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(code stri
 // @Param       tag_op          query string false "tag operator; absent keeps legacy matching (empty value tests key existence). empty and missing match only rows whose tags were observed" Enums(exists,equals,empty,missing)
 // @Param       tag_value       query string false "tag value (requires tag_key; required by equals, refused by exists, empty and missing)"
 // @Param       include_deleted query bool   false "include soft-deleted snapshots"
+// @Param       related_to      query string false "drill-down source asset key (canonical, or a legacy AWS row ID); requires relation"
+// @Param       relation        query string false "drill-down relationship group of the source; requires related_to. Lists the live readable members only (include_deleted is ignored); a hidden, deleted or absent source gives an empty page" Enums(R9.rev)
 // @Param       page            query int    false "page" default(1) minimum(1)
 // @Param       size            query int    false "page size" default(20) minimum(1) maximum(200)
 // @Success     200 {object} response.Envelope{data=ListResponse}
@@ -47,11 +49,16 @@ func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(code stri
 // @Router      /assets/subnets [get]
 func (h *Handler) List(c *gin.Context) {
 	var q vpc.ListQuery
+	var r RelationQuery
 	if err := c.ShouldBindQuery(&q); err != nil {
 		response.Error(c, validation("invalid query parameters"))
 		return
 	}
-	result, err := h.svc.List(c.Request.Context(), q)
+	if err := c.ShouldBindQuery(&r); err != nil {
+		response.Error(c, validation("invalid query parameters"))
+		return
+	}
+	result, err := h.svc.ListWithRelation(c.Request.Context(), q, r)
 	if err != nil {
 		response.Error(c, err)
 		return

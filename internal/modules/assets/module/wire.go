@@ -28,6 +28,7 @@ import (
 	awsprovider "github.com/ArkGravity/optimus/internal/modules/assets/providers/aws"
 	gcpprovider "github.com/ArkGravity/optimus/internal/modules/assets/providers/gcp"
 	"github.com/ArkGravity/optimus/internal/modules/assets/query"
+	"github.com/ArkGravity/optimus/internal/modules/assets/related"
 	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 	"github.com/ArkGravity/optimus/internal/modules/assets/search"
 	"github.com/ArkGravity/optimus/internal/modules/assets/securitygroup"
@@ -70,6 +71,7 @@ type Module struct {
 	runsHandler          *runs.Handler
 	searchHandler        *search.Handler
 	historyHandler       *history.Handler
+	relatedHandler       *related.Handler
 	overviewHandler      *overview.Handler
 	scopeResolver        *scope.Resolver
 	cancel               context.CancelFunc
@@ -123,6 +125,7 @@ func Wire(rootCtx context.Context, in Input) *Module {
 		runsHandler:          runs.NewHandler(runs.NewService(runsRepo).WithHealth(runsRepo).WithRounds(runsRepo)),
 		searchHandler:        search.NewHandler(search.NewService(query.NewRepo(in.DB))),
 		historyHandler:       history.NewHandler(history.NewService(historyRepo, historyFacts)),
+		relatedHandler:       related.NewHandler(related.NewService(related.Deps{DB: in.DB})),
 		overviewHandler: overview.NewHandler(overview.NewService(overview.Deps{
 			Snapshot: historyRepo,
 			Counts:   query.NewRepo(in.DB),
@@ -249,6 +252,7 @@ func (m *Module) MountRoutes(protected *gin.RouterGroup, cache *rbac.PermissionC
 	// History reads resolve the sync-only facts gate from the same cache.
 	m.historyHandler.SetPermissionLookup(cache.Get)
 	m.historyHandler.Mount(group, requirePermission)
+	m.relatedHandler.Mount(group, requirePermission)
 	// The overview resolves the same gates from the same cache.
 	m.overviewHandler.SetPermissionLookup(cache.Get)
 	m.overviewHandler.Mount(group, requirePermission)

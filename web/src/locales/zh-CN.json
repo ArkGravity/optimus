@@ -976,6 +976,37 @@
         "empty": "暂无标签缺口"
       },
       "no_access": "您没有访问资产资源的权限"
+    },
+    "related": {
+      "title": "关联资源",
+      "group": {
+        "vpc": "VPC",
+        "subnet": "子网",
+        "firewall": "防火墙",
+        "firewall_declared_targets": "声明目标包含此实例的防火墙（未评估可达性）",
+        "firewall_service_accounts": "本网络中以服务账号为目标的防火墙（未评估）",
+        "subnets": "子网",
+        "instances": "实例",
+        "databases": "数据库",
+        "firewalls": "防火墙"
+      },
+      "not_visible": "不可见或未采集",
+      "not_collected_yet": "尚未采集——下次同步后可用",
+      "partial_at_least": "至少 {n} 个（部分记录尚未采集）",
+      "out_of_scope": "超出你的数据范围",
+      "capability": {
+        "not_collected": "Optimus 未采集",
+        "not_applicable": "该云厂商不适用"
+      },
+      "empty": "无",
+      "more": "还有 {n} 个",
+      "targets_service_accounts": "以服务账号为目标（未评估）",
+      "load_failed": "关联资源加载失败",
+      "status_unavailable": "状态不可用",
+      "filter": {
+        "banner": "正在显示 {source} 的关联{group}",
+        "clear": "清除关联筛选"
+      }
     }
   },
   "form": {

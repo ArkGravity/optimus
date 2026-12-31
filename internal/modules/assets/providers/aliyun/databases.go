@@ -61,6 +61,9 @@ func collectDetails(ctx context.Context, count int, call func(context.Context, i
 func (p *Provider) databases(ctx context.Context, key *credentials.CloudKey, region string) ([]models.AliyunDatabase, *assetsync.SafeWarning, error) {
 	ids := []string{}
 	seen := map[string]bool{}
+	// Reference columns come from the list item, carried by ID into the rows
+	// built from the attribute call; they are never re-read from it.
+	refs := map[string]databaseRefs{}
 	var total int32
 	for page := int32(1); ; page++ {
 		response, err := rdsRequest(ctx, p, key, region, func(client *rds.Client) (*rds.DescribeDBInstancesResponse, error) {
@@ -93,8 +96,13 @@ func (p *Provider) databases(ctx context.Context, key *credentials.CloudKey, reg
 			if id == "" || seen[id] || (item.RegionId != nil && *item.RegionId != region) {
 				return nil, nil, unexpectedResponse()
 			}
+			subnets, err := splitVSwitches(dara.StringValue(item.VSwitchId))
+			if err != nil {
+				return nil, nil, err
+			}
 			seen[id] = true
 			ids = append(ids, id)
+			refs[id] = databaseRefs{network: dara.StringValue(item.VpcId), subnets: subnets}
 		}
 		if len(ids) == int(total) {
 			break
@@ -106,6 +114,9 @@ func (p *Provider) databases(ctx context.Context, key *credentials.CloudKey, reg
 		if err != nil {
 			return err
 		}
+		ref := refs[ids[index]]
+		network := ref.network
+		row.NetworkRef, row.SubnetRefs = &network, ref.subnets
 		rows[index] = row
 		return nil
 	})
@@ -129,6 +140,31 @@ func (p *Provider) databases(ctx context.Context, key *credentials.CloudKey, reg
 		rows[i].Tags, rows[i].TagsObserved = jsonValue(found), true
 	}
 	return rows, warning, nil
+}
+
+// databaseRefs holds one DescribeDBInstances list item's references.
+type databaseRefs struct {
+	network string
+	subnets models.StringArray
+}
+
+// splitVSwitches splits a comma-separated VSwitchId, trimming each
+// fragment; "" gives {}; any empty fragment is an unexpected response.
+// The result is canonical (sorted, de-duplicated, every element at most
+// resource.MaxRefLength characters) and never nil on success.
+func splitVSwitches(raw string) ([]string, error) {
+	if raw == "" {
+		return []string{}, nil
+	}
+	fragments := strings.Split(raw, ",")
+	for i, fragment := range fragments {
+		fragments[i] = strings.TrimSpace(fragment)
+	}
+	refs, ok := resource.CanonicalRefs(fragments)
+	if !ok {
+		return nil, unexpectedResponse()
+	}
+	return refs, nil
 }
 
 // rdsTagBatch is the ListTagResources ResourceId limit per request.

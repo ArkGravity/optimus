@@ -757,3 +757,51 @@ export interface AssetsOverview {
   recent_changes: OverviewRecentChanges
   history: HistoryFacts
 }
+
+// The related read mirrors GET /assets/{family}/:asset_key/related
+// (related/dto.go). target_family is the singular wire value; links map it
+// to the plural route segments explicitly.
+export type RelatedStatus = 'ok' | 'empty' | 'partial' | 'not_collected' | 'not_applicable' | 'out_of_scope'
+export type RelationCapability = 'supported' | 'not_collected' | 'not_applicable'
+
+// A placeholder is exactly {visible: false, ref}: a stored reference whose
+// live target the caller cannot read, or that is deleted or absent.
+export interface RelatedItem {
+  visible: boolean
+  ref: string
+  asset_key?: AssetKey
+  name?: string
+  provider?: Provider
+  region?: string
+  native_status?: string
+  last_seen_at?: string
+}
+
+export interface RelatedDrillDown {
+  related_to: AssetKey
+  relation: string
+}
+
+export interface RelatedGroup {
+  relation: string
+  group: string
+  name: string
+  direction: 'forward' | 'reverse'
+  class: 'source_owned' | 'inferred' | 'reverse'
+  target_family: AssetFamily
+  capability: RelationCapability
+  status: RelatedStatus
+  // Null when the group runs no statement (out_of_scope, not_applicable,
+  // not_collected).
+  total: number | null
+  unknown_candidates: number | null
+  items: RelatedItem[]
+  // Set only when a reverse or inferred group has more members than items.
+  drill_down: RelatedDrillDown | null
+}
+
+export interface RelatedResponse {
+  as_of: string
+  asset_key: AssetKey
+  groups: RelatedGroup[]
+}

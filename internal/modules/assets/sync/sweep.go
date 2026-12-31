@@ -178,7 +178,7 @@ func lockEligibleAccount(tx *gorm.DB, accountID uint64, region string) error {
 func instanceConflict() clause.OnConflict {
 	return clause.OnConflict{
 		Columns:   []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "instance_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"name", "instance_type", "state", "private_ip", "public_ip", "vpc_id", "subnet_id", "availability_zone", "launch_time", "tags", "tags_observed_at", "last_seen_at", "updated_at", "deleted_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"name", "instance_type", "state", "private_ip", "public_ip", "vpc_id", "subnet_id", "availability_zone", "launch_time", "tags", "tags_observed_at", "last_seen_at", "updated_at", "deleted_at", "firewall_refs"}),
 	}
 }
 
@@ -199,7 +199,7 @@ func subnetConflict() clause.OnConflict {
 func databaseConflict() clause.OnConflict {
 	return clause.OnConflict{
 		Columns:   []clause.Column{{Name: "cloud_account_id"}, {Name: "region"}, {Name: "db_instance_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"engine", "engine_version", "instance_class", "status", "endpoint", "port", "multi_az", "publicly_accessible", "storage_gb", "tags", "tags_observed_at", "last_seen_at", "updated_at", "deleted_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"engine", "engine_version", "instance_class", "status", "endpoint", "port", "multi_az", "publicly_accessible", "storage_gb", "tags", "tags_observed_at", "last_seen_at", "updated_at", "deleted_at", "network_ref", "subnet_refs", "firewall_refs"}),
 	}
 }
 

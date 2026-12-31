@@ -15,7 +15,20 @@ import type {
   TagOp,
   FirewallSummary,
   FirewallDetail,
+  AssetFamily,
+  RelatedResponse,
+  TimelineFamily,
 } from '@/types/assets'
+
+// The plural route segment of each singular family; the one mapping used by
+// requests and links.
+export const familySegment: Record<AssetFamily, TimelineFamily> = {
+  instance: 'instances',
+  vpc: 'vpcs',
+  subnet: 'subnets',
+  firewall: 'firewalls',
+  database: 'databases',
+}
 
 export interface ResourceListParams {
   provider?: Provider
@@ -39,7 +52,14 @@ export interface TagFilterParams {
   tag_value?: string
 }
 
-export interface InstanceListParams extends ResourceListParams, TagFilterParams {
+// A relation drill-down on a family list: both fields or neither, a tuple of
+// the drill-down matrix (views/assets/components/relation-filter.ts).
+export interface RelationListParams {
+  related_to?: AssetKey
+  relation?: string
+}
+
+export interface InstanceListParams extends ResourceListParams, TagFilterParams, RelationListParams {
   ip?: string
   state?: string
   vpc_id?: string
@@ -47,10 +67,10 @@ export interface InstanceListParams extends ResourceListParams, TagFilterParams 
 
 export interface VPCListParams extends ResourceListParams, TagFilterParams {}
 
-export interface FirewallListParams extends ResourceListParams, TagFilterParams { network_ref?: string }
+export interface FirewallListParams extends ResourceListParams, TagFilterParams, RelationListParams { network_ref?: string }
 export interface ResourceDetailParams { include_deleted?: boolean }
 
-export interface DatabaseListParams extends ResourceListParams, TagFilterParams {
+export interface DatabaseListParams extends ResourceListParams, TagFilterParams, RelationListParams {
   engine?: string
   status?: string
 }
@@ -87,7 +107,7 @@ export function makeAssetsResourceApi(client: AxiosInstance) {
     getDatabase: (key: AssetKey | number, params?: ResourceDetailParams) => get<DatabaseSummary>('databases', key, params),
     getSubnet: (key: AssetKey | number, params?: ResourceDetailParams) => get<SubnetDetail>('subnets', key, params),
     // Every subnet, orphans included; account_id=0 means all accounts here.
-    listStandaloneSubnets: async (params: ResourceListParams & TagFilterParams = {}) => {
+    listStandaloneSubnets: async (params: ResourceListParams & TagFilterParams & RelationListParams = {}) => {
       const response = await client.get<Envelope<ListResponse<SubnetSummary>>>('/assets/subnets', { params: present(params) })
       return response.data.data
     },
@@ -117,6 +137,11 @@ export function makeAssetsResourceApi(client: AxiosInstance) {
       const response = params
         ? await client.get<Envelope<ListResponse<SubnetSummary>>>(path, { params })
         : await client.get<Envelope<ListResponse<SubnetSummary>>>(path)
+      return response.data.data
+    },
+    // One-hop relationships of a live source; the request carries no params.
+    getRelated: async (family: AssetFamily, key: AssetKey | number) => {
+      const response = await client.get<Envelope<RelatedResponse>>(`/assets/${familySegment[family]}/${encodeURIComponent(String(key))}/related`)
       return response.data.data
     },
     listDatabases: async (params: DatabaseListParams = {}) => {

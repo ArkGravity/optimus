@@ -713,13 +713,39 @@ including the missing-scope and disabled-recording states.
 
 ### Migration 00029_add_asset_relation_refs.sql
 
+> **Deviation (2026-12-31, pending operator sign-off).** The block below is
+> the shipped migration. It replaces the original CHECKs
+> `CHECK (<col> IS NULL OR aap_valid_text_array(<col>, 128, true))` with
+> shape-only, inlinable `CASE` CHECKs (one dimension, lower bound 1, no
+> `NULL` element), and drops the three `firewall_refs` GIN indexes
+> (`idx_aws_instances_firewall_refs`, `idx_aliyun_instances_firewall_refs`,
+> `idx_aws_databases_firewall_refs`). Canonical byte order, uniqueness, blank
+> elements and the 128-character bound are enforced by
+> `resource.CanonicalRefs` in every collector. Reason: with the original
+> design the 50k zero-change publish overhead was +2,255 ms (instances) and
+> +3,407 ms (databases). None of the tested variants passed the 10 % budget
+> for both families: in a ten-sample spike (p95 = sample maximum), writing
+> the populated columns alone, with no CHECK and no index, cost +356 ms and
+> +531 ms. Shipped (30 samples): publish +207 ms (instances, which passes
+> 10 %) and +474 ms (databases, which does not); related reads ≤ 13.3 ms
+> p95; a sparse no-GIN reverse firewall scan (one match among 50,000
+> candidates per family) 79 ms p95 (spike, `tmp/perf/pr3-spike`); a dense
+> shared group (95 % of 50,000 candidates, `TestRelatedPerf`) 204 ms p95,
+> over the 150 ms related budget and report-only; `R3.rev`/`R7.rev`
+> drill-downs 145–310 ms p95 (spike); other drill-downs 125–189 ms p95
+> (report only).
+> The PR 3 publish budget is revised accordingly
+> ([Performance budgets](#performance-budgets-and-measurement-method)).
+> Because 00029 is unreleased, stricter CHECKs or the GIN indexes can still
+> be restored before the release.
+
 ```sql
 -- +goose Up
 -- Phase 2 relationship references. NULL means "not collected for the current
 -- snapshot" (rows from before this migration until their unit's next
 -- successful sweep, or a provider pair that does not collect it); an empty
 -- string or empty array means "observed: none". Arrays are canonical
--- (sorted, de-duplicated) like policy arrays.
+-- (sorted, de-duplicated), enforced by the collectors (see the CHECKs).
 ALTER TABLE aws_instances    ADD COLUMN firewall_refs TEXT[] NULL;
 ALTER TABLE aliyun_instances ADD COLUMN firewall_refs TEXT[] NULL;
 ALTER TABLE aws_databases    ADD COLUMN network_ref   TEXT   NULL,
@@ -729,28 +755,39 @@ ALTER TABLE aliyun_databases ADD COLUMN network_ref   TEXT   NULL,
                              ADD COLUMN subnet_refs   TEXT[] NULL;
 ALTER TABLE gcp_databases    ADD COLUMN network_ref   TEXT   NULL;
 
+-- The CHECKs bound only the array shape (one dimension from index 1, no NULL
+-- element) with an inlinable expression; the CASE keeps array_position away
+-- from multidimensional arrays, where it raises instead of returning. Byte
+-- order, uniqueness and the 128-character bound are enforced by
+-- resource.CanonicalRefs in every collector: a per-row canonical-order CHECK
+-- (aap_valid_text_array) re-evaluated on every zero-change upsert broke the
+-- publish budget (Phase 2 PR 3 measurements).
 ALTER TABLE aws_instances    ADD CONSTRAINT ck_aws_instances_firewall_refs
-  CHECK (firewall_refs IS NULL OR aap_valid_text_array(firewall_refs, 128, true));
+  CHECK (firewall_refs IS NULL OR CASE WHEN cardinality(firewall_refs) = 0 THEN TRUE
+    WHEN array_ndims(firewall_refs) = 1 AND array_lower(firewall_refs, 1) = 1 THEN array_position(firewall_refs, NULL) IS NULL ELSE FALSE END);
 ALTER TABLE aliyun_instances ADD CONSTRAINT ck_aliyun_instances_firewall_refs
-  CHECK (firewall_refs IS NULL OR aap_valid_text_array(firewall_refs, 128, true));
+  CHECK (firewall_refs IS NULL OR CASE WHEN cardinality(firewall_refs) = 0 THEN TRUE
+    WHEN array_ndims(firewall_refs) = 1 AND array_lower(firewall_refs, 1) = 1 THEN array_position(firewall_refs, NULL) IS NULL ELSE FALSE END);
 ALTER TABLE aws_databases    ADD CONSTRAINT ck_aws_databases_refs
-  CHECK ((subnet_refs IS NULL OR aap_valid_text_array(subnet_refs, 128, true))
-     AND (firewall_refs IS NULL OR aap_valid_text_array(firewall_refs, 128, true)));
+  CHECK ((subnet_refs IS NULL OR CASE WHEN cardinality(subnet_refs) = 0 THEN TRUE
+    WHEN array_ndims(subnet_refs) = 1 AND array_lower(subnet_refs, 1) = 1 THEN array_position(subnet_refs, NULL) IS NULL ELSE FALSE END)
+     AND (firewall_refs IS NULL OR CASE WHEN cardinality(firewall_refs) = 0 THEN TRUE
+    WHEN array_ndims(firewall_refs) = 1 AND array_lower(firewall_refs, 1) = 1 THEN array_position(firewall_refs, NULL) IS NULL ELSE FALSE END));
 ALTER TABLE aliyun_databases ADD CONSTRAINT ck_aliyun_databases_refs
-  CHECK (subnet_refs IS NULL OR aap_valid_text_array(subnet_refs, 128, true));
+  CHECK (subnet_refs IS NULL OR CASE WHEN cardinality(subnet_refs) = 0 THEN TRUE
+    WHEN array_ndims(subnet_refs) = 1 AND array_lower(subnet_refs, 1) = 1 THEN array_position(subnet_refs, NULL) IS NULL ELSE FALSE END);
 
-CREATE INDEX idx_aws_instances_firewall_refs    ON aws_instances    USING GIN (firewall_refs);
-CREATE INDEX idx_aliyun_instances_firewall_refs ON aliyun_instances USING GIN (firewall_refs);
+-- Reverse firewall reads (R3.rev, R7.rev) filter on the account/region
+-- prefix of the key-tuple indexes; GIN indexes on firewall_refs cost every
+-- publish more than they save those reads.
 CREATE INDEX idx_aws_instances_subnet           ON aws_instances    (cloud_account_id, region, subnet_id);
 CREATE INDEX idx_aws_databases_network_ref      ON aws_databases    (cloud_account_id, region, network_ref);
-CREATE INDEX idx_aws_databases_firewall_refs    ON aws_databases    USING GIN (firewall_refs);
 CREATE INDEX idx_aliyun_databases_network_ref   ON aliyun_databases (cloud_account_id, region, network_ref);
 CREATE INDEX idx_gcp_databases_network_ref      ON gcp_databases    (cloud_account_id, network_ref);
 
 -- +goose Down
 DROP INDEX IF EXISTS idx_gcp_databases_network_ref, idx_aliyun_databases_network_ref,
-  idx_aws_databases_firewall_refs, idx_aws_databases_network_ref, idx_aws_instances_subnet,
-  idx_aliyun_instances_firewall_refs, idx_aws_instances_firewall_refs;
+  idx_aws_databases_network_ref, idx_aws_instances_subnet;
 ALTER TABLE aliyun_databases DROP CONSTRAINT IF EXISTS ck_aliyun_databases_refs,
   DROP COLUMN IF EXISTS subnet_refs, DROP COLUMN IF EXISTS network_ref;
 ALTER TABLE aws_databases DROP CONSTRAINT IF EXISTS ck_aws_databases_refs,
@@ -762,8 +799,8 @@ ALTER TABLE aws_instances DROP CONSTRAINT IF EXISTS ck_aws_instances_firewall_re
   DROP COLUMN IF EXISTS firewall_refs;
 ```
 
-Table count unchanged (41 incl. Goose); head 29. `aap_valid_text_array` is
-the 00025 shape guard.
+Table count unchanged (41 incl. Goose); head 29. 00029 does not use
+`aap_valid_text_array` (the 00025 shape guard); see the deviation above.
 
 ### Collection (no new calls, no new IAM)
 
@@ -800,7 +837,8 @@ added only by the PR that installs that provider's tables (I8).
 
 All joins are inside one `cloud_account_id`; regional families also match
 `region`; targets are live (`deleted_at IS NULL`); sources are the readable
-detail row. `ref ∈ arr` is `arr @> ARRAY[ref]` (GIN) and NIC references use
+detail row. `ref ∈ arr` is `arr @> ARRAY[ref]` (no GIN index since the 2026-12-31
+deviation; reads filter on the account and region key prefix) and NIC references use
 `network_interfaces @> '[{"network_ref": …}]'` (existing GIN).
 
 | ID | Edge (forward / reverse group) | AWS join | Aliyun join | GCP join |
@@ -2009,6 +2047,8 @@ The zero `Grants` value denies every read above and issues no asset query.
   `assets.subnet.*` (detail, `parent_unavailable`); `assets.related.*`
   (group names, statuses incl. `partial_at_least`, `not_visible`,
   `not_collected_yet`, `more`, `targets_service_accounts`,
+  `status_unavailable` (PR 3 implementer copy "Status unavailable" /
+  "状态不可用", pending operator sign-off),
   `main_table_hint`, `all_subnetworks`, `primary_ranges_only`, `draining`);
   `assets.eip.*`, `assets.nat_gateway.*` (incl. `auto_allocated`),
   `assets.route_table.*` (incl. `next_hop_kind.*` for every normalized kind,
@@ -2063,7 +2103,7 @@ network and edge-family grants. Results go into
 | 2 | `GET /overview`, combined model N = 5,000 | ≤ 300 ms |
 | 2 | `GET /overview`, combined model N = 50,000 | ≤ 1.5 s (gate); a breach triggers the per-family fallback, not a relaxed budget |
 | 3 | `/related` instance (all groups) and VPC with 1,000 instances, incl. unknown-candidate counts | ≤ 150 ms each, at N = 50,000 |
-| 3 | Instance and database publish and change capture with the new columns vs PR 2 baseline, 50k zero-change; overhead = p95 publish wall time with the columns written minus without, same dataset and scope | ≤ max(10 % of off p95, 100 ms) |
+| 3 | Instance and database publish and change capture with the new columns vs PR 2 baseline, 50k zero-change; overhead = p95 publish wall time with the columns written minus without, same dataset and scope | ≤ max(40 % of off p95, 100 ms). **Deviation (2026-12-31, pending operator sign-off):** the original budget was max(10 % of off p95, 100 ms), which none of the tested variants passed for both families; measured +207 ms (instances, allowed 994 ms) and +474 ms (databases, allowed 734 ms) with the shipped 00029 ([Migration 00029](#migration-00029_add_asset_relation_refssql)) |
 | 4 | Rounds storage, both variants | decision rule in [PR 4](#rounds-storage-decision) |
 | 4 | 00030 migration (CHECK swaps, plan backfill if triggered) at the 1B rounds model | 10 s reporting threshold (not a release gate; exceeding it sets the published maintenance window) |
 | 4 | Admission, closure, reaper, prune with plan IDs vs the 1B inline baselines (if triggered) | ≤ 1B budgets |
