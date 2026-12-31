@@ -177,19 +177,25 @@ The scope gate applies to every task and includes untracked files.
   `menu-contract.json` change.
 - `codes.go`, `make dump-perms` and `make perm-check` are unchanged.
 - No published migration changes.
-- The block below must exit 0. Git failures propagate (`set -e`), and the
-  allowed migration paths are compared literally:
+- The block below must exit 0.
+  - Every Git result is captured in its own standalone assignment, so under
+    `set -e` a failing `git status`, `git diff` or `git ls-files` aborts the
+    gate instead of being masked inside `test` or a combined substitution.
+  - The allowed migration paths are compared literally.
 
 ```bash
 set -euo pipefail
 P='internal/infra/permissions docs/permissions.md internal/seed web/src/test/fixtures/menu-contract.json'
 git diff --exit-code 8e0957d -- $P
-test -z "$(git status --porcelain -- $P)"
-changed="$(git diff --name-only 8e0957d -- migrations; git ls-files --others --exclude-standard -- migrations)"
-extra="$(printf '%s\n' "$changed" | awk 'NF && $0 != "migrations/00029_add_asset_relation_refs.sql" && $0 != "migrations/embed_test.go"')"
+status=$(git status --porcelain -- $P)          # standalone assignment: a Git failure aborts
+test -z "$status"
+tracked=$(git diff --name-only 8e0957d -- migrations)
+untracked=$(git ls-files --others --exclude-standard -- migrations)
+extra=$(printf '%s\n%s\n' "$tracked" "$untracked" | awk 'NF && $0 != "migrations/00029_add_asset_relation_refs.sql" && $0 != "migrations/embed_test.go"')
 test -z "$extra"
-test "$(ls migrations/*.sql | wc -l | tr -d ' ')" = 29
-test "$(ls migrations/*.sql | tail -1)" = migrations/00029_add_asset_relation_refs.sql
+sqls=$(ls migrations/*.sql)
+test "$(printf '%s\n' "$sqls" | wc -l | tr -d ' ')" = 29
+test "$(printf '%s\n' "$sqls" | tail -1)" = migrations/00029_add_asset_relation_refs.sql
 ```
 
   The last two checks apply from Task 1 onward.
@@ -326,8 +332,27 @@ alias:
 FROM (<union(<target family>Sources, provider)>) p
 JOIN <base table> t ON t.id = p.id
 WHERE <g.PredicateCols(scope.FamilyOf(targetFamily), relationColumns)>
-  AND p.deleted_at IS NULL AND <join and location predicate on t>
+  AND p.deleted_at IS NULL AND <groupMembers(grp, src)>   -- join, location and subgroup on p/t
 ```
+
+- **`groupMembers`** is the Boolean membership predicate over the aliases
+  `p` and `t`. It includes the account, the location, the join key and the
+  subgroup.
+- **`groupMemberIDs`** wraps the whole relation above as a one-column
+  `SELECT p.id …`, carrying its arguments: the provider-specific
+  projection, the base join, the live, scope, location and membership
+  predicates.
+  - The related read embeds the same relation in its group statement.
+  - A drill-down binds it beside the list's own scoped filters on the
+    outer projection, which is aliased `assets` (`query/repo.go`):
+
+    ```sql
+    … WHERE <outer scopedWhere> AND assets.provider = ? AND assets.id IN (<groupMemberIDs>)
+    ```
+
+    Both the count and the page carry it. The provider is pinned on both
+    sides, by the outer `assets.provider = ?` and by the inner projection
+    of that provider only, so provider-local ID collisions cannot match.
 
 - **Base tables per provider and public family.** The projection supplies
   the public name, status and tag evidence. The table below names only the
@@ -452,9 +477,10 @@ These apply to `GET /assets/{instances|subnets|firewalls|databases}`.
     `{items: [], total: 0}` with **no target count or page statement**.
   - If `groupEligible` is false (resolution 7), the result is the same
     empty page.
-  - Otherwise `p.provider = <source provider>` (ANDed with any client
-    `provider`) and `p.id IN (<groupMembers>)` constrain both the target
-    count and the page on that transaction.
+  - Otherwise `assets.provider = <source provider>` (ANDed with any client
+    `provider`) and `assets.id IN (<groupMemberIDs>)` constrain both the
+    target count and the page on that transaction (Global Constraints
+    "Target and evidence relations").
 - **Gate:** with no other filters, the drill-down `total` equals the
   group's `total`.
 
@@ -607,7 +633,7 @@ other keys in Task 10.
    - R3 resolves only A's group.
    - B's group is never counted, linked or drilled into.
    - A drill-down from B's firewall yields only B's instances.
-   - Tests: Task 6 `TestRelatedMembershipOracle` (account controls) and Task 7
+   - Tests: Task 6 `TestRelatedForwardOracle` and `TestRelatedReverseInferredOracle` (account controls), and Task 7
      `TestDrillDownTotalsEqualGroup` (the cross-account case).
 2. **Mixed pre-sweep and post-sweep rows.**
    - In a region where half the instances still have
@@ -615,7 +641,8 @@ other keys in Task 10.
      `unknown_candidates` equal to the **readable** NULL rows only (hidden
      NULL rows do not count).
    - The un-swept instance's own `R3` is `not_collected`.
-   - Test: Task 6 `TestRelatedEvidencePartialAndNotCollected`.
+   - Test: Task 6 `TestRelatedEvidencePartialAndNotCollected` (under the
+     `evidence-<column>` grants).
 3. **A hand-edited or stale drill-down URL.** Four cases:
    - `relation=R1.rev` on `/assets/firewalls` is `40002`;
    - a `related_to` of a deleted or hidden source gives an empty page, not
@@ -892,12 +919,16 @@ other keys in Task 10.
     holds an empty `GroupId`, so the fetch returns `(nil, 43210)`.
   - `TestFetchDatabasesValidationDiscardsPages` does the same for RDS, with
     an empty `VpcSecurityGroupId` on page 2.
-  - Extend the existing production SDK recording fixtures
-    (`TestChangesSDKRecording` and the fetcher recordings) with
-    sentinel-valued refs. Assert that:
-    - the stored refs equal the sentinels;
-    - a malformed sentinel's diagnostics carry only the fixed text, the site
-      and the native code, never the sentinel value.
+  - Extend the AWS fetcher recordings (`TestEC2Fetcher_PaginatesFlattensAndMapsFields`,
+    `TestRDSFetcher_PaginatesAndMapsFields`) with sentinel-valued refs, and
+    assert that the mapped refs equal the sentinels.
+  - Extend `providers/aws/changes_engine_dbtest_test.go` (`TestChangesEngineAWS`,
+    through `awstest`) so that the instance and database items carry
+    sentinel refs. Assert that:
+    - the stored columns equal the sentinels;
+    - the change matrix still emits no row caused by refs;
+    - a malformed sentinel's diagnostic (`errs.DiagnosisOf`) carries only
+      the fixed text and the site, never the sentinel value.
 - [ ] **Step 2: Write the failing publish dbtests** (`relation_refs_dbtest_test.go`)
   - `TestUpsertInstancesWritesRefs` covers three paths:
     - an insert writes `{sg-a}`;
@@ -917,8 +948,9 @@ other keys in Task 10.
 - [ ] **Step 3: Run** and confirm they fail.
 
   ```bash
-  go test -race -count=1 ./internal/modules/assets/sync -run 'TestEC2InstanceFirewallRefs|TestRDSDatabaseRefs|TestFetchInstancesValidation'
+  go test -race -count=1 ./internal/modules/assets/sync -run 'TestEC2InstanceFirewallRefs|TestRDSDatabaseRefs|TestFetchInstancesValidation|TestFetchDatabasesValidation|TestEC2Fetcher_PaginatesFlattensAndMapsFields|TestRDSFetcher_PaginatesAndMapsFields'
   go test -tags dbtest -race -count=1 ./internal/modules/assets/sync -run 'TestUpsert(Instances|Databases)WritesRefs|TestRefsUnchangedOnFailedUnit|TestRefsNotProjected'
+  go test -tags dbtest -race -count=1 ./internal/modules/assets/providers/aws -run TestChangesEngineAWS
   ```
 
 - [ ] **Step 4: Implement.**
@@ -985,11 +1017,17 @@ other keys in Task 10.
     file) covers insert, conflict update and reactivation for both tables.
   - `TestAliyunRefsNotProjected` (dbtest) is the same assertion as Task 3,
     for the Aliyun instance and database units.
+  - Extend `providers/aliyun/changes_sdk_dbtest_test.go`
+    (`TestChangesSDKRecording`) with sentinel `SecurityGroupIds`, `VpcId`
+    and `VSwitchId` values. Assert that:
+    - the stored columns equal the sentinels;
+    - a malformed sentinel gives `43210` with diagnostics free of the
+      sentinel value.
 - [ ] **Step 2: Run** and confirm they fail.
 
   ```bash
   go test -race -count=1 ./internal/modules/assets/providers/aliyun -run 'FirewallRefs|SubnetRefs'
-  go test -tags dbtest -race -count=1 ./internal/modules/assets/providers/aliyun -run 'TestAliyunPublishWritesRefs|TestAliyunRefsNotProjected'
+  go test -tags dbtest -race -count=1 ./internal/modules/assets/providers/aliyun -run 'TestAliyunPublishWritesRefs|TestAliyunRefsNotProjected|TestAliyunValidationLaterPage|TestChangesSDKRecording'
   ```
 
 - [ ] **Step 3: Implement.**
@@ -1034,11 +1072,17 @@ other keys in Task 10.
   - `TestGCPPublishWritesNetworkRef` (dbtest) covers insert, conflict update
     and reactivation.
   - `TestGCPRefsNotProjected` (dbtest) covers the database unit.
+  - Extend `providers/gcp/changes_sdk_dbtest_test.go`
+    (`TestChangesSDKRecording`) with a sentinel `privateNetwork`, and a
+    malformed one on a later page. Assert that:
+    - the stored value equals the sentinel;
+    - the malformed one gives `43210`, with no partial publication and
+      diagnostics free of the value.
 - [ ] **Step 2: Run** and confirm they fail.
 
   ```bash
   go test -race -count=1 ./internal/modules/assets/providers/gcp -run TestGCPDatabaseNetworkRef
-  go test -tags dbtest -race -count=1 ./internal/modules/assets/providers/gcp -run 'TestGCPPublishWritesNetworkRef|TestGCPRefsNotProjected'
+  go test -tags dbtest -race -count=1 ./internal/modules/assets/providers/gcp -run 'TestGCPPublishWritesNetworkRef|TestGCPRefsNotProjected|TestChangesSDKRecording'
   ```
 
 - [ ] **Step 3: Implement.** Append `network_ref` to the database conflict
@@ -1087,10 +1131,15 @@ other keys in Task 10.
   // (precedence cases 1–3, ineligible) run none.
   func (r *Repo) RelatedTx(ctx context.Context, tx *gorm.DB, g scope.Grants, family, key string) (assetKey string, groups []RelatedGroup, err error)
 
-  // groupMembers returns the predicate on the target relation (aliases p
-  // and t, per Global Constraints "Target and evidence relations") binding
-  // group grp to the resolved source. Task 7 reuses it unchanged.
+  // groupMembers returns the Boolean membership predicate over aliases p
+  // (target projection) and t (target base table): account, location, join
+  // key and subgroup of grp for the resolved source.
   func groupMembers(grp EdgeGroup, src sourceRefs) (sql string, args []any)
+  // groupMemberIDs returns "SELECT p.id FROM (<target projection for
+  // src.provider>) p JOIN <base> t ON t.id = p.id WHERE <target scope> AND
+  // p.deleted_at IS NULL AND <groupMembers>" and its args; ok is false when
+  // the target predicate is FALSE. Task 7 binds it as assets.id IN (…).
+  func groupMemberIDs(g scope.Grants, grp EdgeGroup, src sourceRefs) (sql string, args []any, ok bool)
   // groupEligible is the one post-resolution check shared by Related and
   // drill-downs: false for R3.rev on a service-account-targeting GCP
   // firewall (resolution 7).
@@ -1112,114 +1161,165 @@ other keys in Task 10.
   type World struct{ DB *gorm.DB; Accounts map[string]uint64; Keys map[string]string /* name → asset key */ }
   func New(t *testing.T) *World // accounts A, B (aws), L (aliyun), G (gcp, project p-1), D (aws, soft-deleted with live rows)
   func (w *World) Grants(name string) scope.Grants
-  // Members returns the expected live member keys of group on source, by
-  // a hand-written per-provider SQL oracle that shares no code with query.
+  // ForwardRefs returns the source's distinct non-empty stored references of
+  // a source-owned group, sorted in byte order, read by hand-written SQL on
+  // the source base table; VisibleTarget reports the readable live target
+  // key of one reference (same account, same region where regional), or "".
+  func (w *World) ForwardRefs(t *testing.T, group, sourceKey string) []string
+  func (w *World) VisibleTarget(t *testing.T, group, sourceKey, ref string, g scope.Grants) string
+  // Members returns the readable live member keys of a reverse or inferred
+  // group, distinct, ordered by name COLLATE "C", id; hand-written
+  // per-provider SQL that shares no code with query.
   func (w *World) Members(t *testing.T, group, sourceKey string, g scope.Grants) []string
   ```
 
-  **Seed, per provider (A, L, G), with explicit expected membership for
-  every supported edge in both directions:**
-  - a VPC `V` with exactly 21 matching rows for each drillable group whose
-    source is `V` (`R9.rev`, `R1.rev`, `R5.rev`, `R8.rev`);
-  - a VPC `V20` with exactly 20 of each;
-  - a subnet with 21 instances (`R2.rev`) and, on aws and aliyun, 21
-    databases (`R6.rev`);
-  - an AWS SG with 21 instances (`R3.rev`) and 21 databases (`R7.rev`);
-  - a GCP instance with 21 `R3.declared` and 21 `R3.service_accounts`
-    firewalls, including duplicate matches through two NICs on one network
-    and through multiple rule elements;
-  - same-ref controls in another region and in account B (`sg-shared`, and
-    a `vpc-1` reused in two regions);
-  - an AWS instance with 25 stored `firewall_refs` (forward, above 20);
-  - for every new evidence column, rows with NULL, with observed none, and
-    with a partial state of zero known matches;
-  - source and target rows with **different** `last_seen_at` values.
+  **Seed** (explicit expected membership for every supported edge, both
+  directions):
+  - **Drillable sources in 20- and 21-member variants**, every member
+    readable under `all`. Members on A carry region r1 and `env=prod`, so
+    they are also readable under `a-conditional-reverse`:
+    - per provider, VPCs `V20`/`V21` (`R9.rev`, `R1.rev`, `R5.rev`,
+      `R8.rev`);
+    - subnets `S20`/`S21` (`R2.rev`; `R6.rev` on aws and aliyun);
+    - AWS SGs `F20`/`F21` (`R3.rev`, `R7.rev`) and Aliyun SGs (`R3.rev`);
+    - GCP no-target firewalls `GF20`/`GF21` (`R3.rev`);
+    - GCP instances `GI20`/`GI21`, each with exactly 20/21 `R3.declared`
+      and 20/21 `R3.service_accounts` firewalls, including duplicate matches
+      through two NICs on one network and through multiple rule elements.
+  - **Controls:**
+    - the same `vpc-1` in two regions of A;
+    - `sg-shared` in A and in B, with an A instance referencing A's and a
+      positive B instance referencing B's;
+    - every member set has a same-ref row in another region or account
+      that must not match.
+  - **Scope before truncation:** separate A sources `V21c`, `S21c` and
+    `F21c`. Each has the same 21 `env=prod` r1 members, plus three
+    early-sorting `aaa-…` members with `env=dev`. Under `all` these sources
+    have 24 members. Under `a-conditional-reverse` they have exactly 21,
+    and the `aaa-…` rows would displace members if scope were applied after
+    `LIMIT`.
+  - **Forward above 20:** an AWS instance `I25` with 25 stored
+    `firewall_refs`, only 10 of which resolve to readable targets.
+  - **Clocks:** source and target rows have different `last_seen_at`
+    values.
 
-  **Named grants:**
-  - `system`;
-  - `all` (all accounts, four families);
-  - `zero`;
-  - `instance-only` (all accounts, `instance`);
-  - `a-instance-b-firewall-network` (instance on A; firewall and network
-    on B only), for hidden forward targets;
-  - `a-conditional` (instance on A, region R1 and `env=prod`; network,
-    firewall and database on A), for hidden reverse candidates;
-  - `two-disjoint` (A instance `env=prod` region R1 **and** A instance
-    `name=web-*` region R2, which must never be mixed);
-  - `aliyun-db-tag` (an Aliyun database tag-exact grant, with and without
-    evidence rows);
-  - `gcp-conditional-r2` (GCP instance region condition plus network);
-  - `manager-only` (account manage action, no read);
-  - `manage-plus-read` (manage on A, a separate read on A);
-  - `per-provider positive` grants for L and G.
+  **Named grants** (read grants listed per account and family; every case
+  below names its grant):
+  - `system`, `zero`;
+  - `all`: all accounts, {instance, network, firewall, database};
+  - `instance-only`: all accounts, {instance};
+  - `database-only`: all accounts, {database};
+  - `gcp-firewall-only`: G {firewall};
+  - `aws-hidden-fwd`: A {instance, database}; B {firewall, network};
+  - `aliyun-hidden-fwd`: L {database}; B {network};
+  - `gcp-hidden-fwd`: G {database}; B {network};
+  - `gcp-hidden-inferred`: G {instance}; B {firewall};
+  - `a-conditional-reverse`: A {network, firewall}; A instance {region r1,
+    `env=prod`}; A database {region r1, `env=prod`};
+  - `evidence-<column>`: the reverse source's family unconditionally on
+    that provider's account, plus a conditional {`env=prod`} grant on the
+    candidate family there (Task 6 evidence test);
+  - `two-disjoint`: A {network}; A instance {region r1, `env=prod`}; A
+    instance {region r2, name `web-*`};
+  - `aliyun-db-tag`: L {network}; L database {`env=prod`}, an
+    evidence-required pair;
+  - `gcp-conditional-r2`: G {network}; G instance {region `us-east1`};
+  - `a-name-glob`: A {network}; A instance {region r1, name `app-*`};
+  - `manager-only`: account manage on A, no read grant;
+  - `manage-plus-read`: manage on A, plus A {network, instance};
+  - `a-read`: A {network, instance}, the comparison for `manage-plus-read`.
 
 - [ ] **Step 1: Write the failing dbtests** (`related_dbtest_test.go`).
-  - `TestRelatedGroupsOrderAndShape`, for each source family and provider:
+  Every case first asserts that the source resolves (no error) and that
+  the canonical source key is echoed, then asserts the exact group, before
+  any comparison.
+  - `TestRelatedGroupsOrderAndShape` (`all`), for each source family and
+    provider:
     - the group IDs, names, classes, directions, target families and
       capabilities equal the registry;
     - `Items` is never nil.
-  - `TestRelatedMembershipOracle`, for every supported edge, both
-    directions, every provider, and the `system`, `all` and the
-    per-provider positive grants:
-    - the readable member set equals `w.Members(…)`;
-    - `Total` equals its size;
-    - items are its first 20 by `name COLLATE "C", id`, distinct, even when
-      a member matches twice;
-    - the other-region and other-account controls are never members.
-    Reversed R8/R9 joins, or a missing region predicate, fail here.
-  - `TestRelatedTruncationBoundaries`. For every drillable ID with sources
-    `V20` and `V` (and the subnet, SG and GCP instance sources):
+  - `TestRelatedForwardOracle` (`all`, and `aws-hidden-fwd` for the A
+    sources), for every source-owned group on every provider:
+    - `Total == len(w.ForwardRefs)`;
+    - the items are exactly those refs in byte order, with no cap: `I25`
+      returns 25 items, 10 visible, and `DrillDown == false`;
+    - an item is visible exactly when `w.VisibleTarget` is non-empty, with
+      that `AssetKey` and `Ref` equal to the target `native_id`;
+    - a visible item's `LastSeenAt` equals the **source** row's value,
+      which differs from the target's;
+    - the other-region `vpc-1` and B's `sg-shared` never resolve for an A
+      source.
+  - `TestRelatedReverseInferredOracle` (`all`), for every reverse and
+    inferred group on every provider:
+    - `Total == len(w.Members)`;
+    - the items are its first 20, distinct, even with duplicate NIC or rule
+      matches;
+    - each `LastSeenAt` equals that **target** row's value;
+    - B's `R3.rev` from B's `sg-shared` holds exactly B's positive instance;
+      A's holds only A's.
+  - `TestRelatedTruncationBoundaries` (`all`, then
+    `a-conditional-reverse` on the A sources). For every drillable ID, using
+    its own `*20`/`*21` source:
     - 20 members give 20 items and `DrillDown == false`;
     - 21 give 20 items and `DrillDown == true`.
-    - The forward AWS `R3` with 25 refs returns all 25 items with
-      `DrillDown == false`.
-  - `TestRelatedSourceOwnedPlaceholders`, on an AWS instance with refs
-    `{sg-absent, sg-deleted, sg-other, sg-visible}` (`sg-other` exists only
-    in account B):
-    - `R3` has `Total == 4`;
-    - its items in byte order: `sg-visible` visible (asset key, `Ref` equal
-      to the target `native_id`, and `LastSeenAt` equal to the **source**
-      row's value, which differs from the target's), then three
-      `{Visible:false, Ref}` placeholders.
-  - `TestRelatedHiddenEqualsAbsent`, under `a-instance-b-firewall-network`
-    and a fixed `asOf`. Account A's matching target is varied between live
-    (hidden), soft-deleted and absent; the source, refs and grants stay
-    fixed. The returned groups must be deep-equal, for:
-    - AWS `R1`, `R3` (with `sg-shared` in B readable but not a member);
-    - Aliyun `R6` on a database;
-    - GCP `R5` on a database.
+    - On `V21c`, `S21c` and `F21c` under `a-conditional-reverse`, for every
+      reverse group they source:
+      - `Total == 21`;
+      - the `aaa-…` rows never appear;
+      - the 20 items equal the first 20 of `w.Members` exactly.
 
-    Reverse candidates under `a-conditional` are hidden by real region and
-    tag conditions. Replacing them with soft-deleted or absent rows gives
-    deep-equal groups for `R1.rev` and `R3.rev`.
+      This is the scope-before-limit proof; no plan text is asserted.
+  - `TestRelatedSourceOwnedPlaceholders` (`aws-hidden-fwd`, A instance with
+    refs `{sg-absent, sg-deleted, sg-other, sg-visible}`; `sg-other` exists
+    only in B, and `sg-visible` is an A SG):
+    - under `aws-hidden-fwd`, all four are placeholders
+      (`{Visible:false, Ref}`) in that byte order, with `Total == 4`;
+    - under `all`, the same order with only `sg-visible` (last) visible.
+  - `TestRelatedHiddenEqualsAbsent`, with a fixed `asOf`. The source, refs
+    and grant stay fixed while the matching target varies between live
+    (hidden), soft-deleted and absent. Every variant must first show the
+    expected group (a placeholder, or `empty` with `Total == 0`), then the
+    groups must be deep-equal:
+    - AWS instance `R1`, `R3` under `aws-hidden-fwd`;
+    - Aliyun database `R6` under `aliyun-hidden-fwd`;
+    - GCP database `R5` under `gcp-hidden-fwd`;
+    - GCP instance `R3.declared` and `R3.service_accounts` under
+      `gcp-hidden-inferred`, in a world separate from the populated 21+
+      cases;
+    - A VPC `R1.rev` and A SG `R3.rev` under `a-conditional-reverse`, where
+      the candidate is hidden by its region and tag condition.
+  - `TestRelatedPrecedenceWithoutFamilyGrant`. Each case asserts every
+    listed group is `out_of_scope`, with the static capability, nil `Total`
+    and `UnknownCandidates`, empty items, and no group statement:
+    - `instance-only`, on an AWS instance with NULL `firewall_refs` and on a
+      GCP instance whose network holds a service-account firewall: `R1`,
+      `R2`, `R3` / `R3.declared`, `R3.service_accounts`;
+    - `database-only`, on an Aliyun database: `R5`, `R6` and `R7` (static
+      capability `not_collected` still reported);
+    - `gcp-firewall-only`, on the service-account GCP firewall: `R8`,
+      `R3.rev` (out of scope before eligibility) and `R7.rev` (capability
+      `not_applicable`).
+  - `TestRelatedEvidencePartialAndNotCollected`, once per evidence column:
+    `aws_instances.firewall_refs` (`R3.rev`), `aliyun_instances.firewall_refs`
+    (`R3.rev`), `aws_databases.network_ref` (`R5.rev`), `.subnet_refs`
+    (`R6.rev`), `.firewall_refs` (`R7.rev`), `aliyun_databases.network_ref`
+    (`R5.rev`), `.subnet_refs` (`R6.rev`), `gcp_databases.network_ref`
+    (`R5.rev`), each under its `evidence-<column>` grant:
+    - three readable NULL candidates (`env=prod`, the source's location)
+      and zero known matches give `partial`, `Total == 0` and
+      `UnknownCandidates == 3`;
+    - adding excluded NULL rows in the same location (`env=dev`, or an
+      Aliyun row without tag evidence) keeps it at 3.
 
-    For the GCP inferred groups, the hidden, deleted and absent variants of
-    one firewall use a world **separate** from the populated 21+ cases.
-  - `TestRelatedPrecedenceWithoutFamilyGrant`, under `instance-only`, on an
-    instance with NULL `firewall_refs`, a GCP instance on a
-    service-account network, and an Aliyun database:
-    - every group targeting vpc, subnet, firewall or database is
-      `out_of_scope`;
-    - `Total` and `UnknownCandidates` are nil, items are empty;
-    - capability equals the static table;
-    - no group statement is captured.
-  - `TestRelatedEvidencePartialAndNotCollected`, for each new evidence
-    column (`aws_instances.firewall_refs`, `aliyun_instances.firewall_refs`,
-    `aws_databases.network_ref|subnet_refs|firewall_refs`,
-    `aliyun_databases.network_ref|subnet_refs`, `gcp_databases.network_ref`):
-    - a NULL source gives the forward group `not_collected`, with nil
+    Under `all`:
+    - a NULL source gives the forward group `not_collected` with nil
       `Total`;
     - an observed none (`''` or `'{}'`) gives `empty` with `Total == 0`;
-    - the matching reverse group with zero known matches and three readable
-      NULL candidates is `partial`, with `Total == 0` and
-      `UnknownCandidates == 3`;
-    - adding hidden-only NULL candidates (under `a-conditional`) leaves the
-      count at 3;
     - an Aliyun database's `R7` is `not_collected`, capability
       `not_collected`, with no statement;
     - a GCP database's `R6`/`R7` are `not_applicable` and `R5` is
       `supported`.
-  - `TestRelatedGCPFirewallTargets` covers:
+  - `TestRelatedGCPFirewallTargets` (`all`) covers:
     - an instance with tag `web` on network N gets, in `R3.declared`, the
       no-target and `web`-target firewalls (inbound and outbound,
       multi-element), but not a `db`-target one or a `web`-target firewall
@@ -1229,41 +1329,52 @@ other keys in Task 10.
     - missing and `null` target lists count as empty;
     - that firewall's `R3.rev` is `not_collected`, capability
       `not_collected`, with no statement;
-    - the no-target firewall's `R3.rev` equals the oracle (every live
-      readable instance with a NIC on N).
-  - `TestRelatedAuthorizationMatrix`, each case checked against an
-    independent oracle:
-    - `two-disjoint`: the VPC's `R1.rev` equals the union of the two
-      branches, never their mixed conditions;
-    - `aliyun-db-tag`: `R5.rev` counts only evidence-bearing tag matches;
-    - `gcp-conditional-r2`: GCP `R2.rev` follows the region condition and
-      still resolves the internal project path;
-    - regional name-glob grants;
-    - `manager-only`: the source is `ErrRecordNotFound`;
-    - `manage-plus-read`: equals the read grant alone.
-  - `TestRelatedDeletedAccount`: account D is soft-deleted with live rows.
-    - Under `system` and `all`, its sources are `ErrRecordNotFound`.
-    - Its rows are never members or unknown candidates of any group,
-      including a `sg-shared` collision.
+    - `GF21`'s `R3.rev` equals `w.Members`.
+  - `TestRelatedAuthorizationMatrix`, with exact non-empty key sets:
+    - **`two-disjoint`** (sources: an A VPC in r1 and an A VPC in r2,
+      readable through A {network}). The r1 VPC's `R1.rev` holds exactly
+      its `env=prod` instances and excludes the decoy `web-x` with
+      `env=dev`. The r2 VPC's holds exactly its `web-*` instances and
+      excludes the decoy `db-x` with `env=prod`.
+    - **`aliyun-db-tag`** (source: an L VPC through L {network}). `R5.rev`
+      holds exactly the `env=prod` databases **with** tag evidence. It
+      excludes an `env=prod` row without evidence and an `env=dev` row.
+    - **`gcp-conditional-r2`** (source: a G subnet in `us-east1` through
+      G {network}). `R2.rev` holds exactly the `us-east1` instances, and
+      excludes a `us-central1` instance with a NIC on the subnet. The
+      internal project path resolves, and the response carries no project
+      ID.
+    - **`a-name-glob`** (source: an A VPC in r1). `R1.rev` holds exactly the
+      `app-*` instances.
+    - **`manager-only`:** the source is `ErrRecordNotFound`, with no asset
+      statement.
+    - **`manage-plus-read`:** the response is deep-equal to the `a-read`
+      response.
+  - `TestRelatedDeletedAccount` (`system` and `all`): account D is
+    soft-deleted with live rows.
+    - Its sources are `ErrRecordNotFound`.
+    - Its rows are never members, unknown candidates or visible forward
+      targets, including a `sg-shared` collision.
   - `TestRelatedReferenceContract`, on a GCP database with an unresolved
     Shared VPC network:
-    - for a reader without account detail, the `R5` placeholder
+    - for G {database, network} without account detail (a conditional
+      database grant), the `R5` placeholder
       `Ref == "global/networks/shared"`;
-    - for a whole-account reader, it is
+    - for the whole-account `all` reader, it is
       `projects/host-9/global/networks/shared`;
     - two databases whose refs differ only in the `projects/<id>/` prefix
       give equal groups for the first reader;
     - a GCP instance `R1` placeholder echoes the NIC `network_ref` unchanged
       for both readers.
-  - `TestRelatedSourceRules`:
-    - a soft-deleted source, a hidden source and an absent ID all give
-      `gorm.ErrRecordNotFound`;
+  - `TestRelatedSourceRules` (`all` unless stated):
+    - a soft-deleted source and an absent ID give `gorm.ErrRecordNotFound`;
+    - a source hidden from `aws-hidden-fwd` (a B instance) does too;
     - `aws:vpc:1` on `instance` gives the typed 40002;
-    - zero grants give `ErrRecordNotFound` with **no asset statement**
-      captured.
-  - `TestRelatedStatementCount`: per source, the captured `/* related:…*/`
-    statements equal exactly the evaluated groups, one each. Each shows its
-    scope predicate before `LIMIT` in `EXPLAIN`.
+    - `zero` gives `ErrRecordNotFound` with **no asset statement**.
+  - `TestRelatedStatementCount` (`all` and each precedence grant): per
+    source, the captured `/* related:… */` statements equal exactly the
+    evaluated groups, one each, and zero for the skipped ones.
+    Source-owned forward statements carry no `LIMIT`.
 - [ ] **Step 2: Run** and confirm they fail.
 
   ```bash
@@ -1306,7 +1417,7 @@ other keys in Task 10.
     mounted list routes through `module.Wire` plus `MountRoutes`).
 
 **Interfaces:**
-- Consumes `DrillDownGroup` (Task 2), and `groupMembers`, `groupEligible`
+- Consumes `DrillDownGroup` (Task 2), and `groupMemberIDs`, `groupEligible`
   and `sourceRefs` (Task 6).
 - Produces:
 
@@ -1330,8 +1441,9 @@ other keys in Task 10.
   5. Resolve the live source on `query.NewRepo(tx)`.
      - If it is not found, or `!groupEligible`, return `[]` and 0 with no
        target statement.
-  6. Otherwise AND `provider = <source provider>` and `id IN
-     (<groupMembers>)` into **both** the count and the page.
+  6. Otherwise AND `assets.provider = ? AND assets.id IN
+     (<groupMemberIDs>)`, with its arguments, into **both** the count and
+     the page, keeping the outer scoped filters.
 
   **Handlers:** the instance, firewall and database `ListQuery` DTOs and
   the subnet `RelationQuery` gain
@@ -1351,11 +1463,14 @@ other keys in Task 10.
     - `related_to=aws:vpc:9223372036854775808` → 40002;
     - errors are typed 40002, never wrapped as DB errors.
   - `TestDrillDownTotalsEqualGroup` (dbtest, relworld). For **every**
-    drillable ID with its named 21-member source, under its positive grant
-    and under `a-conditional` where applicable:
-    - the list `total` equals `RelatedTx`'s `*Total` and the oracle size;
-    - paging through every page yields exactly the oracle set, distinct;
-    - B's `R3.rev` with `sg-shared` yields only B's instances.
+    drillable ID with its own 21-member source (`V21`, `S21`, `F21`,
+    `GF21`, `GI21`), under `all`, and under `a-conditional-reverse` for the
+    A sources (which that grant can read):
+    - the list `total` equals `RelatedTx`'s `*Total` and `len(w.Members)`;
+    - paging through every page in list order yields exactly the
+      `w.Members` set, distinct;
+    - B's `R3.rev` with `sg-shared` (under `all`) yields exactly B's
+      positive instance.
   - `TestDrillDownCombinesFilters`:
     - `region` or `q` only narrows;
     - a conflicting client `provider` gives an empty page;
@@ -1370,10 +1485,22 @@ other keys in Task 10.
     - Zero grants run no asset statement at all.
     - A source or target in the soft-deleted account D is never returned,
       `System()` included.
-  - `TestDrillDownOneSnapshot`: a GORM callback fires after the source
-    lookup and commits, on another connection, a new member and a deletion
-    of an existing member. The count and the page both still reflect the
-    pre-commit snapshot.
+  - `TestDrillDownOneSnapshot` (`all`, source `V21`, `R1.rev`, page size
+    20):
+    - **Same transaction.** A GORM callback records the underlying
+      transaction handle (`Statement.ConnPool`) of the source lookup, the
+      target count and the page. All three are identical.
+    - **Net cardinality change.** After the source lookup, the callback
+      commits on a second connection:
+      - two new members named `aaa-new-1` and `aaa-new-2`, which sort onto
+        page one;
+      - the soft-deletion of one page-one member.
+
+      The net change is +1.
+    - **In flight:** the request returns the old total (21) and exactly the
+      old page-one keys.
+    - **Fresh request:** the new total (22) and the new page-one keys, with
+      both new members present and the deleted member absent.
   - `TestDrillDownListRoutes` (mounted, `module/drilldown_routes_dbtest_test.go`).
     For each of the four target lists, successful requests return the exact
     keys and total. The world includes:
@@ -1472,9 +1599,14 @@ other keys in Task 10.
   - `TestRelatedSerializedEquality` (service dbtest, relworld, `RelatedAt`
     with a fixed `asOf`). The **whole marshalled response** is byte-equal
     across the Task 6 hidden, deleted and absent variants:
-    - forward: `a-instance-b-firewall-network`;
-    - reverse: `a-conditional`;
-    - GCP inferred: the separate world.
+    - forward: `aws-hidden-fwd` (AWS instance `R1`, `R3`),
+      `aliyun-hidden-fwd` (Aliyun database `R6`) and `gcp-hidden-fwd` (GCP
+      database `R5`);
+    - reverse: `a-conditional-reverse` (A VPC `R1.rev`, A SG `R3.rev`);
+    - GCP inferred: `gcp-hidden-inferred` in the separate world.
+
+    Each variant first asserts a 200 response, the canonical source key and
+    the expected group (placeholder or `empty`).
 
     Missing and hidden **sources** give byte-equal `40401` envelopes.
   - `TestRelatedClockAndSnapshot` (service dbtest, decorated `Snapshot`):
@@ -1961,3 +2093,19 @@ fix.
 | M4 | Task 8 `Deps.Snapshot` seam, `TestRelatedClockAndSnapshot` (tx identity plus a concurrent-commit barrier instead of PID), `swaggertype:"string" format:"date-time"`, and the hand-written `api/docs/related_schema_test.go`. |
 | M5 | Resolution 12 (forward groups target `vpc` but are not drillable). Task 12 Step 3 and the release handoff (the next release notes carry the stopped-writer instruction from `recovery.md`). |
 
+
+### Round 2
+
+Codex re-review `tmp/specs/codex-p2-pr3-plan-rereview.md`. I5–I9, M2, M4
+and M5 were accepted, including the `module_test` location for the mounted
+list routes. The rows below resolve the open findings.
+
+| Finding | Resolution (plan location) |
+|---|---|
+| I1 / R2-1 | Task 6 "Named grants" lists each caller's read grants per account and family. Every case states its grant and first asserts that the source resolves, the canonical key and the expected group. The forward hidden cases are `aws-hidden-fwd`, `aliyun-hidden-fwd` (L database, B network), `gcp-hidden-fwd` (G database, B network) and `gcp-hidden-inferred` (G instance, B firewall). Precedence is covered by `instance-only`, `database-only` (Aliyun database) and `gcp-firewall-only` (the service-account firewall's `R3.rev`). Task 8 `TestRelatedSerializedEquality` uses the same grants. |
+| I2 / R2-1 | `TestRelatedAuthorizationMatrix`: `two-disjoint` (two regional VPCs with crossed decoys, plus A {network}), `aliyun-db-tag` (plus L {network}, an evidence decoy), `gcp-conditional-r2`, `a-name-glob`, `manager-only` and `manage-plus-read` versus `a-read`, all with exact non-empty keys. Each evidence column gets an `evidence-<column>` grant (the source family plus a conditional candidate family), with three readable and excluded NULL rows in one location. |
+| I3 / R2-2 | Global Constraints "Target and evidence relations": the Boolean `groupMembers` (aliases `p`/`t`) plus `groupMemberIDs` (`SELECT p.id` over the provider projection with the base join, live, scope, location and membership). Task 7 binds `assets.provider = ? AND assets.id IN (<groupMemberIDs>)` on both count and page. The mounted collision and conflicting-provider controls remain. |
+| I3 / R2-4 | Task 7 `TestDrillDownOneSnapshot`: one transaction handle for source, count and page, and a net +1 change on page one committed in flight. The in-flight request returns the old total and keys; a fresh request returns the new ones. |
+| I4 / R2-3 | The oracle is split by class. `ForwardRefs` and `VisibleTarget` drive `TestRelatedForwardOracle` (all refs in byte order, uncapped, source clock). `Members` drives `TestRelatedReverseInferredOracle` (first 20 by name and ID, target clock). There are explicit `*20`/`*21` sources for every drillable ID, both GCP subgroups included, and a positive B instance for `sg-shared`. Scope before truncation uses `V21c`/`S21c`/`F21c` with excluded early-sorting rows and exact items. Statement counts are kept, with no plan-text or `LIMIT` assertion on forward groups. |
+| M1 | Global Constraints "Scope gate": every Git result is captured in its own standalone assignment under `set -euo pipefail`, then tested. |
+| M3 | Task 3 uses the AWS fetcher recordings and `providers/aws/changes_engine_dbtest_test.go` (`TestChangesEngineAWS`). Tasks 4 and 5 extend `TestChangesSDKRecording` in `providers/aliyun` and `providers/gcp`. The focused commands include `TestFetchDatabasesValidationDiscardsPages`, `TestAliyunValidationLaterPage` and the recording tests. |
