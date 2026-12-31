@@ -143,7 +143,9 @@ export function useResourceList<T>(family: AssetFamily, fetcher: (params: AssetF
   const auth = useAuthStore()
   const identity = () => `${auth.user?.id ?? ''}|${auth.permissions.join('|')}`
   const entry = normalizeListEntry(route.query, family)
-  const controller = useAssetFilters({ family, canReadAccounts: () => has('assets:account:read'), accountApi: inject<AssetsAccountApi>('assetsAccountApi'), seedProvider: () => entry.provider, relation: entry.relation, identity, signedIn: () => !!auth.user })
+  // The account selector serves only a list the caller may read: without
+  // resource read no account lookup is sent and the choices stay empty.
+  const controller = useAssetFilters({ family, canReadAccounts: () => has('assets:resource:read') && has('assets:account:read'), accountApi: inject<AssetsAccountApi>('assetsAccountApi'), seedProvider: () => entry.provider, relation: entry.relation, identity, signedIn: () => !!auth.user })
   function replaceQuery(query: LocationQuery) {
     void router.replace({ path: route.path, query, hash: route.hash })
   }

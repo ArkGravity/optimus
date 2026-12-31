@@ -132,6 +132,24 @@ describe('RelationFilterBanner', () => {
     await wrapper.get('[data-testid="clear-relation"]').trigger('click')
     await flushPromises()
     expect(wrapper.emitted('clear')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="relation-filter-detail"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  // The two GCP firewall groups of an instance keep their own meaning.
+  it.each([
+    ['en-US', 'R3.declared', 'Showing Firewalls related to gcp:instance:5', 'Firewalls whose declared targets include this instance (reachability not evaluated)'],
+    ['en-US', 'R3.service_accounts', 'Showing Firewalls related to gcp:instance:5', 'Firewalls on this network targeting service accounts (not evaluated)'],
+    ['zh-CN', 'R3.declared', '正在显示 gcp:instance:5 的关联防火墙', '声明目标包含此实例的防火墙（未评估可达性）'],
+    ['zh-CN', 'R3.service_accounts', '正在显示 gcp:instance:5 的关联防火墙', '本网络中以服务账号为目标的防火墙（未评估）'],
+  ] as const)('renders %s subgroup copy for %s', (locale, relation, text, detail) => {
+    const i18n = createI18n({ legacy: false, locale, fallbackLocale: 'en-US', messages: { 'en-US': enUS, 'zh-CN': zhCN } })
+    const wrapper = mount(RelationFilterBanner, {
+      props: { family: 'firewall', filter: { related_to: 'gcp:instance:5', relation } },
+      global: { plugins: [i18n], stubs: { 'a-button': { template: '<button type="button"><slot/></button>' } } },
+    })
+    expect(wrapper.get('[data-testid="relation-filter-text"]').text()).toBe(text)
+    expect(wrapper.get('[data-testid="relation-filter-detail"]').text()).toBe(detail)
     wrapper.unmount()
   })
 })

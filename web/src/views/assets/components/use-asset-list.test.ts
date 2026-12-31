@@ -230,6 +230,26 @@ describe('family list handoff and access', () => {
     expect(wrapper.findAll('[data-row]')).toHaveLength(0)
   })
 
+  it('asks no account or sync run lookup after resource-read revocation, and drops a pending account page', async () => {
+    const second = pendingList()
+    const accounts = vi.fn((params: { page: number }) => params.page === 1
+      ? Promise.resolve({ items: [{ id: 1, name: 'a1' }], total: 2 })
+      : second.promise)
+    const runs = vi.fn().mockResolvedValue({ items: [{ status: 'failed' }], total: 1 })
+    const { auth, accountList, listRuns } = await open(computePath, { codes: [...readCodes, 'assets:sync:read'], accounts, runs, load: vi.fn().mockResolvedValue(page()) })
+    // Page 2 of the account choices is still pending.
+    expect(accountList.mock.calls.at(-1)?.[0]).toMatchObject({ page: 2 })
+    accountList.mockClear(); listRuns.mockClear()
+    auth.setPermissions(['assets:account:read', 'assets:sync:read'])
+    await flushPromises()
+    second.resolve({ items: [{ id: 2, name: 'a2' }], total: 2 })
+    await flushPromises()
+    expect(accountList).not.toHaveBeenCalled()
+    expect(listRuns).not.toHaveBeenCalled()
+    expect(probe.controller.accountOptions.value).toEqual([])
+    expect(probe.controller.canReadAccounts.value).toBe(false)
+  })
+
   it('sends nothing after sign-out and clears rows', async () => {
     const { wrapper, auth } = await open(computePath)
     expect(wrapper.findAll('[data-row]')).toHaveLength(1)
@@ -506,6 +526,50 @@ describe('relation drill-downs on the family lists', () => {
     expect(calls()).toEqual([{ method, params: { related_to: g.drill_down!.related_to, relation: g.drill_down!.relation, page: 1, size: 20 } }])
     expect(bannerText(wrapper).text()).toBe(`Showing ${name} related to ${g.drill_down!.related_to}`)
     expect(wrapper.find('.ant-checkbox-input').attributes('disabled')).toBeDefined()
+  })
+
+  // GCP instance → firewalls: the declared-target and the service-account
+  // groups open the same list but never read as the same relation.
+  const subgroupDetail = {
+    'en-US': { 'R3.declared': en.assets.related.group.firewall_declared_targets, 'R3.service_accounts': en.assets.related.group.firewall_service_accounts },
+    'zh-CN': { 'R3.declared': zh.assets.related.group.firewall_declared_targets, 'R3.service_accounts': zh.assets.related.group.firewall_service_accounts },
+  } as const
+  it.each([
+    ['en-US', 'R3.declared', 'Showing Firewalls related to gcp:instance:5'],
+    ['en-US', 'R3.service_accounts', 'Showing Firewalls related to gcp:instance:5'],
+    ['zh-CN', 'R3.declared', '正在显示 gcp:instance:5 的关联防火墙'],
+    ['zh-CN', 'R3.service_accounts', '正在显示 gcp:instance:5 的关联防火墙'],
+  ] as const)('opens the %s GCP %s link with its own explanatory text', async (locale, relation, text) => {
+    const { calls, wrapper, href } = await openList(group('firewall', 'gcp:instance:5', relation), { locale })
+    expect(href).toBe(`${FIREWALLS}?related_to=gcp:instance:5&relation=${relation}`)
+    expect(calls()).toEqual([{ method: 'listFirewalls', params: { related_to: 'gcp:instance:5', relation, page: 1, size: 20 } }])
+    expect(bannerText(wrapper).text()).toBe(text)
+    expect(wrapper.get('[data-testid="relation-filter-detail"]').text()).toBe(subgroupDetail[locale][relation])
+  })
+
+  it.each(['en-US', 'zh-CN'] as const)('same-instance switch between the GCP firewall groups in %s changes the text and drops the late result', async locale => {
+    const a = pendingList(); const b = pendingList()
+    const listFirewalls = vi.fn().mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise)
+    const { router, wrapper, api } = await openList(group('firewall', 'gcp:instance:5', 'R3.declared'), { api: { listFirewalls }, locale })
+    const detail = () => wrapper.get('[data-testid="relation-filter-detail"]').text()
+    expect(detail()).toBe(subgroupDetail[locale]['R3.declared'])
+    await router.push(`${FIREWALLS}?related_to=gcp:instance:5&relation=R3.service_accounts`)
+    await flushPromises()
+    expect(api.listFirewalls.mock.calls.map(call => call[0])).toEqual([
+      { related_to: 'gcp:instance:5', relation: 'R3.declared', page: 1, size: 20 },
+      { related_to: 'gcp:instance:5', relation: 'R3.service_accounts', page: 1, size: 20 },
+    ])
+    expect(detail()).toBe(subgroupDetail[locale]['R3.service_accounts'])
+    expect(detail()).not.toBe(subgroupDetail[locale]['R3.declared'])
+    a.resolve(rows(1, 'gcp:firewall:declared')); await flushPromises()
+    expect(wrapper.find('[data-row="gcp:firewall:declared"]').exists()).toBe(false)
+    b.resolve(rows(1, 'gcp:firewall:sa')); await flushPromises()
+    expect(wrapper.findAll('[data-row]').map(node => node.attributes('data-row'))).toEqual(['gcp:firewall:sa'])
+  })
+
+  it('ordinary reverse links carry no subgroup text', async () => {
+    const { wrapper } = await openList(group('firewall', 'aws:vpc:9', 'R8.rev'))
+    expect(wrapper.find('[data-testid="relation-filter-detail"]').exists()).toBe(false)
   })
 
   it('renders the banner in zh-CN', async () => {

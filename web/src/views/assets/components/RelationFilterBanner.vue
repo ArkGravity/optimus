@@ -1,6 +1,9 @@
 <template>
   <div class="relation-filter" data-testid="relation-filter">
-    <span data-testid="relation-filter-text">{{ t('assets.related.filter.banner', { group: groupName, source: filter.related_to }) }}</span>
+    <div class="relation-filter__text">
+      <span data-testid="relation-filter-text">{{ t('assets.related.filter.banner', { group: groupName, source: filter.related_to }) }}</span>
+      <span v-if="subgroupName" class="relation-filter__detail" data-testid="relation-filter-detail">{{ subgroupName }}</span>
+    </div>
     <a-button type="link" size="small" data-testid="clear-relation" @click="emit('clear')">{{ t('assets.related.filter.clear') }}</a-button>
   </div>
 </template>
@@ -24,6 +27,18 @@ const groupKeys: Record<AssetFamily, string> = {
   database: 'assets.related.group.databases',
 }
 const groupName = computed(() => t(groupKeys[props.family]))
+// A relation whose destination is a subgroup of the family keeps its own
+// meaning: the GCP firewall groups of an instance are a declared-target
+// match and an unevaluated service-account rule, never a plain relation.
+// Ordinary reverse links have no subgroup line.
+const subgroupKeys: Record<string, string> = {
+  'R3.declared': 'assets.related.group.firewall_declared_targets',
+  'R3.service_accounts': 'assets.related.group.firewall_service_accounts',
+}
+const subgroupName = computed(() => {
+  const key = subgroupKeys[props.filter.relation]
+  return key ? t(key) : undefined
+})
 </script>
 
 <style scoped>
@@ -37,5 +52,13 @@ const groupName = computed(() => t(groupKeys[props.family]))
   border-radius: 6px;
   background: var(--ant-color-primary-bg);
   color: var(--ant-color-text);
+}
+.relation-filter__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.relation-filter__detail {
+  color: var(--ant-color-text-secondary);
 }
 </style>
