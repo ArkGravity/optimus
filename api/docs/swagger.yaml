@@ -26,6 +26,115 @@ definitions:
       message_key:
         type: string
     type: object
+  github_com_ArkGravity_optimus_internal_modules_assets_history.ChangeItem:
+    properties:
+      after:
+        type: object
+        x-nullable: true
+      asset_deleted:
+        type: boolean
+      asset_deleted_at:
+        format: date-time
+        type: string
+        x-nullable: true
+      asset_key:
+        type: string
+      before:
+        type: object
+        x-nullable: true
+      changed_fields:
+        description: never null
+        items:
+          type: string
+        type: array
+      cloud_account_id:
+        type: integer
+      cloud_account_name:
+        type: string
+      evidence:
+        type: string
+      family:
+        type: string
+      id:
+        type: integer
+      kind:
+        type: string
+      name:
+        type: string
+      native_id:
+        type: string
+      observed_at:
+        format: date-time
+        type: string
+      previous_observed_at:
+        format: date-time
+        type: string
+        x-nullable: true
+      projection_version:
+        type: integer
+      provider:
+        type: string
+      region:
+        type: string
+      source:
+        type: string
+      sync:
+        allOf:
+        - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_history.SyncRef'
+        x-nullable: true
+    type: object
+  github_com_ArkGravity_optimus_internal_modules_assets_history.HistoryFacts:
+    properties:
+      recording_enabled:
+        type: boolean
+      retention_days:
+        type: integer
+      retention_horizon:
+        format: date-time
+        type: string
+        x-nullable: true
+      schema_installed_on:
+        format: date
+        type: string
+        x-nullable: true
+    type: object
+  github_com_ArkGravity_optimus_internal_modules_assets_history.RecentChanges:
+    properties:
+      by_kind:
+        additionalProperties:
+          type: integer
+        type: object
+      items:
+        description: never null
+        items:
+          $ref: '#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_history.ChangeItem'
+        type: array
+      window:
+        $ref: '#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_history.Window'
+      window_hours:
+        type: integer
+    type: object
+  github_com_ArkGravity_optimus_internal_modules_assets_history.SyncRef:
+    properties:
+      round_id:
+        type: integer
+      run_id:
+        type: integer
+      trigger:
+        enum:
+        - cron
+        - manual
+        type: string
+    type: object
+  github_com_ArkGravity_optimus_internal_modules_assets_history.Window:
+    properties:
+      since:
+        format: date-time
+        type: string
+      until:
+        format: date-time
+        type: string
+    type: object
   github_com_ArkGravity_optimus_internal_modules_assets_query.AWSRuleFacts:
     properties:
       owner_id:
@@ -400,6 +509,40 @@ definitions:
       target_type:
         type: string
       to_port:
+        type: integer
+    type: object
+  github_com_ArkGravity_optimus_internal_modules_assets_sync_runs.RoundProgress:
+    properties:
+      planned:
+        type: integer
+      succeeded:
+        type: integer
+    type: object
+  github_com_ArkGravity_optimus_internal_modules_assets_sync_runs.RoundSummary:
+    properties:
+      accounts:
+        type: integer
+      as_of:
+        type: string
+      complete:
+        type: integer
+      failed:
+        type: integer
+      legacy:
+        type: integer
+      missing:
+        type: integer
+      newest_complete_at:
+        type: string
+      oldest_complete_at:
+        type: string
+      partial:
+        type: integer
+      prior_revision:
+        type: integer
+      progress:
+        $ref: '#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_sync_runs.RoundProgress'
+      running:
         type: integer
     type: object
   github_com_ArkGravity_optimus_internal_modules_assets_vpc.SubnetSummary:
@@ -1320,6 +1463,81 @@ definitions:
         type: array
       has_read_grant:
         type: boolean
+    type: object
+  internal_modules_assets_overview.AccountsTile:
+    properties:
+      in_read_scope:
+        type: integer
+    type: object
+  internal_modules_assets_overview.CountRow:
+    properties:
+      family:
+        type: string
+      live:
+        type: integer
+      provider:
+        type: string
+      region:
+        type: string
+    type: object
+  internal_modules_assets_overview.Response:
+    properties:
+      accounts:
+        $ref: '#/definitions/internal_modules_assets_overview.AccountsTile'
+      as_of:
+        format: date-time
+        type: string
+      counts:
+        items:
+          $ref: '#/definitions/internal_modules_assets_overview.CountRow'
+        type: array
+        x-nullable: true
+      counts_mode:
+        enum:
+        - inline
+        - separate
+        type: string
+      history:
+        $ref: '#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_history.HistoryFacts'
+      recent_changes:
+        $ref: '#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_history.RecentChanges'
+      sync:
+        allOf:
+        - $ref: '#/definitions/internal_modules_assets_overview.SyncTile'
+        x-nullable: true
+      tag_gaps:
+        items:
+          $ref: '#/definitions/internal_modules_assets_overview.TagGapRow'
+        type: array
+        x-nullable: true
+    type: object
+  internal_modules_assets_overview.SyncTile:
+    properties:
+      summary:
+        allOf:
+        - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_sync_runs.RoundSummary'
+        x-nullable: true
+      whole_account_accounts:
+        type: integer
+    type: object
+  internal_modules_assets_overview.TagGapRow:
+    properties:
+      capability:
+        enum:
+        - supported
+        - not_collected
+        - not_applicable
+        type: string
+      family:
+        type: string
+      live:
+        type: integer
+      provider:
+        type: string
+      unknown:
+        type: integer
+      untagged:
+        type: integer
     type: object
   internal_modules_assets_search.SearchResponse:
     properties:
@@ -4937,6 +5155,65 @@ paths:
       security:
       - BearerAuth: []
       summary: Instance change timeline
+      tags:
+      - assets
+  /assets/overview:
+    get:
+      description: Every tile is read in one read-only REPEATABLE READ transaction
+        at one as_of under the caller's data scope; provider narrows every tile, and
+        an explicit empty or unknown provider is 40002. accounts.in_read_scope counts
+        live accounts covered by at least one read grant (action grants never count).
+        counts holds live rows of live accounts per (family, provider, region; global
+        rows have region ""), each family filtered by its own policy family; families
+        outside the scope are absent. tag_gaps has one row per (family, provider)
+        in counts; unknown and untagged are present only for supported pairs. counts
+        and tag_gaps are arrays when counts_mode is inline and null when it is separate.
+        sync is null unless the caller holds assets:sync:read and assets:resource:read;
+        otherwise whole_account_accounts counts the live accounts read whole and summary
+        covers exactly those (null when there are none). recent_changes holds the
+        newest 10 readable changes of [as_of - 24h, as_of] and by_kind counts every
+        readable change in that window. Deleted accounts are hidden for everyone.
+        No audit rows are written.
+      parameters:
+      - description: cloud provider (narrows every tile)
+        enum:
+        - aws
+        - aliyun
+        - gcp
+        in: query
+        name: provider
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_overview.Response'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Asset overview
       tags:
       - assets
   /assets/scope:

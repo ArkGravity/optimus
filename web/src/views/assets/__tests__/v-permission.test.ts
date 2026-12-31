@@ -16,6 +16,8 @@ function vueFiles(dir: string, files: string[] = []): string[] {
 
 const expectedGates: Record<string, string[]> = {
   'Inventory.vue': ['system:data_policy:read+system:data_policy:write', 'system:data_policy:read+system:data_policy:write'],
+  'Overview.vue': ['system:data_policy:read+system:data_policy:write'],
+  'NetworkSection.vue': ['system:data_policy:read+system:data_policy:write', 'system:data_policy:read+system:data_policy:write'],
   'SyncCenter.vue': ['system:data_policy:read+system:data_policy:write', 'system:data_policy:read+system:data_policy:write'],
   'cloud-accounts/Form.vue': [],
   'components/AssetFilters.vue': [],
@@ -39,6 +41,7 @@ const expectedGates: Record<string, string[]> = {
   'instances/List.vue': [],
   'search/List.vue': [],
   'security-groups/List.vue': [],
+  'subnets/List.vue': [],
   'sync-rounds/List.vue': [],
   'sync-rounds/RoundDrawer.vue': [],
   'sync-runs/Health.vue': [],

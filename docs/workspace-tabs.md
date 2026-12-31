@@ -15,7 +15,7 @@ Installation, upgrade and profile forms retain their unsaved-change guards.
 
 Containers / 容器管理 has two built-in sidebar children. Pages with sections
 show them as tabs in the app header in place of a breadcrumb; other pages show
-their menu name there. Asset detail pages keep their family tab highlighted.
+their menu name there. Asset detail pages keep their section tab highlighted.
 
 - Kubernetes: `/containers/kubernetes`, with permission-filtered header tabs for
   Clusters, Nodes, Namespaces, Workloads, Network, Storage and Configs. Each
@@ -54,14 +54,69 @@ Legacy `/k8s/...` page URLs check their existing permission before forwarding to
 the corresponding new page; Kubernetes HTTP APIs remain under `/api/v1/k8s`.
 Docker HTTP APIs are under `/api/v1/docker`.
 
-Assets / 资产管理 has two built-in sidebar children:
+Assets / 资产管理 has three built-in sidebar children, in this order:
 
-- Inventory / 资产清单: `/assets/inventory`, with permission-filtered header tabs for
-  VPCs, Firewalls, Instances, Databases, Search and Changes, each needing
-  `assets:resource:read` (also the seeded menu code); VPCs stays the
-  default section. Each section has a
-  direct URL under `/assets/inventory/<section>`. Lists stay cross-account and
-  keep the existing provider and account filters.
+- Overview / 概览: `/assets/overview` (`assets:resource:read`, also the
+  seeded menu code), one page without sections or tabs. Its only URL state
+  is `?provider=` (one of `aws`, `aliyun`, `gcp`), written by replace; "All
+  providers" removes it, and an invalid or empty value is removed by replace
+  while the request is sent without it. Nothing is retained in page state:
+  every visit fetches the scope summary and the overview again. The page
+  clears at once on a scope, identity, permission or provider change and
+  drops late responses; a provider change and the retry also refresh the
+  scope summary, so a data-policy change without an RBAC change is picked
+  up. Family cells link to the family lists with the one-shot
+  `overview_provider` field (below); "All changes" opens Changes with the
+  exact `since`/`until` of the recent tile and the provider; a Run link
+  (sync readers, items with `sync` only) opens
+  `/assets/sync/runs?round_id=<round>&focus_run=<run>`. The page states are
+  described in the [inventory architecture](architecture/inventory.md#overview).
+- Inventory / 资产清单: `/assets/inventory`, with permission-filtered header
+  tabs for Search, Compute, Network, Databases and Changes, each needing
+  `assets:resource:read` (also the seeded menu code). Compute is the default:
+  the route guard replaces `/assets/inventory` (query and hash kept) with
+  `/assets/inventory/compute` (`defaultSection`), never the generic first
+  readable tab, while the header search box keeps opening Search. Each
+  section has a direct URL under `/assets/inventory/<section>`. Lists stay
+  cross-account and keep the existing provider and account filters.
+- Network (`/assets/inventory/network`) has an in-page type switch above
+  the toolbar, always shown: VPCs (`vpcs`) and Subnets (`subnets`) need the
+  `network` family, Firewalls (`firewalls`) the `firewall` family. Choosing
+  a type pushes `/assets/inventory/network/<type>`; any other type, such as
+  `/assets/inventory/network/eips`, is the 404 catch-all (and 404 from the
+  server). Types are shown by permission, never by data presence. The bare
+  section path **waits for the scope summary** of the current identity and
+  sends no list request before it lands:
+  - pending: a spinner, no list and no landing (a direct type URL also waits
+    before mounting its list);
+  - fetched with a read grant: replaced (query and hash kept) with the first
+    type whose family is in scope, so a firewall-only reader lands on
+    Firewalls, else VPCs;
+  - fetched without a read grant: lands on VPCs and shows "no asset scope"
+    with the data-policy link below the switch, without a list request;
+  - failed: shows "Could not load your asset data scope" with a retry, lands
+    on VPCs and mounts the list below the alert.
+  A type whose family the summary leaves out shows "scope does not include
+  this resource type" and sends nothing; the switch keeps working. A landing
+  computed for an earlier identity, or for a route already left, is dropped.
+  The other sections keep the PR 1 rule: while the summary is unknown they
+  mount their list, which may send one request before a fetched summary
+  without a read grant (or without the section's family) replaces it with
+  the notice. Each network type keeps its own in-memory filters and page,
+  because page state is keyed by route path; switching types also remounts
+  the workspace, so the scope summary is fetched again on every remount (a
+  landing costs two scope requests). Subnets (`/network/subnets`) is the
+  standalone subnet list (`GET /assets/subnets`), including orphaned subnets.
+- **Overview handoff.** An Overview cell links to the family's canonical
+  list path with `?overview_provider=<provider>`. The target list reads it
+  before its account watcher and first load, replaces its retained filters
+  with `{provider}` and page 1, and removes only that field from the URL by
+  replace, so the first request is already narrowed, Back and Forward never
+  carry the field and never re-seed, and the link also works in a new tab
+  or after a reload. A same-path navigation that adds it resets filters and
+  page and loads once. An invalid value is ignored and removed. The field
+  survives a legacy redirect or the network landing (query is kept) and is
+  consumed by the list that finally mounts.
 - Sync Center / 同步中心: `/assets/sync`, with sections Cloud Accounts
   (`accounts`, `assets:account:read`), Sync Rounds (`rounds`) and Sync Runs
   (`runs`), the last two each needing both `assets:sync:read` and
@@ -77,8 +132,8 @@ Assets / 资产管理 has two built-in sidebar children:
 - In the asset workspaces (Inventory, Sync Center) the header hides the
   section switcher when only one section is readable and shows the page name
   instead; Kubernetes and Docker keep the switcher with a single tab.
-- Search (`/assets/inventory/search`, `assets:resource:read`) is appended
-  after Databases, so `/assets/inventory` keeps its default landing. All of
+- Search (`/assets/inventory/search`, `assets:resource:read`) is the first
+  tab; `/assets/inventory` still lands on Compute. All of
   its state (`q`, `q_mode`, provider, account, region, tag key/operator/value
   and each group's page and size) lives in the URL, not in page state; the echoed `match` is shown as a chip
   and never written back. Result groups (Instances, Databases, VPCs, Subnets,
@@ -102,8 +157,8 @@ Assets / 资产管理 has two built-in sidebar children:
   other way returns to its family list). Subnet rows link to the subnet
   detail like the other families and keep their network reference column.
   The header search box opens this section.
-- Changes (`/assets/inventory/changes`, `assets:resource:read`) is appended
-  after Search. All of its state lives in the URL, not in page state: the
+- Changes (`/assets/inventory/changes`, `assets:resource:read`) is the last
+  tab. All of its state lives in the URL, not in page state: the
   window (`since`, `until`), `provider`, `account_id`, `family`, `kind`
   (canonical order), `source`, `region`, `field`, `size`, and the paging
   `cursor` and `direction`. Empty values are never written or sent. The
@@ -173,8 +228,13 @@ Assets / 资产管理 has two built-in sidebar children:
 
 Detail URLs stay at `/assets/vpcs/:id`, `/assets/instances/:id`,
 `/assets/databases/:id` and `/assets/firewalls/:id`; subnets have
-`/assets/subnets/:id`, which keeps the VPCs tab highlighted. Opening one keeps the
-Inventory menu selected. Each detail has Details and History tabs once the
+`/assets/subnets/:id`. Opening one keeps the Inventory menu selected and
+highlights its new section: instances highlight Compute, VPC, subnet and
+firewall details highlight Network, databases highlight Databases. The
+in-page Back goes to the new list paths (`/assets/inventory/compute`,
+`/assets/inventory/network/{vpcs,subnets,firewalls}`,
+`/assets/inventory/databases`) unless a validated Search or Changes return
+path (`assetsSearchFrom`) is present. Each detail has Details and History tabs once the
 detail has loaded. History is `?tab=history`, written by replace (other
 query keys and the `assetsSearchFrom` return path are kept, so the tab
 adds no history entry), and a reload opens it directly. The timeline loads
@@ -191,11 +251,21 @@ only when the failure is retryable (network, server-side or rate-limited),
 so the step can be retried; a definitive answer (hidden and absent alike as
 `40401`, or a denial such as `40302`) clears the page, its facts, Run links
 and cursors. A cursor page also offers First page, and an
-empty cursor page names only that page, never the whole history. Legacy list URLs `/assets/vpcs`, `/assets/firewalls`,
-`/assets/instances`, `/assets/databases` and `/assets/security-groups` check the
-same permissions as the section they open, then replace the address with the
-matching inventory section and keep the query and hash. The moved sections
-redirect the same way: `/assets/inventory/accounts` and `/assets/cloud-accounts`
+empty cursor page names only that page, never the whole history.
+
+Legacy list URLs check the same permissions as the section they open (a
+reader without `assets:resource:read` gets the forbidden page and no
+request), then replace the address with the new location, keeping the query
+and hash, in exactly one hop:
+
+| Legacy URL | New URL |
+| --- | --- |
+| `/assets/inventory/instances`, `/assets/instances` | `/assets/inventory/compute` |
+| `/assets/inventory/vpcs`, `/assets/vpcs` | `/assets/inventory/network/vpcs` |
+| `/assets/inventory/firewalls`, `/assets/firewalls`, `/assets/security-groups` | `/assets/inventory/network/firewalls` |
+| `/assets/databases` | `/assets/inventory/databases` |
+
+The moved Sync Center sections redirect the same way: `/assets/inventory/accounts` and `/assets/cloud-accounts`
 to `/assets/sync/accounts`, `/assets/inventory/sync-runs` and `/assets/sync-runs`
 to `/assets/sync/runs`.
 
@@ -207,5 +277,20 @@ in place, sets `assets:resource:read` on Inventory and adds the Sync Center
 row (`assets.sync`). A reserved-code collision rolls the seed transaction
 back. Custom roles keep their existing assets grants. Published migrations are
 unchanged.
+
+For the Overview (Phase 2 PR 2), run `optimus seed` again with the updated
+binary; there is no migration. Seed adds `assets.overview` as the first
+Assets child (Overview 1, Inventory 2, Sync Center 3), keeping every existing
+row's ID, and fails atomically, changing nothing, when the reserved code is
+already taken by anything but the built-in row
+([platform](architecture/platform.md#menus-and-seed)). The Inventory menu
+path stays `/assets/inventory`, which now lands on Compute.
+
+Quiesce menu writes while seeding. The seed advisory lock serializes only
+seed processes, not edits through the Menus page or API, so run the seed with
+the server stopped (the documented upgrade order) or with no one editing
+menus. Otherwise, during an online reseed on a database that still lacks
+`assets.overview`, a custom row created between the preflight and the insert
+could be adopted and overwritten.
 
 See also the [platform architecture](architecture/platform.md#application-shell).

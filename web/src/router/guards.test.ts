@@ -46,9 +46,10 @@ describe('router guards', () => {
     ['/containers/kubernetes/configs', 'k8s:secret:read'],
     ['/containers/kubernetes/configs', 'k8s:config:read'],
     ['/assets/sync/accounts', 'assets:account:read'],
-    ['/assets/inventory/vpcs', 'assets:resource:read'],
-    ['/assets/inventory/firewalls', 'assets:resource:read'],
-    ['/assets/inventory/instances', 'assets:resource:read'],
+    ['/assets/inventory/compute', 'assets:resource:read'],
+    ['/assets/inventory/network/vpcs', 'assets:resource:read'],
+    ['/assets/inventory/network/subnets', 'assets:resource:read'],
+    ['/assets/inventory/network/firewalls', 'assets:resource:read'],
     ['/assets/inventory/databases', 'assets:resource:read'],
   ])('checks direct resource URL %s with %s', async (path, permission) => {
     for (const allowed of [false, true]) {
@@ -119,7 +120,7 @@ describe('router guards', () => {
     await router.push('/assets/security-groups?provider=aws&page=2#rules')
     await router.isReady()
     if (allowed) {
-      expect(router.currentRoute.value.fullPath).toBe('/assets/inventory/firewalls?provider=aws&page=2#rules')
+      expect(router.currentRoute.value.fullPath).toBe('/assets/inventory/network/firewalls?provider=aws&page=2#rules')
       expect(router.currentRoute.value.meta.permissionsAny).toEqual(['assets:resource:read'])
     } else expect(router.currentRoute.value.name).toBe('forbidden')
   })
@@ -178,8 +179,32 @@ describe('router guards', () => {
       vi.mocked(meApi.menus).mockResolvedValue([dashboardMenu, assetsMenu])
       await router.push(path)
       await router.isReady()
-      expect(router.currentRoute.value.path, path).toBe(allowed ? path : '/403')
+      // Inventory opens its default section; the Sync Center base stays.
+      const landing = path === '/assets/inventory' ? '/assets/inventory/compute' : path
+      expect(router.currentRoute.value.path, path).toBe(allowed ? landing : '/403')
     }
+  })
+  it('opens the inventory base on its default section by replace, keeping query and hash', async () => {
+    const { router, meApi, auth } = setup()
+    auth.setActiveTokens('access', 'refresh')
+    vi.mocked(meApi.permissions).mockResolvedValue(['assets:resource:read', 'assets:account:read'])
+    vi.mocked(meApi.menus).mockResolvedValue([dashboardMenu, assetsMenu])
+    await router.push('/assets/inventory/search')
+    await router.isReady()
+    const history = router.options.history
+    const push = vi.spyOn(history, 'push')
+    const replace = vi.spyOn(history, 'replace')
+    await router.push('/assets/inventory?x=1#h')
+    expect(router.currentRoute.value.fullPath).toBe('/assets/inventory/compute?x=1#h')
+    expect(push).not.toHaveBeenCalled()
+    expect(replace).toHaveBeenCalledWith('/assets/inventory/compute?x=1#h', expect.anything())
+    for (const base of ['/assets/inventory/', '/assets/inventory']) {
+      await router.push(`${base}?y=2`)
+      expect(router.currentRoute.value.fullPath).toBe('/assets/inventory/compute?y=2')
+    }
+    // The Sync Center base has no default section and stays where it is.
+    await router.push('/assets/sync?z=3#s')
+    expect(router.currentRoute.value.fullPath).toBe('/assets/sync?z=3#s')
   })
   it('sends an unauthenticated root visit to login', async () => {
     const { router, meApi } = setup()

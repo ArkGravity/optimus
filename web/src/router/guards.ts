@@ -3,7 +3,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useMenuStore } from '@/stores/menu'
 import { usePermission } from '@/hooks/usePermission'
 import { sectionGroups, type SectionGroup } from '@/hooks/useSectionNav'
-import { anySectionOpen } from '@/utils/section-access'
+import { anySectionOpen, canOpenSection } from '@/utils/section-access'
 import { registerDynamicRoutes } from './dynamic-routes'
 import type { MeApi } from '@/api/me'
 
@@ -58,6 +58,14 @@ export function installGuards(router: Router, meApi: MeApi) {
     const sectionGroup = to.meta?.sectionGroup as SectionGroup['key'] | undefined
     if (sectionGroup && !anySectionOpen(sectionGroups[sectionGroup].sections, usePermission().has)) {
       return { name: 'forbidden' }
+    }
+    // A workspace base with a default section opens that section in place.
+    const group = sectionGroup ? sectionGroups[sectionGroup] : undefined
+    if (group?.defaultSection && to.path.replace(/\/+$/, '') === group.base) {
+      const section = group.sections.find(item => item.key === group.defaultSection)
+      if (section && canOpenSection(section, usePermission().has)) {
+        return { path: `${group.base}/${section.key}`, query: to.query, hash: to.hash, replace: true }
+      }
     }
     return true
   })

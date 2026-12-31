@@ -197,6 +197,36 @@ func (rel changeRelation) statement(cursor *Cursor, older bool, limit int) (stri
 	return b.String(), args
 }
 
+// kindCountStatement counts the whole relation per kind: the branches of
+// statement without any keyset, per-branch or merge limit.
+func (rel changeRelation) kindCountStatement() (string, []any) {
+	var b strings.Builder
+	var args []any
+	b.WriteString("SELECT u.kind, count(*) AS n FROM cloud_accounts a CROSS JOIN LATERAL (")
+	for i, br := range rel.branches {
+		if i > 0 {
+			b.WriteString(" UNION ALL ")
+		}
+		// The same per-row probe of the current asset row as statement.
+		b.WriteString("SELECT c.kind FROM assets_changes c CROSS JOIN LATERAL (SELECT 1 FROM (" + br.sql + ") s" +
+			" WHERE s.cloud_account_id = c.cloud_account_id AND s.provider = c.provider AND s.id = c.asset_row_id LIMIT 1) r" +
+			" WHERE c.cloud_account_id = a.id AND c.family = '" + br.family + "' AND " + rel.filters)
+		args = append(args, br.args...)
+		args = append(args, rel.filterArgs...)
+	}
+	b.WriteString(") u WHERE a.deleted_at IS NULL")
+	if rel.accounts != "TRUE" {
+		b.WriteString(" AND " + rel.accounts)
+		args = append(args, rel.accountArgs...)
+	}
+	if rel.accountID != 0 {
+		b.WriteString(" AND a.id = ?")
+		args = append(args, rel.accountID)
+	}
+	b.WriteString(" GROUP BY u.kind")
+	return b.String(), args
+}
+
 // ListChangesTx reads one page of the change list on tx (see seekPage). The
 // window is normalized at asOf. A cursor outside the window, or a scope that
 // leaves no branch or no readable account, gives an empty page without any

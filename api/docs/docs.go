@@ -2586,6 +2586,80 @@ const docTemplate = `{
                 }
             }
         },
+        "/assets/overview": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Every tile is read in one read-only REPEATABLE READ transaction at one as_of under the caller's data scope; provider narrows every tile, and an explicit empty or unknown provider is 40002. accounts.in_read_scope counts live accounts covered by at least one read grant (action grants never count). counts holds live rows of live accounts per (family, provider, region; global rows have region \"\"), each family filtered by its own policy family; families outside the scope are absent. tag_gaps has one row per (family, provider) in counts; unknown and untagged are present only for supported pairs. counts and tag_gaps are arrays when counts_mode is inline and null when it is separate. sync is null unless the caller holds assets:sync:read and assets:resource:read; otherwise whole_account_accounts counts the live accounts read whole and summary covers exactly those (null when there are none). recent_changes holds the newest 10 readable changes of [as_of - 24h, as_of] and by_kind counts every readable change in that window. Deleted accounts are hidden for everyone. No audit rows are written.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "Asset overview",
+                "parameters": [
+                    {
+                        "enum": [
+                            "aws",
+                            "aliyun",
+                            "gcp"
+                        ],
+                        "type": "string",
+                        "description": "cloud provider (narrows every tile)",
+                        "name": "provider",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_overview.Response"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
         "/assets/scope": {
             "get": {
                 "security": [
@@ -9460,6 +9534,166 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_ArkGravity_optimus_internal_modules_assets_history.ChangeItem": {
+            "type": "object",
+            "properties": {
+                "after": {
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "asset_deleted": {
+                    "type": "boolean"
+                },
+                "asset_deleted_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "asset_key": {
+                    "type": "string"
+                },
+                "before": {
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "changed_fields": {
+                    "description": "never null",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "cloud_account_id": {
+                    "type": "integer"
+                },
+                "cloud_account_name": {
+                    "type": "string"
+                },
+                "evidence": {
+                    "type": "string"
+                },
+                "family": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "native_id": {
+                    "type": "string"
+                },
+                "observed_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "previous_observed_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "projection_version": {
+                    "type": "integer"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "region": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "sync": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_history.SyncRef"
+                        }
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "github_com_ArkGravity_optimus_internal_modules_assets_history.HistoryFacts": {
+            "type": "object",
+            "properties": {
+                "recording_enabled": {
+                    "type": "boolean"
+                },
+                "retention_days": {
+                    "type": "integer"
+                },
+                "retention_horizon": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "schema_installed_on": {
+                    "type": "string",
+                    "format": "date",
+                    "x-nullable": true
+                }
+            }
+        },
+        "github_com_ArkGravity_optimus_internal_modules_assets_history.RecentChanges": {
+            "type": "object",
+            "properties": {
+                "by_kind": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "items": {
+                    "description": "never null",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_history.ChangeItem"
+                    }
+                },
+                "window": {
+                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_history.Window"
+                },
+                "window_hours": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_ArkGravity_optimus_internal_modules_assets_history.SyncRef": {
+            "type": "object",
+            "properties": {
+                "round_id": {
+                    "type": "integer"
+                },
+                "run_id": {
+                    "type": "integer"
+                },
+                "trigger": {
+                    "type": "string",
+                    "enum": [
+                        "cron",
+                        "manual"
+                    ]
+                }
+            }
+        },
+        "github_com_ArkGravity_optimus_internal_modules_assets_history.Window": {
+            "type": "object",
+            "properties": {
+                "since": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "until": {
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
         "github_com_ArkGravity_optimus_internal_modules_assets_query.AWSRuleFacts": {
             "type": "object",
             "properties": {
@@ -10016,6 +10250,58 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "to_port": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_ArkGravity_optimus_internal_modules_assets_sync_runs.RoundProgress": {
+            "type": "object",
+            "properties": {
+                "planned": {
+                    "type": "integer"
+                },
+                "succeeded": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_ArkGravity_optimus_internal_modules_assets_sync_runs.RoundSummary": {
+            "type": "object",
+            "properties": {
+                "accounts": {
+                    "type": "integer"
+                },
+                "as_of": {
+                    "type": "string"
+                },
+                "complete": {
+                    "type": "integer"
+                },
+                "failed": {
+                    "type": "integer"
+                },
+                "legacy": {
+                    "type": "integer"
+                },
+                "missing": {
+                    "type": "integer"
+                },
+                "newest_complete_at": {
+                    "type": "string"
+                },
+                "oldest_complete_at": {
+                    "type": "string"
+                },
+                "partial": {
+                    "type": "integer"
+                },
+                "prior_revision": {
+                    "type": "integer"
+                },
+                "progress": {
+                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_sync_runs.RoundProgress"
+                },
+                "running": {
                     "type": "integer"
                 }
             }
@@ -11342,6 +11628,122 @@ const docTemplate = `{
                 },
                 "has_read_grant": {
                     "type": "boolean"
+                }
+            }
+        },
+        "internal_modules_assets_overview.AccountsTile": {
+            "type": "object",
+            "properties": {
+                "in_read_scope": {
+                    "type": "integer"
+                }
+            }
+        },
+        "internal_modules_assets_overview.CountRow": {
+            "type": "object",
+            "properties": {
+                "family": {
+                    "type": "string"
+                },
+                "live": {
+                    "type": "integer"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "region": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_modules_assets_overview.Response": {
+            "type": "object",
+            "properties": {
+                "accounts": {
+                    "$ref": "#/definitions/internal_modules_assets_overview.AccountsTile"
+                },
+                "as_of": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "counts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_modules_assets_overview.CountRow"
+                    },
+                    "x-nullable": true
+                },
+                "counts_mode": {
+                    "type": "string",
+                    "enum": [
+                        "inline",
+                        "separate"
+                    ]
+                },
+                "history": {
+                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_history.HistoryFacts"
+                },
+                "recent_changes": {
+                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_history.RecentChanges"
+                },
+                "sync": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_modules_assets_overview.SyncTile"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "tag_gaps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_modules_assets_overview.TagGapRow"
+                    },
+                    "x-nullable": true
+                }
+            }
+        },
+        "internal_modules_assets_overview.SyncTile": {
+            "type": "object",
+            "properties": {
+                "summary": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_modules_assets_sync_runs.RoundSummary"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "whole_account_accounts": {
+                    "type": "integer"
+                }
+            }
+        },
+        "internal_modules_assets_overview.TagGapRow": {
+            "type": "object",
+            "properties": {
+                "capability": {
+                    "type": "string",
+                    "enum": [
+                        "supported",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
+                "family": {
+                    "type": "string"
+                },
+                "live": {
+                    "type": "integer"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "unknown": {
+                    "type": "integer"
+                },
+                "untagged": {
+                    "type": "integer"
                 }
             }
         },

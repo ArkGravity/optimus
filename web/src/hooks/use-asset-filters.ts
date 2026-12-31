@@ -1,7 +1,7 @@
 import { computed, onScopeDispose, ref, toValue, watch, type MaybeRefOrGetter } from 'vue'
 import type { AssetsAccountApi } from '@/api/assets/account'
 import type { ResourceListParams } from '@/api/assets/resource'
-import type { AssetFamily, TagOp } from '@/types/assets'
+import type { AssetFamily, Provider, TagOp } from '@/types/assets'
 import { usePageState } from './usePageState'
 
 export interface AssetFilterState extends Omit<ResourceListParams, 'page' | 'size'> {
@@ -21,6 +21,15 @@ export interface AssetFiltersOptions {
   accountApi?: Pick<AssetsAccountApi, 'list'>
   defaultFilters?: AssetFilterState
   defaultPageSize?: number
+  // A one-shot provider handed over by a link (the Overview). It is read
+  // once, after the page state is restored and before the account watcher;
+  // a value replaces the filters with { provider } and returns to page 1.
+  seedProvider?: () => Provider | undefined
+  // The signed-in identity and permission set (from the auth store). Account
+  // choices and account errors belong to it: a change clears them at once and
+  // drops every pending page, and the choices load again once the store has
+  // settled (sign-out and sign-in write the user and the codes separately).
+  identity?: () => unknown
 }
 
 export type AccountChoice = { label: string; value: number }
@@ -83,6 +92,11 @@ export function useAssetFilters(options: AssetFiltersOptions) {
   const page = ref(1)
   const pageSize = ref(options.defaultPageSize ?? 20)
   usePageState({ filters, page, pageSize }, 'asset-filters')
+  const seeded = options.seedProvider?.()
+  if (seeded) {
+    filters.value = { provider: seeded }
+    page.value = 1
+  }
   const canReadAccounts = computed(() => toValue(options.canReadAccounts))
   const accountOptions = ref<AccountChoice[]>([])
   const loadingAccounts = ref(false)
@@ -145,14 +159,22 @@ export function useAssetFilters(options: AssetFiltersOptions) {
   watch(filters, () => { page.value = 1; invalidateRequests() }, { deep: true, flush: 'sync' })
   watch([page, pageSize], invalidateRequests, { flush: 'sync' })
 
-  async function loadAccounts() {
-    const token = ++accountGeneration
+  const identity = options.identity ?? (() => undefined)
+  function clearAccounts() {
+    accountGeneration += 1
     accountOptions.value = []
     accountError.value = undefined
     loadingAccounts.value = false
+  }
+  async function loadAccounts() {
+    clearAccounts()
+    const token = accountGeneration
     if (!canReadAccounts.value || !options.accountApi) return
     loadingAccounts.value = true
-    const current = () => alive && canReadAccounts.value && token === accountGeneration
+    // Every continuation, later pages included, is bound to the identity and
+    // generation captured here.
+    const owner = identity()
+    const current = () => alive && canReadAccounts.value && token === accountGeneration && identity() === owner
     const provider = filters.value.provider
     try {
       const choices = await fetchAccountChoices(options.accountApi, provider, current)
@@ -163,7 +185,14 @@ export function useAssetFilters(options: AssetFiltersOptions) {
       if (current()) loadingAccounts.value = false
     }
   }
-  watch([canReadAccounts, () => filters.value.provider], () => { void loadAccounts() }, { immediate: true, flush: 'sync' })
+  // A provider change reloads at once; the seed is applied before this point.
+  watch(() => filters.value.provider, () => { void loadAccounts() }, { flush: 'sync' })
+  // Identity or permission change: clear synchronously, so nothing of the
+  // previous identity stays visible or applies, then reload once, batched,
+  // after the store has settled. Without account read no lookup is sent.
+  watch([canReadAccounts, identity], clearAccounts, { flush: 'sync' })
+  watch([canReadAccounts, identity], () => { void loadAccounts() })
+  void loadAccounts()
   onScopeDispose(() => {
     alive = false
     invalidateRequests()

@@ -1,3 +1,4 @@
+/* eslint-disable vue/one-component-per-file */
 import { defineComponent, h, nextTick, ref } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
@@ -167,5 +168,40 @@ describe('shared asset filters', () => {
     await expect(request).resolves.toBe(false)
     expect(apply).toHaveBeenCalledOnce()
     expect(Object.keys(state.values).sort()).toEqual(['asset-filters.filters', 'asset-filters.page', 'asset-filters.pageSize'])
+  })
+})
+
+describe('one-shot provider seed', () => {
+  function seeded(seed: () => 'aws' | 'aliyun' | 'gcp' | undefined, values: Record<string, unknown>) {
+    let filters!: ReturnType<typeof useAssetFilters>
+    const list = vi.fn().mockResolvedValue({ items: [], total: 0 })
+    const state = { values }
+    const wrapper = mount(defineComponent({ setup() {
+      filters = useAssetFilters({ family: 'instance', canReadAccounts: true, accountApi: { list }, seedProvider: seed })
+      return () => h('div')
+    } }), { global: { provide: { [pageStateKey as symbol]: state } } })
+    return { filters, wrapper, list, state }
+  }
+  const restored = { 'asset-filters.filters': { region: 'r1', q: 'saved' }, 'asset-filters.page': 3 }
+
+  it('replaces restored filters and page before the first account request', () => {
+    const seed = vi.fn(() => 'gcp' as const)
+    const { filters, wrapper, list, state } = seeded(seed, { ...restored })
+    expect(seed).toHaveBeenCalledOnce()
+    expect(filters.filters.value).toEqual({ provider: 'gcp' })
+    expect(filters.page.value).toBe(1)
+    expect(list).toHaveBeenCalledOnce()
+    expect(list).toHaveBeenCalledWith({ provider: 'gcp', page: 1, size: 100 })
+    expect(state.values['asset-filters.filters']).toEqual({ provider: 'gcp' })
+    expect(state.values['asset-filters.page']).toBe(1)
+    wrapper.unmount()
+  })
+
+  it('keeps the restored controls without a seed', () => {
+    const { filters, wrapper, list } = seeded(() => undefined, { ...restored })
+    expect(filters.filters.value).toEqual({ region: 'r1', q: 'saved' })
+    expect(filters.page.value).toBe(3)
+    expect(list).toHaveBeenCalledWith({ provider: undefined, page: 1, size: 100 })
+    wrapper.unmount()
   })
 })

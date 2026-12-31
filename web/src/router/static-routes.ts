@@ -4,6 +4,8 @@ import { inventorySections, syncSections } from '@/views/assets/sections'
 import { sectionRouteMeta } from '@/utils/section-access'
 import { dockerSections, kubernetesSections } from '@/views/containers/sections'
 
+const inventorySection = (key: typeof inventorySections[number]['key']) => inventorySections.find(item => item.key === key)!
+
 // The root renders child pages in isolated sessions while App.vue selects
 // the surrounding layout. Sessions retain approved controls, not components.
 const RouterViewPassthrough = WorkspaceView
@@ -114,21 +116,33 @@ export const staticRoutes: RouteRecordRaw[] = [
         component: () => import('@/views/assets/SyncCenter.vue'),
         meta: { ...sectionRouteMeta(section), syncSection: section.key },
       })),
+      // One record per network type, so each type keeps its own page session.
+      {
+        path: 'assets/inventory/network/:type(vpcs|subnets|firewalls)',
+        name: 'assets.inventory.network.type',
+        component: () => import('@/views/assets/Inventory.vue'),
+        meta: { ...sectionRouteMeta(inventorySection('network')), assetsSection: 'network' },
+      },
+      // Old list URLs open the section that now lists their family, keeping
+      // query and hash, in one hop.
       ...([
-        ['vpcs', 'vpcs'],
-        ['firewalls', 'firewalls'],
-        ['instances', 'instances'],
-        ['databases', 'databases'],
-        ['security-groups', 'firewalls'],
-      ] as const).map(([legacy, section]) => ({
+        ['inventory/instances', 'assets.inventory.instances.compatibility', 'compute', '/assets/inventory/compute'],
+        ['instances', 'assets.instances.compatibility', 'compute', '/assets/inventory/compute'],
+        ['inventory/vpcs', 'assets.inventory.vpcs.compatibility', 'network', '/assets/inventory/network/vpcs'],
+        ['vpcs', 'assets.vpcs.compatibility', 'network', '/assets/inventory/network/vpcs'],
+        ['inventory/firewalls', 'assets.inventory.firewalls.compatibility', 'network', '/assets/inventory/network/firewalls'],
+        ['firewalls', 'assets.firewalls.compatibility', 'network', '/assets/inventory/network/firewalls'],
+        ['security-groups', 'assets.security-groups.compatibility', 'network', '/assets/inventory/network/firewalls'],
+        ['databases', 'assets.databases.compatibility', 'databases', '/assets/inventory/databases'],
+      ] as const).map(([legacy, name, section, target]) => ({
         path: `assets/${legacy}`,
-        name: `assets.${legacy}.compatibility`,
+        name,
         component: () => import('@/views/assets/Inventory.vue'),
         // The legacy URL is gated exactly like the section it opens.
-        meta: sectionRouteMeta(inventorySections.find(item => item.key === section)!),
+        meta: sectionRouteMeta(inventorySection(section)),
         // A navigation guard runs after the global permission check. A route
         // redirect would skip that check on this compatibility record.
-        beforeEnter: (to: RouteLocationNormalized) => ({ path: `/assets/inventory/${section}`, query: to.query, hash: to.hash, replace: true }),
+        beforeEnter: (to: RouteLocationNormalized) => ({ path: target, query: to.query, hash: to.hash, replace: true }),
       })),
       // Accounts and sync runs moved from Inventory to the Sync Center. Old
       // URLs are gated like the section they open, then forwarded.

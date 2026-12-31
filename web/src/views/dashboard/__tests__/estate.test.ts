@@ -24,6 +24,19 @@ describe('dashboard estate map', () => {
     expect(nodes.cloud_account.route).toBe('/assets/sync/accounts')
   })
 
+  it('links a resource reader\'s instance and database nodes to the Overview', () => {
+    const keys = visibleLanes(['assets:resource:read']).flatMap(lane => lane.columns.flat())
+    expect(keys).toEqual(['instance', 'database'])
+    expect(keys.map(key => nodes[key].route)).toEqual(['/assets/overview', '/assets/overview'])
+  })
+
+  it('gives an account-only reader Cloud Accounts and nothing that links to the Overview', () => {
+    const keys = visibleLanes(['assets:account:read']).flatMap(lane => lane.columns.flat())
+    expect(keys).toEqual(['cloud_account'])
+    expect(nodes.cloud_account.route).toBe('/assets/sync/accounts')
+    expect(keys.filter(key => nodes[key].route === '/assets/overview')).toEqual([])
+  })
+
   it('keeps only readable nodes and drops lanes with none', () => {
     const visible = visibleLanes(['k8s:cluster:read', 'assets:resource:read'])
     expect(visible).toEqual([

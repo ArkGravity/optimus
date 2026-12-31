@@ -7,6 +7,7 @@ import { makeAssetsScopeApi } from '../scope'
 import { makeAssetsSyncApi } from '../sync'
 import { makeAssetsSearchApi } from '../search'
 import { makeAssetsHistoryApi } from '../history'
+import { makeAssetsOverviewApi } from '../overview'
 import { canViewSyncHistory, type CloudAccountSummary } from '@/types/assets'
 
 function envelope<T>(data: T) {
@@ -98,6 +99,17 @@ describe('assets API factories', () => {
     methods.post.mockResolvedValueOnce(envelope({ queued: true, started_at: '2026-07-16T00:00:00Z' }))
     await expect(api.triggerSync(7)).resolves.toMatchObject({ queued: true })
     expect(methods.post).toHaveBeenLastCalledWith('/assets/cloud-accounts/7/sync')
+  })
+
+  it('reads the overview with a provider only when one is chosen', async () => {
+    const { methods, client } = makeClient()
+    methods.get.mockResolvedValue(envelope({ counts_mode: 'inline' }))
+    await expect(makeAssetsOverviewApi(client).get()).resolves.toEqual({ counts_mode: 'inline' })
+    expect(methods.get).toHaveBeenLastCalledWith('/assets/overview', { params: {} })
+    await makeAssetsOverviewApi(client).get({ provider: undefined })
+    expect(methods.get).toHaveBeenLastCalledWith('/assets/overview', { params: {} })
+    await makeAssetsOverviewApi(client).get({ provider: 'gcp' })
+    expect(methods.get).toHaveBeenLastCalledWith('/assets/overview', { params: { provider: 'gcp' } })
   })
 
   it('reads the caller scope summary and addresses existing accounts by ID for regions', async () => {
@@ -212,5 +224,7 @@ describe('account sync history flag', () => {
     expect(methods.get).toHaveBeenLastCalledWith('/assets/subnets/aws%3Asubnet%3A4', { params: { include_deleted: true } })
     await api.listStandaloneSubnets({ provider: 'aws', account_id: 7, tag_key: 'env', tag_op: 'exists', page: 2, size: 50 })
     expect(methods.get).toHaveBeenLastCalledWith('/assets/subnets', { params: { provider: 'aws', account_id: 7, tag_key: 'env', tag_op: 'exists', page: 2, size: 50 } })
+    await api.listStandaloneSubnets({ q: '', region: undefined, tag_key: '', include_deleted: false, page: 1, size: 20 })
+    expect(methods.get).toHaveBeenLastCalledWith('/assets/subnets', { params: { include_deleted: false, page: 1, size: 20 } })
   })
 })

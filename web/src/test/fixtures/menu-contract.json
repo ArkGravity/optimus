@@ -7,6 +7,11 @@
       "permission": ""
     },
     {
+      "component": "assets/Overview",
+      "path": "/assets/overview",
+      "permission": "assets:resource:read"
+    },
+    {
       "component": "assets/Inventory",
       "path": "/assets/inventory",
       "permission": "assets:resource:read"

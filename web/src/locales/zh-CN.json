@@ -166,6 +166,7 @@
     },
     "assets_group": "资产管理",
     "assets": {
+      "overview": "概览",
       "inventory": "资产清单",
       "sync_center": "同步中心",
       "sync_rounds": "同步轮次",
@@ -177,7 +178,10 @@
       "sync_runs": "同步运行记录",
       "security_groups": "安全组",
       "firewalls": "防火墙",
-      "changes": "变更"
+      "changes": "变更",
+      "compute": "计算",
+      "network": "网络",
+      "subnets": "子网"
     },
     "observability_group": "可观测中心",
     "observability": {
@@ -685,7 +689,8 @@
     "scope": {
       "none": "尚未授予资产范围，已有资产未被删除",
       "configure": "配置数据权限",
-      "family_none": "当前数据范围不包含该资源类型"
+      "family_none": "当前数据范围不包含该资源类型",
+      "load_failed": "无法加载您的资产数据范围。"
     },
     "empty": {
       "none": "当前数据范围内暂无该类资源",
@@ -932,6 +937,45 @@
     },
     "sync_runs": {
       "focused": "关联的运行记录"
+    },
+    "overview": {
+      "accounts_in_scope": "数据范围内的账号",
+      "whole_account_none": "您没有可完整读取的云账号",
+      "outside_scope": "不在您的数据范围内",
+      "provider_not_collected": "尚未采集 {provider} 的此类资源",
+      "kpi": {
+        "visible_assets": "可见资产",
+        "rounds_complete": "已完成轮次",
+        "changes_24h": "24 小时内的变更",
+        "tag_unknown": "缺少标签证据的资产"
+      },
+      "by_family": "按资源类型与云厂商统计",
+      "by_region": "按地域统计",
+      "region_other": "其他",
+      "region_global": "全局",
+      "provider_all": "全部云服务商",
+      "error": "无法加载概览。",
+      "sync": {
+        "title": "同步状况",
+        "denominator": "您可完整读取的 {n} 个账号"
+      },
+      "recent": {
+        "title": "最近变更",
+        "all": "全部变更",
+        "empty": "最近 24 小时内没有变更"
+      },
+      "tag_gaps": {
+        "title": "标签缺口",
+        "live": "在用",
+        "unknown": "无标签证据",
+        "untagged": "无标签",
+        "capability": {
+          "not_collected": "标签未采集",
+          "not_applicable": "标签不适用"
+        },
+        "empty": "暂无标签缺口"
+      },
+      "no_access": "您没有访问资产资源的权限"
     }
   },
   "form": {

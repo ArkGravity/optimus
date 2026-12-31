@@ -194,21 +194,24 @@ func (h *Handler) timeline(c *gin.Context, family string) {
 }
 
 // callerCodes resolves the caller's function codes once per request.
-// Without a lookup, or when it fails, the caller holds neither code, which
-// only hides sync-only facts; a failure is logged at warn level without its
-// error text.
 func (h *Handler) callerCodes(c *gin.Context) CallerCodes {
-	if h.permissions == nil {
+	return ResolveCallerCodes(c.Request.Context(), h.permissions, h.logger, c.GetUint64(middleware.CtxKeyUserID), "assets.history.permission_lookup_failed")
+}
+
+// ResolveCallerCodes resolves userID's sync-only facts codes through lookup.
+// Without a lookup, or when it fails, the caller holds neither code, which
+// only hides sync-only facts; a failure is logged at warn level as event,
+// without its error text. A nil logger falls back to slog.Default().
+func ResolveCallerCodes(ctx context.Context, lookup PermissionLookup, logger *slog.Logger, userID uint64, event string) CallerCodes {
+	if lookup == nil {
 		return CallerCodes{}
 	}
-	userID := c.GetUint64(middleware.CtxKeyUserID)
-	codes, err := h.permissions(c.Request.Context(), userID)
+	codes, err := lookup(ctx, userID)
 	if err != nil {
-		logger := h.logger
 		if logger == nil {
 			logger = slog.Default()
 		}
-		logger.Warn("assets.history.permission_lookup_failed", "user_id", userID)
+		logger.Warn(event, "user_id", userID)
 		return CallerCodes{}
 	}
 	return CallerCodes{

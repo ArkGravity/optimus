@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Input, InputNumber, Pagination, Select } from 'ant-design-vue'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import List from '../Runs.vue'
-import { choose, ListTable, listStubs, pending, permission } from '../../components/__tests__/resource-list-contract'
+import { choose, ListTable, listStubs, pending, permission, signedInPinia } from '../../components/__tests__/resource-list-contract'
 import enUS from '@/locales/en-US.json'
 import zhCN from '@/locales/zh-CN.json'
 import { pageScrollKey, pageStateKey, type PageScroll } from '@/hooks/usePageState'
@@ -24,7 +24,7 @@ describe('multi-cloud sync run inventory', () => {
   function setup(load = vi.fn().mockResolvedValue({ items: [row], total: 200 }), options: { router?: Router; state?: PageState; scroll?: PageScroll } = {}) {
     const accountApi = { list: vi.fn().mockResolvedValue({ items: [{ id: 9, name: 'account-nine' }], total: 1 }) }
     const router = options.router ?? makeRouter()
-    const wrapper = mount(List, { attachTo: document.body, global: { plugins: [router], provide: { assetsSyncApi: { listRuns: load }, assetsAccountApi: accountApi, ...(options.state ? { [pageStateKey as symbol]: options.state } : {}), ...(options.scroll ? { [pageScrollKey as symbol]: options.scroll } : {}) }, components: { AInput: Input, AInputNumber: InputNumber, ASelect: Select, APagination: Pagination }, stubs: { ...listStubs, 'a-date-picker': datePicker, 'a-tooltip': { props: ['title'], template: '<span class="tooltip" :data-title="title"><slot/></span>' } } } })
+    const wrapper = mount(List, { attachTo: document.body, global: { plugins: [signedInPinia(), router], provide: { assetsSyncApi: { listRuns: load }, assetsAccountApi: accountApi, ...(options.state ? { [pageStateKey as symbol]: options.state } : {}), ...(options.scroll ? { [pageScrollKey as symbol]: options.scroll } : {}) }, components: { AInput: Input, AInputNumber: InputNumber, ASelect: Select, APagination: Pagination }, stubs: { ...listStubs, 'a-date-picker': datePicker, 'a-tooltip': { props: ['title'], template: '<span class="tooltip" :data-title="title"><slot/></span>' } } } })
     mounted.push(wrapper); return { wrapper, load, accountApi, router }
   }
   it('renders provider, truthful global scope, deleted-account numeric fallback, statuses and fixed error codes', async () => {

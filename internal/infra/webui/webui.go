@@ -117,14 +117,23 @@ func knownAssetsPage(p string) bool {
 	}
 	if len(parts) == 3 {
 		switch parts[2] {
-		case "inventory", "sync", "cloud-accounts", "vpcs", "firewalls", "instances", "databases", "sync-runs", "security-groups":
+		case "overview", "inventory", "sync", "cloud-accounts", "vpcs", "firewalls", "instances", "databases", "sync-runs", "security-groups":
 			return true
 		}
 		return false
 	}
 	if len(parts) == 4 && parts[2] == "inventory" {
 		switch parts[3] {
-		case "accounts", "vpcs", "firewalls", "instances", "databases", "sync-runs", "search", "changes":
+		case "search", "compute", "network", "databases", "changes",
+			// Legacy section URLs the SPA forwards to their new sections.
+			"accounts", "vpcs", "firewalls", "instances", "sync-runs":
+			return true
+		}
+		return false
+	}
+	if len(parts) == 5 && parts[2] == "inventory" && parts[3] == "network" {
+		switch parts[4] {
+		case "vpcs", "subnets", "firewalls":
 			return true
 		}
 		return false

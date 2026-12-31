@@ -58,13 +58,79 @@ describe('static asset routes', () => {
     expect(route.meta.permissionsAny).toEqual(['assets:resource:read'])
     expect(route.meta.assetsSection).toBe('search')
   })
-  it('gates the inventory changes section with resource read and keeps the vpcs landing', () => {
+  it('gates the inventory changes section with resource read', () => {
     const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })
     const route = router.resolve('/assets/inventory/changes')
     expect(route.name).toBe('assets.inventory.changes')
     expect(route.meta.permissionsAny).toEqual(['assets:resource:read'])
     expect(route.meta.assetsSection).toBe('changes')
-    expect(router.resolve('/assets/inventory/vpcs').meta.assetsSection).toBe('vpcs')
+    for (const section of ['search', 'compute', 'network', 'databases', 'changes']) {
+      const resolved = router.resolve(`/assets/inventory/${section}`)
+      expect(resolved.name).toBe(`assets.inventory.${section}`)
+      expect(resolved.meta.assetsSection).toBe(section)
+      expect(resolved.meta.permissionsAny).toEqual(['assets:resource:read'])
+    }
+  })
+
+  it('resolves each network type under the network section', () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })
+    for (const type of ['vpcs', 'subnets', 'firewalls']) {
+      const route = router.resolve(`/assets/inventory/network/${type}`)
+      expect(route.name).toBe('assets.inventory.network.type')
+      expect(route.params.type).toBe(type)
+      expect(route.meta.assetsSection).toBe('network')
+      expect(route.meta.permissionsAny).toEqual(['assets:resource:read'])
+    }
+  })
+
+  it('unknown network type is the catch-all', () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })
+    expect(router.resolve('/assets/inventory/network/eips').name).toBe('catchall')
+    expect(router.resolve('/assets/inventory/network/vpcs/x').name).toBe('catchall')
+  })
+
+  // Old list URLs forward to the new sections in one compatibility hop,
+  // after the guard checked the target section's codes.
+  const legacyTable = [
+    ['/assets/inventory/instances', '/assets/inventory/compute', 'assets.inventory.instances.compatibility'],
+    ['/assets/instances', '/assets/inventory/compute', 'assets.instances.compatibility'],
+    ['/assets/inventory/vpcs', '/assets/inventory/network/vpcs', 'assets.inventory.vpcs.compatibility'],
+    ['/assets/vpcs', '/assets/inventory/network/vpcs', 'assets.vpcs.compatibility'],
+    ['/assets/inventory/firewalls', '/assets/inventory/network/firewalls', 'assets.inventory.firewalls.compatibility'],
+    ['/assets/firewalls', '/assets/inventory/network/firewalls', 'assets.firewalls.compatibility'],
+    ['/assets/security-groups', '/assets/inventory/network/firewalls', 'assets.security-groups.compatibility'],
+    ['/assets/databases', '/assets/inventory/databases', 'assets.databases.compatibility'],
+  ] as const
+  const contractMenus = () => menuContract.menus.map((menu, index) => ({
+    id: index + 1, code: menu.path === '/assets/inventory' ? 'assets.inventory' : menu.path === '/assets/sync' ? 'assets.sync' : menu.path,
+    name: menu.path, path: menu.path, component: menu.component, icon: '', permission_code: menu.permission || undefined, sort_order: index, hidden: false,
+  }))
+  it.each(legacyTable)('legacy URLs take one hop with query and hash: %s', async (from, to, name) => {
+    for (const granted of [['assets:resource:read'], ['assets:account:read']]) {
+      setActivePinia(createPinia())
+      const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })
+      const meApi = {
+        get: vi.fn().mockResolvedValue({ id: 1, username: 'u' }),
+        menus: vi.fn().mockResolvedValue(contractMenus()),
+        permissions: vi.fn().mockResolvedValue(granted),
+      } as unknown as MeApi
+      installGuards(router, meApi)
+      useAuthStore().setActiveTokens('access', 'refresh')
+      // Bootstrap first, so the recorder sees only the legacy navigation.
+      await router.push('/assets/sync/accounts')
+      await router.isReady()
+      expect(router.resolve('/assets/inventory').name).toBe('assets.inventory')
+      const seen: string[] = []
+      router.beforeEach(next => { if (String(next.name).endsWith('.compatibility')) seen.push(String(next.name)) })
+      await router.push(`${from}?provider=aws#h`)
+      if (granted.includes('assets:resource:read')) {
+        expect(router.currentRoute.value.fullPath).toBe(`${to}?provider=aws#h`)
+        expect(seen).toEqual([name])
+      } else {
+        expect(router.currentRoute.value.name).toBe('forbidden')
+        expect(seen).toEqual([])
+      }
+    }
   })
   it('resolves encoded server keys and legacy numeric IDs under each resource menu', () => {
     const router = createRouter({ history: createMemoryHistory(), routes: staticRoutes })

@@ -25,7 +25,9 @@
 import { computed } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { sectionGroups, useSections } from '@/hooks/useSectionNav'
+import { anySectionOpen } from '@/utils/section-access'
 import { provideAssetsScope } from '@/views/assets/scope'
+import { syncSections } from '@/views/assets/sections'
 import Accounts from '@/views/assets/cloud-accounts/List.vue'
 import SyncRounds from '@/views/assets/sync-rounds/List.vue'
 import SyncRuns from '@/views/assets/sync-runs/List.vue'
@@ -34,7 +36,8 @@ const auth = useAuthStore()
 // The section navigation lives in the app header (useSectionNav).
 const { active } = useSections(sectionGroups.sync)
 
-const scope = provideAssetsScope()
+// Account-only users keep the summary: any open Sync Center section suffices.
+const scope = provideAssetsScope(() => anySectionOpen(syncSections, auth.permissions))
 // Only a fetched summary without a read grant shows the notice; an unknown
 // scope (loading or failed) leaves the lists to report their own state.
 const noScope = computed(() => scope.value?.has_read_grant === false)

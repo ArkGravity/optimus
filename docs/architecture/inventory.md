@@ -1,8 +1,9 @@
 # Inventory
 
-Read-only discovery of AWS, Aliyun and GCP resources under Assets > Inventory
-(VPCs, Firewalls, Instances, Databases, Search, Changes) and Assets > Sync Center
-(Cloud Accounts, Sync Rounds, Sync Runs). Optimus never creates, changes or deletes cloud resources.
+Read-only discovery of AWS, Aliyun and GCP resources under Assets > Overview,
+Assets > Inventory (Search, Compute, Network with VPCs, Subnets and Firewalls,
+Databases, Changes) and Assets > Sync Center (Cloud Accounts, Sync Rounds,
+Sync Runs). Optimus never creates, changes or deletes cloud resources.
 
 | Family | AWS | Aliyun | GCP |
 | --- | --- | --- | --- |
@@ -234,13 +235,16 @@ Read-only discovery of AWS, Aliyun and GCP resources under Assets > Inventory
 
 `assets:account:read|write|delete` (write also triggers sync and lists region
 options), `assets:resource:read` for every inventory family, change
-history (the change list and the asset timelines) and the standalone subnet
-surface, and `assets:sync:read` for sync runs. Cloud keys use
+history (the change list and the asset timelines), the standalone subnet
+surface and the overview (`GET /assets/overview` and the Overview page), and
+`assets:sync:read` for sync runs. Cloud keys use
 `credentials:cloud_key:*`. Function permissions decide *what* a user may do;
 data policies (below) decide *which* accounts, families and rows. Both must
 hold. History adds no permission code: sync metadata on change rows and
 timeline coverage additionally need `assets:sync:read` and a whole-account
-read, exactly like Sync Runs ([Reads](#reads)).
+read, exactly like Sync Runs ([Reads](#reads)). The overview adds none either:
+its sync tile needs both `assets:sync:read` and `assets:resource:read`
+([Overview](#overview)).
 
 ## Data scope
 
@@ -544,6 +548,122 @@ Deliberate exceptions to the scope:
   disabled ones; the `43001` text carries no count.
 - **Account name uniqueness** may reveal that a name is taken; a duplicate
   returns the generic "cloud account name unavailable" without details.
+
+### Overview
+
+`GET /api/v1/assets/overview` (module `assets/overview`) backs the Overview
+page (`/assets/overview`, the first Assets child). It sits behind
+`scope.Middleware` in a nested `Group("", RequirePermission(assets:resource:read))`,
+uses the envelope and writes no audit rows.
+
+- **One snapshot (I4).** Every tile is read in one read-only `REPEATABLE
+  READ` transaction (`history.Repo.ReadTx`) with `SET LOCAL jit = off` and
+  one bound `as_of` taken from `clock_timestamp()`. The round-summary,
+  recent-change and coverage-fact helpers take that transaction and `as_of`
+  (including their zero-scope branches), so no tile opens its own
+  transaction or reads its own clock. The order is accounts, counts and tag
+  gaps, sync, recent changes, facts. The caller's grants are read once from
+  the request context.
+- **Provider narrowing.** `provider` binds presence-aware: absent means
+  every provider; `aws`, `aliyun` or `gcp` narrows **every** tile (accounts,
+  counts, tag gaps, the round summary and recent changes; the coverage facts
+  take no provider). An explicit empty value or any other value is `40002`
+  (`common.validation`) before the transaction opens. There are no new error
+  codes; other failures are a generic database error.
+- **Response.** `as_of` is a `history.Instant` (UTC, six fractional digits).
+  `counts_mode` is `"inline"`.
+  - `accounts.in_read_scope` counts live accounts (of the provider, when
+    narrowed) covered by at least one **read** grant
+    (`ReadAccountPredicate`). Action-only accounts are not counted; the
+    account list stays the place where they appear. Zero read grants give 0
+    with no SQL.
+  - `counts[]` is `{family, provider, region, live}`: live rows of live
+    accounts per public family (`instance`, `vpc`, `subnet`, `firewall`,
+    `database`), ordered by that family list, then provider by explicit rank
+    (`aws`, `aliyun`, `gcp`), then region ascending. Global rows have
+    `region: ""`. Each family is one statement over its projection, filtered
+    by its **own** policy predicate (`network` covers `vpc` and `subnet`).
+  - `tag_gaps[]` is `{family, provider, capability, live, unknown?,
+    untagged?}`, one row per (family, provider) present in `counts`, summed
+    over regions, from the same statement as the counts. `capability` is
+    `resource.Capability(provider, family)`. For `supported` pairs `unknown`
+    counts live rows with `tags_observed_at IS NULL` and `untagged` counts
+    observed rows whose `tags = '{}'::jsonb` (an unobserved row with stale
+    tags is `unknown`, an observed empty map is `untagged`); both are always
+    present, zeros included. Other capabilities (GCP networks, subnets and
+    firewalls are `not_applicable`) omit both fields, because their
+    projections carry no evidence column.
+  - `sync` is `null` unless the caller holds both `assets:sync:read` and
+    `assets:resource:read`, resolved once per request through the shared
+    permission cache (`history.ResolveCallerCodes`; a failed lookup grants
+    neither and logs `assets.overview.permission_lookup_failed`). With both,
+    it is `{whole_account_accounts, summary}`, where `summary` is the round
+    summary over the live accounts the caller reads whole (narrowed by
+    provider) and `whole_account_accounts = summary.accounts`. The summary
+    SQL runs only when the whole-account predicate is not `FALSE`; zero
+    whole-read accounts give `{0, null}`. `sync.summary.as_of` keeps the
+    existing round-summary format (RFC 3339 with nanoseconds in the database
+    driver's time zone), unlike the six-digit UTC `Instant` of `as_of` and the
+    recent window; it denotes the same instant, so clients compare instants,
+    never strings.
+  - `recent_changes` is `{window_hours: 24, window: {since, until}, by_kind,
+    items}` with `until = as_of` and `since = as_of − 24 h`, both inclusive
+    and echoed as `Instant`s. `items` are the 10 newest readable changes,
+    read and mapped exactly as the change list does (`toItems`), so an item
+    carries `sync` only under the [Reads](#reads) gate (both sync codes and a
+    whole-account read of its account). `by_kind` counts the **whole**
+    readable relation in the window, without a page limit, and always has
+    the five offered kinds (`first_seen`, `updated`, `missing_sweep`,
+    `reappeared`, `scope_removed`), zeros included.
+  - `history` is the PR 1 `HistoryFacts`.
+- **Absent families.** A family whose predicate is `FALSE` runs no
+  statement, and groups with no rows are not returned, so a family missing
+  from `counts` is either outside the scope **or** in scope with zero rows.
+  The page tells them apart with the scope summary (`GET /assets/scope`
+  `families`): a family outside it reads "Outside your data scope" without a
+  link, a family inside it with no rows reads 0 and still links to its list.
+  While the summary is unknown (pending or failed) no cell is labelled
+  either way.
+- **Zero grants.** Without any read grant the service runs no data
+  statement: only the clock, `SET LOCAL` and the Goose read of the coverage
+  facts remain (the middleware's policy resolution is separate). Deleted
+  accounts and their rows, changes and rounds are hidden for every caller,
+  `System()` included.
+- **Variant.** `counts_mode` is `"inline"`: the Phase 2 PR 2 measurements
+  kept every tile in the one snapshot within budget (50k worst p95 210 ms
+  against 1.5 s, [measurements](#phase-2-pr-2-measurements)). The
+  per-family fallback (`counts_mode: "separate"`, `counts` and `tag_gaps`
+  null, one request per family) is reserved in the API schema but not built;
+  `query.Repo.OverviewFamilyCountsTx` is the single-family read it would use.
+- **Page.** The provider selector writes `?provider=` by replace ("All
+  providers" removes it, an invalid value is removed while the request is
+  sent without it). The KPI row shows visible assets (the sum of `counts`),
+  accounts in your data scope, rounds complete (`complete /
+  whole_account_accounts`, only with both sync codes and a summary, never
+  0/0), changes in 24 h (the sum of `by_kind`) and assets without tag
+  evidence. The family × provider grid is restricted to the selected
+  provider; each count cell links to the family list with the one-shot
+  `overview_provider` field ([workspace state](../workspace-tabs.md)). The
+  region breakdown shows the top 10 regions (live descending, then region
+  ascending), "Other" and a separate "Global" row. The sync card (both codes
+  and `sync` present) uses the named denominator ("N accounts you read
+  whole") and reads "No account is in your whole-account scope" for a null
+  summary. Recent changes link to their details, show a Run link only to
+  sync readers and only for items with `sync`, and link "All changes" to
+  Changes with the exact `since`/`until` and provider. "Recording is
+  disabled" appears beside the list whenever recording is off, also for
+  resource-only readers. Tag gaps show unknown/untagged for supported pairs
+  and the capability text otherwise.
+- **Page states.** Losing `assets:resource:read` shows "You do not have
+  access to asset resources" and sends nothing. A failed scope lookup shows
+  "Could not load your asset data scope" with one retry; a pending scope
+  shows a spinner; a summary without a read grant shows "no asset scope"
+  with the data-policy link (policy read and write). None of these sends an
+  overview request. A failed overview shows one error with a retry, which
+  refreshes the scope once and then fetches the overview once. Scope,
+  identity, permission or provider changes clear the page at once and drop
+  late responses (one generation token); a provider change also refreshes
+  the scope summary.
 
 ## Change records
 
@@ -1363,6 +1483,103 @@ keyset order, probes the family's primary key (the provider arms reduce to
 one-time filters) and stops after `size + 1` readable rows. The Task 2–4
 suites pass unchanged.
 
+### Phase 2 PR 2 measurements
+
+Recorded on 2026-12-31 with `TestPerfOverview` in `tests/perf`
+(`OPTIMUS_PERF=1`; plain run `-timeout 3h`, `-race` run `-timeout 4h`,
+separate `OPTIMUS_PERF_OUT` directories). The environment is unchanged:
+PostgreSQL `17-alpine` defaults, 4 CPU / 6 GiB Colima, warm buffers, 30
+iterations, p50 the 16th and p95 the 29th of 30 sorted samples. The timed
+unit is the client time of the full production `overview.Service.Get` call
+under real grants. The plain run enforces the budgets, and the `-race` run
+reports only.
+
+**Combined model.** Each N runs on its own database. The model is
+`seedHistoryN(N)`, the PR 1 history model with N live rows per AWS family
+table, plus `insertRounds` (the 1B rounds model: 172,800 heads and
+3,390,735 children) on the same 20 accounts. It is vacuumed, analysed and
+checkpointed before timing.
+
+- **Change rows.** They are unchanged at both sizes: 1,126,000 rows, and
+  about 6,230 readable rows in the 24 h window for a whole reader.
+- **Seed rules derived from N.** The live/deleted boundary, the cascade
+  IDs, the concentrated A1/R1 updates and the general update modulus all
+  follow N.
+- **First sightings.** They keep PR 1's modulus, N + 90,000 − 1, so some
+  still point at deleted assets.
+- **PR 1 parity.** `seedHistoryN(50,000)` reproduces PR 1:
+  `TestPerfHistory` passes with the same oracle counts.
+- **Seed checks at both sizes.** Every change row joins a current asset
+  row of its account. `updated` rows reference live instances only. The
+  A1/R1 concentration holds.
+
+Before timing, each scope asserts its exact values:
+
+- **Whole readers** see 20 read accounts and 5N live rows.
+  `sync.summary.accounts` is 20 with both codes. With the resource code
+  only, `sync` is null and no item carries `sync`.
+- **The A1 conditional reader** sees one read account and N/100
+  instances, N/20 VPCs and N/20 subnets, with no other family. `sync` is
+  `{0, null}`.
+- **Every positive scope:** counts, tag gaps, the 10 newest IDs and
+  `by_kind` equal plain-SQL oracles evaluated at that response's window.
+- **Tag gaps are all zero in this model.** The PR 1 history model had to
+  stay identical, and every seeded row carries tags with `tags_observed_at`
+  set, so `unknown` and `untagged` are 0 in every scope and the tag-gap
+  oracle compares zeros only. Non-zero tag evidence (observed `{}` rows,
+  unobserved rows with stale tags, deleted rows and rows of deleted
+  accounts) is covered for correctness by `TestOverviewCountsTagEvidence` in
+  `query`, not by the timing model.
+
+| Case (budget) | Scope | Plain p50 / p95 | `-race` p50 / p95 |
+| --- | --- | --- | --- |
+| `GET /overview`, N = 5,000 (≤ 300 ms) | `System()` | 82.6 / 100.4 ms | 83.5 / 97.2 ms |
+| | all accounts, both codes | 77.7 / 80.7 ms | 82.7 / 99.7 ms |
+| | all accounts, resource only | 78.6 / 88.6 ms | 79.8 / 92.4 ms |
+| | A1 conditional | 13.9 / 20.9 ms | 18.4 / 25.3 ms |
+| `GET /overview`, N = 50,000 (≤ 1.5 s, gate) | `System()` | 191.2 / 209.9 ms | 200.4 / 226.8 ms |
+| | all accounts, both codes | 176.4 / 197.4 ms | 181.4 / 197.8 ms |
+| | all accounts, resource only | 173.7 / 193.6 ms | 175.8 / 184.2 ms |
+| | A1 conditional | 18.3 / 25.4 ms | 23.5 / 30.3 ms |
+
+Every case is within budget in both runs. The decision rule
+(`DecideOverviewVariant`: any 5k p95 above 300 ms fails the gate, and a
+maximum 50k p95 above 1.5 s selects the per-family fallback) gives
+**`inline`**: the max 50k p95 is 210 ms. `counts_mode` stays `"inline"` and
+the separate variant is not built: the conditional per-family fallback task of
+the PR 2 plan was skipped, so there is no `/overview/families/:family` route
+and the UI issues one overview request. Zero grants (report only) run only the
+Goose read: 2.1 ms (5k) and 2.9 ms (50k) p95.
+
+**Plans.** The PR 1 capture runs with typed variables. Each call's
+statement inventory is required exactly before any replay:
+
+- one family scan per in-scope family;
+- the account count;
+- the round summary, only with both codes;
+- the recent page;
+- the recent-changes histogram;
+- the facts.
+
+Each statement is replayed with its captured variables, including the
+original clock, on the connection of a fresh `ReadTx`. Its decoded result
+equals the response. It is then timed and explained
+(`EXPLAIN (ANALYZE, BUFFERS)`, 36 plans per size).
+
+- **Family scans** dominate the whole readers at 50k. Each one
+  sequentially scans the AWS table (live and soft-deleted rows, about
+  140,000), hash-joins the 20 accounts and hash-aggregates by provider and
+  region. That costs about 26–30 ms replay p50, five times per call.
+- **The histogram**, the unlimited per-row `LATERAL` probe grouped by
+  kind, is the slowest single statement at 5k. Over the dense 24 h slice
+  (about 6,230 readable rows) it costs 17–21 ms replay p50 (p95 ≤ 28 ms)
+  at both sizes. It walks `idx_assets_changes_account` per account and
+  probes each family's primary key.
+- **The recent page** stays at 2–3 ms. The round summary costs about 1 ms.
+- **The conditional reader's** family scans stay below 5 ms.
+
+No SQL tuning was needed.
+
 ## Decisions
 
 - **Provider-native tables plus unified projections** instead of one generic
@@ -1410,6 +1627,15 @@ suites pass unchanged.
   database exposure and engine version; database status excluded) and
   versioned by `projection_version`, so a later projection never
   reinterprets old rows.
+- **The overview is one snapshot** (Phase 2 I4): every tile, the round
+  summary and the recent changes included, is read in one read-only
+  `REPEATABLE READ` transaction at one `as_of`, through helpers that take the
+  transaction and `as_of` instead of opening their own, so the figures on
+  the page never disagree with each other. The measured variant is
+  `inline` (50k worst p95 210 ms against the 1.5 s gate); the per-family
+  fallback, which would give each family its own `as_of` and say so on the
+  page, stays unbuilt unless a re-measure breaches that gate
+  ([measurements](#phase-2-pr-2-measurements)).
 - **Write-only history in 1B**: capture shipped before any reader, and the
   read rule (family detail with `include_deleted`) was fixed then and is
   what Phase 2 PR 1 implements, so history never widens what a caller can

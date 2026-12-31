@@ -705,3 +705,55 @@ export interface SubnetParent {
 }
 
 export type SubnetDetail = SubnetSummary & { parent: SubnetParent }
+
+// The asset overview mirrors GET /assets/overview (overview/dto.go). as_of and
+// the recent window are UTC with six fractional digits; sync.summary.as_of
+// keeps the runs API form (RFC 3339 in the server's zone), so instants are
+// compared by value, never as strings.
+export type OfferedKind = Exclude<ChangeKind, 'account_deleted'>
+export type TagCapability = 'supported' | 'not_collected' | 'not_applicable'
+
+// Live rows of one family in one provider and region; global rows have
+// region "".
+export interface OverviewCount {
+  family: ChangeFamily
+  provider: Provider
+  region: string
+  live: number
+}
+
+// Tag evidence per (family, provider), summed over regions; unknown and
+// untagged are present only for supported pairs.
+export interface OverviewTagGap {
+  family: ChangeFamily
+  provider: Provider
+  capability: TagCapability
+  live: number
+  unknown?: number
+  untagged?: number
+}
+
+export interface OverviewSync {
+  whole_account_accounts: number
+  summary: SyncRoundSummary | null
+}
+
+export interface OverviewRecentChanges {
+  window_hours: number
+  window: ChangeWindow
+  by_kind: Record<OfferedKind, number>
+  items: ChangeItem[]
+}
+
+export interface AssetsOverview {
+  as_of: string
+  counts_mode: 'inline' | 'separate'
+  accounts: { in_read_scope: number }
+  // [] in inline mode; null only in separate mode.
+  counts: OverviewCount[] | null
+  tag_gaps: OverviewTagGap[] | null
+  // null without both assets:sync:read and assets:resource:read.
+  sync: OverviewSync | null
+  recent_changes: OverviewRecentChanges
+  history: HistoryFacts
+}

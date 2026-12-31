@@ -55,12 +55,11 @@ const timeline: TimelineResponse = {
 beforeEach(() => { setActivePinia(createPinia()); useAuthStore().setUser({ id: 1 } as never); permission.allowed = true; push.mockReset(); replace.mockClear(); routerHistory.state = {}; fakeRoute.query = {}; routing.real = false; i18n.translate = undefined })
 describe('shared asset details', () => {
   it.each([
-    ['instance', '/assets/inventory/instances'],
-    ['vpc', '/assets/inventory/vpcs'],
+    ['instance', '/assets/inventory/compute'],
+    ['vpc', '/assets/inventory/network/vpcs'],
     ['database', '/assets/inventory/databases'],
-    ['firewall', '/assets/inventory/firewalls'],
-    // PR 1 has no subnet list: a subnet returns to the VPC list.
-    ['subnet', '/assets/inventory/vpcs'],
+    ['firewall', '/assets/inventory/network/firewalls'],
+    ['subnet', '/assets/inventory/network/subnets'],
   ] as const)('offers a Back action to the %s inventory list', async (family, path) => {
     const { wrapper } = setup({ family, assetKey: `${family === 'vpc' ? 'gcp:vpc:1' : `gcp:${family}:42`}` })
     await flushPromises()
@@ -247,12 +246,23 @@ describe('shared asset details', () => {
     expect(push).toHaveBeenCalledWith('/assets/inventory/changes?kind=updated')
     wrapper.unmount()
   })
+  it.each(['vpc', 'subnet', 'firewall'] as const)('lets a recorded Search or Changes location win over the %s network list', async family => {
+    for (const from of ['/assets/inventory/search?q=web', '/assets/inventory/changes?kind=updated']) {
+      push.mockReset()
+      routerHistory.state = { assetsSearchFrom: from }
+      const { wrapper } = setup({ family, assetKey: family === 'vpc' ? 'gcp:vpc:1' : `gcp:${family}:42` })
+      await flushPromises()
+      await wrapper.get('[data-testid="asset-detail-back"]').trigger('click')
+      expect(push).toHaveBeenCalledWith(from)
+      wrapper.unmount()
+    }
+  })
   it.each(['https://evil.example/assets/inventory/search?q=x', '//evil.example/assets/inventory/search', '//evil/assets/inventory/changes', '/assets/inventory/changes/extra', '/\\evil.example/assets/inventory/search', '/assets/inventory/instances?q=x', 'javascript:alert(1)', 42])('falls back to the family list for a recorded source %s', async (from) => {
     routerHistory.state = { assetsSearchFrom: from }
     const { wrapper } = setup({ family: 'instance', assetKey: 'gcp:instance:42' })
     await flushPromises()
     await wrapper.get('[data-testid="asset-detail-back"]').trigger('click')
-    expect(push).toHaveBeenCalledWith('/assets/inventory/instances')
+    expect(push).toHaveBeenCalledWith('/assets/inventory/compute')
     wrapper.unmount()
   })
 })

@@ -121,3 +121,113 @@ describe('header section strip keeps the active tab in view', () => {
     wrapper.unmount()
   })
 })
+
+// A synthetic layout of the five Inventory tabs: per-locale label widths,
+// the tools' width from the header's compaction state, and a strip that
+// takes the rest of the measured header content width.
+const TAB_WIDTHS: Record<string, Record<string, number>> = {
+  'en-US': { search: 72, compute: 84, network: 82, databases: 96, changes: 86 },
+  'zh-CN': { search: 52, compute: 52, network: 52, databases: 64, changes: 52 },
+}
+const GAP = 16
+
+describe('header section strip across header widths', () => {
+  async function mountLayout(width: number, locale: string) {
+    window.innerWidth = 1280
+    i18n.locale!.value = locale
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useAuthStore().setPermissions(['assets:resource:read'])
+    useMenuStore().setTree([{
+      id: 1, code: 'assets', name: 'menu.assets_group', path: '/assets', component: '', icon: '', sort_order: 0, hidden: false,
+      children: [{ id: 2, code: 'assets.inventory', name: 'menu.assets.inventory', path: '/assets/inventory', component: 'assets/Inventory', icon: '', sort_order: 0, hidden: false }],
+    }])
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/assets/inventory/:section', component: { template: '<div />' }, meta: {} },
+      { path: '/:pathMatch(.*)*', component: { template: '<div />' } },
+    ] })
+    router.beforeEach(to => { to.meta.assetsSection = to.params.section })
+    await router.push('/assets/inventory/changes')
+    const wrapper = mount(AppHeader, { attachTo: document.body, global: { plugins: [pinia, router], directives: { permission: permissionDirective }, mocks: { $t: (key: string) => key } } })
+    await flushPromises()
+    const root = wrapper.element as HTMLElement
+    const nav = wrapper.get('.section-tabs').element as HTMLElement
+    let header = width
+    const tools = () => wrapper.find('[data-testid="header-search-toggle"]').exists() ? 110 : root.classList.contains('is-compact') ? 300 : 480
+    const stripWidth = () => header - tools() - GAP
+    nav.getBoundingClientRect = () => ({ left: 0, right: stripWidth(), width: stripWidth() }) as DOMRect
+    const links = () => [...nav.querySelectorAll<HTMLAnchorElement>('.section-tab')]
+    const keyOf = (link: HTMLAnchorElement) => link.getAttribute('href')!.split('/').pop()!
+    for (const link of links()) {
+      link.getBoundingClientRect = () => {
+        let left = 0
+        for (const other of links()) {
+          if (other === link) break
+          left += TAB_WIDTHS[i18n.locale!.value]![keyOf(other)]!
+        }
+        const span = TAB_WIDTHS[i18n.locale!.value]![keyOf(link)]!
+        return { left: left - nav.scrollLeft, right: left + span - nav.scrollLeft, width: span } as DOMRect
+      }
+    }
+    // The header's own observer reports its content width; the strip's
+    // observer fires when its width follows.
+    async function relayout(next = header) {
+      header = next
+      observers.filter(observer => observer.targets.includes(root)).forEach(observer => (observer.callback as (entries: unknown[]) => void)([{ contentRect: { width: header } }]))
+      await nextTick(); await nextTick()
+      observers.filter(observer => observer.targets.includes(nav)).forEach(observer => observer.callback())
+      flushFrames()
+    }
+    await relayout()
+    return { wrapper, router, nav, links, relayout, stripWidth }
+  }
+
+  async function expectActiveUsable(ctx: Awaited<ReturnType<typeof mountLayout>>) {
+    const active = ctx.wrapper.get('.section-tab.is-active').element as HTMLAnchorElement
+    const bounds = active.getBoundingClientRect()
+    expect(bounds.left).toBeGreaterThanOrEqual(0)
+    expect(bounds.right).toBeLessThanOrEqual(ctx.stripWidth())
+    // A click at the centre of the visible tab lands on the active link.
+    const centre = (bounds.left + bounds.right) / 2
+    const hit = ctx.links().find(link => { const rect = link.getBoundingClientRect(); return rect.left <= centre && centre < rect.right })
+    expect(hit).toBe(active)
+    hit!.click()
+    await flushPromises()
+    expect(ctx.router.currentRoute.value.path).toBe('/assets/inventory/changes')
+  }
+
+  for (const locale of ['en-US', 'zh-CN']) {
+    for (const width of [600, 800, 1000, 1440]) {
+      it(`keeps Changes usable at a ${width} px header in ${locale} through a sidebar toggle, search expansion and a manual scroll`, async () => {
+        const ctx = await mountLayout(width, locale)
+        expect(ctx.links().map(link => link.getAttribute('href'))).toEqual(['search', 'compute', 'network', 'databases', 'changes'].map(key => `/assets/inventory/${key}`))
+        expect(ctx.wrapper.find('[data-testid="header-search-toggle"]').exists()).toBe(width < 640)
+        await expectActiveUsable(ctx)
+        // The sidebar expands and collapses again.
+        await ctx.relayout(width - 160)
+        await expectActiveUsable(ctx)
+        await ctx.relayout(width)
+        await expectActiveUsable(ctx)
+        // The collapsed search expands into the box and takes room.
+        const toggle = ctx.wrapper.find('[data-testid="header-search-toggle"]')
+        if (toggle.exists()) {
+          await toggle.trigger('click')
+          await flushPromises()
+          await ctx.relayout()
+          expect(ctx.wrapper.find('[data-testid="header-search-input"]').exists()).toBe(true)
+          await expectActiveUsable(ctx)
+        }
+        // A manual scroll is left alone until the layout changes again.
+        const before = ctx.nav.scrollLeft
+        ctx.nav.scrollLeft = 0
+        ctx.nav.dispatchEvent(new Event('scroll'))
+        await nextTick(); flushFrames()
+        expect(ctx.nav.scrollLeft).toBe(0)
+        await ctx.relayout(width - 160)
+        await expectActiveUsable(ctx)
+        if (before > 0) expect(ctx.nav.scrollLeft).toBeGreaterThan(0)
+        ctx.wrapper.unmount()
+      })
+    }
+  }
+})

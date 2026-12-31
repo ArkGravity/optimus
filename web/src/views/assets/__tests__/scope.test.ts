@@ -1,17 +1,18 @@
 /* eslint-disable vue/one-component-per-file, vue/require-prop-types */
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { defineComponent, h, ref } from 'vue'
+import { defineComponent, h, inject, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { permissionDirective } from '@/directives/permission'
 import { useAuthStore } from '@/stores/auth'
 import { BizError } from '@/utils/http-error'
+import type { MeUser } from '@/types/api'
 import type { AssetsScopeSummary } from '@/types/assets'
 import Inventory from '../Inventory.vue'
 import SyncCenter from '../SyncCenter.vue'
 import { inventorySections, syncSections } from '../sections'
-import { assetsScopeKey } from '../scope'
+import { assetsScopeKey, assetsScopeStatusKey, type AssetsScopeStatus } from '../scope'
 import List from '../cloud-accounts/List.vue'
 import AssetDetail from '../components/AssetDetail.vue'
 import { instance } from '../components/__tests__/fixtures'
@@ -36,10 +37,12 @@ describe('inventory without an asset scope', () => {
   async function setup(permissions: string[], summary: AssetsScopeSummary, section = 'accounts') {
     const pinia = createPinia()
     setActivePinia(pinia)
+    useAuthStore().setUser({ id: 1, username: 'reader' } as MeUser)
     useAuthStore().setPermissions(permissions)
     const router = createRouter({ history: createMemoryHistory(), routes: [
       { path: '/assets/inventory', component: Inventory },
       ...inventorySections.map(item => ({ path: `/assets/inventory/${item.key}`, component: Inventory, meta: { assetsSection: item.key } })),
+      { path: '/assets/inventory/network/:type(vpcs|subnets|firewalls)', component: Inventory, meta: { assetsSection: 'network' } },
       ...syncSections.map(item => ({ path: `/assets/sync/${item.key}`, component: SyncCenter, meta: { syncSection: item.key } })),
       { path: '/system/data-policies', component: { template: '<div/>' } },
     ] })
@@ -52,7 +55,7 @@ describe('inventory without an asset scope', () => {
       plugins: [pinia, router], mocks: { $t: (key: string) => key },
       provide: { assetsScopeApi: scopeApi },
       directives: { permission: permissionDirective },
-      stubs: { Accounts: true, VPCs: true, Firewalls: true, Instances: true, Databases: true, SyncRuns: true, 'a-empty': { props: ['description'], template: '<div class="empty">{{ description }}<slot/></div>' }, 'a-alert': { template: '<div class="alert"><slot name="message"/></div>' } },
+      stubs: { Accounts: true, VPCs: true, Subnets: true, Firewalls: true, Instances: true, Databases: true, SyncRuns: true, 'a-segmented': true, 'a-spin': true, 'a-empty': { props: ['description'], template: '<div class="empty">{{ description }}<slot/></div>' }, 'a-alert': { template: '<div class="alert"><slot name="message"/></div>' } },
     } })
     await flushPromises()
     return { wrapper, scopeApi }
@@ -60,7 +63,7 @@ describe('inventory without an asset scope', () => {
   const readAll = ['assets:account:read', 'assets:resource:read', 'assets:sync:read']
 
   it('explains that no scope is granted and that assets are kept, without the admin link', async () => {
-    const { wrapper, scopeApi } = await setup(readAll, noScope, 'instances')
+    const { wrapper, scopeApi } = await setup(readAll, noScope, 'compute')
     expect(scopeApi.get).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).toContain('assets.scope.none')
     expect(wrapper.findComponent({ name: 'Instances' }).exists()).toBe(false)
@@ -72,7 +75,7 @@ describe('inventory without an asset scope', () => {
     ['read only', ['system:data_policy:read']],
     ['write only', ['system:data_policy:write']],
   ])('hides the data policy link with %s', async (_, codes) => {
-    for (const section of ['instances', 'accounts']) {
+    for (const section of ['compute', 'network/vpcs', 'accounts']) {
       const { wrapper } = await setup([...readAll, ...codes], noScope, section)
       expect(wrapper.text()).toContain('assets.scope.none')
       expect(wrapper.find('[data-testid="configure-data-policies"]').exists(), section).toBe(false)
@@ -80,7 +83,7 @@ describe('inventory without an asset scope', () => {
     }
   })
 
-  it.each(['instances', 'accounts'])('offers the data policy link to data policy readers and writers (%s)', async section => {
+  it.each(['compute', 'network/vpcs', 'accounts'])('offers the data policy link to data policy readers and writers (%s)', async section => {
     const { wrapper } = await setup([...readAll, 'system:data_policy:read', 'system:data_policy:write'], noScope, section)
     const link = wrapper.find('[data-testid="configure-data-policies"]')
     expect(link.exists()).toBe(true)
@@ -98,12 +101,17 @@ describe('inventory without an asset scope', () => {
 
   const databaseOnly: AssetsScopeSummary = { has_read_grant: true, families: ['database'], can_create_account: false }
 
-  it.each(['instances', 'vpcs', 'firewalls'])('tells a database-only user that %s are outside the scope', async section => {
+  it.each(['compute', 'network/vpcs', 'network/firewalls'])('tells a database-only user that %s is outside the scope', async section => {
     const { wrapper } = await setup([...readAll, 'system:data_policy:read', 'system:data_policy:write'], databaseOnly, section)
     expect(wrapper.text()).toContain('assets.scope.family_none')
     expect(wrapper.text()).not.toContain('assets.scope.none')
-    for (const name of ['Instances', 'VPCs', 'Firewalls']) expect(wrapper.findComponent({ name }).exists(), name).toBe(false)
+    for (const name of ['Instances', 'VPCs', 'Subnets', 'Firewalls']) expect(wrapper.findComponent({ name }).exists(), name).toBe(false)
     expect(wrapper.find('[data-testid="configure-data-policies"]').exists()).toBe(true)
+    // The network types render the state inside NetworkSection, below the
+    // type switch.
+    const network = wrapper.findComponent({ name: 'NetworkSection' })
+    expect(network.exists()).toBe(section !== 'compute')
+    if (section !== 'compute') expect(network.text()).toContain('assets.scope.family_none')
     wrapper.unmount()
   })
 
@@ -119,14 +127,14 @@ describe('inventory without an asset scope', () => {
   })
 
   it('leaves the family state to the lists while the scope is unknown', async () => {
-    const { wrapper } = await setup(readAll, null as unknown as AssetsScopeSummary, 'instances')
+    const { wrapper } = await setup(readAll, null as unknown as AssetsScopeSummary, 'compute')
     expect(wrapper.text()).not.toContain('assets.scope.family_none')
     expect(wrapper.findComponent({ name: 'Instances' }).exists()).toBe(true)
     wrapper.unmount()
   })
 
   it('shows no notice when a read grant exists', async () => {
-    const { wrapper } = await setup([...readAll, 'system:data_policy:read', 'system:data_policy:write'], fullScope, 'instances')
+    const { wrapper } = await setup([...readAll, 'system:data_policy:read', 'system:data_policy:write'], fullScope, 'compute')
     expect(wrapper.text()).not.toContain('assets.scope.none')
     expect(wrapper.findComponent({ name: 'Instances' }).exists()).toBe(true)
     wrapper.unmount()
@@ -234,10 +242,13 @@ const EmptyTable = defineComponent({
 })
 
 describe('resource list empty states', () => {
+  // The family list reads its route for the one-shot overview field.
+  const listRouter = () => createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div/>' } }] })
   function mountInstances(permissions: string[], runs: Array<{ status: string }> | Error) {
     useAuthStore().setPermissions(permissions)
     const listRuns = runs instanceof Error ? vi.fn().mockRejectedValue(runs) : vi.fn().mockResolvedValue({ items: runs, total: runs.length })
     const wrapper = mount(InstancesList, { global: {
+      plugins: [listRouter()],
       provide: {
         assetsResourceApi: { listInstances: vi.fn().mockResolvedValue({ items: [], total: 0 }) },
         assetsAccountApi: { list: vi.fn().mockResolvedValue({ items: [], total: 0 }) },
@@ -278,6 +289,7 @@ describe('resource list empty states', () => {
       .mockResolvedValue({ items: [], total: 0 })
     const Filters = defineComponent({ name: 'AssetFilters', emits: ['change'], setup: () => () => h('div') })
     const wrapper = mount(InstancesList, { global: {
+      plugins: [listRouter()],
       provide: {
         assetsResourceApi: { listInstances },
         assetsAccountApi: { list: vi.fn().mockResolvedValue({ items: [], total: 0 }) },
@@ -359,6 +371,70 @@ describe('resource detail outside the scope', () => {
     await flushPromises()
     expect(wrapper.find('.sections').exists()).toBe(false)
     expect(wrapper.get('[role="alert"]').text()).toBe('resource not found')
+    wrapper.unmount()
+  })
+})
+
+describe('scope owner eligibility', () => {
+  // The search section is replaced by a probe that keeps the owner's status,
+  // so retry and refresh can be called while the page is ineligible.
+  let status: AssetsScopeStatus | undefined
+  const StatusProbe = defineComponent({ setup() { status = inject(assetsScopeStatusKey); return () => h('div') } })
+  async function openSearch(codes: string[]) {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const auth = useAuthStore()
+    auth.setUser({ id: 1, username: 'reader' } as MeUser)
+    auth.setPermissions(codes)
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      ...inventorySections.map(item => ({ path: `/assets/inventory/${item.key}`, component: Inventory, meta: { assetsSection: item.key } })),
+      { path: '/login', component: { template: '<div/>' } },
+    ] })
+    await router.push('/assets/inventory/search')
+    await router.isReady()
+    const get = vi.fn().mockResolvedValue(fullScope)
+    const wrapper = mount(Inventory, { global: {
+      plugins: [pinia, router], mocks: { $t: (key: string) => key },
+      provide: { assetsScopeApi: { get } },
+      directives: { permission: permissionDirective },
+      stubs: { Search: StatusProbe, 'a-empty': true },
+    } })
+    await flushPromises()
+    return { wrapper, auth, get, router }
+  }
+
+  it('sends nothing after resource read is revoked, also on retry and refresh', async () => {
+    const { wrapper, auth, get } = await openSearch(['assets:resource:read'])
+    expect(get).toHaveBeenCalledTimes(1)
+    auth.setPermissions(['assets:account:read'])
+    await flushPromises()
+    status!.retry(); status!.refresh()
+    await flushPromises()
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(status!.loading.value).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('sends nothing for a signed-in user without resource read', async () => {
+    const { wrapper, get } = await openSearch(['assets:account:read'])
+    expect(get).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('sign-out clears the state at once and guards retry and refresh', async () => {
+    const pendingScope = new Promise<AssetsScopeSummary>(() => {})
+    const { wrapper, auth, get, router } = await openSearch(['assets:resource:read'])
+    expect(get).toHaveBeenCalledTimes(1)
+    get.mockReturnValueOnce(pendingScope)
+    status!.refresh()
+    expect(status!.loading.value).toBe(true)
+    auth.reset()
+    expect(status!.loading.value).toBe(false)
+    expect(status!.failed.value).toBe(false)
+    await router.push('/login')
+    status!.retry(); status!.refresh()
+    await flushPromises()
+    expect(get).toHaveBeenCalledTimes(2)
     wrapper.unmount()
   })
 })

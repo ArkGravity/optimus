@@ -275,7 +275,7 @@ func TestRun_SeedsInitialMenuTree(t *testing.T) {
 
 	wantCodes := []string{
 		"dashboard",
-		"assets", "assets.inventory", "assets.sync",
+		"assets", "assets.overview", "assets.inventory", "assets.sync",
 		"system", "system.users", "system.roles", "system.user_groups", "system.data_policies", "system.permissions", "system.menus", "system.audit_logs",
 		"credentials", "credentials.ssh_keys", "credentials.kubeconfigs", "credentials.cloud_keys", "credentials.git_repos",
 		"containers", "containers.kubernetes", "containers.docker",
@@ -297,7 +297,7 @@ func TestRun_SeedsInitialMenuTree(t *testing.T) {
 	for _, menu := range assetChildren {
 		assetCodes = append(assetCodes, menu.Code)
 	}
-	require.Equal(t, []string{"assets.inventory", "assets.sync"}, assetCodes)
+	require.Equal(t, []string{"assets.overview", "assets.inventory", "assets.sync"}, assetCodes)
 	var topLevel []models.Menu
 	require.NoError(t, gdb.Where("parent_id IS NULL").Order("sort_order, id").Find(&topLevel).Error)
 	var topLevelCodes []string
@@ -432,8 +432,9 @@ func TestSeedAssetsMenus(t *testing.T) {
 		sortOrder                   int
 	}{
 		{"assets", "menu.assets_group", "/assets", "", nil, 1},
-		{"assets.inventory", "menu.assets.inventory", "/assets/inventory", "assets/Inventory", &resourceRead, 1},
-		{"assets.sync", "menu.assets.sync_center", "/assets/sync", "assets/SyncCenter", nil, 2},
+		{"assets.overview", "menu.assets.overview", "/assets/overview", "assets/Overview", &resourceRead, 1},
+		{"assets.inventory", "menu.assets.inventory", "/assets/inventory", "assets/Inventory", &resourceRead, 2},
+		{"assets.sync", "menu.assets.sync_center", "/assets/sync", "assets/SyncCenter", nil, 3},
 	}
 
 	var parent models.Menu
@@ -455,7 +456,7 @@ func TestSeedAssetsMenus(t *testing.T) {
 
 	var assetsRows int64
 	require.NoError(t, gdb.Model(&models.Menu{}).Where("code = ? OR code LIKE ?", "assets", "assets.%").Count(&assetsRows).Error)
-	require.Equal(t, int64(3), assetsRows)
+	require.Equal(t, int64(4), assetsRows)
 }
 
 // Installations seeded before the Sync Center keep their menu rows; the parent
@@ -508,7 +509,7 @@ func TestRun_AssetsMenusRemainIdempotent(t *testing.T) {
 	require.Equal(t, "assets:resource:read", *current.PermissionCode)
 	var assetsRows int64
 	require.NoError(t, gdb.Model(&models.Menu{}).Where("code = ? OR code LIKE ?", "assets", "assets.%").Count(&assetsRows).Error)
-	require.Equal(t, int64(3), assetsRows)
+	require.Equal(t, int64(4), assetsRows)
 }
 
 func TestRun_LegacyFirewallChildrenMoveToInventory(t *testing.T) {
@@ -955,4 +956,174 @@ func TestSeed_ConcurrentFirstSeedsInitialiseOnce(t *testing.T) {
 	require.NoError(t, <-errB)
 
 	requireOneInitialisation(t, gdb)
+}
+
+// menuRow is a menu snapshot without timestamps that an idempotent update may
+// touch.
+type menuRow struct {
+	ID             uint64
+	ParentID       *uint64
+	Code           string
+	Name           string
+	Path           string
+	Component      string
+	Icon           string
+	PermissionCode *string
+	SortOrder      int
+	Hidden         bool
+	DeletedAt      gorm.DeletedAt
+}
+
+func menuSnapshot(t *testing.T, gdb *gorm.DB) []menuRow {
+	t.Helper()
+	var rows []menuRow
+	require.NoError(t, gdb.Unscoped().Model(&models.Menu{}).Order("id").Find(&rows).Error)
+	return rows
+}
+
+func grantSnapshot(t *testing.T, gdb *gorm.DB) []models.RolePermission {
+	t.Helper()
+	var rows []models.RolePermission
+	require.NoError(t, gdb.Order("role_id, permission_id").Find(&rows).Error)
+	return rows
+}
+
+// grantPairs leaves out created_at: every seed re-binds the built-in roles.
+func grantPairs(t *testing.T, gdb *gorm.DB) []models.RolePermission {
+	t.Helper()
+	var rows []models.RolePermission
+	require.NoError(t, gdb.Select("role_id, permission_id").Order("role_id, permission_id").Find(&rows).Error)
+	return rows
+}
+
+// A tree seeded before PR 2 gains the Overview first; every existing row
+// keeps its ID and every grant is kept.
+func TestRun_AssetsOverviewUpgradeKeepsIDs(t *testing.T) {
+	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "migrations"))
+	defer teardown()
+	ctx := context.Background()
+	_, err := permissions.Register(ctx, gdb, permissions.All)
+	require.NoError(t, err)
+	opts := seed.Options{AdminUsername: "admin", AdminEmail: "admin@example.com", BcryptCost: 4}
+	_, err = seed.Run(ctx, gdb, opts)
+	require.NoError(t, err)
+
+	// Rebuild the pre-PR 2 shape: no Overview row, Inventory 1, Sync Center 2.
+	require.NoError(t, gdb.Unscoped().Where("code = ?", "assets.overview").Delete(&models.Menu{}).Error)
+	require.NoError(t, gdb.Model(&models.Menu{}).Where("code = ?", "assets.inventory").Update("sort_order", 1).Error)
+	require.NoError(t, gdb.Model(&models.Menu{}).Where("code = ?", "assets.sync").Update("sort_order", 2).Error)
+	before := menuSnapshot(t, gdb)
+	grantsBefore := grantPairs(t, gdb)
+
+	_, err = seed.Run(ctx, gdb, opts)
+	require.NoError(t, err)
+	after := menuSnapshot(t, gdb)
+	require.Len(t, after, len(before)+1)
+	byID := map[uint64]menuRow{}
+	for _, row := range after {
+		byID[row.ID] = row
+	}
+	for _, row := range before {
+		got, ok := byID[row.ID]
+		require.True(t, ok, "menu %q lost its ID", row.Code)
+		require.Equal(t, row.Code, got.Code)
+		require.Equal(t, row.ParentID, got.ParentID)
+	}
+	var parent, overview models.Menu
+	require.NoError(t, gdb.Where("code = ?", "assets").First(&parent).Error)
+	require.NoError(t, gdb.Where("code = ?", "assets.overview").First(&overview).Error)
+	require.Equal(t, &parent.ID, overview.ParentID)
+	require.Equal(t, "/assets/overview", overview.Path)
+	require.Equal(t, "assets/Overview", overview.Component)
+	require.Equal(t, "menu.assets.overview", overview.Name)
+	require.Equal(t, "assets:resource:read", *overview.PermissionCode)
+	var children []models.Menu
+	require.NoError(t, gdb.Where("parent_id = ?", parent.ID).Order("sort_order, id").Find(&children).Error)
+	var order []string
+	var sorts []int
+	for _, child := range children {
+		order = append(order, child.Code)
+		sorts = append(sorts, child.SortOrder)
+	}
+	require.Equal(t, []string{"assets.overview", "assets.inventory", "assets.sync"}, order)
+	require.Equal(t, []int{1, 2, 3}, sorts)
+	require.Equal(t, grantsBefore, grantPairs(t, gdb))
+
+	// A second run changes nothing.
+	settled := menuSnapshot(t, gdb)
+	_, err = seed.Run(ctx, gdb, opts)
+	require.NoError(t, err)
+	require.Equal(t, settled, menuSnapshot(t, gdb))
+	require.Equal(t, grantsBefore, grantPairs(t, gdb))
+}
+
+// assets.overview is reserved: a row the seed cannot identify as its own
+// built-in Overview, live or soft-deleted, stops the seed and rolls back.
+func TestRun_AssetsOverviewCollisionRollsBack(t *testing.T) {
+	cases := map[string]func(t *testing.T, gdb *gorm.DB){
+		"live custom row with another path and a child": func(t *testing.T, gdb *gorm.DB) {
+			var overview models.Menu
+			require.NoError(t, gdb.Where("code = ?", "assets.overview").First(&overview).Error)
+			require.NoError(t, gdb.Model(&overview).Update("path", "/operator/overview").Error)
+			child := models.Menu{Code: "operator.overview-child", Name: "custom", ParentID: &overview.ID}
+			require.NoError(t, gdb.Create(&child).Error)
+		},
+		"soft-deleted row": func(t *testing.T, gdb *gorm.DB) {
+			require.NoError(t, gdb.Where("code = ?", "assets.overview").Delete(&models.Menu{}).Error)
+		},
+	}
+	for name, arrange := range cases {
+		t.Run(name, func(t *testing.T) {
+			gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "migrations"))
+			defer teardown()
+			ctx := context.Background()
+			_, err := permissions.Register(ctx, gdb, permissions.All)
+			require.NoError(t, err)
+			opts := seed.Options{AdminUsername: "admin", AdminEmail: "admin@example.com", BcryptCost: 4}
+			_, err = seed.Run(ctx, gdb, opts)
+			require.NoError(t, err)
+			arrange(t, gdb)
+			// Changes the seed would revert, so a partial run is visible.
+			require.NoError(t, gdb.Model(&models.Menu{}).Where("code = ?", "assets.inventory").Updates(map[string]any{"sort_order": 9, "path": "/assets/cloud-accounts"}).Error)
+			var menusBefore []models.Menu
+			require.NoError(t, gdb.Unscoped().Order("id").Find(&menusBefore).Error)
+			grantsBefore := grantSnapshot(t, gdb)
+
+			_, err = seed.Run(ctx, gdb, opts)
+			require.EqualError(t, err, "assets overview menu collision: reconcile reserved menu codes before seeding")
+			var menusAfter []models.Menu
+			require.NoError(t, gdb.Unscoped().Order("id").Find(&menusAfter).Error)
+			require.Equal(t, menusBefore, menusAfter)
+			require.Equal(t, grantsBefore, grantSnapshot(t, gdb))
+		})
+	}
+}
+
+// Only live children disqualify the built-in Overview: a row whose child was
+// soft-deleted is still adopted with its ID, and the child stays deleted.
+func TestRun_AssetsOverviewAdoptsBuiltinWithDeletedChild(t *testing.T) {
+	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "migrations"))
+	defer teardown()
+	ctx := context.Background()
+	_, err := permissions.Register(ctx, gdb, permissions.All)
+	require.NoError(t, err)
+	opts := seed.Options{AdminUsername: "admin", AdminEmail: "admin@example.com", BcryptCost: 4}
+	_, err = seed.Run(ctx, gdb, opts)
+	require.NoError(t, err)
+	var overview models.Menu
+	require.NoError(t, gdb.Where("code = ?", "assets.overview").First(&overview).Error)
+	child := models.Menu{Code: "operator.overview-child", Name: "custom", ParentID: &overview.ID}
+	require.NoError(t, gdb.Create(&child).Error)
+	require.NoError(t, gdb.Delete(&child).Error)
+
+	_, err = seed.Run(ctx, gdb, opts)
+	require.NoError(t, err)
+	var got models.Menu
+	require.NoError(t, gdb.Where("code = ?", "assets.overview").First(&got).Error)
+	require.Equal(t, overview.ID, got.ID)
+	require.Equal(t, 1, got.SortOrder)
+	var deleted models.Menu
+	require.NoError(t, gdb.Unscoped().First(&deleted, child.ID).Error)
+	require.True(t, deleted.DeletedAt.Valid)
+	require.Equal(t, &overview.ID, deleted.ParentID)
 }
