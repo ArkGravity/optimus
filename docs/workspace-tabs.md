@@ -117,6 +117,44 @@ Assets / 资产管理 has three built-in sidebar children, in this order:
   page and loads once. An invalid value is ignored and removed. The field
   survives a legacy redirect or the network landing (query is kept) and is
   consumed by the list that finally mounts.
+- **Relation drill-downs.** The instance (`/assets/inventory/compute`),
+  subnet (`/assets/inventory/network/subnets`), firewall
+  (`/assets/inventory/network/firewalls`) and database
+  (`/assets/inventory/databases`) lists accept the pair
+  `related_to=<source asset key>&relation=<group ID>`. The VPC list does
+  not. The Related card's "N more" link opens it by push, so Back leaves the
+  drill-down.
+  - **URL-only.** The pair lives only in the URL and is never written to
+    page state. While a pair is active the list does not retain its
+    controls: the stored page state keeps the list state from before the
+    drill-down.
+  - **Entry.** A new valid pair (a fresh entry or a same-path change of the
+    pair) starts at page 1 without the restored filters and keeps the page
+    size. It omits `include_deleted`, which is shown unchecked and disabled
+    while the pair is present. The pair is sent on every request, and
+    filters the user adds afterwards are combined with it. A late response
+    for an earlier pair is discarded.
+  - **Validation.** The client checks the pair against the same tuple
+    matrix as the server: single non-empty values, a relation whose target
+    is this list, a source key of the matrix source family and provider,
+    and a row ID of 1 to 9223372036854775807 compared as a decimal string.
+    An invalid or half pair is removed by replace (other keys and the hash
+    are kept), and the list then requests without it. A bare numeric AWS
+    key is rewritten to `aws:<source family>:<id>` by replace.
+  - **Clear.** "Clear relation" in the banner removes the pair by replace,
+    keeps the current filters at page 1 and retains them from then on. Back
+    afterwards goes to the page before the drill-down.
+  - **Back.** Leaving the drill-down by Back (the pair disappears from the
+    URL) restores the retained state from before the drill-down, so
+    filters edited during the drill-down are kept only through Clear.
+  - **With `overview_provider`.** Both are read in one normalization pass:
+    the provider seeds the filter, the pair stays, and one replace removes
+    `overview_provider` and normalizes or drops the pair. Exception to the
+    overview handoff: because the pair is active, the stored page state is
+    **not** replaced with `{provider}` and keeps its earlier filters until
+    the pair is left.
+  - The Related card itself is not list state: it is mounted only on a
+    detail's Details tab and keeps nothing across navigation.
 - Sync Center / 同步中心: `/assets/sync`, with sections Cloud Accounts
   (`accounts`, `assets:account:read`), Sync Rounds (`rounds`) and Sync Runs
   (`runs`), the last two each needing both `assets:sync:read` and

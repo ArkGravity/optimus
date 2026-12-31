@@ -583,6 +583,10 @@ These carry over the PR 1/PR 2 lessons and are binding.
 | `load_failed` | Related resources could not be loaded | 关联资源加载失败 |
 | `filter.banner` | Showing {group} related to {source} | 正在显示 {source} 的关联{group} |
 | `filter.clear` | Clear relation | 清除关联筛选 |
+| `status_unavailable` | Status unavailable | 状态不可用 |
+
+`status_unavailable` (added in Task 11 for a status the client has no copy
+for) is implementer copy, not from the spec; it needs operator sign-off.
 
 ### Environment
 
@@ -718,6 +722,17 @@ other keys in Task 10.
   - The multicloud acceptance test expects version `29` in all three
     places. Its empty-to-zero Down path is unchanged, because 00029 Down is
     allowed.
+
+  **Deviation (2026-12-31, pending operator sign-off; shipped in
+  `e7491eb`).** The shipped test accepts `'{}'`, `'{a,b}'`, `'{b,a}'`,
+  `'{a,a}'` and a 129-character element, and rejects with `23514`
+  `ARRAY[NULL]`, `ARRAY['a',NULL]`, a two-dimensional array and
+  `'[0:1]={a,b}'`. It asserts the four btree indexes present and the three
+  `firewall_refs` GIN indexes absent. Order, uniqueness and the
+  129-character case moved to `resource.TestCanonicalRefs`, because
+  `resource.CanonicalRefs` in every collector is now their only
+  enforcement.
+
 - [ ] **Step 2: Run** and confirm they fail.
 
   ```bash
@@ -726,8 +741,20 @@ other keys in Task 10.
   ```
 
   Expected: FAIL (28 files; version 28).
-- [ ] **Step 3: Create the migration** with exactly this content (the spec
-  §Migration 00029):
+- [ ] **Step 3: Create the migration** (the spec §Migration 00029).
+
+  **Deviation (2026-12-31, pending operator sign-off).** The original text
+  used `CHECK (<col> IS NULL OR aap_valid_text_array(<col>, 128, true))` and
+  three `firewall_refs` GIN indexes. Task 9 measured the 50k zero-change
+  publish overhead at +2,255 ms (instances) and +3,407 ms (databases)
+  against a 10 % budget; with no CHECK and no index the populated columns
+  alone cost +356 ms and +531 ms. The controller ruled the shape-only
+  CHECKs below, no GIN, canonical form enforced by `resource.CanonicalRefs`
+  in every collector, and a publish budget of max(40 % of control p95,
+  100 ms). Shipped (`e7491eb`): publish +207 ms (instances) and +474 ms
+  (databases); related ≤ 13.3 ms p95; worst no-GIN reverse read 79 ms;
+  `R3.rev`/`R7.rev` drill-downs 145–310 ms (spike, `tmp/perf/pr3-spike`);
+  other drill-downs 125–189 ms (report only). The shipped content is:
 
   ```sql
   -- +goose Up
@@ -735,7 +762,7 @@ other keys in Task 10.
   -- snapshot" (rows from before this migration until their unit's next
   -- successful sweep, or a provider pair that does not collect it); an empty
   -- string or empty array means "observed: none". Arrays are canonical
-  -- (sorted, de-duplicated) like policy arrays.
+  -- (sorted, de-duplicated), enforced by the collectors (see the CHECKs).
   ALTER TABLE aws_instances    ADD COLUMN firewall_refs TEXT[] NULL;
   ALTER TABLE aliyun_instances ADD COLUMN firewall_refs TEXT[] NULL;
   ALTER TABLE aws_databases    ADD COLUMN network_ref   TEXT   NULL,
@@ -745,28 +772,39 @@ other keys in Task 10.
                                ADD COLUMN subnet_refs   TEXT[] NULL;
   ALTER TABLE gcp_databases    ADD COLUMN network_ref   TEXT   NULL;
 
+  -- The CHECKs bound only the array shape (one dimension from index 1, no NULL
+  -- element) with an inlinable expression; the CASE keeps array_position away
+  -- from multidimensional arrays, where it raises instead of returning. Byte
+  -- order, uniqueness and the 128-character bound are enforced by
+  -- resource.CanonicalRefs in every collector: a per-row canonical-order CHECK
+  -- (aap_valid_text_array) re-evaluated on every zero-change upsert broke the
+  -- publish budget (Phase 2 PR 3 measurements).
   ALTER TABLE aws_instances    ADD CONSTRAINT ck_aws_instances_firewall_refs
-    CHECK (firewall_refs IS NULL OR aap_valid_text_array(firewall_refs, 128, true));
+    CHECK (firewall_refs IS NULL OR CASE WHEN cardinality(firewall_refs) = 0 THEN TRUE
+      WHEN array_ndims(firewall_refs) = 1 AND array_lower(firewall_refs, 1) = 1 THEN array_position(firewall_refs, NULL) IS NULL ELSE FALSE END);
   ALTER TABLE aliyun_instances ADD CONSTRAINT ck_aliyun_instances_firewall_refs
-    CHECK (firewall_refs IS NULL OR aap_valid_text_array(firewall_refs, 128, true));
+    CHECK (firewall_refs IS NULL OR CASE WHEN cardinality(firewall_refs) = 0 THEN TRUE
+      WHEN array_ndims(firewall_refs) = 1 AND array_lower(firewall_refs, 1) = 1 THEN array_position(firewall_refs, NULL) IS NULL ELSE FALSE END);
   ALTER TABLE aws_databases    ADD CONSTRAINT ck_aws_databases_refs
-    CHECK ((subnet_refs IS NULL OR aap_valid_text_array(subnet_refs, 128, true))
-       AND (firewall_refs IS NULL OR aap_valid_text_array(firewall_refs, 128, true)));
+    CHECK ((subnet_refs IS NULL OR CASE WHEN cardinality(subnet_refs) = 0 THEN TRUE
+      WHEN array_ndims(subnet_refs) = 1 AND array_lower(subnet_refs, 1) = 1 THEN array_position(subnet_refs, NULL) IS NULL ELSE FALSE END)
+       AND (firewall_refs IS NULL OR CASE WHEN cardinality(firewall_refs) = 0 THEN TRUE
+      WHEN array_ndims(firewall_refs) = 1 AND array_lower(firewall_refs, 1) = 1 THEN array_position(firewall_refs, NULL) IS NULL ELSE FALSE END));
   ALTER TABLE aliyun_databases ADD CONSTRAINT ck_aliyun_databases_refs
-    CHECK (subnet_refs IS NULL OR aap_valid_text_array(subnet_refs, 128, true));
+    CHECK (subnet_refs IS NULL OR CASE WHEN cardinality(subnet_refs) = 0 THEN TRUE
+      WHEN array_ndims(subnet_refs) = 1 AND array_lower(subnet_refs, 1) = 1 THEN array_position(subnet_refs, NULL) IS NULL ELSE FALSE END);
 
-  CREATE INDEX idx_aws_instances_firewall_refs    ON aws_instances    USING GIN (firewall_refs);
-  CREATE INDEX idx_aliyun_instances_firewall_refs ON aliyun_instances USING GIN (firewall_refs);
+  -- Reverse firewall reads (R3.rev, R7.rev) filter on the account/region
+  -- prefix of the key-tuple indexes; GIN indexes on firewall_refs cost every
+  -- publish more than they save those reads.
   CREATE INDEX idx_aws_instances_subnet           ON aws_instances    (cloud_account_id, region, subnet_id);
   CREATE INDEX idx_aws_databases_network_ref      ON aws_databases    (cloud_account_id, region, network_ref);
-  CREATE INDEX idx_aws_databases_firewall_refs    ON aws_databases    USING GIN (firewall_refs);
   CREATE INDEX idx_aliyun_databases_network_ref   ON aliyun_databases (cloud_account_id, region, network_ref);
   CREATE INDEX idx_gcp_databases_network_ref      ON gcp_databases    (cloud_account_id, network_ref);
 
   -- +goose Down
   DROP INDEX IF EXISTS idx_gcp_databases_network_ref, idx_aliyun_databases_network_ref,
-    idx_aws_databases_firewall_refs, idx_aws_databases_network_ref, idx_aws_instances_subnet,
-    idx_aliyun_instances_firewall_refs, idx_aws_instances_firewall_refs;
+    idx_aws_databases_network_ref, idx_aws_instances_subnet;
   ALTER TABLE aliyun_databases DROP CONSTRAINT IF EXISTS ck_aliyun_databases_refs,
     DROP COLUMN IF EXISTS subnet_refs, DROP COLUMN IF EXISTS network_ref;
   ALTER TABLE aws_databases DROP CONSTRAINT IF EXISTS ck_aws_databases_refs,
@@ -1746,7 +1784,10 @@ other keys in Task 10.
     - Run 30 warm samples per arm per family (instance, database), with p50
       = 16th and p95 = 29th.
     - **Gate**, independently per family: p95(production) − p95(control)
-      ≤ max(10 % of p95(control), **100 ms**).
+      ≤ max(10 % of p95(control), **100 ms**). **Deviation (2026-12-31,
+      pending operator sign-off):** revised to max(40 % of p95(control),
+      100 ms) with the shape-only 00029 (Task 1 Step 3); measured +207 ms
+      (instances) and +474 ms (databases).
   - **Secondary diagnostic** (report only, never a gate): production on
     head 29 with refs `nil` and that table's 00029 indexes dropped, then
     recreated.
