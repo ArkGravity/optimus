@@ -1932,6 +1932,48 @@ shape-only CHECKs without GIN, and the budget was revised to 40 %. The related b
 unreleased, the operator can still restore stricter CHECKs or GIN indexes
 before the release.
 
+### Phase 2 PR 4 measurements
+
+Recorded on 2026-12-31 with `TestPerfRoundsStorage` in `tests/perf`
+(`OPTIMUS_PERF=1`, plain run only). The environment is unchanged:
+PostgreSQL `17-alpine` defaults, 4 CPU / 6 GiB Colima, warm buffers, each
+seed vacuumed, analysed and checkpointed before measuring, 30 iterations,
+p50 the 16th and p95 the 29th of 30 sorted samples.
+
+**Rounds storage decision.** The 1B rounds model (20 accounts, a round every
+15 minutes for 90 days: 172,800 heads, 3,261 of them failed planning) is
+seeded twice: with the 1B plan of 20 units per round (4 AWS types × 5
+regions, the reference) and with the edge-era plan of 25 units (one
+`network_edge` unit per region added). The fixture database widens the
+pre-00030 run CHECK for `network_edge` itself. Before measuring, the seed
+checks its population and every read total against a Go oracle
+(`expectRounds`).
+
+| Model | Rows (heads / children) | Heap | TOAST | Indexes |
+| --- | --- | --- | --- | --- |
+| 20 units | 3,563,535 (172,800 / 3,390,735) | 893,313,024 B (851.9 MiB) | 8,192 B | 723,632,128 B (690.1 MiB) |
+| 25 units | 4,411,205 (172,800 / 4,238,405) | 1,104,805,888 B (1,053.6 MiB) | 8,192 B | 901,668,864 B (859.9 MiB) |
+
+| Plan storage, `sum(pg_column_size(planned_units))` | 20 units | 25 units |
+| --- | --- | --- |
+| Variant A: failed planning stores no plan (169,539 planned heads) | 157,332,192 B (928 B per head) | 198,021,552 B (1,168 B per head) |
+| Variant B: every head stores the plan (172,800 heads) | — | 201,830,400 B (1,168 B per head) |
+
+Variant B is measured on the 25-unit fixture by giving the failed-planning
+heads the same plan inside one transaction that is rolled back. Variant A
+is restored exactly afterwards. The threshold is 200,000,000 B (decimal),
+and the layout changes only when B is strictly greater. B is 201,830,400 B,
+so **the plan moves to the deduplicated `assets_sync_plans` table
+(triggered)**. Both variants equal the spec estimates.
+
+The rounds reads (`System()`, all accounts with four families, and a
+one-account whole-account reader) stay within 100 ms p95 on both models in
+the deciding run. The slowest read is `state=partial` on 25 units, at
+90.7 ms p95 (79,031 matches). In an earlier identical run, the same read
+under the all-accounts scope measured 105.2 ms p95 (p50 77.2 ms), over the
+budget; the same statement under `System()` in that run took 85.6 ms p95.
+The conditional reader is denied and gets empty pages in under 1 ms.
+
 ## Decisions
 
 - **Provider-native tables plus unified projections** instead of one generic

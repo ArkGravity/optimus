@@ -445,7 +445,7 @@ func runOverviewSize(t *testing.T, n int) []overviewResult {
 	rep := newReport(t, fmt.Sprintf("overview-pr2-%dk", n/1000))
 	start := time.Now()
 	m := seedHistoryN(t, gdb, n)
-	insertRounds(t, gdb, m.accounts)
+	insertRounds(t, gdb, model20, m.accounts)
 	require.NoError(t, gdb.Exec("VACUUM ANALYZE").Error)
 	require.NoError(t, gdb.Exec("CHECKPOINT").Error)
 	rep.printf("## Phase 2 PR 2 overview, combined model N = %d (race detector %v; %d iterations; p50 = 16th, p95 = 29th sample)\n",

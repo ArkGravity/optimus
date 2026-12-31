@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	gosync "sync"
@@ -28,54 +29,99 @@ import (
 )
 
 // Rounds and storage model (spec §Performance validation): 20 accounts × 5
-// regions × 4 AWS types (20 units per round), 96 rounds/day over 90 days.
+// regions × the model's resource types (20 units per round in model20, 25
+// in model25), 96 rounds/day over 90 days (roundsPerAcct).
 const (
 	roundAccounts  = 20
-	roundsPerAcct  = 96 * 90 // 8,640 heads per account, 172,800 in all
 	roundBudget    = 100 * time.Millisecond
 	writeBudget    = time.Millisecond
-	plannedBudgetB = 200 * 1000 * 1000 // 200 MB
+	plannedBudgetB = 200 * 1000 * 1000 // 200 MB, decimal (spec §Resolved decisions)
 )
 
-// roundsFixture is shared by the rounds tests: seeding 3.46 M children once
-// keeps the harness within its time budget. TestMain tears it down.
-var roundsFixture struct {
+// roundsFixture is one model's shared rounds dataset: seeding millions of
+// children once keeps the harness within its time budget.
+type roundsFixture struct {
 	once     gosync.Once
 	gdb      *gorm.DB
 	teardown func()
 	accounts []models.CloudAccount
-	err      error
 }
+
+// roundsFixtures holds the fixtures by roundModel.key(); TestMain tears
+// them down.
+var roundsFixtures = struct {
+	mu gosync.Mutex
+	m  map[string]*roundsFixture
+}{m: map[string]*roundsFixture{}}
 
 func TestMain(m *testing.M) {
 	code := m.Run()
-	if roundsFixture.teardown != nil {
-		roundsFixture.teardown()
+	roundsFixtures.mu.Lock()
+	for _, f := range roundsFixtures.m {
+		if f.teardown != nil {
+			f.teardown()
+		}
 	}
+	roundsFixtures.mu.Unlock()
 	os.Exit(code)
 }
 
-// roundsDB returns the shared rounds dataset, seeding it on first use.
-func roundsDB(t *testing.T) (*gorm.DB, []models.CloudAccount) {
+// roundsDB returns the shared fixture of model m, seeding it on first use.
+// A model with network_edge units first widens the run CHECK on its own
+// database (widenRunCheckForProbe; a no-op once 00030 is installed).
+func roundsDB(t *testing.T, m roundModel) (*gorm.DB, []models.CloudAccount) {
 	t.Helper()
-	roundsFixture.once.Do(func() {
-		gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "migrations"))
-		roundsFixture.teardown = teardown
-		roundsFixture.gdb = gdb.Session(&gorm.Session{Logger: logger.Discard})
-		start := time.Now()
-		roundsFixture.accounts = seedRounds(t, roundsFixture.gdb)
-		t.Logf("rounds fixture seeded in %s", time.Since(start).Round(time.Second))
-	})
-	if roundsFixture.gdb == nil || len(roundsFixture.accounts) == 0 {
-		t.Fatal("rounds fixture unavailable")
+	roundsFixtures.mu.Lock()
+	f, ok := roundsFixtures.m[m.key()]
+	if !ok {
+		f = &roundsFixture{}
+		roundsFixtures.m[m.key()] = f
 	}
-	return roundsFixture.gdb, roundsFixture.accounts
+	roundsFixtures.mu.Unlock()
+	f.once.Do(func() {
+		gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "migrations"))
+		f.teardown = teardown
+		f.gdb = gdb.Session(&gorm.Session{Logger: logger.Discard})
+		if slices.Contains(m.Types, "network_edge") {
+			widenRunCheckForProbe(t, f.gdb)
+		}
+		start := time.Now()
+		f.accounts = seedRounds(t, f.gdb, m)
+		t.Logf("rounds fixture %s seeded in %s", m.key(), time.Since(start).Round(time.Second))
+	})
+	if f.gdb == nil || len(f.accounts) == 0 {
+		t.Fatalf("rounds fixture %s unavailable", m.key())
+	}
+	return f.gdb, f.accounts
 }
 
-// plannedElements is every account's sorted 20-element plan.
-func plannedElements() []string {
+// runResourceTypes00030 is the run CHECK's value list after migration 00030.
+const runResourceTypes00030 = `'instance','network','database','security_group','subnet','firewall','planning','network_edge','route'`
+
+// widenRunCheckForProbe re-creates ck_assets_sync_run_resource_type with
+// the 00030 list on this fixture database only, when the installed
+// definition lacks 'network_edge'. It registers nothing in the application.
+func widenRunCheckForProbe(t *testing.T, gdb *gorm.DB) {
+	t.Helper()
+	var def string
+	require.NoError(t, gdb.Raw(`SELECT pg_get_constraintdef(oid) FROM pg_constraint
+WHERE conrelid = 'assets_sync_runs'::regclass AND conname = 'ck_assets_sync_run_resource_type'`).Scan(&def).Error)
+	require.NotEmpty(t, def, "run resource-type CHECK missing")
+	if strings.Contains(def, "'network_edge'") {
+		return
+	}
+	require.NoError(t, gdb.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`ALTER TABLE assets_sync_runs DROP CONSTRAINT ck_assets_sync_run_resource_type`).Error; err != nil {
+			return err
+		}
+		return tx.Exec(`ALTER TABLE assets_sync_runs ADD CONSTRAINT ck_assets_sync_run_resource_type CHECK (resource_type IN (` + runResourceTypes00030 + `))`).Error
+	}))
+}
+
+// plannedElements is every account's sorted plan of model m.
+func plannedElements(m roundModel) []string {
 	var out []string
-	for _, rt := range resourceTypes {
+	for _, rt := range m.Types {
 		for _, r := range regions {
 			out = append(out, unitspec.Element(unitspec.Unit{Provider: "aws", ResourceType: rt, LocationType: "region", Location: r, Region: r}))
 		}
@@ -84,60 +130,77 @@ func plannedElements() []string {
 	return out
 }
 
-// seedRounds writes 172,800 planning heads (every 15 minutes over 90 days,
-// admission order = age) and their children. Ids are explicit so each head is
-// followed by its own children (head id k*21+1, child ids after it), as the
-// engine's admission order interleaves them; seeding all heads before all
-// children would put 3.4 M children ahead of every head in id order. Heads: about 1 in 53 failed
-// planning (no plan, no children); the newest head of every fourth account
-// is still running (10 children succeeded, one running, 9 pending, expiry 6 h
-// ahead so the fixture stays stable for the whole run); every other head is
-// closed 'completed'. Children fail where (head id + unit) % 97 = 1 and are
-// interrupted (failed 43211) where, otherwise, (head id + unit) % 89 = 3,
-// which leaves about two rounds in five partial; 1 in 5 successes is empty. Closed
-// heads carry the final counts their closure would store (zero for failed
-// planning), computed from the same child rule.
-func seedRounds(t *testing.T, gdb *gorm.DB) []models.CloudAccount {
+// seedRounds writes the rounds model of m (see insertRounds) for 20 new
+// accounts.
+func seedRounds(t *testing.T, gdb *gorm.DB, m roundModel) []models.CloudAccount {
 	key := dbtest.SeedCloudKey(t, gdb, "perf-key")
 	accounts := make([]models.CloudAccount, 0, roundAccounts)
-	ids := make([]uint64, 0, roundAccounts)
 	for i := 0; i < roundAccounts; i++ {
 		accounts = append(accounts, *dbtest.SeedCloudAccount(t, gdb, key.ID, fmt.Sprintf("perf-account-%02d", i), regions...))
-		ids = append(ids, accounts[i].ID)
 	}
-	insertRounds(t, gdb, ids)
+	insertRounds(t, gdb, m, accountIDsOf(accounts))
 	return accounts
 }
 
-// insertRounds writes the rounds model described at seedRounds for the
-// given existing accounts into an empty assets_sync_runs, then self-checks,
-// vacuums, analyses and checkpoints it. The account IDs are bound as one
+func accountIDsOf(accounts []models.CloudAccount) []uint64 {
+	ids := make([]uint64, 0, len(accounts))
+	for _, a := range accounts {
+		ids = append(ids, a.ID)
+	}
+	return ids
+}
+
+// insertRounds writes model m's rounds for the given existing accounts into
+// an empty assets_sync_runs, self-checks them against expectRounds, then
+// vacuums, analyses and checkpoints. The account IDs are bound as one
 // bigint[] array value.
-func insertRounds(t *testing.T, gdb *gorm.DB, accountIDs []uint64) {
+//
+// Heads: 172,800 planning heads (every 15 minutes over 90 days, admission
+// order = age). IDs are explicit so each head is followed by its own
+// children (head id (row_number - 1) * stride + 1, children at head id + 1 +
+// unit), as the engine's admission order interleaves them; seeding all heads
+// before all children would put millions of children ahead of every head in
+// id order. About 1 in 53 heads failed planning (no plan, no children); the
+// newest head of every fourth account is still running (10 children
+// succeeded, one running, the rest pending, expiry 6 h ahead so the fixture
+// stays stable for the whole run); every other head is closed 'completed'.
+// Children fail where (head id + unit) % 97 = 1 and are interrupted (failed
+// 43211) where, otherwise, (head id + unit) % 89 = 3; 1 in 5 successes is
+// empty. Closed heads carry the final counts their closure would store (zero
+// for failed planning), computed from the same child rule. Whether a head is
+// planned comes from its kind (stored as status <> 'failed'), never from
+// planned_units, so the counts do not depend on the plan's storage layout.
+func insertRounds(t *testing.T, gdb *gorm.DB, m roundModel, accountIDs []uint64) {
 	require.NotEmpty(t, accountIDs)
+	require.Equal(t, "inline", m.Layout, "only the inline plan layout is seeded here")
+	units, stride := m.units(), m.stride()
 	require.NoError(t, gdb.Exec(`
 INSERT INTO assets_sync_runs (id, cloud_account_id, provider, location_type, location, region, scope_revision, resource_type,
   started_at, finished_at, status, error_code, error, trigger, expires_at, closed_at, close_reason, round_version, planned_units,
   final_planned, final_succeeded, final_empty, final_failed, final_interrupted, final_omitted)
-SELECT x.*,
-  CASE WHEN x.closed_at IS NULL THEN NULL WHEN x.planned_units IS NULL THEN 0 ELSE 20 END,
-  CASE WHEN x.closed_at IS NULL THEN NULL WHEN x.planned_units IS NULL THEN 0 ELSE 20 - fc.failed - fc.interrupted END,
-  CASE WHEN x.closed_at IS NULL THEN NULL WHEN x.planned_units IS NULL THEN 0 ELSE fc.empty END,
-  CASE WHEN x.closed_at IS NULL THEN NULL WHEN x.planned_units IS NULL THEN 0 ELSE fc.failed END,
-  CASE WHEN x.closed_at IS NULL THEN NULL WHEN x.planned_units IS NULL THEN 0 ELSE fc.interrupted END,
+SELECT x.id, x.cloud_account_id, x.provider, x.location_type, x.location, x.region, x.scope_revision, x.resource_type,
+  x.started_at, x.finished_at, x.status, x.error_code, x.error, x.trigger, x.expires_at, x.closed_at, x.close_reason,
+  x.round_version, x.planned_units,
+  CASE WHEN x.closed_at IS NULL THEN NULL WHEN NOT x.planned THEN 0 ELSE ?::int END,
+  CASE WHEN x.closed_at IS NULL THEN NULL WHEN NOT x.planned THEN 0 ELSE ?::int - fc.failed - fc.interrupted END,
+  CASE WHEN x.closed_at IS NULL THEN NULL WHEN NOT x.planned THEN 0 ELSE fc.empty END,
+  CASE WHEN x.closed_at IS NULL THEN NULL WHEN NOT x.planned THEN 0 ELSE fc.failed END,
+  CASE WHEN x.closed_at IS NULL THEN NULL WHEN NOT x.planned THEN 0 ELSE fc.interrupted END,
   CASE WHEN x.closed_at IS NULL THEN NULL ELSE 0 END
 FROM (
-SELECT (row_number() OVER (ORDER BY g DESC, a.id) - 1) * 21 + 1 AS id, a.id AS cloud_account_id, 'aws', 'global', 'global', '', a.scope_revision, 'planning',
-  s.t, s.t + interval '5 seconds',
-  CASE WHEN k.kind = 'fail' THEN 'failed' ELSE 'success' END,
-  CASE WHEN k.kind = 'fail' THEN 43204 ELSE 0 END,
-  CASE WHEN k.kind = 'fail' THEN 'planning failed' ELSE '' END,
-  'cron',
-  CASE WHEN k.kind = 'run' THEN now() + interval '6 hours' ELSE s.t + interval '16 minutes' END,
+SELECT (row_number() OVER (ORDER BY g DESC, a.id) - 1) * ?::bigint + 1 AS id, a.id AS cloud_account_id,
+  'aws' AS provider, 'global' AS location_type, 'global' AS location, '' AS region, a.scope_revision, 'planning' AS resource_type,
+  s.t AS started_at, s.t + interval '5 seconds' AS finished_at,
+  CASE WHEN k.kind = 'fail' THEN 'failed' ELSE 'success' END AS status,
+  CASE WHEN k.kind = 'fail' THEN 43204 ELSE 0 END AS error_code,
+  CASE WHEN k.kind = 'fail' THEN 'planning failed' ELSE '' END AS error,
+  'cron' AS trigger,
+  CASE WHEN k.kind = 'run' THEN now() + interval '6 hours' ELSE s.t + interval '16 minutes' END AS expires_at,
   CASE k.kind WHEN 'run' THEN NULL WHEN 'fail' THEN s.t + interval '5 seconds' ELSE s.t + interval '3 minutes' END AS closed_at,
-  CASE k.kind WHEN 'run' THEN NULL WHEN 'fail' THEN 'planning_failed' ELSE 'completed' END,
-  1,
-  CASE WHEN k.kind = 'fail' THEN NULL ELSE ?::text[] END AS planned_units
+  CASE k.kind WHEN 'run' THEN NULL WHEN 'fail' THEN 'planning_failed' ELSE 'completed' END AS close_reason,
+  1 AS round_version,
+  CASE WHEN k.kind = 'fail' THEN NULL ELSE ?::text[] END AS planned_units,
+  k.kind <> 'fail' AS planned
 FROM generate_series(?, 0, -1) g
 CROSS JOIN (SELECT * FROM cloud_accounts WHERE id = ANY(?::bigint[])) a
 CROSS JOIN LATERAL (SELECT CASE WHEN g = 0 THEN now() - interval '1 minute'
@@ -149,10 +212,12 @@ CROSS JOIN LATERAL (SELECT CASE WHEN g = 0 AND a.id % 4 = 0 THEN 'run'
 CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE (x.id + u) % 97 = 1) AS failed,
                            count(*) FILTER (WHERE (x.id + u) % 97 <> 1 AND (x.id + u) % 89 = 3) AS interrupted,
                            count(*) FILTER (WHERE (x.id + u) % 97 <> 1 AND (x.id + u) % 89 <> 3 AND u % 5 = 1) AS empty
-                    FROM generate_series(0, 19) u) fc
-ORDER BY x.id`, pgArray(plannedElements()), roundsPerAcct-1, "{"+joinIDs(accountIDs)+"}").Error)
+                    FROM generate_series(0, ?::int - 1) u) fc
+ORDER BY x.id`, units, units, stride, pgArray(plannedElements(m)), roundsPerAcct-1, "{"+joinIDs(accountIDs)+"}", units).Error)
 	// Statistics on the heads keep the child insert's plan stable.
 	require.NoError(t, gdb.Exec("ANALYZE assets_sync_runs").Error)
+	// Children of every planned head (stored status <> 'failed'): unit u is
+	// (type index) * regions + (region index), in m.Types order.
 	require.NoError(t, gdb.Exec(`
 INSERT INTO assets_sync_runs (id, cloud_account_id, provider, location_type, location, region, scope_revision, resource_type,
   started_at, finished_at, status, items_seen, error_code, error, trigger, parent_run_id, attempt, expires_at, round_version)
@@ -167,25 +232,13 @@ SELECT h.id + 1 + u.u, h.cloud_account_id, 'aws', 'region', r.region, r.region, 
 FROM assets_sync_runs h
 CROSS JOIN unnest(?::text[]) WITH ORDINALITY r(region, ri)
 CROSS JOIN unnest(?::text[]) WITH ORDINALITY rt(rt, ti)
-CROSS JOIN LATERAL (SELECT ((rt.ti - 1) * 5 + r.ri - 1)::int AS u) u
+CROSS JOIN LATERAL (SELECT ((rt.ti - 1) * ?::int + r.ri - 1)::int AS u) u
 CROSS JOIN LATERAL (SELECT CASE WHEN h.closed_at IS NULL THEN CASE WHEN u.u < 10 THEN 'success' WHEN u.u = 10 THEN 'running' END
                                WHEN (h.id + u.u) % 97 = 1 THEN 'failed'
                                WHEN (h.id + u.u) % 89 = 3 THEN 'interrupted' ELSE 'success' END AS s) st
-WHERE h.resource_type = 'planning' AND h.planned_units IS NOT NULL AND st.s IS NOT NULL
-ORDER BY h.id, u.u`, pgArray(regions), pgArray(resourceTypes)).Error)
-	// The stored counts must agree with the children (fixture self-check).
-	var mismatched int64
-	require.NoError(t, gdb.Raw(`SELECT count(*) FROM assets_sync_runs h
-LEFT JOIN LATERAL (SELECT count(*) FILTER (WHERE c.status = 'success') AS succeeded,
-    count(*) FILTER (WHERE c.status = 'success' AND c.items_seen = 0) AS empty,
-    count(*) FILTER (WHERE c.status = 'failed' AND c.error_code <> 43211) AS failed,
-    count(*) FILTER (WHERE c.status = 'failed' AND c.error_code = 43211) AS interrupted, count(*) AS children
-  FROM assets_sync_runs c WHERE c.parent_run_id = h.id) n ON true
-WHERE h.resource_type = 'planning' AND h.closed_at IS NOT NULL
-  AND (h.final_planned, h.final_succeeded, h.final_empty, h.final_failed, h.final_interrupted, h.final_omitted)
-      IS DISTINCT FROM (COALESCE(cardinality(h.planned_units), 0)::int, n.succeeded::int, n.empty::int, n.failed::int,
-                        n.interrupted::int, (COALESCE(cardinality(h.planned_units), 0) - n.children)::int)`).Scan(&mismatched).Error)
-	require.Zero(t, mismatched, "fixture final counts disagree with children")
+WHERE h.resource_type = 'planning' AND h.parent_run_id IS NULL AND h.status <> 'failed' AND st.s IS NOT NULL
+ORDER BY h.id, u.u`, pgArray(regions), pgArray(m.Types), len(regions)).Error)
+	selfCheckRounds(t, gdb, m, accountIDs)
 	require.NoError(t, gdb.Exec(`SELECT setval('assets_sync_runs_id_seq', (SELECT max(id) FROM assets_sync_runs))`).Error)
 	require.NoError(t, gdb.Exec("VACUUM ANALYZE assets_sync_runs").Error)
 	require.NoError(t, gdb.Exec("ANALYZE cloud_accounts").Error)
@@ -193,10 +246,73 @@ WHERE h.resource_type = 'planning' AND h.closed_at IS NOT NULL
 	require.NoError(t, gdb.Exec("CHECKPOINT").Error)
 }
 
-type relSizes struct {
-	Heap, Toast, Indexes, Planned, Rows, Heads, Children int64
+// selfCheckRounds verifies the seeded rounds before they are vacuumed:
+// stored finals agree with the children, the population equals the Go
+// oracle, every planned head plans units distinct identities, every
+// completed planned head has units children, and failed planning stores no
+// plan. Planned-ness is the stored status (status <> 'failed').
+func selfCheckRounds(t *testing.T, gdb *gorm.DB, m roundModel, accountIDs []uint64) {
+	t.Helper()
+	units := m.units()
+	const heads = `h.resource_type = 'planning' AND h.parent_run_id IS NULL`
+	var mismatched int64
+	require.NoError(t, gdb.Raw(`SELECT count(*) FROM assets_sync_runs h
+LEFT JOIN LATERAL (SELECT count(*) FILTER (WHERE c.status = 'success') AS succeeded,
+    count(*) FILTER (WHERE c.status = 'success' AND c.items_seen = 0) AS empty,
+    count(*) FILTER (WHERE c.status = 'failed' AND c.error_code <> 43211) AS failed,
+    count(*) FILTER (WHERE c.status = 'failed' AND c.error_code = 43211) AS interrupted, count(*) AS children
+  FROM assets_sync_runs c WHERE c.parent_run_id = h.id) n ON true
+CROSS JOIN LATERAL (SELECT CASE WHEN h.status <> 'failed' THEN ?::int ELSE 0 END AS planned) p
+WHERE `+heads+` AND h.closed_at IS NOT NULL
+  AND (h.final_planned, h.final_succeeded, h.final_empty, h.final_failed, h.final_interrupted, h.final_omitted)
+      IS DISTINCT FROM (p.planned, n.succeeded::int, n.empty::int, n.failed::int,
+                        n.interrupted::int, (p.planned - n.children)::int)`, units).Scan(&mismatched).Error)
+	require.Zero(t, mismatched, "fixture final counts disagree with children")
+
+	exp := expectRounds(m, accountIDs)
+	var got struct{ Heads, PlannedHeads, FailedHeads, OpenHeads, Children, CompletedPlanned int64 }
+	require.NoError(t, gdb.Raw(`SELECT
+  count(*) FILTER (WHERE `+heads+`) AS heads,
+  count(*) FILTER (WHERE `+heads+` AND h.status <> 'failed') AS planned_heads,
+  count(*) FILTER (WHERE `+heads+` AND h.status = 'failed') AS failed_heads,
+  count(*) FILTER (WHERE `+heads+` AND h.closed_at IS NULL) AS open_heads,
+  count(*) FILTER (WHERE h.parent_run_id IS NOT NULL) AS children,
+  count(*) FILTER (WHERE `+heads+` AND h.status <> 'failed' AND h.closed_at IS NOT NULL) AS completed_planned
+FROM assets_sync_runs h`).Scan(&got).Error)
+	require.Equal(t, exp.Heads, got.Heads, "heads")
+	require.Equal(t, exp.PlannedHeads, got.PlannedHeads, "planned heads")
+	require.Equal(t, exp.FailedHeads, got.FailedHeads, "failed heads")
+	require.Equal(t, exp.OpenHeads, got.OpenHeads, "open heads")
+	require.Equal(t, exp.Children, got.Children, "children")
+	require.Equal(t, exp.CompletedPlanned, got.CompletedPlanned, "completed planned heads")
+
+	var badPlans int64
+	require.NoError(t, gdb.Raw(`SELECT count(*) FROM assets_sync_runs h
+WHERE `+heads+` AND h.status <> 'failed'
+  AND (SELECT count(DISTINCT split_part(e, '/', 1) || '/' || split_part(e, '/', 2) || '/' || split_part(e, '/', 3))
+       FROM unnest(h.planned_units) e) <> ?`, units).Scan(&badPlans).Error)
+	require.Zero(t, badPlans, "planned heads without exactly %d distinct identities", units)
+
+	var shortRounds int64
+	require.NoError(t, gdb.Raw(`SELECT count(*) FROM assets_sync_runs h
+LEFT JOIN (SELECT parent_run_id, count(*) AS n FROM assets_sync_runs WHERE parent_run_id IS NOT NULL GROUP BY parent_run_id) c
+  ON c.parent_run_id = h.id
+WHERE `+heads+` AND h.status <> 'failed' AND h.closed_at IS NOT NULL AND COALESCE(c.n, 0) <> ?`, units).Scan(&shortRounds).Error)
+	require.Zero(t, shortRounds, "completed planned heads without %d children", units)
+
+	var failedWithPlan int64
+	require.NoError(t, gdb.Raw(`SELECT count(*) FROM assets_sync_runs h
+WHERE `+heads+` AND h.status = 'failed' AND h.planned_units IS NOT NULL`).Scan(&failedWithPlan).Error)
+	require.Zero(t, failedWithPlan, "failed-planning heads store a plan")
 }
 
+type relSizes struct {
+	Heap, Toast, Indexes, Planned, Rows, Heads, Children, PlannedHeads int64
+}
+
+// runSizes reads the run table's sizes; Planned is
+// sum(pg_column_size(planned_units)) over the PlannedHeads rows that store
+// a plan.
 func runSizes(t *testing.T, gdb *gorm.DB) relSizes {
 	t.Helper()
 	var s relSizes
@@ -206,8 +322,18 @@ func runSizes(t *testing.T, gdb *gorm.DB) relSizes {
   (SELECT COALESCE(sum(pg_column_size(planned_units)), 0) FROM assets_sync_runs) AS planned,
   (SELECT count(*) FROM assets_sync_runs) AS rows,
   (SELECT count(*) FROM assets_sync_runs WHERE resource_type = 'planning') AS heads,
-  (SELECT count(*) FROM assets_sync_runs WHERE parent_run_id IS NOT NULL) AS children`).Scan(&s).Error)
+  (SELECT count(*) FROM assets_sync_runs WHERE parent_run_id IS NOT NULL) AS children,
+  (SELECT count(*) FROM assets_sync_runs WHERE planned_units IS NOT NULL) AS planned_heads`).Scan(&s).Error)
 	return s
+}
+
+// planStorage is the plan column's byte sum and the rows that store a plan.
+func planStorage(t *testing.T, tx *gorm.DB) (bytes, heads int64) {
+	t.Helper()
+	var r struct{ Bytes, Heads int64 }
+	require.NoError(t, tx.Raw(`SELECT COALESCE(sum(pg_column_size(planned_units)), 0) AS bytes,
+  count(*) FILTER (WHERE planned_units IS NOT NULL) AS heads FROM assets_sync_runs`).Scan(&r).Error)
+	return r.Bytes, r.Heads
 }
 
 // captureLogger keeps the interpolated SQL of every statement.
@@ -245,74 +371,241 @@ func dataStatements(sqls []string) []string {
 	return out
 }
 
+// TestPerfRoundsStorage is the PR 4 rounds-storage decision: it measures
+// the inline plan storage of the 20-unit (1B reference) and 25-unit models,
+// and on model25 the plan-every-head probe (variant B) that decides between
+// planned_units and assets_sync_plans. It reports; it never fails on size.
 func TestPerfRoundsStorage(t *testing.T) {
 	requirePerf(t)
-	gdb, _ := roundsDB(t)
-	rep := newReport(t, "rounds-storage")
+	t.Run("model20", func(t *testing.T) { roundsStorage(t, "model20", model20, false) })
+	t.Run("model25", func(t *testing.T) {
+		// roundsDB widens the run CHECK before seeding (network_edge units).
+		roundsStorage(t, "model25", model25, true)
+	})
+}
+
+func roundsStorage(t *testing.T, name string, m roundModel, probeB bool) {
+	gdb, accounts := roundsDB(t, m)
+	if probeB {
+		widenRunCheckForProbe(t, gdb) // no-op: already widened at seed time
+	}
+	rep := newReport(t, "rounds-storage-"+name)
+	exp := expectRounds(m, accountIDsOf(accounts))
 
 	s := runSizes(t, gdb)
-	rep.printf("## Rounds storage (planned_units layout)\n")
-	rep.printf("rows %d (heads %d, children %d)", s.Rows, s.Heads, s.Children)
-	rep.printf("assets_sync_runs: heap %s, TOAST %s, indexes %s, total %s", mib(s.Heap), mib(s.Toast), mib(s.Indexes), mib(s.Heap+s.Toast+s.Indexes))
-	rep.printf("planned_units: sum(pg_column_size) %s (%.1f%% of heap+TOAST), %.0f B per head with a plan", mib(s.Planned),
-		100*float64(s.Planned)/float64(s.Heap+s.Toast), float64(s.Planned)/float64(max(1, s.Heads)))
+	require.Equal(t, exp.Heads, s.Heads)
+	require.Equal(t, exp.Children, s.Children)
+	require.Equal(t, exp.PlannedHeads, s.PlannedHeads, "variant A: every planned head stores its plan, failed planning none")
+	rep.printf("## Rounds storage, %s (%d units per round, planned_units layout)\n", name, m.units())
+	rep.printf("rows %d (heads %d, children %d; planned heads %d, failed-planning heads %d)", s.Rows, s.Heads, s.Children, s.PlannedHeads, exp.FailedHeads)
+	rep.printf("assets_sync_runs: heap %d B (%s), TOAST %d B (%s), indexes %d B (%s), total %d B (%s)",
+		s.Heap, mib(s.Heap), s.Toast, mib(s.Toast), s.Indexes, mib(s.Indexes), s.Heap+s.Toast+s.Indexes, mib(s.Heap+s.Toast+s.Indexes))
+	rep.printf("variant A (failed planning stores no plan): sum(pg_column_size(planned_units)) %d B (%s), %.1f%% of heap+TOAST, %.1f B per planned head (%d)",
+		s.Planned, mib(s.Planned), 100*float64(s.Planned)/float64(s.Heap+s.Toast), float64(s.Planned)/float64(max(1, s.PlannedHeads)), s.PlannedHeads)
 	var idx []struct {
 		Name string
 		Size int64
 	}
 	require.NoError(t, gdb.Raw(`SELECT indexrelid::regclass::text AS name, pg_relation_size(indexrelid) AS size
-FROM pg_index WHERE indrelid = 'assets_sync_runs'::regclass ORDER BY 2 DESC`).Scan(&idx).Error)
+FROM pg_index WHERE indrelid = 'assets_sync_runs'::regclass ORDER BY 2 DESC, 1`).Scan(&idx).Error)
 	for _, i := range idx {
-		rep.printf("- index %s: %s", i.Name, mib(i.Size))
-	}
-	require.Equal(t, int64(roundAccounts*roundsPerAcct), s.Heads)
-	if s.Planned > plannedBudgetB {
-		t.Errorf("planned_units storage %s exceeds 200 MB: the spec requires the deduplicated assets_sync_plans layout", mib(s.Planned))
-		rep.printf("decision: planned_units exceeds 200 MB → switch to assets_sync_plans")
-	} else {
-		rep.printf("decision: planned_units %s ≤ 200 MB → keep planned_units (no assets_sync_plans table)", mib(s.Planned))
+		rep.printf("- index %s: %d B (%s)", i.Name, i.Size, mib(i.Size))
 	}
 
-	capture := &captureLogger{Interface: logger.Discard}
-	repo := runs.NewRepo(gdb.Session(&gorm.Session{Logger: capture}))
+	timeRoundsReads(t, gdb, rep, m, accounts, exp)
+
+	if probeB {
+		variantB(t, gdb, rep, m, exp, s.Planned, s.PlannedHeads)
+	}
+}
+
+// variantB measures the plan-only size probe: inside one transaction that
+// is rolled back, every failed-planning head gets the same plan, so every
+// head stores one. B decides the layout (strictly greater than 200,000,000 B
+// triggers assets_sync_plans).
+func variantB(t *testing.T, gdb *gorm.DB, rep *report, m roundModel, exp roundExpect, a, aHeads int64) {
+	t.Helper()
+	require.Positive(t, exp.FailedHeads)
+	tx := gdb.Begin()
+	require.NoError(t, tx.Error)
+	defer tx.Rollback()
+	res := tx.Exec(`UPDATE assets_sync_runs SET planned_units = ?::text[]
+WHERE resource_type = 'planning' AND parent_run_id IS NULL AND planned_units IS NULL AND status = 'failed'`, pgArray(plannedElements(m)))
+	require.NoError(t, res.Error)
+	require.Equal(t, exp.FailedHeads, res.RowsAffected, "variant B plans exactly the failed-planning heads")
+	b, bHeads := planStorage(t, tx)
+	require.Equal(t, int64(roundAccounts*roundsPerAcct), bHeads, "variant B: every head stores a plan")
+	require.Equal(t, exp.Heads, bHeads)
+	require.GreaterOrEqual(t, b, a, "variant B stores at least variant A")
+	require.NoError(t, tx.Rollback().Error)
+	backA, backHeads := planStorage(t, gdb)
+	require.Equal(t, aHeads, backHeads, "rollback restores variant A's planned heads")
+	require.Equal(t, a, backA, "rollback restores variant A's bytes")
+
+	rep.printf("\n## Variant B (plan-only size probe, rolled back)\n")
+	rep.printf("variant B (every head stores the plan): sum(pg_column_size(planned_units)) %d B (%s), %.1f B per planned head (%d)",
+		b, mib(b), float64(b)/float64(bHeads), bHeads)
+	rep.printf("variant A %d B, variant B %d B, threshold %d B (decimal 200 MB, strictly greater triggers)", a, b, plannedBudgetB)
+	if b > plannedBudgetB {
+		rep.printf("decision: variant B %d B > %d B → assets_sync_plans (triggered)", b, plannedBudgetB)
+	} else {
+		rep.printf("decision: variant B %d B ≤ %d B → planned_units stays (not triggered)", b, plannedBudgetB)
+	}
+}
+
+// roundsCase is one timed rounds read under one scope.
+type roundsCase struct {
+	Scope string
+	Name  string
+	// Positive is false only for the denial, which is timed apart and never
+	// stands in for a positive case.
+	Positive bool
+	Call     func() (total int64, n int)
+}
+
+// roundsScope is one reader of the spec method (S 2066–2078).
+type roundsScope struct {
+	name     string
+	g        scope.Grants
+	positive bool
+}
+
+// assertRoundsReads checks, outside any timing, the five reads under every
+// spec scope, then returns the timed cases per scope. Totals come from the
+// Go oracle exp, never from storage.
+func assertRoundsReads(t *testing.T, repo *runs.Repo, m roundModel, accounts []models.CloudAccount, exp roundExpect) []roundsCase {
+	t.Helper()
 	ctx := context.Background()
-	rounds := func(f runs.RoundsFilter) func() (int64, int) {
-		f.Page, f.Size = 1, 20
-		return func() (int64, int) {
-			page, err := repo.Rounds(ctx, scope.System(), f)
-			require.NoError(t, err)
-			return page.Total, len(page.Items)
+	all := []scope.Family{scope.FamilyInstance, scope.FamilyNetwork, scope.FamilyFirewall, scope.FamilyDatabase}
+	// A*: the lowest account ID whose latest head is complete.
+	var star uint64
+	for _, a := range accounts {
+		if exp.Accounts[a.ID].LatestState == "complete" && (star == 0 || a.ID < star) {
+			star = a.ID
 		}
 	}
-	cases := []struct {
+	require.NotZero(t, star, "%s: no account with a complete latest round", m.key())
+	scopes := []roundsScope{
+		{name: "System()", g: scope.System(), positive: true},
+		{name: "all accounts, four families", g: scope.Grants{Read: []scope.ReadGrant{{PolicyID: 1, AllAccounts: true, Families: all}}}, positive: true},
+		{name: fmt.Sprintf("A* whole account (account %d, four families)", star), g: scope.Grants{Read: []scope.ReadGrant{{PolicyID: 2, AccountID: star, Families: all}}}, positive: true},
+		{name: fmt.Sprintf("A* conditional (instance %s + env=prod, network; denial)", regions[0]), g: scope.Grants{Read: []scope.ReadGrant{
+			{PolicyID: 3, AccountID: star, Families: []scope.Family{scope.FamilyInstance}, Regions: []string{regions[0]}, TagExact: map[string]string{"env": "prod"}},
+			{PolicyID: 4, AccountID: star, Families: []scope.Family{scope.FamilyNetwork}},
+		}}},
+	}
+	type read struct {
 		name string
-		call func() (int64, int)
-	}{
-		{"GET /sync-rounds (all)", rounds(runs.RoundsFilter{})},
-		{"GET /sync-rounds?latest=true", rounds(runs.RoundsFilter{Latest: true})},
-		{"GET /sync-rounds?state=partial", rounds(runs.RoundsFilter{State: runs.RoundStatePartial})},
-		{"GET /sync-rounds?latest=true&state=complete", rounds(runs.RoundsFilter{Latest: true, State: runs.RoundStateComplete})},
-		{"GET /sync-rounds/summary", func() (int64, int) {
-			sum, err := repo.RoundSummary(ctx, scope.System(), "")
+		f    runs.RoundsFilter
+	}
+	reads := []read{
+		{"GET /sync-rounds (all)", runs.RoundsFilter{}},
+		{"GET /sync-rounds?latest=true", runs.RoundsFilter{Latest: true}},
+		{"GET /sync-rounds?state=partial", runs.RoundsFilter{State: runs.RoundStatePartial}},
+		{"GET /sync-rounds?latest=true&state=complete", runs.RoundsFilter{Latest: true, State: runs.RoundStateComplete}},
+	}
+	whole := func(i int) int64 { return []int64{exp.All, exp.Latest, exp.Partial, exp.LatestComplete}[i] }
+	var cases []roundsCase
+	for _, sc := range scopes {
+		sc := sc
+		for i, r := range reads {
+			f := r.f
+			f.Page, f.Size = 1, 20
+			call := func() (int64, int) {
+				page, err := repo.Rounds(ctx, sc.g, f)
+				require.NoError(t, err)
+				return page.Total, len(page.Items)
+			}
+			total, n := call()
+			label := sc.name + ": " + r.name
+			switch {
+			case !sc.positive:
+				require.Zero(t, total, label)
+				require.Zero(t, n, label)
+			case strings.HasPrefix(sc.name, "A*"):
+				switch i {
+				case 0:
+					require.Equal(t, exp.Accounts[star].Heads, total, label)
+					require.Equal(t, 20, n, label)
+				case 1, 3:
+					require.Equal(t, int64(1), total, label)
+					require.Equal(t, 1, n, label)
+				case 2:
+					// The per-account partial count is not part of the
+					// oracle; the read must still be populated.
+					require.Positive(t, total, label)
+					require.Equal(t, int(min(20, total)), n, label)
+				}
+			default:
+				require.Equal(t, whole(i), total, label)
+				require.Equal(t, int(min(20, total)), n, label)
+			}
+			cases = append(cases, roundsCase{Scope: sc.name, Name: r.name, Positive: sc.positive, Call: call})
+		}
+		summary := func() (int64, int) {
+			sum, err := repo.RoundSummary(ctx, sc.g, "")
 			require.NoError(t, err)
 			return sum.Accounts, int(sum.Complete)
-		}},
+		}
+		sum, err := repo.RoundSummary(ctx, sc.g, "")
+		require.NoError(t, err)
+		label := sc.name + ": GET /sync-rounds/summary"
+		switch {
+		case !sc.positive:
+			require.Zero(t, sum.Accounts, label)
+		case strings.HasPrefix(sc.name, "A*"):
+			require.Equal(t, int64(1), sum.Accounts, label)
+			require.Equal(t, int64(1), sum.Complete, label)
+		default:
+			require.Equal(t, int64(len(accounts)), sum.Accounts, label)
+			require.Equal(t, exp.Summary.Complete, sum.Complete, label)
+			require.Equal(t, exp.Summary.Partial, sum.Partial, label)
+			require.Equal(t, exp.Summary.Running, sum.Running, label)
+			require.Equal(t, exp.Summary.Failed, sum.Failed, label)
+			require.Equal(t, exp.Progress.Succeeded, sum.Progress.Succeeded, label)
+			require.Equal(t, exp.Progress.Planned, sum.Progress.Planned, label)
+		}
+		cases = append(cases, roundsCase{Scope: sc.name, Name: "GET /sync-rounds/summary", Positive: sc.positive, Call: summary})
 	}
-	rep.printf("\n## Rounds reads (repository call, %d iterations, page size 20)\n", iterations)
+	return cases
+}
+
+// timeRoundsReads asserts the rounds reads (assertRoundsReads), then times
+// each under each scope. Statement capture (warm-up call) and EXPLAIN stay
+// outside the timed calls. Positive reads are gated at p95 ≤ 100 ms; the
+// denial is reported only.
+func timeRoundsReads(t *testing.T, gdb *gorm.DB, rep *report, m roundModel, accounts []models.CloudAccount, exp roundExpect) {
+	t.Helper()
+	capture := &captureLogger{Interface: logger.Discard}
+	repo := runs.NewRepo(gdb.Session(&gorm.Session{Logger: capture}))
+	cases := assertRoundsReads(t, repo, m, accounts, exp)
+	capture.take()
+	rep.printf("\n## Rounds reads, %d units (repository call, %d iterations, page size 20, race detector %v)\n", m.units(), iterations, raceEnabled)
+	scopeName := ""
 	for _, c := range cases {
-		total, n := c.call() // warm-up; captures the statements
-		require.Positive(t, total, c.name)
+		if c.Scope != scopeName {
+			scopeName = c.Scope
+			rep.printf("\n### %s\n", scopeName)
+		}
+		total, n := c.Call() // warm-up; captures the statements
 		statements := dataStatements(capture.take())
-		p50, p95 := timeIt(t, iterations, func() { c.call() })
+		p50, p95 := timeIt(t, iterations, func() { c.Call() })
 		capture.take()
 		verdict := "within"
 		if p95 > roundBudget {
 			verdict = "OVER"
-			t.Errorf("%s: p95 %s exceeds the %s budget", c.name, ms(p95), ms(roundBudget))
+			if c.Positive {
+				t.Errorf("%s / %s: p95 %s exceeds the %s budget", c.Scope, c.Name, ms(p95), ms(roundBudget))
+			}
 		}
-		rep.printf("- %s: total %d, page/value %d — p50 %s, p95 %s (%s budget %s)", c.name, total, n, ms(p50), ms(p95), verdict, ms(roundBudget))
-		for i, sql := range statements {
-			rep.plan(fmt.Sprintf("%s — statement %d", c.name, i+1), explain(t, gdb, sql))
+		if !c.Positive {
+			verdict = "denial, reported only; " + verdict
+		}
+		rep.printf("- %s: total/accounts %d, page/value %d — p50 %s, p95 %s (%s budget %s)", c.Name, total, n, ms(p50), ms(p95), verdict, ms(roundBudget))
+		if c.Positive {
+			for i, sql := range statements {
+				rep.plan(fmt.Sprintf("%s — %s — statement %d", c.Scope, c.Name, i+1), explain(t, gdb, sql))
+			}
 		}
 	}
 }
@@ -434,7 +727,7 @@ func reportWritePath(t *testing.T, rep *report, label string, w writeTimings, en
 
 func TestPerfFenceAdmissionSettlement(t *testing.T) {
 	requirePerf(t)
-	gdb, accounts := roundsDB(t)
+	gdb, accounts := roundsDB(t, model20)
 	rep := newReport(t, "fence-admission-settlement")
 	writePath(t, gdb, accounts[1], 5) // warm-up
 	reportWritePath(t, rep, "final 00027, rounds dataset (3.46 M children)", writePath(t, gdb, accounts[1], iterations), writeBudgetEnforced)
@@ -452,7 +745,7 @@ func timeReap(t *testing.T, repo *runs.Repo) (time.Duration, runs.ReapResult) {
 
 func TestPerfReapAndPrune(t *testing.T) {
 	requirePerf(t)
-	gdb, _ := roundsDB(t)
+	gdb, _ := roundsDB(t, model20)
 	rep := newReport(t, "reap-and-prune")
 	repo := runs.NewRepo(gdb)
 	ctx := context.Background()
