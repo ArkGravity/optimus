@@ -940,23 +940,23 @@
     },
     "overview": {
       "accounts_in_scope": "数据范围内的账号",
-      "whole_account_none": "没有账号在您的整账号范围内",
+      "whole_account_none": "您的整账号范围内没有账号",
       "outside_scope": "不在您的数据范围内",
-      "provider_not_collected": "尚未采集 {provider}",
+      "provider_not_collected": "尚未采集 {provider} 的此类资源",
       "kpi": {
         "visible_assets": "可见资产",
         "rounds_complete": "已完成轮次",
         "changes_24h": "24 小时内的变更",
-        "tag_unknown": "无标签证据的行"
+        "tag_unknown": "缺少标签证据的资产"
       },
       "by_family": "按资源类型与云厂商统计",
       "by_region": "按地域统计",
       "region_other": "其他",
       "region_global": "全局",
-      "provider_all": "全部云厂商",
+      "provider_all": "全部云服务商",
       "error": "无法加载概览。",
       "sync": {
-        "title": "同步健康",
+        "title": "同步状况",
         "denominator": "您可完整读取的 {n} 个账号"
       },
       "recent": {
@@ -970,10 +970,12 @@
         "unknown": "无标签证据",
         "untagged": "无标签",
         "capability": {
-          "not_collected": "未采集标签",
-          "not_applicable": "不适用标签"
-        }
-      }
+          "not_collected": "标签未采集",
+          "not_applicable": "标签不适用"
+        },
+        "empty": "暂无标签缺口"
+      },
+      "no_access": "您没有访问资产资源的权限"
     }
   },
   "form": {

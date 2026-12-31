@@ -411,6 +411,9 @@ func preflightReservedMenu(ctx context.Context, tx *gorm.DB, code, parentCode, p
 	if *row.ParentID != parent.ID {
 		return collision
 	}
+	// Only live children disqualify the row: a soft-deleted child is no
+	// longer part of the menu tree and is left in place, so a built-in row
+	// whose operator child was deleted is still adopted.
 	var children int64
 	if err := tx.WithContext(ctx).Model(&models.Menu{}).Where("parent_id = ?", row.ID).Count(&children).Error; err != nil {
 		return err

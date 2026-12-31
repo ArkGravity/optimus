@@ -131,20 +131,20 @@ const href = (wrapper: VueWrapper, selector: string) => wrapper.get(selector).at
 
 const copy = {
   'en-US': {
-    visible: 'Visible assets', accounts: 'Accounts in your data scope', changes: 'Changes in 24 h', unknown: 'Rows without tag evidence',
+    visible: 'Visible assets', accounts: 'Accounts in your data scope', changes: 'Changes in 24 h', unknown: 'Assets without tag evidence',
     rounds: 'Rounds complete', one: '1 account you read whole', five: '5 accounts you read whole', synced: 'Synced',
     wholeNone: 'No account is in your whole-account scope', outside: 'Outside your data scope', notCollected: 'Not collected for Aliyun yet',
     scopeFailed: 'Could not load your asset data scope.', failed: 'Could not load the overview.', noScope: 'No asset scope has been granted yet',
     recording: 'Recording is disabled', all: 'All changes', tagTitle: 'Tag gaps', notApplicable: 'Tags not applicable', global: 'Global',
-    recent: 'Recent changes', empty: 'No changes in the last 24 hours', syncTitle: 'Sync health', retry: 'Retry', never: 'Never synced in retention',
+    recent: 'Recent changes', empty: 'No changes in the last 24 hours', gapsEmpty: 'No tag gaps to show', providerAll: 'All providers', noAccess: 'You do not have access to asset resources', syncTitle: 'Sync health', retry: 'Retry', never: 'Never synced in retention',
   },
   'zh-CN': {
-    visible: '可见资产', accounts: '数据范围内的账号', changes: '24 小时内的变更', unknown: '无标签证据的行',
+    visible: '可见资产', accounts: '数据范围内的账号', changes: '24 小时内的变更', unknown: '缺少标签证据的资产',
     rounds: '已完成轮次', one: '您可完整读取的 1 个账号', five: '您可完整读取的 5 个账号', synced: '同步于',
-    wholeNone: '没有账号在您的整账号范围内', outside: '不在您的数据范围内', notCollected: '尚未采集 Aliyun',
+    wholeNone: '您的整账号范围内没有账号', outside: '不在您的数据范围内', notCollected: '尚未采集 Aliyun 的此类资源',
     scopeFailed: '无法加载您的资产数据范围。', failed: '无法加载概览。', noScope: '尚未授予资产范围',
-    recording: '变更记录已停用', all: '全部变更', tagTitle: '标签缺口', notApplicable: '不适用标签', global: '全局',
-    recent: '最近变更', empty: '最近 24 小时内没有变更', syncTitle: '同步健康', retry: '重试', never: '保留期内从未同步',
+    recording: '变更记录已停用', all: '全部变更', tagTitle: '标签缺口', notApplicable: '标签不适用', global: '全局',
+    recent: '最近变更', empty: '最近 24 小时内没有变更', gapsEmpty: '暂无标签缺口', providerAll: '全部云服务商', noAccess: '您没有访问资产资源的权限', syncTitle: '同步状况', retry: '重试', never: '保留期内从未同步',
   },
 } as const
 
@@ -159,6 +159,7 @@ describe('Overview page', () => {
       expect(wrapper.find('[data-testid="overview-sync"]').exists()).toBe(false)
       for (const label of [c.visible, c.accounts, c.changes, c.unknown, c.recent, c.tagTitle]) expect(text(wrapper)).toContain(label)
       expect(text(wrapper)).not.toContain(c.rounds)
+      expect(wrapper.get('[data-testid="overview-provider"]').text()).toContain(c.providerAll)
       expect(wrapper.get('[data-testid="kpi-visible"]').text()).toContain('9')
       expect(wrapper.get('[data-testid="kpi-accounts"]').text()).toContain('7')
       expect(wrapper.get('[data-testid="kpi-changes"]').text()).toContain('3')
@@ -228,6 +229,24 @@ describe('Overview page', () => {
       const regions = wrapper.get('[data-testid="overview-regions"]')
       expect(regions.findAll('[data-region]').map(row => row.attributes('data-region'))).toEqual(['us-central1', 'eu-west-1', 'global'])
       expect(regions.get('[data-region="global"]').text()).toContain(c.global)
+    })
+
+    it('tag gaps: an empty list says so', async () => {
+      const { wrapper } = await open({ locale, get: vi.fn().mockResolvedValue(overview({ tag_gaps: [] })) })
+      const gaps = wrapper.get('[data-testid="overview-tag-gaps"]')
+      expect(gaps.get('[data-testid="overview-tag-gaps-empty"]').text()).toBe(c.gapsEmpty)
+      expect(gaps.find('table').exists()).toBe(false)
+    })
+
+    it('losing resource read shows the no-access state, not a spinner', async () => {
+      const { wrapper, auth, get } = await open({ locale, codes: BOTH })
+      expect(tiles(wrapper)).toBe(true)
+      auth.setPermissions([SYNC])
+      await flushPromises()
+      expect(wrapper.get('[data-testid="overview-no-access"]').text()).toContain(c.noAccess)
+      expect(wrapper.find('[data-testid="overview-loading"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="overview-scope-pending"]').exists()).toBe(false)
+      expect(get).toHaveBeenCalledTimes(1)
     })
 
     it('recording off: the notice shows for a resource-only reader', async () => {

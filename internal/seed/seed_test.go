@@ -1098,3 +1098,32 @@ func TestRun_AssetsOverviewCollisionRollsBack(t *testing.T) {
 		})
 	}
 }
+
+// Only live children disqualify the built-in Overview: a row whose child was
+// soft-deleted is still adopted with its ID, and the child stays deleted.
+func TestRun_AssetsOverviewAdoptsBuiltinWithDeletedChild(t *testing.T) {
+	gdb, teardown := db.StartTestPostgres(t, filepath.Join("..", "..", "migrations"))
+	defer teardown()
+	ctx := context.Background()
+	_, err := permissions.Register(ctx, gdb, permissions.All)
+	require.NoError(t, err)
+	opts := seed.Options{AdminUsername: "admin", AdminEmail: "admin@example.com", BcryptCost: 4}
+	_, err = seed.Run(ctx, gdb, opts)
+	require.NoError(t, err)
+	var overview models.Menu
+	require.NoError(t, gdb.Where("code = ?", "assets.overview").First(&overview).Error)
+	child := models.Menu{Code: "operator.overview-child", Name: "custom", ParentID: &overview.ID}
+	require.NoError(t, gdb.Create(&child).Error)
+	require.NoError(t, gdb.Delete(&child).Error)
+
+	_, err = seed.Run(ctx, gdb, opts)
+	require.NoError(t, err)
+	var got models.Menu
+	require.NoError(t, gdb.Where("code = ?", "assets.overview").First(&got).Error)
+	require.Equal(t, overview.ID, got.ID)
+	require.Equal(t, 1, got.SortOrder)
+	var deleted models.Menu
+	require.NoError(t, gdb.Unscoped().First(&deleted, child.ID).Error)
+	require.True(t, deleted.DeletedAt.Valid)
+	require.Equal(t, &overview.ID, deleted.ParentID)
+}

@@ -947,7 +947,7 @@
         "visible_assets": "Visible assets",
         "rounds_complete": "Rounds complete",
         "changes_24h": "Changes in 24 h",
-        "tag_unknown": "Rows without tag evidence"
+        "tag_unknown": "Assets without tag evidence"
       },
       "by_family": "Assets by family and provider",
       "by_region": "Assets by region",
@@ -972,8 +972,10 @@
         "capability": {
           "not_collected": "Tags not collected",
           "not_applicable": "Tags not applicable"
-        }
-      }
+        },
+        "empty": "No tag gaps to show"
+      },
+      "no_access": "You do not have access to asset resources"
     }
   },
   "form": {

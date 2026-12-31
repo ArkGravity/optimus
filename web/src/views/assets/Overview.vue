@@ -7,7 +7,10 @@
       />
     </div>
 
-    <a-alert v-if="scopeFailed" data-testid="overview-scope-error" type="error" show-icon :message="t('assets.scope.load_failed')">
+    <!-- Without resource read nothing is requested; the route guard sends
+         the user away on the next navigation. -->
+    <a-empty v-if="!canRead" data-testid="overview-no-access" :description="t('assets.overview.no_access')" />
+    <a-alert v-else-if="scopeFailed" data-testid="overview-scope-error" type="error" show-icon :message="t('assets.scope.load_failed')">
       <template #action>
         <a-button size="small" data-testid="overview-scope-retry" @click="status.retry()">{{ t('common.retry') }}</a-button>
       </template>
@@ -140,7 +143,8 @@
 
       <!-- 5. Tag gaps -->
       <a-card class="overview-card" data-testid="overview-tag-gaps" :title="t('assets.overview.tag_gaps.title')">
-        <table class="overview-table">
+        <p v-if="view.gaps.length === 0" class="overview-empty" data-testid="overview-tag-gaps-empty">{{ t('assets.overview.tag_gaps.empty') }}</p>
+        <table v-else class="overview-table">
           <thead>
             <tr>
               <th>{{ t('assets.changes.columns.family') }}</th>
