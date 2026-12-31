@@ -38,6 +38,15 @@ ALTER TABLE assets_sync_runs ADD CONSTRAINT ck_assets_sync_run_planned CHECK (
 DROP INDEX idx_assets_sync_runs_open_heads;
 CREATE INDEX idx_assets_sync_runs_open_heads ON assets_sync_runs(id)
   WHERE resource_type = 'planning' AND (planned_units IS NOT NULL OR plan_id IS NOT NULL) AND closed_at IS NULL;
+-- The live branch of the round derivation reads its few heads index-only,
+-- like the stored branch reads idx_assets_sync_runs_rounds. Without the
+-- INCLUDE columns the planner estimates final_planned IS NULL from the
+-- whole table (children included) and scans every head of the rounds
+-- index instead (Phase 2 PR 4 perf fix, docs/architecture/inventory.md).
+DROP INDEX idx_assets_sync_runs_live_heads;
+CREATE INDEX idx_assets_sync_runs_live_heads ON assets_sync_runs(cloud_account_id, id DESC)
+  INCLUDE (status, error_code, round_version, started_at, expires_at, closed_at)
+  WHERE resource_type = 'planning' AND parent_run_id IS NULL AND final_planned IS NULL;
 -- RESTRICT checks and the prune sweep probe heads by plan.
 CREATE INDEX idx_assets_sync_runs_plan ON assets_sync_runs(plan_id) WHERE plan_id IS NOT NULL;
 
@@ -59,7 +68,7 @@ END $$;
 -- +goose StatementEnd
 -- Re-inline every head's plan. Unreferenced plans are no head's effective
 -- plan and are dropped with the table.
-DROP INDEX idx_assets_sync_runs_plan, idx_assets_sync_runs_open_heads;
+DROP INDEX idx_assets_sync_runs_plan, idx_assets_sync_runs_open_heads, idx_assets_sync_runs_live_heads;
 ALTER TABLE assets_sync_runs DROP CONSTRAINT ck_assets_sync_run_planned;
 UPDATE assets_sync_runs r SET planned_units = p.units, plan_id = NULL FROM assets_sync_plans p WHERE r.plan_id = p.id;
 ALTER TABLE assets_sync_runs DROP COLUMN plan_id;
@@ -69,6 +78,8 @@ ALTER TABLE assets_sync_runs
   ADD CONSTRAINT ck_assets_sync_run_planned CHECK (planned_units IS NULL OR (resource_type = 'planning' AND cardinality(planned_units) > 0));
 CREATE INDEX idx_assets_sync_runs_open_heads ON assets_sync_runs(id)
   WHERE resource_type = 'planning' AND planned_units IS NOT NULL AND closed_at IS NULL;
+CREATE INDEX idx_assets_sync_runs_live_heads ON assets_sync_runs(cloud_account_id, id DESC)
+  WHERE resource_type = 'planning' AND parent_run_id IS NULL AND final_planned IS NULL;
 ALTER TABLE assets_changes DROP CONSTRAINT ck_assets_changes_family;
 ALTER TABLE assets_changes ADD CONSTRAINT ck_assets_changes_family CHECK (family IN
   ('instance','vpc','subnet','firewall','database'));

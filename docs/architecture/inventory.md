@@ -96,6 +96,10 @@ Sync Runs). Optimus never creates, changes or deletes cloud resources.
     never reused, never logged with its units).
     `idx_assets_sync_runs_plan ON assets_sync_runs(plan_id) WHERE plan_id
     IS NOT NULL` backs the `RESTRICT` checks and the prune sweep.
+    00030 also re-creates `idx_assets_sync_runs_live_heads` covering the
+    state columns (`INCLUDE (status, error_code, round_version,
+    started_at, expires_at, closed_at)`) so the live branch of the round
+    derivation is index-only ([measurements](#clean-rounds-reads-pr-4)).
   - *Effective plan.* `ck_assets_sync_run_planned` allows plan storage only
     on `planning` rows and makes `plan_id` and `planned_units` mutually
     exclusive (an inline plan stays non-empty). A head's effective plan is
@@ -1477,7 +1481,8 @@ acc))` instead of a join (the state predicate's tiny estimate planned a
 nested loop rescanning 700 k rows), the live branch reads the new partial
 `idx_assets_sync_runs_live_heads ON (cloud_account_id, id DESC) WHERE
 resource_type = 'planning' AND parent_run_id IS NULL AND final_planned IS
-NULL` (heads without stored counts; 12 ms of filtering otherwise), and the
+NULL` (heads without stored counts; 12 ms of filtering otherwise; made
+covering in 00030, see [Clean rounds reads](#clean-rounds-reads-pr-4)), and the
 page's ids and total come from one statement (window count). The fixture
 stores the counts a closure would and checks them against the children; a
 dbtest asserts stored-path = live-path reads for every head shape and state
@@ -2080,6 +2085,13 @@ with no inline plan left.
 | 25 units (sets the window) | 4,411,205 (172,800 / 4,238,405) | 1,348.93 ms | 13,465.62 ms | ≈ 12.1 s |
 | 20 units (1B reference) | 3,563,535 (172,800 / 3,390,735) | 1,100.78 ms | 12,549.44 ms | ≈ 11.4 s |
 
+Re-measured once after 00030 also re-created the covering live-heads index
+(the [clean rounds-read fix](#clean-rounds-reads-pr-4); raw results
+`tmp/perf/pr4-opt-m30/`): 25 units 1,248.73 ms CHECK swaps alone and
+13,631.54 ms whole (≈ 12.4 s difference), 20 units 1,136.02 ms and
+11,288.58 ms (≈ 10.2 s). The extra index build is within one sample's
+variation, and the published window below is unchanged.
+
 The difference is only an estimate of the backfill's share: it also
 contains the schema, index and foreign-key work, and the whole run follows
 the CHECK-only run on a warmer cache. Rewriting the 169,539 heads and
@@ -2190,7 +2202,7 @@ every timed sample runs on the fixture's discard-logger repository, and
 the test asserts that positive warm-ups capture data SQL, denials send no
 asset SQL and the capture buffer stays empty through timing. Positive
 reads are gated at 100 ms p95 only without `-race`. The run was repeated
-once because the first exceeded the gate.
+once because the first exceeded the gate. Before the fix below (f2f4bea):
 
 | Slowest positive read, p95 (p50) | Run 1 | Run 2 |
 | --- | --- | --- |
@@ -2205,9 +2217,48 @@ the whole-account reader stays under 16 ms p95 and denials under 1 ms.
 **The plan-ID `state=partial` read exceeded 100 ms p95 in two consecutive
 clean runs** (different scopes, p50 unchanged within 9 ms of the inline
 arm). Under the rounds-read rule (two consecutive failures are a real
-breach) this is a gate breach of the decided layout, pending a decision;
-no budget is changed. Raw results: `tmp/perf/pr4-clean/` and
+breach) this was a gate breach of the decided layout; no budget was
+changed. Raw results: `tmp/perf/pr4-clean/` and
 `tmp/perf/pr4-clean-run2/`.
+
+*Cause.* `EXPLAIN (ANALYZE, BUFFERS)` of the page-ids statement on the
+plan-ID fixture (JIT off, as the read runs) shows the same plan on all
+three arms. The effective-plan lookup is not the cost: it runs only for
+the 5 heads without stored counts (5 primary-key probes of
+`assets_sync_plans`), never for the 79,031 stored heads, whose state reads
+the stored counts. The statement took 71 ms (p50 of 20, `psql`): 51 ms
+for the stored branch (an index-only scan of every head in
+`idx_assets_sync_runs_rounds` with the state filter), 16 ms for the live
+branch and about 10 ms for the window count and top-N sort. The live
+branch scanned the whole rounds index too (172,800 entries, 172,795
+filtered out) to find its 5 heads. The planner estimates `final_planned
+IS NULL` from the whole table, where children make it 96 % null, so it
+expected about 2,400 live heads. On that estimate the heap fetches the
+non-covering `idx_assets_sync_runs_live_heads` needs cost more than an
+index-only scan of the rounds index. The plan-ID arm differs from the
+inline arm only in noise on a read whose p50 was 74–83 ms.
+
+*Fix (00030, unreleased).* `idx_assets_sync_runs_live_heads` is
+re-created with the same keys and predicate plus `INCLUDE (status,
+error_code, round_version, started_at, expires_at, closed_at)`, the
+columns the derived state reads (the rounds index's list without the
+stored counts, which are null on these heads). The live branch is then an
+index-only scan of 5 entries (16 → 2.7 ms) and the statement drops to
+about 60 ms. No SQL, fragment, derivation, scope or budget changed; 00030
+Down restores the 00027 definition. Inline and 20-unit arms gain the same.
+A materialised id list in place of the window count saved nothing
+measurable and was not adopted.
+
+| Slowest positive read after the fix, p95 (p50) | Run 1 | Run 2 |
+| --- | --- | --- |
+| 20 units, `state=partial`, `System()` / all accounts | 68.20 (58.56) / 60.32 (57.51) ms | 86.21 (61.84) / 61.20 (58.29) ms |
+| 25 units inline, `state=partial`, `System()` / all accounts | 65.02 (60.92) / 65.72 (60.33) ms | 70.00 (61.72) / 65.00 (59.83) ms |
+| 25 units plan-ID, `state=partial`, `System()` / all accounts | 72.27 (61.82) / 75.37 (61.56) ms | 71.31 (63.78) / 65.36 (60.95) ms |
+
+Both runs pass every gate. The other positive reads stay under 46 ms p95
+(the highest is one inline `GET /sync-rounds` tail, 45.46 ms at a 29.98 ms
+p50); the whole-account `state=partial` read under 13 ms p95; denials
+under 3 ms. Raw results: `tmp/perf/pr4-opt/` and `tmp/perf/pr4-opt-run2/`.
 
 The seeded fixtures are shared by every perf test of one process.
 `TestPerfReapAndPrune` restores the rows it prunes, but leaves the 500
@@ -2248,8 +2299,9 @@ must seed its own fixture.
   through the effective-plan fragment. Migration 00027 carries three measured indexes:
   the rounds index covers every column a stored head's round state reads
   (index-only count and state filter), a live-heads partial index serves
-  heads without stored counts, and an open-heads partial index serves the
-  reaper's closing pass.
+  heads without stored counts (covering the same state columns since
+  00030, so that branch is index-only too), and an open-heads partial
+  index serves the reaper's closing pass.
 - **Admission keeps the shared head lock with one stale re-run**
   (Clarification 2026-12-31, pending operator sign-off; PR 4 ruling 3). The
   spec says unit membership is checked after the head's `FOR UPDATE` lock;
@@ -2295,7 +2347,8 @@ must seed its own fixture.
   transaction sets the maintenance window, the CHECK swaps are timed alone
   in an earlier rolled-back transaction, and their difference is labelled
   an estimate. 10 s is a reporting threshold, not a gate; the measured
-  13.5 s is published as a drained window of at least 20 s.
+  13.5 s (13.6 s after the live-heads index change) is published as a
+  drained window of at least 20 s.
 - **Final round counts are stored at closure** (`final_*`, six nullable
   columns, all or none, only on closed planning heads): the state filter
   over 90 days otherwise derives 3.4 M children per request. Reads keep one

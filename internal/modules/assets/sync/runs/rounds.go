@@ -475,9 +475,9 @@ func (r *Repo) Rounds(ctx context.Context, g scope.Grants, f RoundsFilter) (*Rou
 // pages it. One statement returns the page's ids with the filtered total
 // (a window count over every match), reading only the columns the state
 // needs: an index-only scan of the rounds index for heads with stored
-// counts, the live-heads index for the rest. The page's heads are then
-// derived again, by id, with every column. All statements run in the
-// caller's snapshot at one as_of.
+// counts, an index-only scan of the live-heads index (covering since 00030)
+// for the rest. The page's heads are then derived again, by id, with every
+// column. All statements run in the caller's snapshot at one as_of.
 func (r *Repo) stateRounds(tx *gorm.DB, asOf time.Time, page roundsSource, f RoundsFilter, total *int64, rows *[]roundHeadRow) error {
 	src := page
 	src.stateScan = !src.latest

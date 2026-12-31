@@ -298,7 +298,7 @@ func schemaDefinition(t *testing.T, db *sql.DB, name string) string {
 
 // planSchemaNames are the definitions 00030 replaces or must leave intact.
 var planSchemaNames = []string{"ck_assets_sync_run_planned", "idx_assets_sync_runs_open_heads",
-	"ck_assets_sync_run_resource_type", "ck_assets_changes_family"}
+	"idx_assets_sync_runs_live_heads", "ck_assets_sync_run_resource_type", "ck_assets_changes_family"}
 
 func planSchemaDefinitions(t *testing.T, db *sql.DB) map[string]string {
 	t.Helper()
@@ -390,6 +390,20 @@ func TestMigration00030PlanBackfill(t *testing.T) {
 	_, keys, _, pred := indexShape(t, db, "idx_assets_sync_runs_plan")
 	require.Equal(t, []string{"plan_id"}, keys)
 	require.Equal(t, "(plan_id IS NOT NULL)", pred)
+	// The live-heads index keeps its 00027 keys and predicate and covers
+	// the columns the derived state reads (indkey lists the INCLUDE columns
+	// after the keys; indoption covers keys only).
+	unique, keys, desc, livePred := indexShape(t, db, "idx_assets_sync_runs_live_heads")
+	require.False(t, unique)
+	require.Equal(t, []string{"cloud_account_id", "id", "status", "error_code", "round_version", "started_at", "expires_at", "closed_at"}, keys)
+	require.Equal(t, []bool{false, true}, desc)
+	tx, err = db.Begin()
+	require.NoError(t, err)
+	_, err = tx.Exec(`CREATE INDEX spec_live_heads_ref ON assets_sync_runs(id) WHERE resource_type = 'planning' AND parent_run_id IS NULL AND final_planned IS NULL`)
+	require.NoError(t, err)
+	_, _, _, wantPred := indexShape(t, tx, "spec_live_heads_ref")
+	require.NoError(t, tx.Rollback())
+	require.Equal(t, wantPred, livePred)
 }
 
 func TestMigration00030Atomic(t *testing.T) {

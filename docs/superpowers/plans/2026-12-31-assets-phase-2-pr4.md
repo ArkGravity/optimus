@@ -241,6 +241,11 @@ The last two checks apply from Task 2 onward.
   non-empty.
 - **`idx_assets_sync_runs_open_heads`:** re-created with
   `(planned_units IS NOT NULL OR plan_id IS NOT NULL)`, in that order.
+- **`idx_assets_sync_runs_live_heads`** (perf fix after f2f4bea):
+  re-created with its 00027 keys and predicate plus `INCLUDE (status,
+  error_code, round_version, started_at, expires_at, closed_at)`, so the
+  live branch of the round derivation is index-only; Down restores the
+  00027 definition verbatim.
 - **Effective plan** of head alias `h`:
   `COALESCE((SELECT p.units FROM assets_sync_plans p WHERE p.id = h.plan_id), h.planned_units)`.
   This is the spec's `COALESCE(p.units, h.planned_units)` written as a
