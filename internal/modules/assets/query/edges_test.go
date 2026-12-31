@@ -144,6 +144,13 @@ func TestDrillDownGroup(t *testing.T) {
 		}
 	}
 	ids = append(ids, "R3")
+	// The literal matrix stands alone as the oracle: its groups are always
+	// under test, even if the registry lost one.
+	for _, row := range drillDownMatrix {
+		if !slices.Contains(ids, row.group) {
+			ids = append(ids, row.group)
+		}
+	}
 	// Exhaustive: every combination is accepted exactly when it is a matrix tuple.
 	for _, target := range families {
 		for _, id := range ids {

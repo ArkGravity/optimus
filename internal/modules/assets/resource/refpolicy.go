@@ -17,7 +17,8 @@ const gcpProjectPrefix = "projects/"
 
 // PublicRef returns the viewer-safe form: RefGCPPath strips a leading
 // "projects/<id>/" unless readsDetail; RefNative is returned unchanged.
-// A value without a well-formed prefix is returned unchanged.
+// A value without the "projects/" prefix is returned unchanged; one with the
+// prefix that is not "projects/<id>/<non-empty tail>" fails closed to "".
 func PublicRef(kind RefKind, raw string, readsDetail bool) string {
 	if kind != RefGCPPath || readsDetail {
 		return raw
@@ -27,8 +28,8 @@ func PublicRef(kind RefKind, raw string, readsDetail bool) string {
 		return raw
 	}
 	project, tail, ok := strings.Cut(rest, "/")
-	if !ok || project == "" {
-		return raw
+	if !ok || project == "" || tail == "" {
+		return ""
 	}
 	return tail
 }

@@ -15,8 +15,12 @@ func TestPublicRef(t *testing.T) {
 		{RefNative, "vpc-1", true, "vpc-1"},
 		{RefGCPPath, "global/networks/n", false, "global/networks/n"},
 		{RefGCPPath, "", false, ""},
-		{RefGCPPath, "projects//global/networks/n", false, "projects//global/networks/n"},
-		{RefGCPPath, "projects/p-1", false, "projects/p-1"},
+		// Malformed project paths fail closed without account-detail access.
+		{RefGCPPath, "projects//global/networks/n", false, ""},
+		{RefGCPPath, "projects/p-1", false, ""},
+		{RefGCPPath, "projects/p-1/", false, ""},
+		{RefGCPPath, "projects/", false, ""},
+		{RefGCPPath, "projects/p-1", true, "projects/p-1"},
 		{RefNative, "projects/p-1/global/networks/n", false, "projects/p-1/global/networks/n"},
 	} {
 		if got := PublicRef(c.kind, c.raw, c.readsDetail); got != c.want {
