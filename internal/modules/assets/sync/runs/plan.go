@@ -2,9 +2,15 @@ package runs
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"errors"
 	"slices"
 	"strconv"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/gorm"
+
+	"github.com/ArkGravity/optimus/internal/models"
 )
 
 // Round plans are stored once per distinct element list in assets_sync_plans
@@ -81,17 +87,110 @@ func hasPlanSQL(a string) string {
 const planColumnsSQL = "plan_id, planned_units"
 
 // stalePlanSQL renders "COALESCE(a.plan_id IS NOT NULL AND a.<planCol> IS NULL, FALSE)":
-// the head references a plan row its statement's snapshot cannot see (the
-// row was inserted by the transaction that attached it, committed while
-// the statement waited on the head lock).
+// the head references a plan row the statement's snapshot cannot see. The
+// plan row was committed after the snapshot was taken (by the attaching
+// transaction, or by another planner whose row it reused), while the
+// statement waited on the head lock.
 func stalePlanSQL(a, planCol string) string {
 	return "COALESCE(" + a + ".plan_id IS NOT NULL AND " + a + "." + planCol + " IS NULL, FALSE)"
 }
-
-// inlinePlanSetSQL is the temporary inline plan SET of the writer; Task 5 removes it.
-const inlinePlanSetSQL = "planned_units = ?::text[]"
 
 // insertUnitAttempt is a test seam, nil in production: called after each
 // InsertUnit attempt that inserted no row, with the observed stale flag;
 // its result replaces the flag (tests force repeated stale results).
 var insertUnitAttempt func(attempt int, stale bool) bool
+
+// ErrPlanHashMismatch: the plan row found under the canonical plan's hash
+// stores other units (ruling 8). The row is never reused; the planning
+// boundary stores it as 10002 and no unit text is ever part of the error.
+var ErrPlanHashMismatch = errors.New("stored round plan differs from its hash")
+
+// ErrPlanUnavailable: every get-or-create attempt lost its plan row, to a
+// concurrent prune between the conflict and the lock or to a foreign-key
+// failure at attachment.
+var ErrPlanUnavailable = errors.New("round plan could not be created or locked")
+
+// planAttempts bounds get-or-create attempts in total, shared by
+// missing-row lookups and foreign-key failures.
+const planAttempts = 3
+
+// planStage is a test seam, nil in production, called with
+// "after_conflict" (ON CONFLICT returned no row), "after_lock" (FOR KEY
+// SHARE row read) and "before_attach" (just before the head UPDATE). db
+// is the planner's own transaction.
+var planStage func(stage string, db *gorm.DB)
+
+// The plan row is created, or found by hash and locked FOR KEY SHARE, in
+// the planner's transaction. ON CONFLICT DO NOTHING takes no lock on the
+// existing row, so a prune may still delete it before the lookup. FOR KEY
+// SHARE blocks deletion (and any key change) until the planner commits,
+// without conflicting with other planners' key-share locks. GORM expands a
+// []byte placeholder that directly follows "(", so the hash is bound in a
+// SELECT list, never in VALUES (…).
+const (
+	insertPlanSQL = `INSERT INTO assets_sync_plans (plan_hash, units) SELECT ?::bytea, ?::text[]
+ON CONFLICT (plan_hash) DO NOTHING RETURNING id`
+	lockPlanSQL = `SELECT id, units FROM assets_sync_plans WHERE plan_hash = ? FOR KEY SHARE`
+)
+
+// getOrCreatePlanTx returns the plan ID for canonical, created or reused
+// and locked FOR KEY SHARE in db's transaction. ok=false means the
+// conflicting row vanished (prune) and the attempt is spent. A reused row
+// whose units differ from canonical is ErrPlanHashMismatch. A row created
+// here is the transaction's own and invisible to every other session until
+// commit, so it needs no lock.
+func getOrCreatePlanTx(db *gorm.DB, canonical []string, hash []byte) (id uint64, ok bool, err error) {
+	err = db.Raw(insertPlanSQL, hash, models.StringArray(canonical)).Row().Scan(&id)
+	if err == nil {
+		return id, true, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, false, err
+	}
+	if planStage != nil {
+		planStage("after_conflict", db)
+	}
+	var units models.StringArray
+	err = db.Raw(lockPlanSQL, hash).Row().Scan(&id, &units)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if planStage != nil {
+		planStage("after_lock", db)
+	}
+	if !slices.Equal([]string(units), canonical) {
+		return 0, false, ErrPlanHashMismatch
+	}
+	return id, true, nil
+}
+
+// attachPlanTx is the guarded head update: status success, finished_at,
+// plan_id; rows affected 1 or ErrRunInterrupted. The guard is the head
+// still running and not expired at its own clock_timestamp().
+func (r *Repo) attachPlanTx(db *gorm.DB, headID, planID uint64) error {
+	if planStage != nil {
+		planStage("before_attach", db)
+	}
+	expired, args := r.expiredSQL("r", "clock_timestamp()")
+	result := db.Exec(`UPDATE assets_sync_runs r
+SET status = 'success', finished_at = clock_timestamp(), plan_id = ?
+WHERE r.id = ? AND r.status = 'running' AND NOT (`+expired+`)`,
+		append([]any{planID, headID}, args...)...)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrRunInterrupted
+	}
+	return nil
+}
+
+// isForeignKeyViolation reports a 23503: the plan row an attempt created
+// or locked was deleted before the head referenced it.
+func isForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503"
+}

@@ -87,7 +87,10 @@ func TestCloseRoundCompletedKeepsPlanningSuccess(t *testing.T) {
 	require.NotNil(t, row.ClosedAt)
 	require.Equal(t, CloseCompleted, *row.CloseReason)
 	require.True(t, before.FinishedAt.Equal(*row.FinishedAt), "closure never touches the planning finish")
-	require.Equal(t, *before.PlannedUnits, *row.PlannedUnits)
+	require.NotNil(t, row.PlanID)
+	require.Equal(t, *before.PlanID, *row.PlanID, "closure keeps the plan ID")
+	require.Nil(t, row.PlannedUnits)
+	require.Equal(t, []string{"database/region/us-east-1/us-east-1", elemUSEast}, effectivePlan(t, f.gdb, head.ID))
 	text := f.rowText(head.ID)
 
 	outcome, err = f.repo.CloseRound(ctx, head.ID, StopIdentity)

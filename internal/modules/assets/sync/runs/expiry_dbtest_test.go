@@ -302,6 +302,7 @@ func TestFinishPlanningSuccessExpired(t *testing.T) {
 	row := f.row(head.ID)
 	require.Equal(t, "running", row.Status)
 	require.Nil(t, row.PlannedUnits)
+	require.Nil(t, row.PlanID)
 	outcome, err := f.repo.FinishPlanningFailed(context.Background(), head.ID, FinishRequest{Status: "failed", Error: "asset collection failed", ErrorCode: 43208})
 	require.NoError(t, err)
 	require.Equal(t, OutcomeInterrupted, outcome)
@@ -316,7 +317,9 @@ func TestFinishPlanningSuccessExpired(t *testing.T) {
 	})
 	require.ErrorIs(t, err, ErrRunNotRunning)
 	stored := f.row(done.ID)
-	require.Equal(t, models.StringArray{elemUSEast}, *stored.PlannedUnits)
+	require.NotNil(t, stored.PlanID)
+	require.Nil(t, stored.PlannedUnits)
+	require.Equal(t, []string{elemUSEast}, effectivePlan(t, f.gdb, done.ID))
 }
 
 func TestPausedWorkerBeforeAndAfterGuardedUpdate(t *testing.T) {
@@ -348,7 +351,9 @@ func TestPausedWorkerBeforeAndAfterGuardedUpdate(t *testing.T) {
 		require.Empty(t, skipped)
 		row := f.row(head.ID)
 		require.Equal(t, "success", row.Status, "the committed success stays terminal")
-		require.Equal(t, models.StringArray{elemUSEast}, *row.PlannedUnits)
+		require.NotNil(t, row.PlanID)
+		require.Nil(t, row.PlannedUnits)
+		require.Equal(t, []string{elemUSEast}, effectivePlan(t, f.gdb, head.ID))
 	})
 }
 

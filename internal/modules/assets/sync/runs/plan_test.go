@@ -53,7 +53,10 @@ func TestPlanHash(t *testing.T) {
 // plan columns and the plan table appear in Go string literals only in
 // sync/runs/plan.go, plus the plan model's TableName. Field tags are not
 // SQL and are skipped. No literal anywhere updates a plan row. SQL built
-// at run time from other strings is beyond what this scan can see.
+// at run time from other strings is beyond what this scan can see, and so
+// are GORM struct writes: Save, Create or Updates of a model whose field
+// tags name plan_id or planned_units (models.AssetsSyncRun.PlanID, the
+// AssetsSyncPlan model) write plan columns without any SQL literal.
 func TestPlanColumnsOnlyThroughFragment(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..")
 	planFile := filepath.Join(root, "modules", "assets", "sync", "runs", "plan.go")

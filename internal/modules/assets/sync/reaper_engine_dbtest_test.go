@@ -109,6 +109,7 @@ func TestCrashAfterPin(t *testing.T) {
 	require.NotNil(t, head.ClosedAt)
 	require.Equal(t, runs.CloseExpired, *head.CloseReason)
 	require.Nil(t, head.PlannedUnits)
+	require.Nil(t, head.PlanID)
 	require.Equal(t, before, externalAccountID(t, gdb, row.ID))
 	require.Zero(t, countRows(t, gdb, "assets_sync_units"), "fence untouched")
 }

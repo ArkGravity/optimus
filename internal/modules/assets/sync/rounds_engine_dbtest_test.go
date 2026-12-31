@@ -119,8 +119,15 @@ func TestRoundsEngineStopEvents(t *testing.T) {
 		}, runs.CloseStoppedDeadline, []string{"instance"}},
 		{"refused admission", false, func(e *env, _ context.Context, unit Unit) error {
 			if unit.ResourceType == "instance" {
-				// Revoke the next unit's plan element: its admission is refused.
-				require.NoError(t, e.gdb.Exec(`UPDATE assets_sync_runs SET planned_units = array_remove(planned_units, 'database/region/us-east-1/us-east-1') WHERE resource_type = 'planning'`).Error)
+				// Revoke the next unit's plan element: the head is repointed to a
+				// distinct plan without it, so its admission is refused.
+				remaining := []string{"instance/region/us-east-1/us-east-1", "security_group/region/us-east-1/us-east-1"}
+				var plan uint64
+				require.NoError(t, e.gdb.Raw(`INSERT INTO assets_sync_plans (plan_hash, units) SELECT ?::bytea, ?::text[] RETURNING id`,
+					runs.PlanHash(remaining), models.StringArray(remaining)).Row().Scan(&plan))
+				res := e.gdb.Exec(`UPDATE assets_sync_runs SET plan_id = ? WHERE resource_type = 'planning' AND plan_id IS NOT NULL`, plan)
+				require.NoError(t, res.Error)
+				require.EqualValues(t, 1, res.RowsAffected)
 			}
 			return nil
 		}, runs.CloseStoppedError, []string{"instance"}},

@@ -215,8 +215,10 @@ type admitRow struct {
 // Ruling 3 (a spec clarification awaiting operator sign-off: the spec says
 // the head's FOR UPDATE; what it requires is that membership is evaluated
 // against the head as it stands after the lock wait). Under READ COMMITTED
-// a statement that waited on the lock sees the head's new plan_id but not a
-// plan row inserted by the attaching transaction, so the plan reads NULL
+// a statement that waited on the lock sees the head's new plan_id, which
+// may name a plan row the statement's snapshot cannot see (committed after
+// the snapshot by the attaching transaction, or by another planner whose
+// row it reused), so the plan reads NULL
 // and nothing is admitted; the statement then reports stale_plan. A stale
 // attempt re-runs the whole locking statement once: the fresh snapshot sees
 // the immutable plan row and rechecks every guard, so a closure or expiry
@@ -346,14 +348,43 @@ func (r *Repo) FinishPlanningFailed(ctx context.Context, headID uint64, req Fini
 	return outcome, err
 }
 
-// FinishPlanningSuccessTx records planning success and the sorted plan inside
-// the caller's transaction (the identity pin's). An expired head returns
-// ErrRunInterrupted and a missing or terminal one ErrRunNotRunning; neither
-// writes anything, and the caller's failure path records the outcome.
+// planSavepoint is the planner's savepoint, taken once before the first
+// plan attempt; ROLLBACK TO keeps it, so later attempts reuse it.
+const planSavepoint = "round_plan"
+
+// FinishPlanningSuccessTx records planning success inside the caller's
+// transaction (the identity pin's): the head references the deduplicated
+// plan row of the canonical plan, which is created or reused by
+// get-or-create (getOrCreatePlanTx). A reused row is locked FOR KEY SHARE
+// and its units are compared with the canonical plan (ErrPlanHashMismatch
+// on a difference); the lock is held through the attachment
+// (attachPlanTx) and until the caller commits, so a prune cannot delete the
+// row in between.
+//
+// Lock order: account (the pin), running head (FOR UPDATE here), plan row.
+// Prune locks only closed heads and orphan plans, so planning never waits
+// on prune's head locks.
+//
+// Attempts (at most planAttempts in total) run under one savepoint, taken
+// before the first with a checked Exec on the caller's transaction (the
+// pinned driver's SavePoint/RollbackTo discard errors). A conflicting row
+// gone before its lock (a prune) spends an attempt. A 23503 from either
+// step (the row deleted before the head referenced it) rolls back to the
+// savepoint with a checked ROLLBACK TO and spends an attempt; a failed
+// ROLLBACK TO is returned at once. Any other error returns at once, so no
+// further SQL is sent in an aborted transaction. Exhaustion is
+// ErrPlanUnavailable.
+//
+// An expired head returns ErrRunInterrupted and a missing or terminal one
+// ErrRunNotRunning; neither attaches anything, and the caller's rollback
+// undoes the pin and any created plan, while its failure path records the
+// outcome.
 func (r *Repo) FinishPlanningSuccessTx(ctx context.Context, tx *gorm.DB, headID uint64, planned []string) error {
-	if len(planned) == 0 {
-		return errors.New("planning success needs a non-empty plan")
+	canonical, err := CanonicalPlan(planned)
+	if err != nil {
+		return err
 	}
+	hash := PlanHash(canonical)
 	db := tx.WithContext(ctx)
 	locked, ok, err := lockRunTx(db, headID)
 	if err != nil {
@@ -362,21 +393,31 @@ func (r *Repo) FinishPlanningSuccessTx(ctx context.Context, tx *gorm.DB, headID 
 	if !ok || locked.ResourceType != "planning" || locked.Status != "running" {
 		return ErrRunNotRunning
 	}
-	expired, args := r.expiredSQL("r", "clock_timestamp()")
-	result := db.Exec(`UPDATE assets_sync_runs r
-SET status = 'success', finished_at = clock_timestamp(), `+inlinePlanSetSQL+`
-WHERE r.id = ? AND r.status = 'running' AND NOT (`+expired+`)`,
-		append([]any{models.StringArray(planned), headID}, args...)...)
-	if result.Error != nil {
-		return result.Error
+	if err := db.Exec("SAVEPOINT " + planSavepoint).Error; err != nil {
+		return err
 	}
-	if result.RowsAffected != 1 {
-		return ErrRunInterrupted
+	for attempt := 1; attempt <= planAttempts; attempt++ {
+		planID, found, err := getOrCreatePlanTx(db, canonical, hash)
+		if err == nil && !found {
+			continue
+		}
+		if err == nil {
+			err = r.attachPlanTx(db, headID, planID)
+		}
+		if err == nil {
+			if afterGuardedUpdate != nil {
+				afterGuardedUpdate(headID)
+			}
+			return nil
+		}
+		if !isForeignKeyViolation(err) {
+			return err
+		}
+		if err := db.Exec("ROLLBACK TO SAVEPOINT " + planSavepoint).Error; err != nil {
+			return err
+		}
 	}
-	if afterGuardedUpdate != nil {
-		afterGuardedUpdate(headID)
-	}
-	return nil
+	return ErrPlanUnavailable
 }
 
 type FinishRequest struct {
