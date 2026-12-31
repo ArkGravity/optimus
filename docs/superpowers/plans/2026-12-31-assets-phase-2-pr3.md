@@ -105,6 +105,11 @@ task commits it again.
    - `status: "not_collected"` and `capability: "not_collected"`;
    - `total: null` and no SQL;
    - the wording `assets.related.targets_service_accounts`.
+
+   One post-resolution check, `query.groupEligible`, decides this for both
+   the card and the list. A syntactically valid direct drill-down
+   `relation=R3.rev` on such a firewall returns an empty page with no
+   target SQL. `40002` stays reserved for static validation.
 8. **Status precedence** (D4 and §Evidence completeness), first match wins:
    1. `out_of_scope` (target policy family predicate `FALSE`);
    2. capability `not_applicable`, then capability `not_collected`;
@@ -115,6 +120,13 @@ task commits it again.
 
    Cases 1–3 run no group statement and return `total: null`,
    `unknown_candidates: null` and `items: []`.
+   - Case 3 means SQL `NULL` only. An observed `''`, or a non-nil empty
+     array, is `empty` with `total: 0`.
+   - `partial` outranks zero known matches (`total: 0`,
+     `unknown_candidates > 0` is `partial`).
+   - Static capability never changes with per-row evidence. Case 1 applies
+     before any evidence is read, including NULL columns and
+     service-account rules.
 9. **Groups are fixed per source family.** `not_applicable` groups are
    still returned, in their fixed position. The only per-provider shape is
    the GCP instance: `R3.declared` and `R3.service_accounts` replace `R3`.
@@ -128,15 +140,25 @@ task commits it again.
     - the item row for reverse and inferred groups.
 
     Placeholders omit it.
-12. **The VPC list is never a drill-down target in PR 3**, because no group
-    targets `vpc`. It gains no `related_to`/`relation` parameters.
+12. **The VPC list is never a drill-down target in PR 3.** Several forward
+    groups (`R1`, `R5`, `R8`, `R9`) target `vpc`, but forward source-owned
+    groups are never drillable, and no reverse or inferred group targets
+    `vpc`. The VPC list therefore gains no `related_to`/`relation`
+    parameters.
 13. **Related on a VPC returns `40401`.** Like the PR 1 timeline, a hidden
     and an absent VPC return identical `40401` envelopes on
     `/vpcs/:asset_key/related`. The VPC detail keeps `43009`.
-14. **Publish overhead: "without the columns".** The perf run uses the same
-    build, publishing the same dataset with the PR 3 reference fields set to
-    `nil` (so they are written as `NULL`) and with the 00029 indexes of that
-    table dropped. Production code needs no seam.
+14. **Publish overhead: "without the columns"** (coordinator ruling after
+    the Codex review). The acceptance comparison uses a **pinned PR 2
+    control**:
+    - a test-only publisher in `tests/perf` that keeps the exact head-28
+      insert columns and conflict-update columns, through PR 2-shaped row
+      structs over a database migrated to **head 28**;
+    - compared with the production publisher on head 29;
+    - the generated SQL of both arms is verified.
+
+    A NULL-refs run with the 00029 indexes dropped is reported only as a
+    secondary diagnostic. It never decides the gate.
 15. **Duplicates.** Only AWS instance `GroupId` duplicates are `43210` (per
     the spec table). Every other list collector de-duplicates while
     canonicalizing.
@@ -155,14 +177,22 @@ The scope gate applies to every task and includes untracked files.
   `menu-contract.json` change.
 - `codes.go`, `make dump-perms` and `make perm-check` are unchanged.
 - No published migration changes.
-- Both commands below must succeed. The second must print nothing:
+- The block below must exit 0. Git failures propagate (`set -e`), and the
+  allowed migration paths are compared literally:
 
 ```bash
+set -euo pipefail
 P='internal/infra/permissions docs/permissions.md internal/seed web/src/test/fixtures/menu-contract.json'
-git diff --exit-code 8e0957d -- $P && test -z "$(git status --porcelain -- $P)"
-{ git diff --name-only 8e0957d -- migrations; git ls-files --others --exclude-standard -- migrations; } \
-  | grep -v -x -e migrations/00029_add_asset_relation_refs.sql -e migrations/embed_test.go
+git diff --exit-code 8e0957d -- $P
+test -z "$(git status --porcelain -- $P)"
+changed="$(git diff --name-only 8e0957d -- migrations; git ls-files --others --exclude-standard -- migrations)"
+extra="$(printf '%s\n' "$changed" | awk 'NF && $0 != "migrations/00029_add_asset_relation_refs.sql" && $0 != "migrations/embed_test.go"')"
+test -z "$extra"
+test "$(ls migrations/*.sql | wc -l | tr -d ' ')" = 29
+test "$(ls migrations/*.sql | tail -1)" = migrations/00029_add_asset_relation_refs.sql
 ```
+
+  The last two checks apply from Task 1 onward.
 
 ### Schema and release arithmetic
 
@@ -218,7 +248,7 @@ A reverse group shares the capability of its forward edge. There are no
 | Source | Group ID → name, target, class | Evidence for `unknown_candidates` (live, target-scoped, same account; same region where noted) |
 |---|---|---|
 | instance (aws, aliyun) | `R1` → `vpc`, vpc, source_owned · `R2` → `subnet`, subnet, source_owned · `R3` → `firewall`, firewall, source_owned | — |
-| instance (gcp) | `R1`, `R2` as above · `R3.declared` → `firewall`, firewall, inferred · `R3.service_accounts` → `firewall_service_accounts`, firewall, inferred | — |
+| instance (gcp) | `R1`, `R2` as above · `R3.declared` → `firewall_declared_targets`, firewall, inferred · `R3.service_accounts` → `firewall_service_accounts`, firewall, inferred | — |
 | vpc | `R9.rev` → `subnets` · `R1.rev` → `instances` · `R5.rev` → `databases` · `R8.rev` → `firewalls` (all reverse) | `R5.rev`: databases with `network_ref IS NULL` (aws and aliyun also match region) |
 | subnet | `R9` → `vpc`, source_owned · `R2.rev` → `instances` · `R6.rev` → `databases` (reverse) | `R6.rev`: databases with `subnet_refs IS NULL`, same region |
 | firewall | `R8` → `vpc`, source_owned · `R3.rev` → `instances` · `R7.rev` → `databases` (reverse) | `R3.rev` (aws, aliyun): instances with `firewall_refs IS NULL`, same region · `R7.rev` (aws): databases with `firewall_refs IS NULL`, same region |
@@ -256,9 +286,16 @@ These are the spec's §Edge definitions, verbatim in meaning:
       service accounts, or `target_network_tags ∩ native_details.network_tags ≠ ∅`;
     - **`R3.service_accounts`:** the rule declares target service accounts.
 
-    A firewall's declared targets are those of its rule elements (one
-    native firewall shares them across all of its elements). A JSON `null`
-    list is empty.
+    A firewall's declared targets are the union over all elements of
+    `inbound_rules ‖ outbound_rules`. One native firewall shares them, but
+    the union keeps multi-element rows exact. A missing key or a JSON
+    `null` list is empty.
+
+    A firewall is **service-account-targeting** when its target
+    service-account union is non-empty, even when it has no target tags.
+    Such a firewall is never in `R3.declared`. It appears in
+    `R3.service_accounts`, and its own `R3.rev` is unevaluated
+    (resolution 7).
 - **R5:**
   - AWS: `d.network_ref = v.vpc_id`.
   - Aliyun: `d.network_ref = v.native_ref`.
@@ -277,6 +314,51 @@ These are the spec's §Edge definitions, verbatim in meaning:
   - Aliyun: `vs.network_ref = v.native_ref`.
   - GCP: `s.network_ref = n.native_ref`.
 
+### Target and evidence relations (one rule for members and unknown candidates)
+
+Every target, member and unknown-candidate read uses the **existing family
+projection**, so names, statuses, tag evidence and the live-account join
+match the family list exactly. Each read joins the projection to its base
+table only for raw join columns, with the scope predicate on the projection
+alias:
+
+```sql
+FROM (<union(<target family>Sources, provider)>) p
+JOIN <base table> t ON t.id = p.id
+WHERE <g.PredicateCols(scope.FamilyOf(targetFamily), relationColumns)>
+  AND p.deleted_at IS NULL AND <join and location predicate on t>
+```
+
+- **Base tables per provider and public family.** The projection supplies
+  the public name, status and tag evidence. The table below names only the
+  raw join columns read from `t`. Examples of projection-mapped columns:
+  the AWS database name is `db_instance_id`, the AWS instance status is
+  `state`, and GCP network, subnet and firewall evidence is
+  `NULL::timestamptz`.
+
+  | Family | aws (raw join columns) | aliyun | gcp |
+  |---|---|---|---|
+  | instance | `aws_instances` (`vpc_id`, `subnet_id`, `firewall_refs`) | `aliyun_instances` (`network_interfaces`, `firewall_refs`) | `gcp_instances` (`network_interfaces`, `native_details->'network_tags'`) |
+  | vpc | `aws_vpcs` (`vpc_id`) | `aliyun_vpcs` (`native_ref`) | `gcp_networks` (`native_ref`) |
+  | subnet | `aws_subnets` (`subnet_id`, `vpc_id`) | `aliyun_vswitches` (`subnet_id`, `network_ref`) | `gcp_subnets` (`name`, `region`, `network_ref`) |
+  | firewall | `aws_security_groups` (`group_id`, `vpc_id`) | `aliyun_security_groups` (`firewall_id`, `network_ref`) | `gcp_firewalls` (`network_ref`, rule target lists) |
+  | database | `aws_databases` (`network_ref`, `subnet_refs`, `firewall_refs`) | `aliyun_databases` (`network_ref`, `subnet_refs`) | `gcp_databases` (`network_ref`) |
+
+- **The complete `relationColumns` mapping** (account, region, name, tags,
+  provider, tags evidence) is used for every policy family. Conditional
+  branches, Aliyun RDS evidence and tag-less providers therefore behave as
+  in the lists.
+- **The source** is first found through its family detail on the same
+  transaction (`query.NewRepo(tx)`), which may blank its project ID for the
+  caller. Internal identity (account `project_id` for the GCP `R2` path,
+  and the raw join columns) is then read for that authorized source ID only:
+
+  ```sql
+  SELECT … FROM <base table> t JOIN cloud_accounts a ON a.id = t.cloud_account_id AND a.deleted_at IS NULL WHERE t.id = ?
+  ```
+
+  It is never emitted.
+
 ### Classes and counting (spec §Edge classes)
 
 - **Source-owned forward:**
@@ -294,6 +376,18 @@ These are the spec's §Edge definitions, verbatim in meaning:
   complete response is identical when a target is hidden by scope,
   soft-deleted or absent. That covers groups, totals, statuses, items,
   order and `unknown_candidates`.
+  - **The setup must be realizable.** Only `instance` and `database`
+    policies take conditions. The source, its key, its stored evidence, the
+    grants and the clock stay fixed, and only the target varies.
+  - **"Hidden" forward target:** the caller reads the source on account A
+    and holds the target policy family only on account B. Account A's
+    matching target is then varied between live (hidden), soft-deleted and
+    absent.
+  - **Hidden reverse candidates:** instance or database rows excluded by a
+    real region or tag condition.
+  - **Readable targets** are proved in separate positive worlds.
+  - The query tests (Task 6) assert groups. The whole serialized response
+    is compared through `related.Service.RelatedAt` (Task 8).
 
 ### Public reference contract (`resource/refpolicy.go`)
 
@@ -346,15 +440,48 @@ These apply to `GET /assets/{instances|subnets|firewalls|databases}`.
   - the (group, source provider) pair is not `supported` (for example
     `R3.declared` on an AWS source, `R6.rev` on a GCP subnet, or `R7.rev`
     on an Aliyun firewall).
-- A valid request re-resolves the **live** source in the list's snapshot,
-  through its family detail.
+- **Parse before the database.** Parameters are parsed and statically
+  validated before any query or DB-error wrapping.
+- **Live only.** `IncludeDeleted` is normalized to false **before**
+  `scopedWhere` builds the target predicate. The target `FALSE` fast path is
+  kept: no statement runs.
+- **One snapshot.** In the list's read transaction, the **live** source is
+  re-resolved through its family detail (`query.NewRepo(tx)`; the source
+  lookup's own statements are allowed).
   - If the source is unreadable, deleted or absent, the result is
-    `{items: [], total: 0}`.
-  - Otherwise the group's membership predicate is ANDed beside the
-    target's scope predicate and the client filters.
-- `include_deleted` is ignored (forced false).
+    `{items: [], total: 0}` with **no target count or page statement**.
+  - If `groupEligible` is false (resolution 7), the result is the same
+    empty page.
+  - Otherwise `p.provider = <source provider>` (ANDed with any client
+    `provider`) and `p.id IN (<groupMembers>)` constrain both the target
+    count and the page on that transaction.
 - **Gate:** with no other filters, the drill-down `total` equals the
   group's `total`.
+
+### Drill-down tuple matrix (server and client share it)
+
+| `relation` | Target list | Source family | Source providers |
+|---|---|---|---|
+| `R1.rev` | instance | vpc | aws, aliyun, gcp |
+| `R2.rev` | instance | subnet | aws, aliyun, gcp |
+| `R3.rev` | instance | firewall | aws, aliyun, gcp |
+| `R5.rev` | database | vpc | aws, aliyun, gcp |
+| `R6.rev` | database | subnet | aws, aliyun |
+| `R7.rev` | database | firewall | aws |
+| `R9.rev` | subnet | vpc | aws, aliyun, gcp |
+| `R8.rev` | firewall | vpc | aws, aliyun, gcp |
+| `R3.declared`, `R3.service_accounts` | firewall | instance | gcp |
+
+- **`related_to`** is a canonical key `<provider>:<source family>:<id>`, or
+  a legacy positive decimal AWS row ID.
+- **`id`** is a decimal from 1 to 9223372036854775807, with no sign, no
+  leading zero and no whitespace. It is compared losslessly as a string
+  (length, then lexically), never as a JavaScript number.
+- **Normalization.** The client rewrites a valid numeric AWS key to
+  `aws:<source family>:<id>` by replace. The server accepts both forms
+  (`resource.ParseAssetKey`).
+- A tuple outside the matrix, an unsupported provider, or a wrong source
+  family is `40002` on the server. The client never sends such a tuple.
 
 ### Errors
 
@@ -386,6 +513,28 @@ These carry over the PR 1/PR 2 lessons and are binding.
 - **Lists never run related joins.** The card loads only on detail pages.
   A deleted detail (`deleted: true`) shows no Related card and sends no
   related request.
+- **Identity binding (detail, card, list, account selector, empty-state
+  probe).** Each watches `auth.user?.id` **and** the permission join, not
+  only `canRead`.
+  - A change clears synchronously and invalidates in-flight continuations.
+  - It then reloads once, after a new eligible identity settles.
+  - Every request entry point requires a current user. Codes left over
+    after a null user never allow a request.
+- **Drill-down entry.** Arriving with a new valid pair (fresh entry or a
+  same-path change of the pair):
+  - starts at page 1;
+  - drops unrelated retained filters;
+  - omits `include_deleted` and disables its control while the pair is
+    present.
+
+  The pair is URL-only and never written to `PageSession`. Filters the user
+  adds afterwards are kept.
+  - **`overview_provider`.** It is handled in the **same** normalization
+    pass: it seeds the provider filter, the pair stays, and one replace
+    removes `overview_provider` and normalizes or drops the pair.
+  - **Back and Clear.** Opening a drill-down is a push, so Back leaves it.
+    "Clear relation" is a replace, so Back afterwards goes to the page
+    before the drill-down.
 
 ### i18n (exact en-US / zh-CN copy)
 
@@ -393,7 +542,8 @@ These carry over the PR 1/PR 2 lessons and are binding.
 |---|---|---|
 | `title` | Related | 关联资源 |
 | `group.vpc` / `.subnet` / `.firewall` | VPC / Subnet / Firewall | VPC / 子网 / 防火墙 |
-| `group.firewall_service_accounts` | Firewalls targeting service accounts | 以服务账号为目标的防火墙 |
+| `group.firewall_declared_targets` | Firewalls whose declared targets include this instance (reachability not evaluated) | 声明目标包含此实例的防火墙（未评估可达性） |
+| `group.firewall_service_accounts` | Firewalls on this network targeting service accounts (not evaluated) | 本网络中以服务账号为目标的防火墙（未评估） |
 | `group.subnets` / `.instances` / `.databases` / `.firewalls` | Subnets / Instances / Databases / Firewalls | 子网 / 实例 / 数据库 / 防火墙 |
 | `not_visible` | Not visible or not collected | 不可见或未采集 |
 | `not_collected_yet` | Not collected yet — available after the next sync | 尚未采集——下次同步后可用 |
@@ -418,6 +568,9 @@ These carry over the PR 1/PR 2 lessons and are binding.
 
 ### Per-task gate
 
+The `filter.banner`/`filter.clear` keys are introduced in Task 11, and all
+other keys in Task 10.
+
 - **Backend:**
   - `make test`;
   - `go vet -tags dbtest ./...`;
@@ -435,7 +588,8 @@ These carry over the PR 1/PR 2 lessons and are binding.
 
 - dbtests use `//go:build dbtest` and one database per world.
 - Real-mount route tests (`module.Wire` plus `MountRoutes`) live in
-  `related_test`.
+  `related_test` (related routes) and `module_test` (drill-down list
+  routes).
 - Statements are identified by a leading SQL comment `/* related:<group> */`
   on each group statement.
 
@@ -453,7 +607,7 @@ These carry over the PR 1/PR 2 lessons and are binding.
    - R3 resolves only A's group.
    - B's group is never counted, linked or drilled into.
    - A drill-down from B's firewall yields only B's instances.
-   - Tests: Task 6 `TestRelatedJoinsStayInAccount` and Task 7
+   - Tests: Task 6 `TestRelatedMembershipOracle` (account controls) and Task 7
      `TestDrillDownTotalsEqualGroup` (the cross-account case).
 2. **Mixed pre-sweep and post-sweep rows.**
    - In a region where half the instances still have
@@ -502,19 +656,19 @@ These carry over the PR 1/PR 2 lessons and are binding.
 
   ```go
   // AWSInstance, AliyunInstance
-  FirewallRefs models.StringArray `gorm:"column:firewall_refs;type:text[]"`
+  FirewallRefs StringArray `gorm:"column:firewall_refs;type:text[]"`
   // AWSDatabase
   NetworkRef   *string            `gorm:"column:network_ref;type:text"`
-  SubnetRefs   models.StringArray `gorm:"column:subnet_refs;type:text[]"`
-  FirewallRefs models.StringArray `gorm:"column:firewall_refs;type:text[]"`
+  SubnetRefs   StringArray `gorm:"column:subnet_refs;type:text[]"`
+  FirewallRefs StringArray `gorm:"column:firewall_refs;type:text[]"`
   // AliyunDatabase
   NetworkRef *string            `gorm:"column:network_ref;type:text"`
-  SubnetRefs models.StringArray `gorm:"column:subnet_refs;type:text[]"`
+  SubnetRefs StringArray `gorm:"column:subnet_refs;type:text[]"`
   // GCPDatabase
   NetworkRef *string `gorm:"column:network_ref;type:text"`
   ```
 
-  A `nil` `StringArray` is written as `NULL` (`pq.StringArray(nil).Value()`),
+  The fields live in package `models`, so the type is unqualified. A `nil` `StringArray` is written as `NULL` (`pq.StringArray(nil).Value()`),
   and an empty non-nil one as `'{}'`.
 
 - [ ] **Step 1: Write the failing migration tests** (`cmd/optimus/migrate_test.go`)
@@ -648,9 +802,10 @@ These carry over the PR 1/PR 2 lessons and are binding.
       Edge                   string // relcap edge key, e.g. "firewall.vpc" for R8 and R8.rev
   }
   func GroupsFor(sourceFamily, provider string) []EdgeGroup // the Global Constraints order
-  // DrillDownGroup validates a drill-down for the target list family; every
-  // failure is the typed 40002 invalid(...).
-  func DrillDownGroup(targetFamily, groupID, sourceProvider string) (EdgeGroup, error)
+  // DrillDownGroup validates a drill-down against the Global Constraints
+  // tuple matrix (target list family, group, source family, source provider);
+  // every failure is the typed 40002 invalid(...).
+  func DrillDownGroup(targetFamily, groupID, sourceFamily, sourceProvider string) (EdgeGroup, error)
   ```
 
 - [ ] **Step 1: Write the failing unit tests.**
@@ -670,15 +825,23 @@ These carry over the PR 1/PR 2 lessons and are binding.
     registry table:
     - the GCP instance yields `R1, R2, R3.declared, R3.service_accounts`;
     - AWS and Aliyun yield `R1, R2, R3`;
-    - the GCP database still yields `R5, R6, R7`, whose capability is
-      `not_applicable`.
-  - `TestDrillDownGroup` covers:
-    - accepts `("instance","R1.rev","aws")`, `("firewall","R3.declared","gcp")`
-      and `("database","R6.rev","aliyun")`;
-    - refuses with 40002 `("firewall","R1.rev","aws")` (wrong target),
-      `("instance","R1","aws")` (forward source-owned),
-      `("firewall","R3.declared","aws")`, `("database","R6.rev","gcp")`,
-      `("database","R7.rev","aliyun")`, `("vpc","R9","aws")` and an unknown ID.
+    - the GCP database still yields `R5, R6, R7`: `R5` is `supported`, and
+      only `R6` and `R7` are `not_applicable`.
+  - `TestDrillDownGroup` is table-driven over every row of the tuple
+    matrix: each listed provider is accepted, and every other provider is
+    refused. It also covers:
+    - accepts `("instance","R1.rev","vpc","aws")`,
+      `("firewall","R3.declared","instance","gcp")` and
+      `("database","R6.rev","subnet","aliyun")`;
+    - refuses with 40002:
+      - `("firewall","R1.rev","vpc","aws")` (wrong target);
+      - `("instance","R1.rev","subnet","aws")` (wrong source family);
+      - `("instance","R1","instance","aws")` (forward source-owned);
+      - `("firewall","R3.declared","instance","aws")`;
+      - `("database","R6.rev","subnet","gcp")`;
+      - `("database","R7.rev","firewall","aliyun")`;
+      - `("vpc","R9","subnet","aws")`;
+      - an unknown ID.
 - [ ] **Step 2: Run** and confirm they fail.
 
   ```bash
@@ -723,8 +886,18 @@ These carry over the PR 1/PR 2 lessons and are binding.
     - a nil `DBSubnetGroup` → `*NetworkRef == ""` and `SubnetRefs == {}`;
     - `VpcSecurityGroups` `[sg-2, sg-1]` → `{sg-1, sg-2}`;
     - an empty `SubnetIdentifier` or `VpcSecurityGroupId` → `43210`.
+    - a **present** `DBSubnetGroup` with an empty `VpcId` → `43210`. This is
+      distinct from an absent group, which stores `''`/`'{}'`.
   - `TestFetchInstancesValidationDiscardsPages`: page 1 is valid and page 2
     holds an empty `GroupId`, so the fetch returns `(nil, 43210)`.
+  - `TestFetchDatabasesValidationDiscardsPages` does the same for RDS, with
+    an empty `VpcSecurityGroupId` on page 2.
+  - Extend the existing production SDK recording fixtures
+    (`TestChangesSDKRecording` and the fetcher recordings) with
+    sentinel-valued refs. Assert that:
+    - the stored refs equal the sentinels;
+    - a malformed sentinel's diagnostics carry only the fixed text, the site
+      and the native code, never the sentinel value.
 - [ ] **Step 2: Write the failing publish dbtests** (`relation_refs_dbtest_test.go`)
   - `TestUpsertInstancesWritesRefs` covers three paths:
     - an insert writes `{sg-a}`;
@@ -734,7 +907,10 @@ These carry over the PR 1/PR 2 lessons and are binding.
   - `TestUpsertDatabasesWritesRefs`: the same three paths for `network_ref`,
     `subnet_refs` and `firewall_refs`.
   - `TestRefsUnchangedOnFailedUnit`: a scripted unit whose fetch fails with
-    `43210` leaves the earlier refs byte-identical.
+    `43210` (instances and databases, failing on a later page) leaves:
+    - the earlier refs byte-identical;
+    - nothing published;
+    - nothing soft-deleted.
   - `TestRefsNotProjected`: through the real engine with change recording
     on, republish an unchanged instance and database whose refs alone
     differ. Expect zero new `assets_changes` rows.
@@ -784,8 +960,19 @@ These carry over the PR 1/PR 2 lessons and are binding.
     - `SecurityGroupIds.SecurityGroupId` `[sg-2, sg-1]` → `{sg-1, sg-2}`;
     - a VPC instance (`InstanceNetworkType: "vpc"`) with nil
       `SecurityGroupIds` → `43210`;
+    - a VPC instance identified **only** by `VpcAttributes.VpcId` (empty
+      network type) with nil `SecurityGroupIds` → `43210`;
+    - non-nil `SecurityGroupIds` with a nil inner `SecurityGroupId` on a VPC
+      instance → `43210`;
+    - a present empty set → `{}`;
     - a classic instance with nil → `{}`;
-    - an empty element → `43210`.
+    - an empty element or a nil element pointer → `43210`;
+    - the existing positive fixture (`instances_test.go:14`, which already
+      has a VPC ID) gains a security-group set.
+  - `TestAliyunValidationLaterPage`: an invalid set on page 2 of
+    `DescribeInstances`, and an invalid `VSwitchId` on page 2 of
+    `DescribeDBInstances`, each give `43210`, with no partial publication,
+    no deletion and the prior refs unchanged (dbtest).
   - `TestAliyunDatabaseSubnetRefs` covers:
     - `" vsw-b , vsw-a"` → `{vsw-a, vsw-b}`;
     - `"vsw-a,"` → `43210`;
@@ -840,7 +1027,10 @@ These carry over the PR 1/PR 2 lessons and are binding.
       kept);
     - `global/networks/n` with project `p-1` → `projects/p-1/global/networks/n`;
     - a nil `Settings`, a nil `IpConfiguration` or an empty value → `""`;
-    - `projects/p-1/regions/r/subnetworks/x` → `43210`.
+    - `projects/p-1/regions/r/subnetworks/x` → `43210`;
+    - a malformed value on the second `instances.list` page → `43210` for
+      the whole unit. A dbtest asserts no partial publication, no deletion
+      and the prior `network_ref` unchanged.
   - `TestGCPPublishWritesNetworkRef` (dbtest) covers insert, conflict update
     and reactivation.
   - `TestGCPRefsNotProjected` (dbtest) covers the database unit.
@@ -863,11 +1053,14 @@ These carry over the PR 1/PR 2 lessons and are binding.
 - Create:
   - `query/related.go`;
   - `query/related_dbtest_test.go` (`package query_test`);
-  - `assetstest/relworld/relworld.go` (a shared seeded world for Tasks 6–9).
+  - `assetstest/relworld/relworld.go` (a shared seeded world for Tasks 6–8);
+  - `assetstest/relworld/oracle.go` (independent plain-SQL membership
+    oracles).
 
 **Interfaces:**
-- Consumes the Task 2 registry, `resource.RelCap`, `resource.PublicRef` and
-  `scope.Grants.PredicateCols`.
+- Consumes the Task 2 registry, `resource.RelCap`, `resource.PublicRef`,
+  `scope.FamilyOf` and `scope.Grants.PredicateCols` with the complete
+  `relationColumns`.
 - Produces (`query`):
 
   ```go
@@ -886,125 +1079,204 @@ These carry over the PR 1/PR 2 lessons and are binding.
       DrillDown         bool          // reverse or inferred and *Total > 20
   }
   // RelatedTx resolves family/key live (FindX with includeDeleted=false on
-  // tx) and evaluates GroupsFor(family, provider) in order. Malformed or
+  // query.NewRepo(tx)), loads sourceRefs for that authorized ID, and
+  // evaluates GroupsFor(family, provider) in order. Malformed or
   // wrong-family keys are the typed 40002; hidden, absent or deleted
-  // sources are gorm.ErrRecordNotFound. The status precedence and class rules
-  // are in Global Constraints; each evaluated group runs exactly one
-  // statement starting with "/* related:<group> */".
+  // sources are gorm.ErrRecordNotFound. Each evaluated group runs exactly
+  // one statement starting with "/* related:<group> */"; skipped groups
+  // (precedence cases 1–3, ineligible) run none.
   func (r *Repo) RelatedTx(ctx context.Context, tx *gorm.DB, g scope.Grants, family, key string) (assetKey string, groups []RelatedGroup, err error)
 
-  // groupMembers returns SQL selecting the target row IDs (target base
-  // table, alias t) of group grp for the resolved source, and its args.
-  // Task 7 reuses it unchanged for drill-downs.
+  // groupMembers returns the predicate on the target relation (aliases p
+  // and t, per Global Constraints "Target and evidence relations") binding
+  // group grp to the resolved source. Task 7 reuses it unchanged.
   func groupMembers(grp EdgeGroup, src sourceRefs) (sql string, args []any)
+  // groupEligible is the one post-resolution check shared by Related and
+  // drill-downs: false for R3.rev on a service-account-targeting GCP
+  // firewall (resolution 7).
+  func groupEligible(grp EdgeGroup, src sourceRefs) bool
   ```
 
-  `sourceRefs` (unexported) carries:
-  - account, provider, region, ID and project ID;
+  `sourceRefs` (unexported, never emitted) carries:
+  - account, provider, region, ID and the internal account `project_id`;
   - the source's own join key;
   - `NetworkRef`, `SubnetRef` and `FirewallRefs`/`SubnetRefs` (nil means
     NULL);
-  - the NIC network and subnet refs;
+  - the distinct NIC network and subnet refs;
   - the network tags;
-  - the firewall's declared target tags and service accounts.
+  - the firewall's target-tag and service-account unions.
 
-  It is read by one statement on the source's base table after the scoped
-  find.
 - Produces (`assetstest/relworld`):
 
   ```go
   type World struct{ DB *gorm.DB; Accounts map[string]uint64; Keys map[string]string /* name → asset key */ }
-  func New(t *testing.T) *World // accounts A (aws), B (aws), L (aliyun), G (gcp, project p-1)
-  func (w *World) Grants(name string) scope.Grants // "system", "all", "instance-only", "a-conditional", "a-network-firewall", "zero"
+  func New(t *testing.T) *World // accounts A, B (aws), L (aliyun), G (gcp, project p-1), D (aws, soft-deleted with live rows)
+  func (w *World) Grants(name string) scope.Grants
+  // Members returns the expected live member keys of group on source, by
+  // a hand-written per-provider SQL oracle that shares no code with query.
+  func (w *World) Members(t *testing.T, group, sourceKey string, g scope.Grants) []string
   ```
 
-  The world contains, for each provider:
-  - a VPC with 22 instances, 3 subnets, 2 firewalls and 22 databases;
-  - one instance per state: refs collected, refs NULL, a hidden target (a
-    tag-conditional grant), a soft-deleted target, and an absent target;
-  - `sg-shared` in both A and B, referenced from A;
-  - a GCP firewall with target tags, one with target service accounts, one
-    with no targets, and a Shared VPC (`projects/host-9/…`) database.
+  **Seed, per provider (A, L, G), with explicit expected membership for
+  every supported edge in both directions:**
+  - a VPC `V` with exactly 21 matching rows for each drillable group whose
+    source is `V` (`R9.rev`, `R1.rev`, `R5.rev`, `R8.rev`);
+  - a VPC `V20` with exactly 20 of each;
+  - a subnet with 21 instances (`R2.rev`) and, on aws and aliyun, 21
+    databases (`R6.rev`);
+  - an AWS SG with 21 instances (`R3.rev`) and 21 databases (`R7.rev`);
+  - a GCP instance with 21 `R3.declared` and 21 `R3.service_accounts`
+    firewalls, including duplicate matches through two NICs on one network
+    and through multiple rule elements;
+  - same-ref controls in another region and in account B (`sg-shared`, and
+    a `vpc-1` reused in two regions);
+  - an AWS instance with 25 stored `firewall_refs` (forward, above 20);
+  - for every new evidence column, rows with NULL, with observed none, and
+    with a partial state of zero known matches;
+  - source and target rows with **different** `last_seen_at` values.
+
+  **Named grants:**
+  - `system`;
+  - `all` (all accounts, four families);
+  - `zero`;
+  - `instance-only` (all accounts, `instance`);
+  - `a-instance-b-firewall-network` (instance on A; firewall and network
+    on B only), for hidden forward targets;
+  - `a-conditional` (instance on A, region R1 and `env=prod`; network,
+    firewall and database on A), for hidden reverse candidates;
+  - `two-disjoint` (A instance `env=prod` region R1 **and** A instance
+    `name=web-*` region R2, which must never be mixed);
+  - `aliyun-db-tag` (an Aliyun database tag-exact grant, with and without
+    evidence rows);
+  - `gcp-conditional-r2` (GCP instance region condition plus network);
+  - `manager-only` (account manage action, no read);
+  - `manage-plus-read` (manage on A, a separate read on A);
+  - `per-provider positive` grants for L and G.
 
 - [ ] **Step 1: Write the failing dbtests** (`related_dbtest_test.go`).
   - `TestRelatedGroupsOrderAndShape`, for each source family and provider:
     - the group IDs, names, classes, directions, target families and
       capabilities equal the registry;
     - `Items` is never nil.
+  - `TestRelatedMembershipOracle`, for every supported edge, both
+    directions, every provider, and the `system`, `all` and the
+    per-provider positive grants:
+    - the readable member set equals `w.Members(…)`;
+    - `Total` equals its size;
+    - items are its first 20 by `name COLLATE "C", id`, distinct, even when
+      a member matches twice;
+    - the other-region and other-account controls are never members.
+    Reversed R8/R9 joins, or a missing region predicate, fail here.
+  - `TestRelatedTruncationBoundaries`. For every drillable ID with sources
+    `V20` and `V` (and the subnet, SG and GCP instance sources):
+    - 20 members give 20 items and `DrillDown == false`;
+    - 21 give 20 items and `DrillDown == true`.
+    - The forward AWS `R3` with 25 refs returns all 25 items with
+      `DrillDown == false`.
   - `TestRelatedSourceOwnedPlaceholders`, on an AWS instance with refs
-    `{sg-absent, sg-deleted, sg-hidden, sg-visible}`:
+    `{sg-absent, sg-deleted, sg-other, sg-visible}` (`sg-other` exists only
+    in account B):
     - `R3` has `Total == 4`;
-    - its items in byte order: one `Visible` (asset key, `Ref` equal to the
-      target `native_id`, and `LastSeenAt` equal to the source row's) and
-      three `{Visible:false, Ref:"sg-…"}` placeholders.
-  - `TestRelatedEqualityGate`. For a frozen `asOf`, with each of the three
-    states of the same target (hidden by scope, soft-deleted, absent), the
-    marshalled groups must be byte-equal, after the target's name is swapped
-    into the reference. Cases:
-    - R3 placeholders;
-    - R1.rev with 21 instances (one per state among them);
-    - GCP `R3.declared` and `R3.service_accounts`, each above 20 items;
-    - an Aliyun database `R6`.
-  - `TestRelatedInferredAndReverseScopedFirst`, for a conditional instance
-    reader (region and `env=prod`) with network grants:
-    - the VPC's `R1.rev` total counts only readable instances;
-    - its items are ≤ 20, ordered by `name COLLATE "C", id`;
-    - `DrillDown` is true only when the total is above 20;
-    - the captured group statement shows the scope predicate before
-      `LIMIT`.
-  - `TestRelatedOutOfScope`:
-    - with `instance-only` grants, `R1`/`R2`/`R3` are `out_of_scope`, with
-      nil `Total` and `UnknownCandidates`, empty items, and no
-      `/* related:R1 */`, `R2` or `R3` statement captured;
-    - an instance referencing a firewall of account B, with `firewall` in
-      scope, yields an `R3` placeholder;
-    - with `firewall` out of scope, `R3` is `out_of_scope`.
-  - `TestRelatedEvidencePartialAndNotCollected` covers:
-    - an instance with NULL `firewall_refs` → `R3` `not_collected`;
-    - `'{}'` → `empty`, with `Total == 0`;
-    - the firewall's `R3.rev` → `partial`, with
-      `UnknownCandidates == <readable NULL instances>`;
-    - adding hidden NULL-ref instances leaves `UnknownCandidates` unchanged;
-    - the VPC's `R5.rev` is `partial` while a database has a NULL
-      `network_ref`;
-    - an Aliyun database's `R7` is `not_collected`, with capability
-      `not_collected` and no statement;
-    - a GCP database's `R6`/`R7` are `not_applicable`.
+    - its items in byte order: `sg-visible` visible (asset key, `Ref` equal
+      to the target `native_id`, and `LastSeenAt` equal to the **source**
+      row's value, which differs from the target's), then three
+      `{Visible:false, Ref}` placeholders.
+  - `TestRelatedHiddenEqualsAbsent`, under `a-instance-b-firewall-network`
+    and a fixed `asOf`. Account A's matching target is varied between live
+    (hidden), soft-deleted and absent; the source, refs and grants stay
+    fixed. The returned groups must be deep-equal, for:
+    - AWS `R1`, `R3` (with `sg-shared` in B readable but not a member);
+    - Aliyun `R6` on a database;
+    - GCP `R5` on a database.
+
+    Reverse candidates under `a-conditional` are hidden by real region and
+    tag conditions. Replacing them with soft-deleted or absent rows gives
+    deep-equal groups for `R1.rev` and `R3.rev`.
+
+    For the GCP inferred groups, the hidden, deleted and absent variants of
+    one firewall use a world **separate** from the populated 21+ cases.
+  - `TestRelatedPrecedenceWithoutFamilyGrant`, under `instance-only`, on an
+    instance with NULL `firewall_refs`, a GCP instance on a
+    service-account network, and an Aliyun database:
+    - every group targeting vpc, subnet, firewall or database is
+      `out_of_scope`;
+    - `Total` and `UnknownCandidates` are nil, items are empty;
+    - capability equals the static table;
+    - no group statement is captured.
+  - `TestRelatedEvidencePartialAndNotCollected`, for each new evidence
+    column (`aws_instances.firewall_refs`, `aliyun_instances.firewall_refs`,
+    `aws_databases.network_ref|subnet_refs|firewall_refs`,
+    `aliyun_databases.network_ref|subnet_refs`, `gcp_databases.network_ref`):
+    - a NULL source gives the forward group `not_collected`, with nil
+      `Total`;
+    - an observed none (`''` or `'{}'`) gives `empty` with `Total == 0`;
+    - the matching reverse group with zero known matches and three readable
+      NULL candidates is `partial`, with `Total == 0` and
+      `UnknownCandidates == 3`;
+    - adding hidden-only NULL candidates (under `a-conditional`) leaves the
+      count at 3;
+    - an Aliyun database's `R7` is `not_collected`, capability
+      `not_collected`, with no statement;
+    - a GCP database's `R6`/`R7` are `not_applicable` and `R5` is
+      `supported`.
   - `TestRelatedGCPFirewallTargets` covers:
     - an instance with tag `web` on network N gets, in `R3.declared`, the
-      no-target and `web`-target firewalls but not a `db`-target one;
-    - the service-account firewall appears only in `R3.service_accounts`;
-    - the SA firewall's `R3.rev` is `not_collected`, with capability
-      `not_collected` and no statement;
-    - the no-target firewall's `R3.rev` counts every live readable instance
-      with a NIC on N.
-  - `TestRelatedJoinsStayInAccount`:
-    - `sg-shared` resolves to A's group only;
-    - B's firewall `R3.rev` excludes A's instance.
-  - `TestRelatedReferenceContract`, on a GCP database with a Shared VPC
-    network that is unresolved:
-    - for a conditional reader without account detail, the `R5` placeholder
+      no-target and `web`-target firewalls (inbound and outbound,
+      multi-element), but not a `db`-target one or a `web`-target firewall
+      on another network;
+    - a firewall with **no target tags but a non-empty service-account
+      list** appears only in `R3.service_accounts`;
+    - missing and `null` target lists count as empty;
+    - that firewall's `R3.rev` is `not_collected`, capability
+      `not_collected`, with no statement;
+    - the no-target firewall's `R3.rev` equals the oracle (every live
+      readable instance with a NIC on N).
+  - `TestRelatedAuthorizationMatrix`, each case checked against an
+    independent oracle:
+    - `two-disjoint`: the VPC's `R1.rev` equals the union of the two
+      branches, never their mixed conditions;
+    - `aliyun-db-tag`: `R5.rev` counts only evidence-bearing tag matches;
+    - `gcp-conditional-r2`: GCP `R2.rev` follows the region condition and
+      still resolves the internal project path;
+    - regional name-glob grants;
+    - `manager-only`: the source is `ErrRecordNotFound`;
+    - `manage-plus-read`: equals the read grant alone.
+  - `TestRelatedDeletedAccount`: account D is soft-deleted with live rows.
+    - Under `system` and `all`, its sources are `ErrRecordNotFound`.
+    - Its rows are never members or unknown candidates of any group,
+      including a `sg-shared` collision.
+  - `TestRelatedReferenceContract`, on a GCP database with an unresolved
+    Shared VPC network:
+    - for a reader without account detail, the `R5` placeholder
       `Ref == "global/networks/shared"`;
     - for a whole-account reader, it is
       `projects/host-9/global/networks/shared`;
+    - two databases whose refs differ only in the `projects/<id>/` prefix
+      give equal groups for the first reader;
     - a GCP instance `R1` placeholder echoes the NIC `network_ref` unchanged
       for both readers.
   - `TestRelatedSourceRules`:
     - a soft-deleted source, a hidden source and an absent ID all give
       `gorm.ErrRecordNotFound`;
     - `aws:vpc:1` on `instance` gives the typed 40002;
-    - zero grants give `ErrRecordNotFound` with no asset statement captured.
+    - zero grants give `ErrRecordNotFound` with **no asset statement**
+      captured.
+  - `TestRelatedStatementCount`: per source, the captured `/* related:…*/`
+    statements equal exactly the evaluated groups, one each. Each shows its
+    scope predicate before `LIMIT` in `EXPLAIN`.
 - [ ] **Step 2: Run** and confirm they fail.
 
   ```bash
   go test -tags dbtest -race -count=1 ./internal/modules/assets/query -run 'TestRelated'
   ```
 
-- [ ] **Step 3: Implement** `relworld`, the membership SQL in `edges.go` and
-  `RelatedTx`.
-  - Each group statement is a single CTE. It produces the scoped count, the
-    ≤ 20 items (or, for source-owned groups, the readable `(ref, target)`
-    pairs) and the unknown-candidate count.
+- [ ] **Step 3: Implement** `relworld`, the membership SQL in `edges.go`,
+  `groupEligible` and `RelatedTx`.
+  - Each group statement is a single CTE over the target relation
+    (Global Constraints). It produces the scoped count, the ≤ 20 items (or,
+    for source-owned groups, the readable `(ref, target)` pairs) and the
+    unknown-candidate count over the evidence family's relation, under that
+    family's predicate.
   - Placeholders are filled in Go from the stored refs that have no visible
     pair.
   - `PublicRef(RefGCPPath, …, g.ReadsAccountDetail(src.account))` is applied
@@ -1017,82 +1289,117 @@ These carry over the PR 1/PR 2 lessons and are binding.
 
 **Files:**
 - Modify:
-  - `query/repo.go` (`Filter.Related` and `page`);
+  - `query/repo.go` (`Filter.Related` and `page`, which gains the public
+    family next to the policy family);
   - `query/instances.go`, `query/subnets.go`, `query/firewalls.go`,
-    `query/databases.go` (pass the target public family);
+    `query/databases.go` and `query/vpcs.go` (pass the public family; the
+    VPC and nested subnet paths pass no `Related`);
   - `instance/dto.go`, `instance/service.go`, `instance/repo.go`,
     `instance/handler.go`;
   - the same four layers in `firewall/` and `database/`;
-  - `subnet/handler.go`, `subnet/service.go`.
+  - `subnet/dto.go`, `subnet/service.go`, `subnet/handler.go`.
 - Create:
   - `query/drilldown.go`;
+  - `query/drilldown_test.go`;
   - `query/drilldown_dbtest_test.go`;
-  - `query/drilldown_test.go`.
+  - `module/drilldown_routes_dbtest_test.go` (`package module_test`,
+    mounted list routes through `module.Wire` plus `MountRoutes`).
 
 **Interfaces:**
-- Consumes `DrillDownGroup` (Task 2) and `groupMembers`/`sourceRefs`
-  (Task 6).
+- Consumes `DrillDownGroup` (Task 2), and `groupMembers`, `groupEligible`
+  and `sourceRefs` (Task 6).
 - Produces:
 
   ```go
   // query
   type RelatedFilter struct{ SourceKey resource.AssetKey; Group EdgeGroup }
   // Filter gains: Related *RelatedFilter
-  // ParseRelationParams applies the presence rules; nil, nil when both are absent.
+  // ParseRelationParams applies the presence rules and the tuple matrix;
+  // nil, nil when both are absent. Called in the service before any query.
   func ParseRelationParams(relatedTo, relation *string, targetFamily string) (*RelatedFilter, error)
+  // subnet: the existing List(ctx, vpc.ListQuery) stays for current callers
+  // and delegates to the new form.
+  func (s *Service) ListWithRelation(ctx context.Context, q vpc.ListQuery, r RelationQuery) (*ListResponse, error)
   ```
 
-  - **Inside `page`'s read transaction, before the count:** when
-    `f.Related != nil`, `IncludeDeleted` is forced false and the source is
-    resolved live on the same `tx`.
-    - If it is not found, `page` returns `[]`, 0 and runs no count.
-    - Otherwise `page` ANDs
-      `provider = ? AND id IN (<groupMembers>)` as an extra predicate.
-  - **Handlers:** each of the four list query DTOs gains
-    `RelatedTo *string \`form:"related_to"\`` and
-    `Relation *string \`form:"relation"\``. The subnet handler binds them in
-    a small struct beside `vpc.ListQuery`, so the VPC list is unchanged.
-  - Swagger `@Param` lines for both.
+  **`page` order:**
+  1. Validate.
+  2. If `f.Related != nil`, set `IncludeDeleted = false`.
+  3. Build `scopedWhere`. A `FALSE` result returns with no statement.
+  4. Open the read transaction.
+  5. Resolve the live source on `query.NewRepo(tx)`.
+     - If it is not found, or `!groupEligible`, return `[]` and 0 with no
+       target statement.
+  6. Otherwise AND `provider = <source provider>` and `id IN
+     (<groupMembers>)` into **both** the count and the page.
+
+  **Handlers:** the instance, firewall and database `ListQuery` DTOs and
+  the subnet `RelationQuery` gain
+  `RelatedTo *string \`form:"related_to"\`` and
+  `Relation *string \`form:"relation"\``. Each `ListFilter` and its
+  `queryFilter()` forward the parsed `*query.RelatedFilter` (instance and
+  database copy filters twice; both copies carry it). Each gains Swagger
+  `@Param` lines.
 
 - [ ] **Step 1: Write the failing tests.**
   - `TestDrillDownParams` (unit) covers:
     - both absent → `nil, nil`;
     - only one present → 40002;
     - `""` → 40002;
-    - `related_to=aws:instance:1&relation=R1.rev` on `instance` → 40002,
-      because the source family must be `vpc`;
-    - `R1.rev` on `firewall` → 40002;
-    - legacy numeric `related_to=9` with `R1.rev` → AWS VPC 9 accepted.
-  - `TestDrillDownTotalsEqualGroup` (dbtest), over relworld. For every
-    drillable group with 21 or more members, the list `total` under the
-    same grants equals `RelatedTx`'s `*Total`, and the page IDs are a subset
-    of the readable members. Cases:
-    - AWS `R1.rev`;
-    - Aliyun `R6.rev`;
-    - GCP `R3.declared` and `R3.service_accounts`;
-    - B's `R3.rev`, with `sg-shared` reused across accounts;
-    - each of these under the `system`, `all` and `a-conditional` grants.
+    - every matrix-violating tuple from Task 2 → 40002;
+    - `related_to=9` with `R1.rev` → AWS VPC 9 accepted;
+    - `related_to=aws:vpc:9223372036854775808` → 40002;
+    - errors are typed 40002, never wrapped as DB errors.
+  - `TestDrillDownTotalsEqualGroup` (dbtest, relworld). For **every**
+    drillable ID with its named 21-member source, under its positive grant
+    and under `a-conditional` where applicable:
+    - the list `total` equals `RelatedTx`'s `*Total` and the oracle size;
+    - paging through every page yields exactly the oracle set, distinct;
+    - B's `R3.rev` with `sg-shared` yields only B's instances.
   - `TestDrillDownCombinesFilters`:
-    - adding `region` or `q` only narrows;
-    - `include_deleted=true` is ignored: deleted members are never returned,
-      even for a whole-account reader.
-  - `TestDrillDownSourceGone`: a soft-deleted, hidden or absent source gives
-    `{items: [], total: 0}` with no count statement, not an error.
-  - **Route tests** in each module's `handler_test.go`:
+    - `region` or `q` only narrows;
+    - a conflicting client `provider` gives an empty page;
+    - `include_deleted=true` is ignored: deleted members are never
+      returned, even for a whole-account reader;
+    - `project_id` narrows for a detail reader. For a reader without account
+      detail it gives the existing empty result. Prefix-only Shared VPC
+      differences give equal totals for that fixed caller.
+  - `TestDrillDownSourceGone`: a soft-deleted, hidden or absent source, and
+    a service-account GCP firewall with `R3.rev`, each give
+    `{items: [], total: 0}` with **no target count or page statement**.
+    - Zero grants run no asset statement at all.
+    - A source or target in the soft-deleted account D is never returned,
+      `System()` included.
+  - `TestDrillDownOneSnapshot`: a GORM callback fires after the source
+    lookup and commits, on another connection, a new member and a deletion
+    of an existing member. The count and the page both still reflect the
+    pre-commit snapshot.
+  - `TestDrillDownListRoutes` (mounted, `module/drilldown_routes_dbtest_test.go`).
+    For each of the four target lists, successful requests return the exact
+    keys and total. The world includes:
+    - unrelated rows;
+    - provider-local row IDs that collide across providers;
+    - deleted matches;
+    - a gone source (empty page).
+
+    In addition:
     - an explicit `relation=` → 400 `40002`;
-    - the VPC list ignores the fields (they are unbound) and still returns
-      200.
+    - the VPC list and the nested `/vpcs/:key/subnets` ignore the fields
+      (unbound) and return 200;
+    - existing subnet tests (`subnet/service_test.go`,
+      `subnet/scope_dbtest_test.go`) pass unchanged.
 - [ ] **Step 2: Run** and confirm they fail.
 
   ```bash
   go test -race -count=1 ./internal/modules/assets/query -run TestDrillDownParams
   go test -tags dbtest -race -count=1 ./internal/modules/assets/query -run 'TestDrillDown'
-  go test -race -count=1 ./internal/modules/assets/instance ./internal/modules/assets/firewall ./internal/modules/assets/database ./internal/modules/assets/subnet
+  go test -tags dbtest -race -count=1 ./internal/modules/assets/module -run TestDrillDownListRoutes
   ```
 
 - [ ] **Step 3: Implement**, then run `make swag`, followed by
   `make swagger-diff`.
-- [ ] **Step 4: Run** Step 2 and the per-task gate. Expected: PASS.
+- [ ] **Step 4: Run** Step 2, the instance, firewall, database and subnet
+  packages, and the per-task gate. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(assets): exact relation drill-downs in family lists`
 
 ### Task 8: Related API: package, wiring, Swagger and route gates
@@ -1101,10 +1408,12 @@ These carry over the PR 1/PR 2 lessons and are binding.
 - Create:
   - `related/dto.go`, `related/service.go`, `related/handler.go`;
   - `related/service_test.go`;
+  - `related/service_dbtest_test.go`;
   - `related/routes_dbtest_test.go` (`package related_test`).
 - Modify:
   - `module/wire.go` (construct and mount);
-  - `api/docs/*` and `docs/api/swagger.json` (generated).
+  - `api/docs/*` and `docs/api/swagger.json` (generated);
+  - `api/docs/related_schema_test.go` (hand-written).
 
 **Interfaces:**
 - Consumes `query.Repo.RelatedTx` (Task 6) and `history.Instant`.
@@ -1112,7 +1421,7 @@ These carry over the PR 1/PR 2 lessons and are binding.
 
   ```go
   type Response struct {
-      AsOf     history.Instant `json:"as_of"`
+      AsOf     history.Instant `json:"as_of" swaggertype:"string" format:"date-time"`
       AssetKey string          `json:"asset_key"`
       Groups   []Group         `json:"groups"` // never null
   }
@@ -1130,33 +1439,52 @@ These carry over the PR 1/PR 2 lessons and are binding.
       Items             []Item     `json:"items"`
       DrillDown         *DrillDown `json:"drill_down" extensions:"x-nullable"`
   }
-  type Item struct { /* visible, asset_key, ref, name, provider, region, native_status, last_seen_at */ }
+  type Item struct { /* visible, asset_key, ref, name, provider, region, native_status, last_seen_at (Instant, swaggertype string date-time) */ }
   func (i Item) MarshalJSON() ([]byte, error) // placeholders: exactly {"visible":false,"ref":"…"}
   type DrillDown struct{ RelatedTo string `json:"related_to"`; Relation string `json:"relation"` }
 
-  type Service struct{ /* db *gorm.DB, repo relatedReader */ }
-  func NewService(db *gorm.DB) *Service
+  // SnapshotFunc is db.SnapshotTx's signature; tests decorate it.
+  type SnapshotFunc func(ctx context.Context, gdb *gorm.DB, jitOff bool, fn func(tx *gorm.DB, asOf time.Time) error) (time.Time, error)
+  type Deps struct{ DB *gorm.DB; Snapshot SnapshotFunc /* nil → db.SnapshotTx */ }
+  func NewService(d Deps) *Service
   func NewHandler(svc *Service) *Handler
   func (s *Service) Related(ctx context.Context, g scope.Grants, family, key string) (*Response, error)
-  // RelatedAt is the test seam: the same read with an injected as_of.
+  // RelatedAt runs the identical production path (Snapshot, jit off,
+  // RelatedTx) and only replaces the response as_of with asOf; no group
+  // computation reads the clock.
   func (s *Service) RelatedAt(ctx context.Context, g scope.Grants, family, key string, asOf time.Time) (*Response, error)
   func (h *Handler) Mount(group *gin.RouterGroup, requirePermission func(string) gin.HandlerFunc)
   ```
 
-  - `Related` opens `db.SnapshotTx(ctx, db, true, …)` and passes the
-    snapshot's `as_of`.
   - `gorm.ErrRecordNotFound` maps to `apperr.CodeNotFound` (`40401`,
     `common.not_found`). Typed validation stays `40002`.
+  - `module.Wire` passes `Deps{DB: in.DB}`.
 
 - [ ] **Step 1: Write the failing tests.**
   - `TestItemMarshal` (unit) covers:
     - a placeholder marshals to `{"visible":false,"ref":"sg-1"}`;
     - a visible GCP global item keeps `"region":""`.
   - `TestGroupMapping` (unit) covers:
-    - `DrillDown` maps to `{related_to: <source key>, relation: <group ID>}`
-      only when the query group's `DrillDown` is true;
+    - `DrillDown` maps to `{related_to: <source key>, relation: <full group
+      ID>}` only when the query group's `DrillDown` is true;
     - `Total` and `UnknownCandidates` are nil for `out_of_scope`;
     - `Items` is never null.
+  - `TestRelatedSerializedEquality` (service dbtest, relworld, `RelatedAt`
+    with a fixed `asOf`). The **whole marshalled response** is byte-equal
+    across the Task 6 hidden, deleted and absent variants:
+    - forward: `a-instance-b-firewall-network`;
+    - reverse: `a-conditional`;
+    - GCP inferred: the separate world.
+
+    Missing and hidden **sources** give byte-equal `40401` envelopes.
+  - `TestRelatedClockAndSnapshot` (service dbtest, decorated `Snapshot`):
+    - the response `as_of` equals the decorator's captured transaction
+      clock;
+    - every group statement runs on the decorator's `tx`;
+    - a callback after the first group statement commits, on another
+      connection, a new `R1.rev` member, which later groups and totals do
+      not see;
+    - `jit` is `off` and the transaction is read-only `REPEATABLE READ`.
   - `TestRelatedRoutes` (real mount, relworld) covers:
     - all five routes return 200 with the registry's group order;
     - `/vpcs/<hidden>/related`, `/vpcs/<absent>/related` and a soft-deleted
@@ -1164,25 +1492,28 @@ These carry over the PR 1/PR 2 lessons and are binding.
       routes;
     - `aws:vpc:1` on `/instances/…/related` is `40002`;
     - a user without `assets:resource:read` gets 403;
+    - a zero-grant user gets `40401` with no asset statement;
     - no `audit_logs` row is written;
-    - the response `as_of` equals the transaction clock (an injected
-      decorator captures the `SnapshotTx` value).
-  - `TestRelatedSnapshotOneTransaction`: every captured statement of one
-    request runs on the same backend PID inside one read-only
-    `REPEATABLE READ` transaction, with `jit` off.
-  - **Generated schema assertion:** `docs/api/swagger.json` contains the
-    five paths and `related.Group.capability` with the three enums.
+    - `as_of` lies between the database clocks read before and after the
+      request.
+  - `api/docs/related_schema_test.go` asserts in `docs/api/swagger.json`:
+    - the five related paths;
+    - `as_of` and `last_seen_at` are `string`/`date-time`;
+    - `total`, `unknown_candidates` and `drill_down` are `x-nullable`;
+    - the `capability` and `status` enums;
+    - the item properties;
+    - the optional `related_to`/`relation` query parameters on the four
+      list paths, and their absence on `/assets/vpcs`.
 - [ ] **Step 2: Run** and confirm they fail.
 
   ```bash
-  go test -race -count=1 ./internal/modules/assets/related
+  go test -race -count=1 ./internal/modules/assets/related ./api/docs
   go test -tags dbtest -race -count=1 ./internal/modules/assets/related -run 'TestRelated'
   ```
 
 - [ ] **Step 3: Implement and wire.** Mount after `historyHandler`. Then run
   `make swag` before the schema assertion, followed by `make swagger-diff`.
-- [ ] **Step 4: Run** Step 2, `go test ./api/docs` and the per-task gate.
-  Expected: PASS.
+- [ ] **Step 4: Run** Step 2 and the per-task gate. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(assets): related read API`
 
 ### Task 9: PR 3 measurements (spec §Performance budgets, PR 3 rows)
@@ -1190,12 +1521,27 @@ These carry over the PR 1/PR 2 lessons and are binding.
 **Files:**
 - Create:
   - `tests/perf/related_perf_dbtest_test.go`;
-  - `tests/perf/refs_publish_perf_dbtest_test.go`.
+  - `tests/perf/refs_publish_perf_dbtest_test.go`;
+  - `tests/perf/pr2_control.go` (`//go:build dbtest`; test-only PR 2
+    publisher).
 
 **Interfaces:**
 - Consumes `related.Service.RelatedAt` (Task 8), `sync.UpsertInstancesTx`
   and `sync.UpsertDatabasesTx` (Task 3), and the harness (`timeIt`,
-  `explainTx`, `report`).
+  `quantiles`, `explainTx`, `report`).
+- Produces (test-only):
+
+  ```go
+  // pr2Instance/pr2Database mirror models.AWSInstance/AWSDatabase at 8e0957d
+  // (no reference fields), TableName aws_instances/aws_databases.
+  type pr2Instance struct{ /* 8e0957d fields */ }
+  type pr2Database struct{ /* 8e0957d fields */ }
+  // pr2UpsertInstancesTx/pr2UpsertDatabasesTx copy the 8e0957d bodies of
+  // sync.UpsertInstancesTx/UpsertDatabasesTx, with the 8e0957d conflict
+  // column lists.
+  func pr2UpsertInstancesTx(ctx context.Context, tx *gorm.DB, accountID uint64, region string, sweepStart time.Time, items []pr2Instance) (int64, error)
+  func pr2UpsertDatabasesTx(ctx context.Context, tx *gorm.DB, accountID uint64, region string, sweepStart time.Time, items []pr2Database) (int64, error)
+  ```
 
 - [ ] **Step 1: Write the related model and its populated-result
   assertions.**
@@ -1219,25 +1565,45 @@ These carry over the PR 1/PR 2 lessons and are binding.
     - V's `R5.rev` is `partial`, with `unknown_candidates` equal to a
       plain-SQL oracle;
     - the conditional totals equal the oracle under the same predicates.
-- [ ] **Step 2: Time** 30 iterations per scope of `RelatedAt` for I (all
-  groups) and for V.
-  - Report p50 and p95.
-  - Write the `EXPLAIN (ANALYZE, BUFFERS)` plan of every group statement
-    (`/* related:… */`) to `OPTIMUS_PERF_OUT`.
-  - **Gate:** p95 ≤ **150 ms** each, at N = 50,000.
-- [ ] **Step 3: Measure publish overhead.**
-  - Run a 50k zero-change AWS instance publish and AWS database publish
-    through the `publishEnv` with the change observer on.
-  - **on:** production refs populated.
-  - **off:** the same dataset with refs `nil`, and that table's 00029
-    indexes dropped and recreated after the run (resolution 14).
-  - Report overhead = p95(on) − p95(off).
-  - **Gate:** ≤ max(10 % of off p95, **100 ms**).
+- [ ] **Step 2: Time** 30 warm iterations per scope of `RelatedAt` for I
+  (all groups) and for V, after one discarded warm-up.
+  - Report p50 = 16th and p95 = 29th of the 30 sorted samples.
+  - **Gate:** p95 ≤ **150 ms** for each populated read and scope.
+  - Capture the `EXPLAIN (ANALYZE, BUFFERS)` plan of every group statement
+    **outside** the timed loop, to `OPTIMUS_PERF_OUT`.
+  - Time and report the denied (`zero`, `instance-only`) and empty cases
+    separately. They never stand in for a positive case.
+- [ ] **Step 3: Measure publish overhead against the pinned PR 2 control.**
+  - **Arms**, each with its own database:
+    - **control:** migrated to head 28, published by `pr2Upsert*Tx`;
+    - **production:** migrated to head 29, published by
+      `sync.Upsert*Tx` with refs populated (1–5 SGs per instance; 2–3
+      subnets and 1–3 SGs per database).
+  - **SQL check before timing.** With GORM `DryRun`, assert that:
+    - the control `INSERT … ON CONFLICT … DO UPDATE SET` column lists equal
+      the 8e0957d lists (no `firewall_refs`, `network_ref` or
+      `subnet_refs`);
+    - the production lists equal them plus the PR 3 columns.
+  - **Identical datasets.** Both arms receive the same 50k rows (same
+    natural keys and values), seeded as the baseline. They are staged and
+    restored between samples with the harness `stageTable`/`restore`.
+    Change recording is on through the same observer, and each sample
+    asserts zero emitted change rows.
+  - **Timing.** Only the publish call and its commit are timed. Setup,
+    restore, heap sampling and any contender are excluded (do not use
+    `measurePublish`'s contender or heap sampler).
+    - Run 30 warm samples per arm per family (instance, database), with p50
+      = 16th and p95 = 29th.
+    - **Gate**, independently per family: p95(production) − p95(control)
+      ≤ max(10 % of p95(control), **100 ms**).
+  - **Secondary diagnostic** (report only, never a gate): production on
+    head 29 with refs `nil` and that table's 00029 indexes dropped, then
+    recreated.
 - [ ] **Step 4: Run** the following, with no `-race`; that run decides the
   gates:
 
   ```bash
-  OPTIMUS_PERF=1 OPTIMUS_PERF_OUT=$PWD/tmp/perf/pr3 go test -tags dbtest -count=1 -timeout 60m ./tests/perf -run 'TestRelatedPerf|TestRefsPublishPerf' -v
+  OPTIMUS_PERF=1 OPTIMUS_PERF_OUT=$PWD/tmp/perf/pr3 go test -tags dbtest -count=1 -timeout 90m ./tests/perf -run 'TestRelatedPerf|TestRefsPublishPerf' -v
   ```
 
   Expected: PASS within the budgets.
@@ -1246,14 +1612,15 @@ These carry over the PR 1/PR 2 lessons and are binding.
   - Record the numbers for Task 12.
 - [ ] **Step 5: Commit** `test(assets): PR 3 related and publish measurements`
 
-### Task 10: Web: types, client, i18n and the Related card
+### Task 10: Web: types, client, i18n, the Related card and detail lifecycle
 
 **Files:**
 - Modify:
   - `web/src/types/assets.ts`;
-  - `web/src/api/assets/resource.ts`;
+  - `web/src/api/assets/resource.ts` (`getRelated`);
   - `web/src/locales/en-US.json`, `web/src/locales/zh-CN.json`;
   - `web/src/views/assets/components/AssetDetail.vue`;
+  - `web/src/views/assets/components/AssetDetail.test.ts`;
   - `web/src/views/assets/overview/model.ts` (export `listPaths`, unchanged
     values).
 - Create:
@@ -1268,14 +1635,16 @@ These carry over the PR 1/PR 2 lessons and are binding.
   ```ts
   export type RelatedStatus = 'ok' | 'empty' | 'partial' | 'not_collected' | 'not_applicable' | 'out_of_scope'
   export interface RelatedItem { visible: boolean; ref: string; asset_key?: AssetKey; name?: string; provider?: Provider; region?: string; native_status?: string; last_seen_at?: string }
-  export interface RelatedGroup { relation: string; group: string; name: string; direction: 'forward' | 'reverse'; class: 'source_owned' | 'inferred' | 'reverse'; target_family: TimelineFamily; capability: 'supported' | 'not_collected' | 'not_applicable'; status: RelatedStatus; total: number | null; unknown_candidates: number | null; items: RelatedItem[]; drill_down: { related_to: AssetKey; relation: string } | null }
+  export interface RelatedGroup { relation: string; group: string; name: string; direction: 'forward' | 'reverse'; class: 'source_owned' | 'inferred' | 'reverse'; target_family: AssetFamily /* singular wire value */; capability: 'supported' | 'not_collected' | 'not_applicable'; status: RelatedStatus; total: number | null; unknown_candidates: number | null; items: RelatedItem[]; drill_down: { related_to: AssetKey; relation: string } | null }
   export interface RelatedResponse { as_of: string; asset_key: AssetKey; groups: RelatedGroup[] }
-  // api
-  getRelated(family: TimelineFamily, key: AssetKey | number): Promise<RelatedResponse>
+  // api: the request path uses the plural segment of family
+  // (instance→instances, vpc→vpcs, subnet→subnets, firewall→firewalls, database→databases)
+  getRelated(family: AssetFamily, key: AssetKey | number): Promise<RelatedResponse>
   // related.ts
+  export const familySegment: Record<AssetFamily, 'instances' | 'vpcs' | 'subnets' | 'firewalls' | 'databases'>
   export function relatedStatusText(g: RelatedGroup, t: (k: string, p?: Record<string, unknown>) => string): string | undefined
-  export function relatedDrillDownLink(g: RelatedGroup): RouteLocationRaw | undefined // listPaths[target] + both query fields
-  export function relatedDetailLink(item: RelatedItem, family: TimelineFamily): string | undefined
+  export function relatedDrillDownLink(g: RelatedGroup): RouteLocationRaw | undefined // listPaths[g.target_family] + both query fields
+  export function relatedDetailLink(item: RelatedItem, family: AssetFamily): string | undefined // `/assets/${familySegment[family]}/${key}`
   ```
 
   `relatedStatusText` returns, in order:
@@ -1289,37 +1658,59 @@ These carry over the PR 1/PR 2 lessons and are binding.
   6. `empty` → `empty`;
   7. `ok` → `undefined` (the items render).
 
+  **`AssetDetail` lifecycle:** the load watcher also tracks `auth.user?.id`
+  and `auth.permissions.join('|')`.
+  - A change synchronously clears the detail, the deleted flag and the
+    error, and bumps the generation.
+  - It reloads once, when a current user holds `assets:resource:read`.
+  - With no user it loads nothing.
+
+  The card follows the same rules, keyed additionally by family and asset
+  key.
+
 - [ ] **Step 1: Write the failing tests.**
   - `related.test.ts` covers:
     - every `relatedStatusText` branch, rendered in both real locales with
-      the Global Constraints copy;
-    - `relatedDrillDownLink`: a group with `drill_down` gives
+      the Global Constraints copy, including the declared-target and
+      service-account group names;
+    - `relatedDrillDownLink`, from a **real singular JSON fixture**
+      (`"target_family":"instance"`), gives
       `{path: '/assets/inventory/compute', query: {related_to: 'aws:vpc:9', relation: 'R1.rev'}}`;
       a firewall target gives `/assets/inventory/network/firewalls`, and a
       subnet target gives `/assets/inventory/network/subnets`;
-    - without `drill_down` → `undefined`.
+    - without `drill_down` → `undefined`;
+    - `relatedDetailLink` maps every family to its plural segment.
   - `AssetRelated.test.ts` (real `en-US` and `zh-CN` messages, a reactive
     locale ref, a real router) covers:
     - one row per group in response order, with the group name rendered;
-    - visible items link to `/assets/<family-path>/<asset_key>`;
+    - visible items link to the plural detail path, and clicking navigates
+      there;
     - placeholders render "Not visible or not collected" with the ref and no
       link;
     - "{n} more" (`total − items.length`) is a `RouterLink` whose resolved
-      href, opened in a fresh router and Pinia, makes the target list's
-      first request carry `related_to` and `relation`;
+      href equals the Task 11 list URL (the first-request assertion is in
+      Task 11);
     - `partial` renders "At least 21 (some rows not collected yet)".
-  - "guards generations and identity":
+  - "guards generations and identity" covers:
     - a slow response for key 1 that settles after a switch to key 2 is
       dropped;
-    - changing `auth.user` or removing `assets:resource:read` clears the
-      card synchronously with no request;
-    - with `auth.user` null, no request is sent.
-  - In the `AssetDetail` tests:
+    - a swap from user A to user B with the **same codes** drops A's
+      deferred success and A's deferred error, then loads once for B;
+    - removing `assets:resource:read` clears synchronously with no request;
+    - a signed-out mount (codes present, `auth.user` null) sends no request;
+    - unmounting the card stops further calls;
+    - after logout, no request follows.
+  - In the `AssetDetail` tests, the existing fixture (`AssetDetail.test.ts:44–49`)
+    gains a signed-in user and a `getRelated` mock. Explicit negative tests
+    are retained. New cases:
     - the card renders on the details tab below `DetailSections`,
       `FirewallRules` and `VPCSubnets`;
     - a `deleted: true` detail renders no card and sends no `getRelated`
       request;
-    - a request failure shows `load_failed` without hiding the facts.
+    - a request failure shows `load_failed` without hiding the facts;
+    - an A→B identity swap with the same codes while A's detail is pending
+      never shows A's facts or A's deleted flag;
+    - a signed-out mount sends no detail request.
   - `bun run i18n:check` passes, with parity for every new key.
 - [ ] **Step 2: Run** and confirm they fail.
 
@@ -1331,7 +1722,6 @@ These carry over the PR 1/PR 2 lessons and are binding.
   - The card uses `a-card` with Ant Design tokens through `AppTheme`, and
     no new colours.
   - `getRelated` sends no params.
-  - The family path segments are `instances|vpcs|subnets|firewalls|databases`.
 - [ ] **Step 4: Run** Step 2 and the web per-task gate. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(web): related card on asset details`
 
@@ -1341,75 +1731,119 @@ These carry over the PR 1/PR 2 lessons and are binding.
 - Modify:
   - `web/src/views/assets/components/use-asset-list.ts`;
   - `web/src/views/assets/components/use-asset-list.test.ts`;
-  - `web/src/api/assets/resource.ts` (list params of instances, subnets,
-    firewalls and databases);
+  - `web/src/hooks/use-asset-filters.ts` (relation entry reset, the
+    disabled `include_deleted`, and the identity-bound account loader);
+  - `web/src/api/assets/resource.ts`: list params of `listInstances`,
+    `listFirewalls`, `listDatabases` and `listStandaloneSubnets` (line 90).
+    The nested `listSubnets` (line 115) is unchanged.
   - the four list views:
     - `instances/List.vue`;
     - `subnets/List.vue`;
     - `firewalls/List.vue`;
     - `databases/List.vue`.
-- Create: `web/src/views/assets/components/RelationFilterBanner.vue`.
+  - `web/src/locales/en-US.json`, `web/src/locales/zh-CN.json`
+    (`filter.*`).
+- Create:
+  - `web/src/views/assets/components/relation-filter.ts`;
+  - `web/src/views/assets/components/relation-filter.test.ts`;
+  - `web/src/views/assets/components/RelationFilterBanner.vue`.
 
 **Interfaces:**
-- Consumes the Task 10 types and i18n keys.
+- Consumes the Task 10 types and keys.
 - Produces:
 
   ```ts
   export const relatedToParam = 'related_to', relationParam = 'relation'
   export interface RelationFilter { related_to: AssetKey; relation: string }
-  // Valid only when both are single strings, related_to matches
-  // /^(aws|aliyun|gcp):(instance|vpc|subnet|firewall|database):[1-9]\d*$/ and
-  // relation is a drillable group of the list family (client copy of the
-  // registry's reverse and inferred IDs per target family).
-  export function readRelationFilter(query: LocationQuery, family: AssetFamily): RelationFilter | undefined
+  // The Global Constraints tuple matrix, client copy.
+  export const drillDownMatrix: Record<string, { target: AssetFamily; source: AssetFamily; providers: Provider[] }>
+  // Valid only for single non-empty strings, a matrix tuple whose target is
+  // family, a source key of the matrix source family and a listed provider,
+  // and an id of 1..9223372036854775807 compared as a decimal string. A
+  // numeric AWS key is normalized to `aws:<source>:<id>`.
+  export function readRelationFilter(query: LocationQuery, family: AssetFamily): { filter?: RelationFilter; normalizedQuery?: LocationQuery }
   ```
 
-  `useResourceList` behaviour:
-  - It reads the pair on every load and sends it with every request while
-    it is present.
-  - Other filters keep it.
-  - An invalid or half pair is removed by `router.replace` (other keys and
-    the hash kept) before the first load.
-  - A same-path query change of the pair resets the page to 1 and loads
-    once.
-  - `hasActiveFilters` counts the pair, so the empty text is "no match".
-  - The pair is URL state only and is never written to `PageSession`.
-  - The banner shows `filter.banner` with the localized group name and the
-    source key.
-  - "Clear relation" replaces the URL without both fields and reloads
-    page 1.
+  **`useResourceList` behaviour** (Global Constraints, Web rules):
+  - **One normalization pass** before the first load handles
+    `overview_provider` and the pair:
+    - a valid pair is kept or normalized;
+    - an invalid or half pair is removed;
+    - other keys and the hash are preserved;
+    - one `router.replace` applies the result.
+  - **On a fresh or same-path change to a new valid pair:**
+    - reset to page 1;
+    - drop retained unrelated filters (a seeded overview provider is kept);
+    - omit `include_deleted` and disable its control;
+    - load exactly once.
+  - **Every request** carries the pair while it is present. Filters added
+    afterwards are kept.
+  - **`hasActiveFilters` counts the pair**, so the empty text is "no match".
+  - **The pair is never written to `PageSession`.**
+  - **The banner** shows `filter.banner` with the localized group name and
+    the source key. "Clear relation" replaces the URL without the pair and
+    reloads page 1.
+  - **Lifecycle.** The list, the account selector and the empty-state sync
+    probe are bound to `auth.user?.id` plus permissions:
+    - a change clears synchronously;
+    - the pending result or error is discarded;
+    - one reload follows after a current eligible user settles;
+    - no request is sent without a user.
 
 - [ ] **Step 1: Write the failing tests.**
-  - `use-asset-list.test.ts`, with a real router and real locales, covers:
-    - opening `/assets/inventory/compute?related_to=aws:vpc:9&relation=R1.rev`
-      → the first `listInstances` call carries both fields and
-      `include_deleted` is not sent;
-    - changing `q` keeps both;
-    - paging keeps both;
-    - "Clear relation" → the URL loses both, the next request has neither,
-      and the page is 1;
-    - Back restores the pair and reloads with it.
+  - `relation-filter.test.ts` is table-driven over the matrix. It covers:
+    - each valid tuple and its normalization;
+    - a wrong source family;
+    - an unsupported provider (`R6.rev` with `gcp:subnet:1`);
+    - id overflow `9223372036854775808` and a leading zero;
+    - repeated fields;
+    - a numeric `related_to=9` → `aws:vpc:9` for `R1.rev`.
+  - `use-asset-list.test.ts`, with a real router and real locales, opens
+    the real resolved hrefs from Task 10's `relatedDrillDownLink` in a
+    fresh router and Pinia, for **all four** destinations. For each:
+    - the first request (`listInstances`, `listStandaloneSubnets`,
+      `listFirewalls`, `listDatabases`) carries exactly both fields;
+    - `include_deleted` is not sent;
+    - it is the only request.
+  - "preloaded page state":
+    - with a `PageSession` holding page 3, `q=x` and `include_deleted`,
+      opening a 21-member drill-down requests page 1 with neither `q` nor
+      `include_deleted`;
+    - a filter added afterwards is sent with the pair.
   - "drops an invalid relation pair" covers:
-    - `relation=R1.rev` on `/assets/inventory/network/firewalls`;
+    - a wrong target;
+    - a wrong source;
+    - an unsupported provider;
+    - overflow;
     - `related_to=` (empty);
     - only `relation`;
     - a repeated `related_to`.
 
-    Each is removed by replace (other query keys and the hash kept), and the
-    list loads once without them.
-  - "no request after sign-out": clearing `auth.user` while the drill-down
-    list is open sends no further request.
-  - **Banner rendered text** in both locales, for example
+    Each is removed by one replace (other query keys and the hash kept),
+    followed by exactly one unfiltered request and no network-error text.
+  - "combines with overview_provider": `?overview_provider=aws&related_to=aws:vpc:9&relation=R1.rev`
+    normalizes in one replace, and one request carries `provider=aws` and
+    the pair.
+  - "same-path A→B": switching from pair A to pair B issues one request for
+    B. A's late response and A's late error are both discarded.
+  - "Back after push" versus "Clear by replace":
+    - pushing a drill-down from the unfiltered list, then Back → the
+      unfiltered list, with one request;
+    - Clear → the URL loses the pair by replace, with one request; Back
+      then goes to the entry before the drill-down.
+  - "identity": an A→B swap with the same codes drops A's pending list and
+    account choices; a signed-out mount and a pair change while signed out
+    send no request.
+  - Banner rendered text in both locales, for example
     "Showing Instances related to aws:vpc:9" and
     "正在显示 aws:vpc:9 的关联实例".
-  - **Network type routes:**
-    `/assets/inventory/network/subnets?related_to=aws:vpc:9&relation=R9.rev`
+  - `/assets/inventory/network/subnets?related_to=aws:vpc:9&relation=R9.rev`
     loads the subnet list directly, with no landing redirect, and keeps the
     pair.
 - [ ] **Step 2: Run** and confirm they fail.
 
   ```bash
-  cd web && bun x vitest run src/views/assets/components/use-asset-list.test.ts
+  cd web && bun x vitest run src/views/assets/components/relation-filter.test.ts src/views/assets/components/use-asset-list.test.ts
   ```
 
 - [ ] **Step 3: Implement.**
@@ -1462,6 +1896,9 @@ These carry over the PR 1/PR 2 lessons and are binding.
     successful sweep.
   - There is no IAM change.
   - 00029 Down is allowed.
+  - Per `docs/development/releases.md`, the next release preparation PR
+    copies this upgrade instruction into its `docs/releases/vX.Y.Z.md`. No
+    published release document is edited here.
 - [ ] **Step 4: Manual checklist** (`testing/inventory.md`).
   - Add a "Relationships" section, each item with its expected outcome:
     - real AWS, Aliyun and GCP accounts: an instance's VPC, subnet and SGs;
@@ -1493,6 +1930,34 @@ These carry over the PR 1/PR 2 lessons and are binding.
 - [ ] **Step 7: Commit** `docs(assets): phase 2 PR 3 one-hop relationships`.
   Afterwards `git status --porcelain` is empty.
 - [ ] **Out of plan scope:**
+  - Release handoff: the stopped-writer requirement for 00029 (spec
+    §Migration safety) goes into the next release's notes, through the
+    `recovery.md` entry from Step 3.
   - The CI `Database tests` step on the PR is the merge gate.
   - Dev acceptance with the Step 4 checklist is recorded separately.
   - Fixture and CI evidence never substitute for it.
+
+## Review resolutions
+
+Codex review `tmp/specs/codex-p2-pr3-plan-review.md` (r1). Rulings 1–6 were
+agreed. Ruling 7 was replaced by the coordinator's pinned PR 2 control.
+Every finding is adopted as proposed. The section names below locate each
+fix.
+
+| Finding | Resolution (plan location) |
+|---|---|
+| I1 | Realizable equality setup under Global Constraints "Classes and counting". Task 6 `TestRelatedHiddenEqualsAbsent` holds A-source/B-target forward grants and real conditions for reverse candidates, with a separate GCP inferred world. Task 6 `TestRelatedPrecedenceWithoutFamilyGrant` covers precedence without a family grant. Task 8 `TestRelatedSerializedEquality` compares the whole response through `RelatedAt`. |
+| I2 | Global Constraints "Target and evidence relations": the projection plus base-table map, full `relationColumns` and `scope.FamilyOf`, and internal identity loaded only for the authorized source. Task 6 `TestRelatedAuthorizationMatrix`, `TestRelatedDeletedAccount` and `TestRelatedSourceRules`. Task 7 adds zero grants, the deleted account and `project_id`. |
+| I3 | Global Constraints "Drill-down parameters" (parse first, live-only before `scopedWhere`, `FALSE` fast path, both count and page on one tx). Task 7 `page` order, the public family argument, `ListWithRelation` beside the subnet `List`, `TestDrillDownOneSnapshot`, `TestDrillDownSourceGone` (no target statement) and the mounted `TestDrillDownListRoutes`. |
+| I4 | Task 6 relworld seed (explicit 20/21 sources per drillable ID, duplicates, region and account controls, 25 forward refs, every evidence column, distinct clocks), an independent `Members` oracle, `TestRelatedMembershipOracle`, `TestRelatedTruncationBoundaries`, `TestRelatedEvidencePartialAndNotCollected` and `TestRelatedStatementCount`. Task 7 pages every member set against the oracle. |
+| I5 | Resolution 7 (`groupEligible` shared by the card and the list, with an empty page for a valid direct pair). The Joins service-account definition. Task 6 `TestRelatedGCPFirewallTargets`. The i18n `group.firewall_declared_targets` and `group.firewall_service_accounts` labels both say "not evaluated". The registry name `firewall_declared_targets`. |
+| I6 | Task 10: `target_family: AssetFamily`, `familySegment`, a singular JSON fixture, link and navigation checks only. Task 11: fresh-router first-request assertions for all four destinations, and `listStandaloneSubnets` extended (nested `listSubnets` unchanged). |
+| I7 | Global Constraints "Drill-down tuple matrix" (lossless decimal bounds, numeric normalization) and "Web rules" (drill-down entry, `overview_provider` single pass, push versus replace). Task 11 `relation-filter.test.ts`, "preloaded page state", "drops an invalid relation pair", "same-path A→B" and "Back after push". |
+| I8 | Global Constraints "Web rules" identity binding. Task 10 `AssetDetail` lifecycle, the updated fixture and the identity cases. Task 11 lifecycle for the list, account selector and probe, with the "identity" tests. |
+| I9 | Resolution 14 and Task 9 Step 3: a head-28 `pr2Upsert*Tx` control against head-29 production, a `DryRun` SQL check, identical restored datasets, zero changes asserted, only the publish timed, 30 samples per arm per family, the per-family delta gate, and the NULL/index diagnostic as report-only. Task 9 Step 2: 30 warm samples, plans outside timing, denied and empty reads reported separately. Task 8 `RelatedAt` runs the production path. |
+| M1 | Global Constraints "Scope gate": `set -euo pipefail`, a literal `awk` comparison, an explicit empty assertion, and the count and last-file checks. |
+| M2 | Task 1 unqualified `StringArray`. Task 2 `TestGroupsForOrder`: GCP `R5` is supported, and only `R6`/`R7` are not applicable. |
+| M3 | Task 3 (present-but-empty subnet group VPC ID, RDS page-two failure, sentinel SDK recordings), Task 4 (VPC-ID-only, nil inner set, empty set, nil element, later-page failure), Task 5 (later-page malformed value). |
+| M4 | Task 8 `Deps.Snapshot` seam, `TestRelatedClockAndSnapshot` (tx identity plus a concurrent-commit barrier instead of PID), `swaggertype:"string" format:"date-time"`, and the hand-written `api/docs/related_schema_test.go`. |
+| M5 | Resolution 12 (forward groups target `vpc` but are not drillable). Task 12 Step 3 and the release handoff (the next release notes carry the stopped-writer instruction from `recovery.md`). |
+
