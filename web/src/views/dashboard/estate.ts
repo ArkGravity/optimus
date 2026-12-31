@@ -42,12 +42,13 @@ export const nodes: Record<NodeKey, EstateNode> = {
     key: 'cloud_account', permission: 'assets:account:read', route: '/assets/sync/accounts',
     count: async ({ assetsAccountApi }) => (await assetsAccountApi.list({ page: 1, size: 1 })).total,
   },
+  // Resource nodes open the Assets Overview, which summarizes every family.
   instance: {
-    key: 'instance', permission: 'assets:resource:read', route: '/assets/inventory/instances', family: 'instance',
+    key: 'instance', permission: 'assets:resource:read', route: '/assets/overview', family: 'instance',
     count: async ({ assetsResourceApi }) => (await assetsResourceApi.listInstances({ page: 1, size: 1 })).total,
   },
   database: {
-    key: 'database', permission: 'assets:resource:read', route: '/assets/inventory/databases', family: 'database',
+    key: 'database', permission: 'assets:resource:read', route: '/assets/overview', family: 'database',
     count: async ({ assetsResourceApi }) => (await assetsResourceApi.listDatabases({ page: 1, size: 1 })).total,
   },
   kubeconfig: {

@@ -29,7 +29,7 @@ function mountDashboard(permissions: string[], runs: SyncRunSummary[] = [], fami
   const wrapper = mount(Index, { global: {
     plugins: [pinia],
     mocks: { $t: (key: string) => key },
-    stubs: { 'router-link': { template: '<a><slot/></a>' } },
+    stubs: { 'router-link': { props: ['to'], template: '<a :href="to"><slot/></a>' } },
     provide: {
       cloudKeyApi: { list: page() }, kubeconfigApi: { list: page() }, sshKeyApi: { list: page() },
       assetsAccountApi: { list: page() }, assetsResourceApi: { listInstances: page(), listDatabases: page() },
@@ -127,6 +127,28 @@ describe('dashboard data scope hints', () => {
     const { wrapper, getScope } = mountDashboard(['credentials:cloud_key:read'])
     await flushPromises()
     expect(getScope).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+describe('dashboard estate links', () => {
+  const nodeLink = (wrapper: ReturnType<typeof mount>, label: string) =>
+    wrapper.findAll('a.node').find(node => node.text().includes(label))
+
+  it('links a resource reader\'s instance and database nodes to the Overview', async () => {
+    const { wrapper } = mountDashboard(['assets:resource:read'])
+    await flushPromises()
+    expect(nodeLink(wrapper, 'dashboard.nodes.instance.label')?.attributes('href')).toBe('/assets/overview')
+    expect(nodeLink(wrapper, 'dashboard.nodes.database.label')?.attributes('href')).toBe('/assets/overview')
+    wrapper.unmount()
+  })
+
+  it('links an account-only reader\'s Cloud Accounts to the Sync Center and nothing to the Overview', async () => {
+    const { wrapper } = mountDashboard(['assets:account:read'])
+    await flushPromises()
+    expect(wrapper.findAll('a.node').map(node => node.attributes('href'))).toEqual(['/assets/sync/accounts'])
+    expect(nodeLink(wrapper, 'dashboard.nodes.cloud_account.label')?.attributes('href')).toBe('/assets/sync/accounts')
+    expect(wrapper.find('a[href="/assets/overview"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })
