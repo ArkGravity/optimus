@@ -25,9 +25,10 @@ import (
 )
 
 // History model (spec §Performance budgets, PR 1): 20 AWS accounts × 5
-// regions; 50,000 live rows in each of the five AWS family tables; 180 days
-// × 6,250 change rows per day (the 1B churn model) plus 1,000 cascade exits
-// on one account.
+// regions; histLive (50,000) live rows in each of the five AWS family tables;
+// 180 days × 6,250 change rows per day (the 1B churn model) plus 1,000
+// cascade exits on one account. seedHistoryN takes the live count as a
+// parameter (PR 2 also seeds 5,000); the change model does not depend on it.
 const (
 	histAccounts   = 20
 	histLive       = 50_000
@@ -53,6 +54,7 @@ var histTables = []string{"aws_instances", "aws_vpcs", "aws_subnets", "aws_secur
 // historyModel is the seeded history model.
 type historyModel struct {
 	gdb      *gorm.DB
+	live     int      // live rows per AWS family table
 	accounts []uint64 // A1 … A20
 	t0       time.Time
 	unit     struct {
@@ -61,8 +63,14 @@ type historyModel struct {
 	}
 }
 
-// seedHistory writes the model. Asset rows: ids 1..50,000 live in every
-// family table and 50,001..140,000 soft-deleted (the missing_sweep exits);
+// seedHistory writes the PR 1 model: seedHistoryN with 50,000 live rows.
+func seedHistory(t *testing.T, gdb *gorm.DB) *historyModel {
+	return seedHistoryN(t, gdb, histLive)
+}
+
+// seedHistoryN writes the model with live rows per family table (a multiple
+// of 100). Asset rows: ids 1..live live in every family table and
+// live+1..live+90,000 soft-deleted (the missing_sweep exits);
 // row g belongs to account (g-1) % 20 and region ((g-1) / 20) % 5, so
 // A1/R1 holds the ids g ≡ 1 (mod 100), all tagged env=prod. Change rows
 // are written oldest first (ids follow time), 13.824 s apart, every
@@ -74,9 +82,17 @@ type historyModel struct {
 // (exactly 500); inside the last 31 days one in 30 per day goes to another
 // A1/R1 instance (concentration without changing the per-day totals); no
 // other row touches the timeline instance or VPC 1. The 1,000 scope_removed
-// exits are instances of A2 in R5, soft-deleted 10 days ago.
-func seedHistory(t *testing.T, gdb *gorm.DB) *historyModel {
-	m := &historyModel{gdb: gdb, t0: time.Now().UTC().Truncate(time.Second).Add(-2 * time.Minute)}
+// exits are instances of A2 in R5, soft-deleted 10 days ago. Every bound
+// derives from live: updated rows reference live ids 2..live only (the
+// general modulus live − 1, the concentrated A1/R1 ids 101 … live − 99 with
+// modulus live/100 − 1), missing_sweep rows the deleted ids, and the cascade
+// exits follow the deleted ids. The first_seen modulus stays PR 1's rule,
+// live + histDeleted − 1 (139,999 at 50k), so some first sightings point at
+// now-deleted assets. At 50,000 the model is exactly PR 1's.
+func seedHistoryN(t *testing.T, gdb *gorm.DB, live int) *historyModel {
+	require.Zero(t, live%100, "live is a multiple of 100")
+	require.GreaterOrEqual(t, live, 200, "the A1/R1 concentration needs at least two A1/R1 ids")
+	m := &historyModel{gdb: gdb, live: live, t0: time.Now().UTC().Truncate(time.Second).Add(-2 * time.Minute)}
 	key := dbtest.SeedCloudKey(t, gdb, "perf-history-key")
 	for i := 0; i < histAccounts; i++ {
 		m.accounts = append(m.accounts, dbtest.SeedCloudAccount(t, gdb, key.ID, fmt.Sprintf("perf-history-%02d", i+1), regions...).ID)
@@ -117,7 +133,7 @@ SELECT g, ` + owner + `, 'db-' || lpad(to_hex(g), 12, '0'), 'postgres', '16.3', 
 		if table == "aws_instances" || table == "aws_subnets" {
 			args = append(args, regs)
 		}
-		args = append(args, m.t0, m.t0, m.t0, m.t0, histLive, m.t0, histLive+histDeleted)
+		args = append(args, m.t0, m.t0, m.t0, m.t0, live, m.t0, live+histDeleted)
 		require.NoError(t, gdb.Exec(tables[table], args...).Error, table)
 	}
 	// The cascade exits: 1,000 instances of A2 in R5, removed 10 days ago.
@@ -128,7 +144,7 @@ SELECT g, ?, ?, 'i-' || lpad(to_hex(g), 12, '0'), 'web-' || g, 't3.micro', 'runn
   ? || 'a', jsonb_build_object('env', 'dev'), ?::timestamptz - interval '11 days', ?::timestamptz - interval '11 days',
   ?::timestamptz - interval '200 days', ?::timestamptz, ?::timestamptz
 FROM generate_series(?::int, ?::int) g`, m.accounts[1], regions[4], regions[4], m.t0, m.t0, m.t0, exitAt, exitAt,
-		histLive+histDeleted+1, histLive+histDeleted+histExits).Error)
+		live+histDeleted+1, live+histDeleted+histExits).Error)
 
 	require.NoError(t, gdb.Exec(`
 WITH b AS (
@@ -142,9 +158,9 @@ WITH b AS (
 ), a AS (
   SELECT k.*, (CASE
     WHEN kind = 'updated' AND uk % 450 = 7 THEN ?
-    WHEN kind = 'updated' AND d >= ? AND u % 30 = 0 THEN 101 + 100 * ((uk / 30) % 499)
-    WHEN kind = 'updated' THEN 2 + uk % 49999
-    WHEN kind = 'first_seen' THEN 2 + n % 139999
+    WHEN kind = 'updated' AND d >= ? AND u % 30 = 0 THEN 101 + 100 * ((uk / 30) % ?::int)
+    WHEN kind = 'updated' THEN 2 + uk % ?::int
+    WHEN kind = 'first_seen' THEN 2 + n % ?::int
     ELSE ? + 1 + n END)::bigint AS asset_id,
     ?::timestamptz - ((? - r)::bigint * ? - ((r % 997) * 1000 + 456)) * interval '1 microsecond' AS at
   FROM k
@@ -170,13 +186,14 @@ SELECT r + 1, (?::bigint[])[(asset_id - 1) % 20 + 1], 'aws', family, asset_id,
        WHEN kind = 'first_seen' THEN proj END,
   1, CASE WHEN kind = 'updated' THEN at - interval '1 day' END, at, CASE WHEN kind = 'missing_sweep' THEN at END, at,
   'sync', 1, 1000000 + d * 20 + (asset_id - 1) % 20, d + 1, 'cron'
-FROM p ORDER BY r`, histChurn, histTimelineID, histRecentDay, histLive, m.t0, histChurn, histStepMicros, accts, regs).Error)
+FROM p ORDER BY r`, histChurn, histTimelineID, histRecentDay, live/100-1, live-1, live+histDeleted-1, live, m.t0, histChurn, histStepMicros,
+		accts, regs).Error)
 	require.NoError(t, gdb.Exec(`INSERT INTO assets_changes (id, cloud_account_id, provider, family, asset_row_id, native_id, region, kind, evidence,
   before, projection_version, observed_at, asset_deleted_at, recorded_at, source, scope_revision)
 SELECT ? + g - ?, ?, 'aws', 'instance', g, 'i-' || lpad(to_hex(g), 12, '0'), ?, 'scope_removed', 'local_scope',
   jsonb_build_object('status', 'running', 'addresses', jsonb_build_array('10.200.0.1')), 1, ?, ?, ?, 'scope_change', 2
-FROM generate_series(?::int, ?::int) g ORDER BY g`, histChurn+1, histLive+histDeleted+1, m.accounts[1], regions[4], exitAt, exitAt, exitAt,
-		histLive+histDeleted+1, histLive+histDeleted+histExits).Error)
+FROM generate_series(?::int, ?::int) g ORDER BY g`, histChurn+1, live+histDeleted+1, m.accounts[1], regions[4], exitAt, exitAt, exitAt,
+		live+histDeleted+1, live+histDeleted+histExits).Error)
 
 	// The timeline instance's unit, with exact recording facts.
 	u, err := unitspec.UnitFor("aws", "aws_instances", regions[0], "")
@@ -211,7 +228,7 @@ func (m *historyModel) assertModel(t *testing.T, rep *report) {
 	for _, table := range histTables {
 		var live int64
 		require.NoError(t, m.gdb.Raw("SELECT count(*) FROM "+table+" WHERE deleted_at IS NULL").Scan(&live).Error)
-		require.EqualValues(t, histLive, live, "%s live rows after tombstones", table)
+		require.EqualValues(t, m.live, live, "%s live rows after tombstones", table)
 	}
 	kinds := changeKinds(t, m.gdb)
 	require.Equal(t, map[string]int64{"updated": 225_000, "first_seen": 450_000, "missing_sweep": 450_000, "scope_removed": histExits}, kinds)
@@ -250,10 +267,33 @@ FROM aws_instances WHERE id = ?`, histTimelineID).Scan(&asset).Error)
 	var emptyVPC int64
 	require.NoError(t, m.gdb.Raw(`SELECT count(*) FROM assets_changes WHERE family = 'vpc' AND asset_row_id = ?`, histEmptyVPCID).Scan(&emptyVPC).Error)
 	require.Zero(t, emptyVPC, "VPC 1 has no change rows")
+	// Model integrity at every size: each change row joins a current asset
+	// row (live or soft-deleted) of its own account, updated rows reference
+	// live instances only, and the A1/R1 concentration holds in the last 31
+	// days (timeline instance excluded).
+	var orphans, deadUpdates, concentrated int64
+	require.NoError(t, m.gdb.Raw(`SELECT count(*) FROM assets_changes c
+LEFT JOIN aws_instances i ON c.family = 'instance' AND i.id = c.asset_row_id AND i.cloud_account_id = c.cloud_account_id
+LEFT JOIN aws_vpcs v ON c.family = 'vpc' AND v.id = c.asset_row_id AND v.cloud_account_id = c.cloud_account_id
+LEFT JOIN aws_subnets s ON c.family = 'subnet' AND s.id = c.asset_row_id AND s.cloud_account_id = c.cloud_account_id
+LEFT JOIN aws_security_groups f ON c.family = 'firewall' AND f.id = c.asset_row_id AND f.cloud_account_id = c.cloud_account_id
+LEFT JOIN aws_databases d ON c.family = 'database' AND d.id = c.asset_row_id AND d.cloud_account_id = c.cloud_account_id
+WHERE COALESCE(i.id, v.id, s.id, f.id, d.id) IS NULL`).Scan(&orphans).Error)
+	require.Zero(t, orphans, "every change row joins a current asset row")
+	require.NoError(t, m.gdb.Raw(`SELECT count(*) FROM assets_changes c
+JOIN aws_instances i ON i.id = c.asset_row_id AND i.cloud_account_id = c.cloud_account_id
+WHERE c.kind = 'updated' AND c.family = 'instance' AND i.deleted_at IS NOT NULL`).Scan(&deadUpdates).Error)
+	require.Zero(t, deadUpdates, "updated rows reference live instances only")
+	require.NoError(t, m.gdb.Raw(`SELECT count(*) FROM assets_changes c
+JOIN aws_instances i ON i.id = c.asset_row_id AND i.cloud_account_id = c.cloud_account_id
+WHERE c.family = 'instance' AND c.kind = 'updated' AND c.asset_row_id <> ? AND c.observed_at >= ?::timestamptz - interval '31 days'
+  AND i.cloud_account_id = ? AND i.region = ? AND i.tags @> '{"env":"prod"}' AND i.deleted_at IS NULL`,
+		histTimelineID, m.t0, m.accounts[0], regions[0]).Scan(&concentrated).Error)
+	require.GreaterOrEqual(t, concentrated, int64(histMinRecent), "A1/R1 concentration in the last 31 days")
 	s := changeSizes(t, m.gdb)
 	rep.printf("Model: %d accounts × %d regions; %d live rows per AWS family table (%d tombstones each, %d more instance exits); "+
 		"%d change rows (updated %d, first_seen %d, missing_sweep %d, scope_removed %d); assets_changes heap %s, indexes %s.",
-		histAccounts, len(regions), histLive, histDeleted, histExits, s.Rows, kinds["updated"], kinds["first_seen"], kinds["missing_sweep"],
+		histAccounts, len(regions), m.live, histDeleted, histExits, s.Rows, kinds["updated"], kinds["first_seen"], kinds["missing_sweep"],
 		kinds["scope_removed"], mib(s.Heap), mib(s.Index))
 }
 

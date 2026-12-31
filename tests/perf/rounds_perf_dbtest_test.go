@@ -100,9 +100,21 @@ func plannedElements() []string {
 func seedRounds(t *testing.T, gdb *gorm.DB) []models.CloudAccount {
 	key := dbtest.SeedCloudKey(t, gdb, "perf-key")
 	accounts := make([]models.CloudAccount, 0, roundAccounts)
+	ids := make([]uint64, 0, roundAccounts)
 	for i := 0; i < roundAccounts; i++ {
 		accounts = append(accounts, *dbtest.SeedCloudAccount(t, gdb, key.ID, fmt.Sprintf("perf-account-%02d", i), regions...))
+		ids = append(ids, accounts[i].ID)
 	}
+	insertRounds(t, gdb, ids)
+	return accounts
+}
+
+// insertRounds writes the rounds model described at seedRounds for the
+// given existing accounts into an empty assets_sync_runs, then self-checks,
+// vacuums, analyses and checkpoints it. The account IDs are bound as one
+// bigint[] array value.
+func insertRounds(t *testing.T, gdb *gorm.DB, accountIDs []uint64) {
+	require.NotEmpty(t, accountIDs)
 	require.NoError(t, gdb.Exec(`
 INSERT INTO assets_sync_runs (id, cloud_account_id, provider, location_type, location, region, scope_revision, resource_type,
   started_at, finished_at, status, error_code, error, trigger, expires_at, closed_at, close_reason, round_version, planned_units,
@@ -127,7 +139,7 @@ SELECT (row_number() OVER (ORDER BY g DESC, a.id) - 1) * 21 + 1 AS id, a.id AS c
   1,
   CASE WHEN k.kind = 'fail' THEN NULL ELSE ?::text[] END AS planned_units
 FROM generate_series(?, 0, -1) g
-CROSS JOIN cloud_accounts a
+CROSS JOIN (SELECT * FROM cloud_accounts WHERE id = ANY(?::bigint[])) a
 CROSS JOIN LATERAL (SELECT CASE WHEN g = 0 THEN now() - interval '1 minute'
                                 ELSE date_trunc('minute', now()) - g * interval '15 minutes' END AS t) s
 CROSS JOIN LATERAL (SELECT CASE WHEN g = 0 AND a.id % 4 = 0 THEN 'run'
@@ -138,7 +150,7 @@ CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE (x.id + u) % 97 = 1) AS failed
                            count(*) FILTER (WHERE (x.id + u) % 97 <> 1 AND (x.id + u) % 89 = 3) AS interrupted,
                            count(*) FILTER (WHERE (x.id + u) % 97 <> 1 AND (x.id + u) % 89 <> 3 AND u % 5 = 1) AS empty
                     FROM generate_series(0, 19) u) fc
-ORDER BY x.id`, pgArray(plannedElements()), roundsPerAcct-1).Error)
+ORDER BY x.id`, pgArray(plannedElements()), roundsPerAcct-1, "{"+joinIDs(accountIDs)+"}").Error)
 	// Statistics on the heads keep the child insert's plan stable.
 	require.NoError(t, gdb.Exec("ANALYZE assets_sync_runs").Error)
 	require.NoError(t, gdb.Exec(`
@@ -179,7 +191,6 @@ WHERE h.resource_type = 'planning' AND h.closed_at IS NOT NULL
 	require.NoError(t, gdb.Exec("ANALYZE cloud_accounts").Error)
 	// Flush the seed load so its checkpoint does not land inside timings.
 	require.NoError(t, gdb.Exec("CHECKPOINT").Error)
-	return accounts
 }
 
 type relSizes struct {

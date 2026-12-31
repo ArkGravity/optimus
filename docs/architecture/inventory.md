@@ -1363,6 +1363,94 @@ keyset order, probes the family's primary key (the provider arms reduce to
 one-time filters) and stops after `size + 1` readable rows. The Task 2–4
 suites pass unchanged.
 
+### Phase 2 PR 2 measurements
+
+Recorded on 2026-12-31 with `TestPerfOverview` in `tests/perf`
+(`OPTIMUS_PERF=1`; plain run `-timeout 3h`, `-race` run `-timeout 4h`,
+separate `OPTIMUS_PERF_OUT` directories). The environment is unchanged:
+PostgreSQL `17-alpine` defaults, 4 CPU / 6 GiB Colima, warm buffers, 30
+iterations, p50 the 16th and p95 the 29th of 30 sorted samples. The timed
+unit is the client time of the full production `overview.Service.Get` call
+under real grants. The plain run enforces the budgets, and the `-race` run
+reports only.
+
+**Combined model.** Each N runs on its own database. The model is
+`seedHistoryN(N)`, the PR 1 history model with N live rows per AWS family
+table, plus `insertRounds` (the 1B rounds model: 172,800 heads and
+3,390,735 children) on the same 20 accounts. It is vacuumed, analysed and
+checkpointed before timing.
+
+- **Change rows.** They are unchanged at both sizes: 1,126,000 rows, and
+  about 6,230 readable rows in the 24 h window for a whole reader.
+- **Seed rules derived from N.** The live/deleted boundary, the cascade
+  IDs, the concentrated A1/R1 updates and the general update modulus all
+  follow N.
+- **First sightings.** They keep PR 1's modulus, N + 90,000 − 1, so some
+  still point at deleted assets.
+- **PR 1 parity.** `seedHistoryN(50,000)` reproduces PR 1:
+  `TestPerfHistory` passes with the same oracle counts.
+- **Seed checks at both sizes.** Every change row joins a current asset
+  row of its account. `updated` rows reference live instances only. The
+  A1/R1 concentration holds.
+
+Before timing, each scope asserts its exact values:
+
+- **Whole readers** see 20 read accounts and 5N live rows.
+  `sync.summary.accounts` is 20 with both codes. With the resource code
+  only, `sync` is null and no item carries `sync`.
+- **The A1 conditional reader** sees one read account and N/100
+  instances, N/20 VPCs and N/20 subnets, with no other family. `sync` is
+  `{0, null}`.
+- **Every positive scope:** counts, tag gaps, the 10 newest IDs and
+  `by_kind` equal plain-SQL oracles evaluated at that response's window.
+
+| Case (budget) | Scope | Plain p50 / p95 | `-race` p50 / p95 |
+| --- | --- | --- | --- |
+| `GET /overview`, N = 5,000 (≤ 300 ms) | `System()` | 82.6 / 100.4 ms | 83.5 / 97.2 ms |
+| | all accounts, both codes | 77.7 / 80.7 ms | 82.7 / 99.7 ms |
+| | all accounts, resource only | 78.6 / 88.6 ms | 79.8 / 92.4 ms |
+| | A1 conditional | 13.9 / 20.9 ms | 18.4 / 25.3 ms |
+| `GET /overview`, N = 50,000 (≤ 1.5 s, gate) | `System()` | 191.2 / 209.9 ms | 200.4 / 226.8 ms |
+| | all accounts, both codes | 176.4 / 197.4 ms | 181.4 / 197.8 ms |
+| | all accounts, resource only | 173.7 / 193.6 ms | 175.8 / 184.2 ms |
+| | A1 conditional | 18.3 / 25.4 ms | 23.5 / 30.3 ms |
+
+Every case is within budget in both runs. The decision rule
+(`DecideOverviewVariant`: any 5k p95 above 300 ms fails the gate, and a
+maximum 50k p95 above 1.5 s selects the per-family fallback) gives
+**`inline`**: the max 50k p95 is 210 ms. `counts_mode` stays `"inline"` and
+the separate variant is not built. Zero grants (report only) run only the
+Goose read: 2.1 ms (5k) and 2.9 ms (50k) p95.
+
+**Plans.** The PR 1 capture runs with typed variables. Each call's
+statement inventory is required exactly before any replay:
+
+- one family scan per in-scope family;
+- the account count;
+- the round summary, only with both codes;
+- the recent page;
+- the recent-changes histogram;
+- the facts.
+
+Each statement is replayed with its captured variables, including the
+original clock, on the connection of a fresh `ReadTx`. Its decoded result
+equals the response. It is then timed and explained
+(`EXPLAIN (ANALYZE, BUFFERS)`, 36 plans per size).
+
+- **Family scans** dominate the whole readers at 50k. Each one
+  sequentially scans the AWS table (live and soft-deleted rows, about
+  140,000), hash-joins the 20 accounts and hash-aggregates by provider and
+  region. That costs about 26–30 ms replay p50, five times per call.
+- **The histogram**, the unlimited per-row `LATERAL` probe grouped by
+  kind, is the slowest single statement at 5k. Over the dense 24 h slice
+  (about 6,230 readable rows) it costs 17–21 ms replay p50 (p95 ≤ 28 ms)
+  at both sizes. It walks `idx_assets_changes_account` per account and
+  probes each family's primary key.
+- **The recent page** stays at 2–3 ms. The round summary costs about 1 ms.
+- **The conditional reader's** family scans stay below 5 ms.
+
+No SQL tuning was needed.
+
 ## Decisions
 
 - **Provider-native tables plus unified projections** instead of one generic
