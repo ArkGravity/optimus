@@ -3,10 +3,12 @@ package query
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
+	"github.com/ArkGravity/optimus/internal/modules/assets/scope"
 )
 
 func groupIDs(gs []EdgeGroup) []string {
@@ -202,5 +204,63 @@ func TestDrillDownGroup(t *testing.T) {
 			t.Errorf("DrillDownGroup%v group = %+v, want zero", c, g)
 		}
 		requireValidation(t, err, c[:]...)
+	}
+}
+
+func TestGroupMemberIDs(t *testing.T) {
+	src := sourceRefs{family: "vpc", provider: "aws", account: 7, region: "eu-west-1", joinKey: "vpc-1"}
+	r1rev := GroupsFor("vpc", "aws")[1]
+	if r1rev.ID != "R1.rev" {
+		t.Fatalf("unexpected group %s", r1rev.ID)
+	}
+
+	// No grant on the target family: no SQL at all.
+	firewallOnly := scope.Grants{Read: []scope.ReadGrant{{PolicyID: 1, AllAccounts: true, Families: []scope.Family{scope.FamilyFirewall}}}}
+	if q, args, ok := groupMemberIDs(firewallOnly, r1rev, src); ok || q != "" || args != nil {
+		t.Fatalf("FALSE target predicate: got %q %v %v", q, args, ok)
+	}
+
+	// A conditional grant: the projection, base join, scope, liveness and
+	// membership, with the scope arguments before the membership ones.
+	cond := scope.Grants{Read: []scope.ReadGrant{{PolicyID: 1, AccountID: 7, Families: []scope.Family{scope.FamilyInstance}, Regions: []string{"eu-west-1"}}}}
+	q, args, ok := groupMemberIDs(cond, r1rev, src)
+	if !ok {
+		t.Fatal("conditional grant must evaluate")
+	}
+	for _, want := range []string{"SELECT p.id FROM (", ") p JOIN aws_instances t ON t.id = p.id WHERE ", "p.cloud_account_id = ?", "p.deleted_at IS NULL", "t.cloud_account_id = ?", "t.region = ?", "t.vpc_id = ?"} {
+		if !strings.Contains(q, want) {
+			t.Errorf("missing %q in %s", want, q)
+		}
+	}
+	if !strings.HasPrefix(q, "SELECT p.id FROM (") {
+		t.Errorf("not a one-column ID select: %s", q)
+	}
+	if len(args) != 5 || args[0] != uint64(7) || args[2] != uint64(7) || args[3] != "eu-west-1" || args[4] != "vpc-1" {
+		t.Errorf("args = %v", args)
+	}
+
+	// A source without a join value matches nothing.
+	empty := src
+	empty.joinKey = ""
+	if q, _, ok := groupMemberIDs(scope.System(), r1rev, empty); !ok || !strings.HasSuffix(q, "AND FALSE)") {
+		t.Errorf("empty join key: %s", q)
+	}
+}
+
+func TestGroupEligible(t *testing.T) {
+	r3rev := GroupsFor("firewall", "gcp")[1]
+	r8 := GroupsFor("firewall", "gcp")[0]
+	sa := sourceRefs{family: "firewall", provider: "gcp", targetServiceAccounts: []string{"sa@p.iam"}}
+	tags := sourceRefs{family: "firewall", provider: "gcp", targetTags: []string{"web"}}
+	aws := sourceRefs{family: "firewall", provider: "aws", targetServiceAccounts: []string{"sa@p.iam"}}
+	switch {
+	case groupEligible(r3rev, sa):
+		t.Error("R3.rev on a service-account firewall must be ineligible")
+	case !groupEligible(r8, sa):
+		t.Error("R8 stays eligible")
+	case !groupEligible(r3rev, tags):
+		t.Error("tag-targeting firewall stays eligible")
+	case !groupEligible(GroupsFor("firewall", "aws")[1], aws):
+		t.Error("only GCP firewalls are ineligible")
 	}
 }
