@@ -49,6 +49,7 @@ func TestRunGoose_UpAppliesAllMigrations(t *testing.T) {
 		"aliyun_instances", "aliyun_vpcs", "aliyun_vswitches", "aliyun_databases", "aliyun_security_groups",
 		"gcp_instances", "gcp_networks", "gcp_subnets", "gcp_databases", "gcp_firewalls",
 		"user_groups", "user_group_members", "asset_access_policies", "assets_sync_units", "assets_changes",
+		"assets_sync_plans",
 	}, tables)
 
 }

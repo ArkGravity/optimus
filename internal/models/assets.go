@@ -156,6 +156,10 @@ type AssetsSyncRun struct {
 	ClosedAt     *time.Time   `gorm:"column:closed_at"`
 	CloseReason  *string      `gorm:"column:close_reason;size:24"`
 	RoundVersion *int16       `gorm:"column:round_version"`
+	// PlanID references the head's deduplicated plan (00030); it and
+	// PlannedUnits are mutually exclusive, and the effective plan is the
+	// referenced units, else PlannedUnits.
+	PlanID *uint64 `gorm:"column:plan_id"`
 	// Final round counts, set (all six) by the statement that closes a
 	// planning head; NULL means reads derive the counts live.
 	FinalPlanned     *int32 `gorm:"column:final_planned"`
@@ -167,6 +171,17 @@ type AssetsSyncRun struct {
 }
 
 func (AssetsSyncRun) TableName() string { return "assets_sync_runs" }
+
+// AssetsSyncPlan is one deduplicated, immutable round plan (00030). It is
+// found by PlanHash (runs.PlanHash of the canonical units) and deleted only
+// once no head references it.
+type AssetsSyncPlan struct {
+	ID       uint64      `gorm:"column:id;primaryKey"`
+	PlanHash []byte      `gorm:"column:plan_hash"`
+	Units    StringArray `gorm:"column:units;type:text[]"`
+}
+
+func (AssetsSyncPlan) TableName() string { return "assets_sync_plans" }
 
 // AssetsSyncUnit is the per-(account, canonical unit) fence and recording
 // state; it is never pruned with runs.

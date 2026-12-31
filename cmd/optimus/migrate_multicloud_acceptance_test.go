@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/ArkGravity/optimus/internal/infra/permissions"
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
 	"github.com/ArkGravity/optimus/internal/modules/credentials/cloudkey"
 	"github.com/ArkGravity/optimus/internal/modules/credentials/vault"
 	"github.com/ArkGravity/optimus/internal/seed"
@@ -201,6 +203,9 @@ func TestFreshBaselinePopulatedDownAndReinitialize(t *testing.T) {
 		`INSERT INTO assets_sync_units(cloud_account_id,resource_type,location_type,location,region,accepted_attempt,accepted_sweep_at,accepted_run_id,accepted_scope_revision) SELECT $1,'network','region','region-a','region-a',max(attempt),now(),max(id),1 FROM assets_sync_runs WHERE resource_type='network' AND parent_run_id IS NOT NULL`,
 		// A valid 1B-2 change record attributed to the round's network child.
 		`INSERT INTO assets_changes(cloud_account_id,provider,family,asset_row_id,native_id,region,kind,evidence,after,projection_version,observed_at,source,scope_revision,run_id,round_id,trigger) SELECT $1,'aws','vpc',v.id,v.vpc_id,'region-a','first_seen','sweep',NULL,1,now(),'sync',1,c.id,c.parent_run_id,'cron' FROM aws_vpcs v CROSS JOIN (SELECT id,parent_run_id FROM assets_sync_runs WHERE resource_type='network' AND parent_run_id IS NOT NULL) c LIMIT 1`,
+		// A deduplicated round plan and a closed head referencing it by plan_id.
+		`INSERT INTO assets_sync_plans(plan_hash,units) VALUES (decode('` + hex.EncodeToString(runs.PlanHash([]string{"instance/region/region-a/region-a"})) + `','hex'),ARRAY['instance/region/region-a/region-a'])`,
+		`INSERT INTO assets_sync_runs(cloud_account_id,region,resource_type,started_at,status,trigger,provider,location_type,location,scope_revision,plan_id,round_version,expires_at,closed_at,close_reason) SELECT $1,'','planning',now(),'success','cron','aws','global','global',1,max(id),1,now()+interval '1 hour',now(),'expired' FROM assets_sync_plans`,
 		`INSERT INTO user_groups(code,name) VALUES ('baseline-group','Baseline group')`,
 		`INSERT INTO user_group_members(group_id,user_id) SELECT g.id,u.id FROM user_groups g CROSS JOIN users u LIMIT 1`,
 		`INSERT INTO asset_access_policies(name,user_id,kind,account_mode,cloud_account_id,families) SELECT 'baseline-policy',id,'resource_read','one',$1,ARRAY['instance'] FROM users LIMIT 1`,
@@ -231,7 +236,7 @@ func TestFreshBaselinePopulatedDownAndReinitialize(t *testing.T) {
 	}
 	require.NoError(t, rows.Err())
 	require.NoError(t, rows.Close())
-	require.Len(t, tables, 40)
+	require.Len(t, tables, 41)
 	for _, table := range tables {
 		var count int
 		require.NoError(t, database.QueryRow(fmt.Sprintf(`SELECT count(*) FROM %s`, table)).Scan(&count))

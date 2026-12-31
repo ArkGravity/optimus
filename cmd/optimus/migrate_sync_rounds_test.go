@@ -237,7 +237,9 @@ func TestMigrateSyncRoundsConstraints(t *testing.T) {
 }
 
 func TestSyncRunModelWritesNulls(t *testing.T) {
+	// Head 30: the model carries plan_id (00030), so GORM inserts it.
 	database, accountID := syncRoundsDatabaseAtHead(t)
+	require.NoError(t, goose.UpTo(database, ".", 30))
 	gdb, err := gorm.Open(postgres.New(postgres.Config{Conn: database}), &gorm.Config{})
 	require.NoError(t, err)
 	run := models.AssetsSyncRun{
@@ -246,7 +248,7 @@ func TestSyncRunModelWritesNulls(t *testing.T) {
 	}
 	require.NoError(t, gdb.Create(&run).Error)
 	var nulls int
-	require.NoError(t, database.QueryRow(`SELECT count(*) FROM assets_sync_runs WHERE id=$1 AND planned_units IS NULL AND attempt IS NULL AND round_version IS NULL AND parent_run_id IS NULL AND expires_at IS NULL AND closed_at IS NULL AND close_reason IS NULL AND final_planned IS NULL AND final_omitted IS NULL`, run.ID).Scan(&nulls))
+	require.NoError(t, database.QueryRow(`SELECT count(*) FROM assets_sync_runs WHERE id=$1 AND planned_units IS NULL AND plan_id IS NULL AND attempt IS NULL AND round_version IS NULL AND parent_run_id IS NULL AND expires_at IS NULL AND closed_at IS NULL AND close_reason IS NULL AND final_planned IS NULL AND final_omitted IS NULL`, run.ID).Scan(&nulls))
 	require.Equal(t, 1, nulls)
 
 	planned := models.StringArray{"network/region/region-a/region-a"}
