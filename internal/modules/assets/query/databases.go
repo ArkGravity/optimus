@@ -93,7 +93,7 @@ func (r *Repo) ListDatabases(ctx context.Context, g scope.Grants, f Filter) ([]D
 		clauses = append(clauses, "native_status = ?")
 		args = append(args, f.Status)
 	}
-	rows, total, err := r.page(ctx, g, scope.FamilyDatabase, databaseSources, f, strings.Join(clauses, " AND "), args)
+	rows, total, err := r.page(ctx, g, scope.FamilyDatabase, "database", databaseSources, f, strings.Join(clauses, " AND "), args)
 	if err != nil {
 		return nil, 0, err
 	}

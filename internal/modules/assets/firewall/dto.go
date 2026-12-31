@@ -24,19 +24,22 @@ type NativeSummary struct {
 	Direction string `json:"direction,omitempty"`
 }
 type ListQuery struct {
-	Provider       string `form:"provider"`
-	AccountID      uint64 `form:"account_id"`
-	ProjectID      string `form:"project_id"`
-	Region         string `form:"region"`
-	Zone           string `form:"zone"`
-	NetworkRef     string `form:"network_ref"`
-	TagKey         string `form:"tag_key"`
-	TagOp          string `form:"tag_op"`
-	TagValue       string `form:"tag_value"`
-	Q              string `form:"q"`
-	IncludeDeleted bool   `form:"include_deleted"`
-	Page           int    `form:"page,default=1" binding:"min=1"`
-	Size           int    `form:"size,default=20" binding:"min=1,max=200"`
+	Provider   string `form:"provider"`
+	AccountID  uint64 `form:"account_id"`
+	ProjectID  string `form:"project_id"`
+	Region     string `form:"region"`
+	Zone       string `form:"zone"`
+	NetworkRef string `form:"network_ref"`
+	TagKey     string `form:"tag_key"`
+	TagOp      string `form:"tag_op"`
+	TagValue   string `form:"tag_value"`
+	Q          string `form:"q"`
+	// RelatedTo and Relation are the drill-down pair (both or neither).
+	RelatedTo      *string `form:"related_to"`
+	Relation       *string `form:"relation"`
+	IncludeDeleted bool    `form:"include_deleted"`
+	Page           int     `form:"page,default=1" binding:"min=1"`
+	Size           int     `form:"size,default=20" binding:"min=1,max=200"`
 }
 type ListResponse struct {
 	Items []Summary `json:"items"`

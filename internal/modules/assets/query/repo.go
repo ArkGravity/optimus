@@ -42,6 +42,9 @@ type Filter struct {
 	// TagOp is "" (legacy matching), "exists", "equals", "empty" or "missing".
 	TagOp    string
 	TagValue string
+	// Related is a parsed drill-down (ParseRelationParams); nil means none.
+	// It always reads live targets: IncludeDeleted is ignored.
+	Related *RelatedFilter
 }
 
 // Tag filter operators. The absent operator keeps the legacy matching:
@@ -315,18 +318,38 @@ func hideAccountIdentity[T any, P interface {
 // the count and the page observe one snapshot.
 var readTxOptions = &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
 
-func (r *Repo) page(ctx context.Context, g scope.Grants, fam scope.Family, sources map[string]string, f Filter, extra string, extraArgs []any) ([]projectionRow, int64, error) {
+// page reads one count-plus-page of a family list. fam is the policy
+// family and family the public one. A drill-down (f.Related) is live only:
+// IncludeDeleted is normalized before the target predicate is built, the
+// source is re-resolved in the read transaction, and a gone or ineligible
+// source returns an empty page with no target statement.
+func (r *Repo) page(ctx context.Context, g scope.Grants, fam scope.Family, family string, sources map[string]string, f Filter, extra string, extraArgs []any) ([]projectionRow, int64, error) {
 	if err := f.Validate(); err != nil {
 		return nil, 0, err
+	}
+	if f.Related != nil {
+		if f.Related.Group.Target != family {
+			return nil, 0, invalid("relation does not target this list")
+		}
+		f.IncludeDeleted = false
 	}
 	where, args, ok := scopedWhere(g, fam, f, extra, extraArgs)
 	if !ok {
 		return []projectionRow{}, 0, nil
 	}
 	relation := union(sources, f.Provider)
-	var rows []projectionRow
+	rows := []projectionRow{}
 	var total int64
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		where, args := where, args
+		if f.Related != nil {
+			clause, clauseArgs, live, err := drillDownWhere(ctx, tx, g, *f.Related)
+			if err != nil || !live {
+				return err
+			}
+			where += " AND " + clause
+			args = append(append([]any{}, args...), clauseArgs...)
+		}
 		base := " FROM (" + relation + ") assets WHERE " + where
 		if err := tx.Raw("SELECT count(*)"+base, args...).Scan(&total).Error; err != nil {
 			return err
@@ -346,7 +369,7 @@ func (r *Repo) find(ctx context.Context, g scope.Grants, fam scope.Family, sourc
 	if err != nil {
 		return nil, invalid("invalid asset key")
 	}
-	rows, _, err := r.page(ctx, g, fam, sources, Filter{Provider: parsed.Provider, IncludeDeleted: includeDeleted, Page: 1, Size: 1}, "id = ?", []any{parsed.ID})
+	rows, _, err := r.page(ctx, g, fam, family, sources, Filter{Provider: parsed.Provider, IncludeDeleted: includeDeleted, Page: 1, Size: 1}, "id = ?", []any{parsed.ID})
 	if err != nil {
 		return nil, err
 	}

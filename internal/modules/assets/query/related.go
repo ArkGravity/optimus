@@ -333,11 +333,14 @@ func forwardGroup(ctx context.Context, tx *gorm.DB, g scope.Grants, grp EdgeGrou
 		out.Status = RelatedStatusOutOfScope
 		return out, nil
 	}
-	key := targetKeys[grp.Target][src.provider]
-	q := "/* related:" + grp.ID + " */ SELECT DISTINCT ON (ref) " + key + " AS ref, p.id, p.native_id, p.name, p.provider, p.region, p.native_status " + rel + " ORDER BY ref, p.id"
 	var rows []forwardRow
-	if err := tx.WithContext(ctx).Raw(q, relArgs...).Scan(&rows).Error; err != nil {
-		return out, err
+	// A target without a join column resolves nothing: every reference is
+	// a placeholder and no statement is built.
+	if key := targetKeys[grp.Target][src.provider]; key != "" {
+		q := "/* related:" + grp.ID + " */ SELECT DISTINCT ON (ref) " + key + " AS ref, p.id, p.native_id, p.name, p.provider, p.region, p.native_status " + rel + " ORDER BY ref, p.id"
+		if err := tx.WithContext(ctx).Raw(q, relArgs...).Scan(&rows).Error; err != nil {
+			return out, err
+		}
 	}
 	byRef := make(map[string]forwardRow, len(rows))
 	for _, row := range rows {

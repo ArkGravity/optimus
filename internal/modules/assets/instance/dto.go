@@ -49,14 +49,17 @@ type ListQuery struct {
 	ProjectID string `form:"project_id"`
 	Zone      string `form:"zone"`
 
-	AccountID      uint64 `form:"account_id"`
-	Region         string `form:"region"`
-	State          string `form:"state"`
-	VPCID          string `form:"vpc_id"`
-	Q              string `form:"q"`
-	IncludeDeleted bool   `form:"include_deleted"`
-	Page           int    `form:"page,default=1"  binding:"min=1"`
-	Size           int    `form:"size,default=20" binding:"min=1,max=200"`
+	AccountID uint64 `form:"account_id"`
+	Region    string `form:"region"`
+	State     string `form:"state"`
+	VPCID     string `form:"vpc_id"`
+	Q         string `form:"q"`
+	// RelatedTo and Relation are the drill-down pair (both or neither).
+	RelatedTo      *string `form:"related_to"`
+	Relation       *string `form:"relation"`
+	IncludeDeleted bool    `form:"include_deleted"`
+	Page           int     `form:"page,default=1"  binding:"min=1"`
+	Size           int     `form:"size,default=20" binding:"min=1,max=200"`
 }
 
 // ListFilter is validated before it reaches persistence.
@@ -78,6 +81,8 @@ type ListFilter struct {
 	Page           int
 	Size           int
 	Offset         int
+	// Related is the parsed drill-down; nil means none.
+	Related *query.RelatedFilter
 }
 
 type ListResponse struct {

@@ -1651,6 +1651,23 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "string",
+                        "description": "drill-down source asset key (canonical, or a legacy AWS row ID); requires relation",
+                        "name": "related_to",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "R5.rev",
+                            "R6.rev",
+                            "R7.rev"
+                        ],
+                        "type": "string",
+                        "description": "drill-down relationship group of the source; requires related_to. Lists the live readable members only (include_deleted is ignored); a hidden, deleted or absent source gives an empty page",
+                        "name": "relation",
+                        "in": "query"
+                    },
+                    {
                         "type": "integer",
                         "default": 1,
                         "description": "page",
@@ -1987,6 +2004,23 @@ const docTemplate = `{
                         "default": false,
                         "description": "include soft-deleted resources",
                         "name": "include_deleted",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "drill-down source asset key (canonical, or a legacy AWS row ID); requires relation",
+                        "name": "related_to",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "R8.rev",
+                            "R3.declared",
+                            "R3.service_accounts"
+                        ],
+                        "type": "string",
+                        "description": "drill-down relationship group of the source; requires related_to. Lists the live readable members only (include_deleted is ignored); a hidden, deleted or absent source gives an empty page",
+                        "name": "relation",
                         "in": "query"
                     },
                     {
@@ -2338,6 +2372,23 @@ const docTemplate = `{
                         "default": false,
                         "description": "include soft-deleted instances",
                         "name": "include_deleted",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "drill-down source asset key (canonical, or a legacy AWS row ID); requires relation",
+                        "name": "related_to",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "R1.rev",
+                            "R2.rev",
+                            "R3.rev"
+                        ],
+                        "type": "string",
+                        "description": "drill-down relationship group of the source; requires related_to. Lists the live readable members only (include_deleted is ignored); a hidden, deleted or absent source gives an empty page",
+                        "name": "relation",
                         "in": "query"
                     },
                     {
@@ -3137,6 +3188,21 @@ const docTemplate = `{
                         "type": "boolean",
                         "description": "include soft-deleted snapshots",
                         "name": "include_deleted",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "drill-down source asset key (canonical, or a legacy AWS row ID); requires relation",
+                        "name": "related_to",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "R9.rev"
+                        ],
+                        "type": "string",
+                        "description": "drill-down relationship group of the source; requires related_to. Lists the live readable members only (include_deleted is ignored); a hidden, deleted or absent source gives an empty page",
+                        "name": "relation",
                         "in": "query"
                     },
                     {

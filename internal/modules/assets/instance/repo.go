@@ -117,5 +117,6 @@ func (f ListFilter) queryFilter() query.Filter {
 		TagOp:          f.TagOp,
 		TagValue:       f.TagValue,
 		NetworkRef:     f.VPCID,
+		Related:        f.Related,
 	}
 }

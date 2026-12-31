@@ -52,7 +52,7 @@ func (r *Repo) ListVPCs(ctx context.Context, g scope.Grants, f Filter) ([]VPC, i
 		extra = "facts->>'network_ref' = ?"
 		args = []any{f.NetworkRef}
 	}
-	rows, total, err := r.page(ctx, g, scope.FamilyNetwork, vpcSources, f, extra, args)
+	rows, total, err := r.page(ctx, g, scope.FamilyNetwork, "vpc", vpcSources, f, extra, args)
 	if err != nil {
 		return nil, 0, err
 	}

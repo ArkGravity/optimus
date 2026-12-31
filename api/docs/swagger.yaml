@@ -4542,6 +4542,21 @@ paths:
         in: query
         name: include_deleted
         type: boolean
+      - description: drill-down source asset key (canonical, or a legacy AWS row ID);
+          requires relation
+        in: query
+        name: related_to
+        type: string
+      - description: drill-down relationship group of the source; requires related_to.
+          Lists the live readable members only (include_deleted is ignored); a hidden,
+          deleted or absent source gives an empty page
+        enum:
+        - R5.rev
+        - R6.rev
+        - R7.rev
+        in: query
+        name: relation
+        type: string
       - default: 1
         description: page
         in: query
@@ -4764,6 +4779,21 @@ paths:
         in: query
         name: include_deleted
         type: boolean
+      - description: drill-down source asset key (canonical, or a legacy AWS row ID);
+          requires relation
+        in: query
+        name: related_to
+        type: string
+      - description: drill-down relationship group of the source; requires related_to.
+          Lists the live readable members only (include_deleted is ignored); a hidden,
+          deleted or absent source gives an empty page
+        enum:
+        - R8.rev
+        - R3.declared
+        - R3.service_accounts
+        in: query
+        name: relation
+        type: string
       - default: 1
         description: page
         in: query
@@ -4994,6 +5024,21 @@ paths:
         in: query
         name: include_deleted
         type: boolean
+      - description: drill-down source asset key (canonical, or a legacy AWS row ID);
+          requires relation
+        in: query
+        name: related_to
+        type: string
+      - description: drill-down relationship group of the source; requires related_to.
+          Lists the live readable members only (include_deleted is ignored); a hidden,
+          deleted or absent source gives an empty page
+        enum:
+        - R1.rev
+        - R2.rev
+        - R3.rev
+        in: query
+        name: relation
+        type: string
       - default: 1
         description: page
         in: query
@@ -5530,6 +5575,19 @@ paths:
         in: query
         name: include_deleted
         type: boolean
+      - description: drill-down source asset key (canonical, or a legacy AWS row ID);
+          requires relation
+        in: query
+        name: related_to
+        type: string
+      - description: drill-down relationship group of the source; requires related_to.
+          Lists the live readable members only (include_deleted is ignored); a hidden,
+          deleted or absent source gives an empty page
+        enum:
+        - R9.rev
+        in: query
+        name: relation
+        type: string
       - default: 1
         description: page
         in: query

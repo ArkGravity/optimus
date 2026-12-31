@@ -52,7 +52,7 @@ func (r *Repo) ListSubnets(ctx context.Context, g scope.Grants, f Filter) ([]Sub
 		extra = "facts->>'network_ref' = ?"
 		args = []any{f.NetworkRef}
 	}
-	rows, total, err := r.page(ctx, g, scope.FamilyNetwork, subnetSources, f, extra, args)
+	rows, total, err := r.page(ctx, g, scope.FamilyNetwork, "subnet", subnetSources, f, extra, args)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -70,6 +70,8 @@ func (r *Repo) ListSubnets(ctx context.Context, g scope.Grants, f Filter) ([]Sub
 // Global GCP networks retain all regional children, including Shared VPC host references.
 // The parent must pass the network scope (else not found); children use the same scope.
 func (r *Repo) ListSubnetsByVPC(ctx context.Context, g scope.Grants, key string, f Filter) ([]Subnet, int64, error) {
+	// The nested list is never a drill-down.
+	f.Related = nil
 	if err := f.Validate(); err != nil {
 		return nil, 0, err
 	}

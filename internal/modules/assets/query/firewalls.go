@@ -140,7 +140,7 @@ func (r *Repo) ListFirewalls(ctx context.Context, g scope.Grants, f Filter) ([]F
 		extra = "facts->>'network_ref' = ?"
 		args = []any{f.NetworkRef}
 	}
-	rows, total, err := r.page(ctx, g, scope.FamilyFirewall, firewallSources, f, extra, args)
+	rows, total, err := r.page(ctx, g, scope.FamilyFirewall, "firewall", firewallSources, f, extra, args)
 	if err != nil {
 		return nil, 0, err
 	}

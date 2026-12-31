@@ -128,7 +128,7 @@ func (r *Repo) ListInstances(ctx context.Context, g scope.Grants, f Filter) ([]I
 		return nil, 0, err
 	}
 	extra, args := instanceConditions(f)
-	rows, total, err := r.page(ctx, g, scope.FamilyInstance, instanceSources, f, extra, args)
+	rows, total, err := r.page(ctx, g, scope.FamilyInstance, "instance", instanceSources, f, extra, args)
 	if err != nil {
 		return nil, 0, err
 	}
