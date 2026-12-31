@@ -80,7 +80,7 @@ func TestMulticloudFreshBaselineAndSeedAcceptance(t *testing.T) {
 				require.NoError(t, err)
 				version, err := goose.GetDBVersion(database)
 				require.NoError(t, err)
-				require.EqualValues(t, 29, version)
+				require.EqualValues(t, 30, version)
 				for table, want := range snapshots {
 					var actual string
 					require.NoError(t, database.QueryRow(fmt.Sprintf(`SELECT row_to_json(r)::text FROM %s r WHERE id=7001`, table)).Scan(&actual))
@@ -146,7 +146,7 @@ func TestMulticloudValidServiceAccountBaselineAcceptance(t *testing.T) {
 	require.NoError(t, runGoose(database, "up"))
 	version, err := goose.GetDBVersion(database)
 	require.NoError(t, err)
-	require.EqualValues(t, 29, version)
+	require.EqualValues(t, 30, version)
 	var stored []byte
 	require.NoError(t, database.QueryRow(`SELECT service_account_json_enc FROM credentials_cloud_keys WHERE id=$1`, id).Scan(&stored))
 	require.Equal(t, sealed, stored)
@@ -237,8 +237,19 @@ func TestFreshBaselinePopulatedDownAndReinitialize(t *testing.T) {
 		require.NoError(t, database.QueryRow(fmt.Sprintf(`SELECT count(*) FROM %s`, table)).Scan(&count))
 		require.Positive(t, count, table)
 	}
-	require.NoError(t, goose.DownTo(database, ".", 0))
+	// A network_edge child under the completed head, whose plan holds only
+	// legacy elements: 00030 Down refuses the populated edge schema.
+	var edgeChild int64
+	require.NoError(t, database.QueryRow(`INSERT INTO assets_sync_runs(cloud_account_id,region,resource_type,started_at,status,trigger,provider,location_type,location,scope_revision,parent_run_id,attempt,round_version,expires_at) SELECT $1,'region-a','network_edge',now(),'success','cron','aws','region','region-a',1,h.id,nextval('assets_sync_attempt_seq'),1,now()+interval '1 hour' FROM assets_sync_runs h WHERE h.resource_type='planning' AND h.close_reason='completed' RETURNING id`, accountID).Scan(&edgeChild))
+	err = goose.DownTo(database, ".", 0)
+	require.ErrorContains(t, err, "populated edge schema: restore from backup")
 	version, err := goose.GetDBVersion(database)
+	require.NoError(t, err)
+	require.EqualValues(t, 30, version)
+	_, err = database.Exec(`DELETE FROM assets_sync_runs WHERE id=$1`, edgeChild)
+	require.NoError(t, err)
+	require.NoError(t, goose.DownTo(database, ".", 0))
+	version, err = goose.GetDBVersion(database)
 	require.NoError(t, err)
 	require.Zero(t, version)
 	var remaining int
@@ -253,7 +264,7 @@ func TestFreshBaselinePopulatedDownAndReinitialize(t *testing.T) {
 	}
 	version, err = goose.GetDBVersion(database)
 	require.NoError(t, err)
-	require.EqualValues(t, 29, version)
+	require.EqualValues(t, 30, version)
 	var menus int64
 	require.NoError(t, gdb.Model(&models.Menu{}).Where("code = ?", "assets.inventory").Count(&menus).Error)
 	require.EqualValues(t, 1, menus)

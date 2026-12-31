@@ -172,7 +172,7 @@ func TestNativeAssetMigrationsPreserveAWSAndDowngradeOnlyOwnTables(t *testing.T)
 	require.NoError(t, runGoose(database, "up"))
 	version, err := goose.GetDBVersion(database)
 	require.NoError(t, err)
-	require.EqualValues(t, 29, version)
+	require.EqualValues(t, 30, version)
 	assertPreserved(true)
 	require.NoError(t, goose.DownTo(database, ".", 17))
 	// Downgrading past 00024/00025 drops the access tables it created.
