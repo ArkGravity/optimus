@@ -615,6 +615,8 @@ func TestRelatedReferenceContract(t *testing.T) {
 	require.Equal(t, []query.RelatedItem{{Ref: "global/networks/shared"}}, groupOf(t, db1, "R5").Items)
 	full := related(t, w, "all", "gc-shr-db1")
 	require.Equal(t, []query.RelatedItem{{Ref: "projects/host-9/global/networks/shared"}}, groupOf(t, full, "R5").Items)
+	require.Equal(t, query.RelatedStatusOutOfScope, groupOf(t, db1, "R7").Status, "limited reader has no firewall grant")
+	require.Equal(t, query.RelatedStatusNotApplicable, groupOf(t, full, "R7").Status)
 	db2 := relatedOn(t, w.DB, w, limited, "gc-shr-db2")
 	require.Equal(t, db1, db2, "refs differing only in the project prefix give equal groups")
 

@@ -746,7 +746,10 @@ evidence (dbtests, perf models and Vitest), which never substitute for it.
    `projects/<host>/global/networks/<name>` reference; the conditional
    reader sees the reference
    without `projects/<id>/` (`global/networks/<name>`) and never the host
-   project ID. Subnet and firewall read "Not applicable to this provider".
+   project ID. Subnet reads "Not applicable to this provider" for both
+   readers. Firewall reads "Not applicable to this provider" for the
+   whole-account reader and "Outside your data scope" for the conditional
+   reader, because it holds no grant on the firewall family.
 7. **Instance reader without `network`.** Give a user a read policy on
    `instance` only and open an instance. Expect: VPC and Subnet read
    "Outside your data scope" without any reference, the firewall group also
