@@ -1911,6 +1911,82 @@
                 }
             }
         },
+        "/assets/databases/{asset_key}/related": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The database is resolved exactly as its detail without include_deleted; a hidden, an absent and a soft-deleted database all return 40401. Groups, in order: R5 vpc, R6 subnet, R7 firewall. Every group applies the target family's data scope before counting and truncation; placeholders ({visible:false, ref}) are identical for hidden, soft-deleted and absent targets. Reverse and inferred groups list the first 20 members by name and set drill_down above 20. All groups are read in one read-only REPEATABLE READ snapshot. No audit rows are written.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "Database relationships",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "canonical asset key or positive numeric AWS row ID",
+                        "name": "asset_key",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_related.Response"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
         "/assets/firewalls": {
             "get": {
                 "security": [
@@ -2228,6 +2304,82 @@
                                     "properties": {
                                         "data": {
                                             "$ref": "#/definitions/internal_modules_assets_history.TimelineResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/assets/firewalls/{asset_key}/related": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The firewall is resolved exactly as its detail without include_deleted; a hidden, an absent and a soft-deleted firewall all return 40401. Groups, in order: R8 vpc, R3.rev instances, R7.rev databases. Every group applies the target family's data scope before counting and truncation; placeholders ({visible:false, ref}) are identical for hidden, soft-deleted and absent targets. Reverse and inferred groups list the first 20 members by name and set drill_down above 20. All groups are read in one read-only REPEATABLE READ snapshot. No audit rows are written.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "Firewall relationships",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "canonical asset key or positive numeric AWS row ID",
+                        "name": "asset_key",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_related.Response"
                                         }
                                     }
                                 }
@@ -2596,6 +2748,82 @@
                                     "properties": {
                                         "data": {
                                             "$ref": "#/definitions/internal_modules_assets_history.TimelineResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/assets/instances/{asset_key}/related": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The instance is resolved exactly as its detail without include_deleted; a hidden, an absent and a soft-deleted instance all return 40401. Groups, in order: R1 vpc, R2 subnet, R3 firewall (GCP: R3.declared firewall_declared_targets and R3.service_accounts firewall_service_accounts). Every group applies the target family's data scope before counting and truncation; placeholders ({visible:false, ref}) are identical for hidden, soft-deleted and absent targets. Reverse and inferred groups list the first 20 members by name and set drill_down above 20. All groups are read in one read-only REPEATABLE READ snapshot. No audit rows are written.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "Instance relationships",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "canonical asset key or positive numeric AWS row ID",
+                        "name": "asset_key",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_related.Response"
                                         }
                                     }
                                 }
@@ -3452,6 +3680,82 @@
                 }
             }
         },
+        "/assets/subnets/{asset_key}/related": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The subnet is resolved exactly as the standalone subnet detail without include_deleted; a hidden, an absent and a soft-deleted subnet all return 40401. Groups, in order: R9 vpc, R2.rev instances, R6.rev databases. Every group applies the target family's data scope before counting and truncation; placeholders ({visible:false, ref}) are identical for hidden, soft-deleted and absent targets. Reverse and inferred groups list the first 20 members by name and set drill_down above 20. All groups are read in one read-only REPEATABLE READ snapshot. No audit rows are written.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "Subnet relationships",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "canonical asset key or positive numeric AWS row ID",
+                        "name": "asset_key",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_related.Response"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
         "/assets/sync-health": {
             "get": {
                 "security": [
@@ -4235,6 +4539,82 @@
                                     "properties": {
                                         "data": {
                                             "$ref": "#/definitions/internal_modules_assets_history.TimelineResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/assets/vpcs/{asset_key}/related": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The VPC is resolved exactly as its detail without include_deleted; a hidden, an absent and a soft-deleted VPC all return 40401 (the VPC detail keeps 43009). Groups, in order: R9.rev subnets, R1.rev instances, R5.rev databases, R8.rev firewalls. Every group applies the target family's data scope before counting and truncation; placeholders ({visible:false, ref}) are identical for hidden, soft-deleted and absent targets. Reverse and inferred groups list the first 20 members by name and set drill_down above 20. All groups are read in one read-only REPEATABLE READ snapshot. No audit rows are written.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assets"
+                ],
+                "summary": "VPC relationships",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "canonical asset key or positive numeric AWS row ID",
+                        "name": "asset_key",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_modules_assets_related.Response"
                                         }
                                     }
                                 }
@@ -11808,6 +12188,151 @@
                 },
                 "untagged": {
                     "type": "integer"
+                }
+            }
+        },
+        "internal_modules_assets_related.DrillDown": {
+            "type": "object",
+            "properties": {
+                "related_to": {
+                    "type": "string"
+                },
+                "relation": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_modules_assets_related.Group": {
+            "type": "object",
+            "properties": {
+                "capability": {
+                    "description": "Capability is the static provider capability of the edge; it never\nchanges with per-row evidence.",
+                    "type": "string",
+                    "enum": [
+                        "supported",
+                        "not_collected",
+                        "not_applicable"
+                    ]
+                },
+                "class": {
+                    "type": "string",
+                    "enum": [
+                        "source_owned",
+                        "inferred",
+                        "reverse"
+                    ]
+                },
+                "direction": {
+                    "type": "string",
+                    "enum": [
+                        "forward",
+                        "reverse"
+                    ]
+                },
+                "drill_down": {
+                    "description": "DrillDown links the target family list when a reverse or inferred\ngroup has more than 20 members.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_modules_assets_related.DrillDown"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "group": {
+                    "type": "string"
+                },
+                "items": {
+                    "description": "Items lists every stored reference of a source-owned group, or the\nfirst 20 members by name of a reverse or inferred group; never null.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_modules_assets_related.Item"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "relation": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "ok",
+                        "empty",
+                        "partial",
+                        "not_collected",
+                        "not_applicable",
+                        "out_of_scope"
+                    ]
+                },
+                "target_family": {
+                    "type": "string",
+                    "enum": [
+                        "instance",
+                        "vpc",
+                        "subnet",
+                        "firewall",
+                        "database"
+                    ]
+                },
+                "total": {
+                    "description": "Total and UnknownCandidates are null when the group runs no statement\n(out_of_scope, not_applicable, not_collected).",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "unknown_candidates": {
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
+        "internal_modules_assets_related.Item": {
+            "type": "object",
+            "properties": {
+                "asset_key": {
+                    "type": "string"
+                },
+                "last_seen_at": {
+                    "description": "LastSeenAt is the evidence row's last_seen_at: the source row for\nsource-owned groups, the item row for reverse and inferred groups.",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "native_status": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "ref": {
+                    "type": "string"
+                },
+                "region": {
+                    "type": "string"
+                },
+                "visible": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "internal_modules_assets_related.Response": {
+            "type": "object",
+            "properties": {
+                "as_of": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "asset_key": {
+                    "type": "string"
+                },
+                "groups": {
+                    "description": "never null",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_modules_assets_related.Group"
+                    }
                 }
             }
         },

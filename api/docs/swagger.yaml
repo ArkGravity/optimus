@@ -1539,6 +1539,118 @@ definitions:
       untagged:
         type: integer
     type: object
+  internal_modules_assets_related.DrillDown:
+    properties:
+      related_to:
+        type: string
+      relation:
+        type: string
+    type: object
+  internal_modules_assets_related.Group:
+    properties:
+      capability:
+        description: |-
+          Capability is the static provider capability of the edge; it never
+          changes with per-row evidence.
+        enum:
+        - supported
+        - not_collected
+        - not_applicable
+        type: string
+      class:
+        enum:
+        - source_owned
+        - inferred
+        - reverse
+        type: string
+      direction:
+        enum:
+        - forward
+        - reverse
+        type: string
+      drill_down:
+        allOf:
+        - $ref: '#/definitions/internal_modules_assets_related.DrillDown'
+        description: |-
+          DrillDown links the target family list when a reverse or inferred
+          group has more than 20 members.
+        x-nullable: true
+      group:
+        type: string
+      items:
+        description: |-
+          Items lists every stored reference of a source-owned group, or the
+          first 20 members by name of a reverse or inferred group; never null.
+        items:
+          $ref: '#/definitions/internal_modules_assets_related.Item'
+        type: array
+      name:
+        type: string
+      relation:
+        type: string
+      status:
+        enum:
+        - ok
+        - empty
+        - partial
+        - not_collected
+        - not_applicable
+        - out_of_scope
+        type: string
+      target_family:
+        enum:
+        - instance
+        - vpc
+        - subnet
+        - firewall
+        - database
+        type: string
+      total:
+        description: |-
+          Total and UnknownCandidates are null when the group runs no statement
+          (out_of_scope, not_applicable, not_collected).
+        type: integer
+        x-nullable: true
+      unknown_candidates:
+        type: integer
+        x-nullable: true
+    type: object
+  internal_modules_assets_related.Item:
+    properties:
+      asset_key:
+        type: string
+      last_seen_at:
+        description: |-
+          LastSeenAt is the evidence row's last_seen_at: the source row for
+          source-owned groups, the item row for reverse and inferred groups.
+        format: date-time
+        type: string
+      name:
+        type: string
+      native_status:
+        type: string
+      provider:
+        type: string
+      ref:
+        type: string
+      region:
+        type: string
+      visible:
+        type: boolean
+    type: object
+  internal_modules_assets_related.Response:
+    properties:
+      as_of:
+        format: date-time
+        type: string
+      asset_key:
+        type: string
+      groups:
+        description: never null
+        items:
+          $ref: '#/definitions/internal_modules_assets_related.Group'
+        type: array
+    type: object
   internal_modules_assets_search.SearchResponse:
     properties:
       items:
@@ -4720,6 +4832,59 @@ paths:
       summary: Database change timeline
       tags:
       - assets
+  /assets/databases/{asset_key}/related:
+    get:
+      description: 'The database is resolved exactly as its detail without include_deleted;
+        a hidden, an absent and a soft-deleted database all return 40401. Groups,
+        in order: R5 vpc, R6 subnet, R7 firewall. Every group applies the target family''s
+        data scope before counting and truncation; placeholders ({visible:false, ref})
+        are identical for hidden, soft-deleted and absent targets. Reverse and inferred
+        groups list the first 20 members by name and set drill_down above 20. All
+        groups are read in one read-only REPEATABLE READ snapshot. No audit rows are
+        written.'
+      parameters:
+      - description: canonical asset key or positive numeric AWS row ID
+        in: path
+        name: asset_key
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_related.Response'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Database relationships
+      tags:
+      - assets
   /assets/firewalls:
     get:
       parameters:
@@ -4955,6 +5120,59 @@ paths:
       security:
       - BearerAuth: []
       summary: Firewall change timeline
+      tags:
+      - assets
+  /assets/firewalls/{asset_key}/related:
+    get:
+      description: 'The firewall is resolved exactly as its detail without include_deleted;
+        a hidden, an absent and a soft-deleted firewall all return 40401. Groups,
+        in order: R8 vpc, R3.rev instances, R7.rev databases. Every group applies
+        the target family''s data scope before counting and truncation; placeholders
+        ({visible:false, ref}) are identical for hidden, soft-deleted and absent targets.
+        Reverse and inferred groups list the first 20 members by name and set drill_down
+        above 20. All groups are read in one read-only REPEATABLE READ snapshot. No
+        audit rows are written.'
+      parameters:
+      - description: canonical asset key or positive numeric AWS row ID
+        in: path
+        name: asset_key
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_related.Response'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Firewall relationships
       tags:
       - assets
   /assets/instances:
@@ -5200,6 +5418,60 @@ paths:
       security:
       - BearerAuth: []
       summary: Instance change timeline
+      tags:
+      - assets
+  /assets/instances/{asset_key}/related:
+    get:
+      description: 'The instance is resolved exactly as its detail without include_deleted;
+        a hidden, an absent and a soft-deleted instance all return 40401. Groups,
+        in order: R1 vpc, R2 subnet, R3 firewall (GCP: R3.declared firewall_declared_targets
+        and R3.service_accounts firewall_service_accounts). Every group applies the
+        target family''s data scope before counting and truncation; placeholders ({visible:false,
+        ref}) are identical for hidden, soft-deleted and absent targets. Reverse and
+        inferred groups list the first 20 members by name and set drill_down above
+        20. All groups are read in one read-only REPEATABLE READ snapshot. No audit
+        rows are written.'
+      parameters:
+      - description: canonical asset key or positive numeric AWS row ID
+        in: path
+        name: asset_key
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_related.Response'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Instance relationships
       tags:
       - assets
   /assets/overview:
@@ -5759,6 +6031,59 @@ paths:
       summary: Subnet change timeline
       tags:
       - assets
+  /assets/subnets/{asset_key}/related:
+    get:
+      description: 'The subnet is resolved exactly as the standalone subnet detail
+        without include_deleted; a hidden, an absent and a soft-deleted subnet all
+        return 40401. Groups, in order: R9 vpc, R2.rev instances, R6.rev databases.
+        Every group applies the target family''s data scope before counting and truncation;
+        placeholders ({visible:false, ref}) are identical for hidden, soft-deleted
+        and absent targets. Reverse and inferred groups list the first 20 members
+        by name and set drill_down above 20. All groups are read in one read-only
+        REPEATABLE READ snapshot. No audit rows are written.'
+      parameters:
+      - description: canonical asset key or positive numeric AWS row ID
+        in: path
+        name: asset_key
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_related.Response'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: Subnet relationships
+      tags:
+      - assets
   /assets/sync-health:
     get:
       description: Per collection unit (account, current scope revision, resource
@@ -6313,6 +6638,59 @@ paths:
       security:
       - BearerAuth: []
       summary: VPC change timeline
+      tags:
+      - assets
+  /assets/vpcs/{asset_key}/related:
+    get:
+      description: 'The VPC is resolved exactly as its detail without include_deleted;
+        a hidden, an absent and a soft-deleted VPC all return 40401 (the VPC detail
+        keeps 43009). Groups, in order: R9.rev subnets, R1.rev instances, R5.rev databases,
+        R8.rev firewalls. Every group applies the target family''s data scope before
+        counting and truncation; placeholders ({visible:false, ref}) are identical
+        for hidden, soft-deleted and absent targets. Reverse and inferred groups list
+        the first 20 members by name and set drill_down above 20. All groups are read
+        in one read-only REPEATABLE READ snapshot. No audit rows are written.'
+      parameters:
+      - description: canonical asset key or positive numeric AWS row ID
+        in: path
+        name: asset_key
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_modules_assets_related.Response'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_ArkGravity_optimus_internal_infra_response.Envelope'
+      security:
+      - BearerAuth: []
+      summary: VPC relationships
       tags:
       - assets
   /assets/vpcs/{asset_key}/subnets:

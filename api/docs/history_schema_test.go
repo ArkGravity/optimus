@@ -28,14 +28,15 @@ type swaggerOp struct {
 }
 
 type swaggerParam struct {
-	Name    string   `json:"name"`
-	In      string   `json:"in"`
-	Type    string   `json:"type"`
-	Format  string   `json:"format"`
-	Enum    []string `json:"enum"`
-	Minimum *float64 `json:"minimum"`
-	Maximum *float64 `json:"maximum"`
-	Default any      `json:"default"`
+	Name     string   `json:"name"`
+	In       string   `json:"in"`
+	Type     string   `json:"type"`
+	Format   string   `json:"format"`
+	Enum     []string `json:"enum"`
+	Minimum  *float64 `json:"minimum"`
+	Maximum  *float64 `json:"maximum"`
+	Default  any      `json:"default"`
+	Required bool     `json:"required"`
 }
 
 type swaggerSchema struct {
