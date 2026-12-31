@@ -555,3 +555,46 @@ func admitUnit(t *testing.T, gdb *gorm.DB, unit assetsync.Unit) (assetsync.Unit,
 	unit.Attempt, unit.SweepAt = run.Attempt, run.StartedAt
 	return unit, assetsync.Settlement{RunID: run.ID, Attempt: run.Attempt, SweepAt: run.StartedAt}
 }
+
+// gcpNetworkRefRow is a database's network_ref as stored, so NULL and an
+// empty string stay distinct.
+type gcpNetworkRefRow struct {
+	NetworkRef *string
+	Live       bool
+}
+
+func readGCPNetworkRef(t *testing.T, gdb *gorm.DB, id string) gcpNetworkRefRow {
+	t.Helper()
+	var row gcpNetworkRefRow
+	require.NoError(t, gdb.Raw(`SELECT network_ref, deleted_at IS NULL AS live FROM gcp_databases WHERE database_id = ?`, id).Scan(&row).Error)
+	return row
+}
+
+func refText(s string) *string { return &s }
+
+func TestGCPPublishWritesNetworkRef(t *testing.T) {
+	gdb, row := setupPersistence(t)
+	ctx, scope, loc := context.Background(), account.CaptureScope(row), location("region", false)
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	publish := func(network string, ids ...string) {
+		t.Helper()
+		at = at.Add(time.Second)
+		items := make([]models.GCPDatabase, len(ids))
+		for i, id := range ids {
+			items[i] = models.GCPDatabase{DatabaseID: id, Name: id, Product: "cloud_sql", Region: loc.Region, NetworkRef: refText(network)}
+		}
+		require.NoError(t, gdb.Transaction(func(tx *gorm.DB) error {
+			_, _, err := PublishDatabases(ctx, tx, scope, loc, at, items)
+			return err
+		}))
+	}
+
+	publish("projects/target-project/global/networks/a", "db-1")
+	require.Equal(t, gcpNetworkRefRow{NetworkRef: refText("projects/target-project/global/networks/a"), Live: true}, readGCPNetworkRef(t, gdb, "db-1"), "insert")
+	publish("projects/host-9/global/networks/shared", "db-1")
+	require.Equal(t, gcpNetworkRefRow{NetworkRef: refText("projects/host-9/global/networks/shared"), Live: true}, readGCPNetworkRef(t, gdb, "db-1"), "conflict update")
+	publish("", "db-other")
+	require.Equal(t, gcpNetworkRefRow{NetworkRef: refText("projects/host-9/global/networks/shared"), Live: false}, readGCPNetworkRef(t, gdb, "db-1"), "soft-deleted by the sweep")
+	publish("", "db-1")
+	require.Equal(t, gcpNetworkRefRow{NetworkRef: refText(""), Live: true}, readGCPNetworkRef(t, gdb, "db-1"), "reactivation")
+}

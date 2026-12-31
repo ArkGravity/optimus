@@ -3,13 +3,17 @@ package gcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 
+	apperr "github.com/ArkGravity/optimus/internal/infra/errors"
 	"github.com/ArkGravity/optimus/internal/modules/assets/account"
+	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	"github.com/ArkGravity/optimus/internal/modules/assets/resource"
 	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/api/sqladmin/v1"
 )
 
 func TestFetchDatabaseCompletesProjectListBeforePublication(t *testing.T) {
@@ -136,4 +140,101 @@ func TestSQLSelfLinkRequiresOfficialHostAndExactProjectIdentity(t *testing.T) {
 	for _, raw := range []string{"https://sqladmin.googleapis.com/v1/projects/foreign/instances/db", "https://attacker.test/v1/projects/target-project/instances/db", "https://sqladmin.googleapis.com/v1/projects/target-project/instances/other", "https://sqladmin.googleapis.com/v1/projects/target-project/instances/db?secret=1", "https://user@sqladmin.googleapis.com/v1/projects/target-project/instances/db"} {
 		require.False(t, sqlSelfLink(raw, "target-project", "db"))
 	}
+}
+
+// requireUnexpectedResponse asserts the fixed 43210 error whose diagnosis
+// carries a validating site and none of payloads.
+func requireUnexpectedResponse(t *testing.T, err error, payloads ...string) {
+	t.Helper()
+	require.Error(t, err)
+	biz, ok := apperr.AsBiz(err)
+	require.True(t, ok, "not a business error: %v", err)
+	require.EqualValues(t, errs.CodeAssetsUnexpectedResponse, biz.Code)
+	require.Equal(t, "cloud API returned an unexpected response", err.Error())
+	diagnosis, ok := errs.DiagnosisOf(err)
+	require.True(t, ok)
+	require.NotEmpty(t, diagnosis.Site)
+	for _, payload := range payloads {
+		require.NotContains(t, fmt.Sprintf("%+v", diagnosis), payload)
+		require.NotContains(t, err.Error(), payload)
+	}
+}
+
+func TestGCPDatabaseNetworkRef(t *testing.T) {
+	withNetwork := func(raw string) *sqladmin.DatabaseInstance {
+		return &sqladmin.DatabaseInstance{Name: "db", Region: "us-central1", Settings: &sqladmin.Settings{IpConfiguration: &sqladmin.IpConfiguration{PrivateNetwork: raw}}}
+	}
+	for _, tt := range []struct {
+		name string
+		item *sqladmin.DatabaseInstance
+		want string
+	}{
+		{"canonical", withNetwork("projects/p-1/global/networks/vpc-a"), "projects/p-1/global/networks/vpc-a"},
+		{"shared VPC self-link keeps the host project", withNetwork("https://www.googleapis.com/compute/v1/projects/host-9/global/networks/shared"), "projects/host-9/global/networks/shared"},
+		{"project-relative", withNetwork("global/networks/n"), "projects/p-1/global/networks/n"},
+		{"nil settings", &sqladmin.DatabaseInstance{Name: "db", Region: "us-central1"}, ""},
+		{"nil ipConfiguration", &sqladmin.DatabaseInstance{Name: "db", Region: "us-central1", Settings: &sqladmin.Settings{Tier: "db-f1-micro"}}, ""},
+		{"empty", withNetwork(""), ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			row, err := databaseRow(tt.item, "p-1")
+			require.NoError(t, err)
+			require.NotNil(t, row.NetworkRef, "collected refs are never NULL")
+			require.Equal(t, tt.want, *row.NetworkRef)
+		})
+	}
+	for _, raw := range []string{
+		"projects/p-1/regions/r/subnetworks/x",
+		"projects/p-1/global/firewalls/x",
+		"https://attacker.test/compute/v1/projects/p-1/global/networks/n",
+		"projects/p-1/global/networks/../n",
+		"projects/p-1/global/networks/n?secret",
+	} {
+		t.Run("malformed "+raw, func(t *testing.T) {
+			row, err := databaseRow(withNetwork(raw), "p-1")
+			requireUnexpectedResponse(t, err, raw)
+			require.Nil(t, row.NetworkRef)
+		})
+	}
+	t.Run("malformed blank", func(t *testing.T) {
+		row, err := databaseRow(withNetwork(" "), "p-1")
+		requireUnexpectedResponse(t, err)
+		require.Nil(t, row.NetworkRef)
+	})
+
+	t.Run("malformed on the second page fails the whole unit", func(t *testing.T) {
+		key, private := fixtureKey(t)
+		calls := 0
+		transport, _ := fixtureTransport(t, private, func(r *http.Request) (int, string) {
+			calls++
+			if r.URL.Query().Get("pageToken") == "" {
+				return 200, `{"items":[{"name":"db","project":"target-project","region":"us-central1","settings":{"ipConfiguration":{"privateNetwork":"global/networks/good"}}}],"nextPageToken":"p2"}`
+			}
+			return 200, `{"items":[{"name":"db2","project":"target-project","region":"us-central1","settings":{"ipConfiguration":{"privateNetwork":"projects/target-project/regions/us-central1/subnetworks/sentinel-bad"}}}]}`
+		})
+		p := New(Options{Transport: transport})
+		client, err := p.sqlClient(context.Background(), key)
+		require.NoError(t, err)
+		rows, err := p.databases(context.Background(), client, "target-project", "us-central1")
+		require.Equal(t, 2, calls)
+		require.Nil(t, rows)
+		requireUnexpectedResponse(t, err, "sentinel-bad")
+		_, err = p.Fetch(context.Background(), assetsync.Unit{ResourceType: "database", LocationType: "region", Location: "us-central1", Region: "us-central1", Scope: account.Scope{Provider: "gcp", ProjectID: "target-project"}}, key)
+		requireUnexpectedResponse(t, err, "sentinel-bad")
+	})
+
+	t.Run("fixture rows carry the reference", func(t *testing.T) {
+		key, private := fixtureKey(t)
+		transport, _ := fixtureTransport(t, private, func(*http.Request) (int, string) {
+			return 200, `{"items":[{"name":"db","project":"target-project","region":"us-central1","settings":{"ipConfiguration":{"privateNetwork":"projects/host-9/global/networks/shared"}}},{"name":"plain","project":"target-project","region":"us-central1"}]}`
+		})
+		p := New(Options{Transport: transport})
+		client, err := p.sqlClient(context.Background(), key)
+		require.NoError(t, err)
+		rows, err := p.databases(context.Background(), client, "target-project", "us-central1")
+		require.NoError(t, err)
+		require.Len(t, rows, 2)
+		require.Equal(t, "projects/host-9/global/networks/shared", *rows[0].NetworkRef)
+		require.Equal(t, "", *rows[1].NetworkRef)
+	})
 }

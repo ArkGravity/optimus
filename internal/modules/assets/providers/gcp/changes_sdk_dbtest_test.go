@@ -10,11 +10,15 @@ import (
 	"time"
 
 	"github.com/ArkGravity/optimus/internal/models"
+	"github.com/ArkGravity/optimus/internal/modules/assets/account"
 	"github.com/ArkGravity/optimus/internal/modules/assets/assetstest"
 	"github.com/ArkGravity/optimus/internal/modules/assets/changes"
+	"github.com/ArkGravity/optimus/internal/modules/assets/errs"
 	assetsync "github.com/ArkGravity/optimus/internal/modules/assets/sync"
 	"github.com/ArkGravity/optimus/internal/modules/assets/sync/runs"
+	"github.com/ArkGravity/optimus/internal/modules/credentials"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // TestChangesSDKRecording drives every GCP unit through the production
@@ -23,25 +27,12 @@ import (
 // empty baseline, populated (first_seen), changed (updated, missing_sweep and
 // first_seen in one sweep), empty for every table (missing_sweep) and
 // populated again (reappeared). Interval, gap, cascade and fault cases stay in the scripted
-// matrix (TestChangesEngineGCP).
+// matrix (TestChangesEngineGCP). The Cloud SQL network_ref sentinels are
+// stored without producing change rows, and a malformed one on a later page
+// fails the database unit with 43210 and publishes nothing.
 func TestChangesSDKRecording(t *testing.T) {
-	gdb, row := setupPersistence(t)
-	row.EnabledRegions = models.StringArray{"us-central1"}
-	require.NoError(t, gdb.Model(&row).Update("enabled_regions", row.EnabledRegions).Error)
-	key, private := fixtureKey(t)
-
 	mode := "empty"
-	transport, _ := fixtureTransport(t, private, func(r *http.Request) (int, string) {
-		body, ok := gcpRecordingResponse(mode, r.URL.Path)
-		if !ok {
-			t.Errorf("unexpected API %s", r.URL.Path)
-			return 500, `{}`
-		}
-		return 200, body
-	})
-	registry, err := assetsync.NewRegistry(New(Options{Transport: transport}))
-	require.NoError(t, err)
-	engine := assetsync.NewProviderEngine(gdb, runs.NewRepo(gdb), registry, &engineConsumer{raw: key.ServiceAccountJSON}, time.Second, time.Minute)
+	gdb, row, provider, key, engine := gcpSDKEngine(t, func(r *http.Request) (string, bool) { return gcpRecordingResponse(mode, r) })
 	engine.SetChangeRecorder(changes.NewRecorder(true))
 	round := func(m string) map[string]models.AssetsSyncRun {
 		t.Helper()
@@ -87,6 +78,20 @@ func TestChangesSDKRecording(t *testing.T) {
 		assetstest.RequireRunChanges(t, gdb, r[rt], wants...)
 	}
 
+	const (
+		sentinelA = "projects/host-sentinel/global/networks/net-sentinel-a"
+		sentinelC = "projects/host-sentinel/global/networks/net-sentinel-c"
+	)
+	requireNetworkRef := func(id, want string) {
+		t.Helper()
+		require.Equal(t, gcpNetworkRefRow{NetworkRef: refText(want), Live: true}, readGCPNetworkRef(t, gdb, id), id)
+	}
+	requireBaseSentinels := func() {
+		t.Helper()
+		requireNetworkRef("central-db", sentinelA)
+		requireNetworkRef("plain-db", "")
+	}
+
 	// 1. Empty first success: the baseline of every unit, no rows.
 	r1 := round("empty")
 	for _, rt := range []string{"network", "firewall", "subnet", "database", "instance"} {
@@ -101,11 +106,13 @@ func TestChangesSDKRecording(t *testing.T) {
 	check(r2, "subnet", firstSeen(subnets, "101", ""))
 	check(r2, "database", firstSeen(databases, "central-db", proj["central-db"]), firstSeen(databases, "plain-db", proj["plain-db"]))
 	check(r2, "instance", firstSeen(instances, "201", proj["201"]), firstSeen(instances, "202", proj["202"]))
+	requireBaseSentinels()
 
 	// 3. Changed: instance and database governed fields change; one network,
 	// subnet, database and instance are replaced. The renamed firewall is a
 	// rename-only control: it changes no projected field and records
-	// nothing.
+	// nothing. The central-db network_ref sentinel changes (as a self-link)
+	// and is stored without adding a changed field.
 	r3 := round("changed")
 	check(r3, "network", missing(networks, "2", "", r2["network"]), firstSeen(networks, "3", ""))
 	check(r3, "firewall")
@@ -118,6 +125,8 @@ func TestChangesSDKRecording(t *testing.T) {
 		updated(instances, "201", proj["201"], proj["201 changed"], []string{"addresses", "status"}, r2["instance"]),
 		missing(instances, "202", proj["202"], r2["instance"]),
 		firstSeen(instances, "203", proj["203"]))
+	requireNetworkRef("central-db", sentinelC)
+	requireNetworkRef("new-db", "")
 
 	// 4. Empty: every live resource disappears with its last projection.
 	r4 := round("empty")
@@ -134,6 +143,32 @@ func TestChangesSDKRecording(t *testing.T) {
 	check(r5, "subnet", reappeared(subnets, "101", "", r3["subnet"]))
 	check(r5, "database", reappeared(databases, "central-db", proj["central-db"], r4["database"]), reappeared(databases, "plain-db", proj["plain-db"], r3["database"]))
 	check(r5, "instance", reappeared(instances, "201", proj["201"], r4["instance"]), reappeared(instances, "202", proj["202"], r3["instance"]))
+	requireBaseSentinels()
+
+	// 6. Malformed: page 1 changes the central-db sentinel and omits
+	// plain-db; page 2 carries a subnetwork path as privateNetwork. The
+	// database unit fails with the fixed 43210 text and publishes nothing:
+	// no partial publication, no deletion, prior refs intact. The other units
+	// republish unchanged.
+	databasesBefore := assetstest.TableText(t, gdb, databases)
+	mode = "malformed"
+	require.Error(t, engine.RunAccount(context.Background(), row.ID, "cron", nil))
+	r6 := assetstest.LatestRoundAnyStatus(t, gdb, row.ID)
+	require.Len(t, r6, 5)
+	for rt, run := range r6 {
+		if rt == "database" {
+			require.Equal(t, "failed", run.Status, rt)
+			require.EqualValues(t, errs.CodeAssetsUnexpectedResponse, run.ErrorCode, rt)
+			require.Equal(t, "cloud API returned an unexpected response", run.Error, rt)
+		} else {
+			require.Equal(t, "success", run.Status, rt)
+		}
+		require.NotContains(t, run.Error, "sentinel")
+	}
+	require.Equal(t, databasesBefore, assetstest.TableText(t, gdb, databases), "no partial publication and no deletion")
+	requireBaseSentinels()
+	_, err := provider.Fetch(context.Background(), assetsync.Unit{ResourceType: "database", LocationType: "region", Location: "us-central1", Region: "us-central1", Scope: account.Scope{Provider: "gcp", ProjectID: "target-project"}}, key)
+	requireUnexpectedResponse(t, err, "sentinel")
 
 	var total int64
 	require.NoError(t, gdb.Model(&models.AssetsChange{}).Where("cloud_account_id = ?", row.ID).Count(&total).Error)
@@ -144,7 +179,11 @@ func TestChangesSDKRecording(t *testing.T) {
 // recording round. "base" is a populated project, "empty" complete empty
 // lists for every table and "changed" edits governed fields, replaces one
 // network, subnet, database and instance and renames the firewall only. The zone catalog is the same in every round.
-func gcpRecordingResponse(mode, path string) (string, bool) {
+// central-db carries the network_ref sentinel; "changed" replaces it and
+// "malformed" pages the database list, with an invalid privateNetwork on
+// page 2, while every other family keeps the base body.
+func gcpRecordingResponse(mode string, r *http.Request) (string, bool) {
+	path := r.URL.Path
 	if strings.HasSuffix(path, "/zones") {
 		return `{"items":[{"name":"us-central1-a","region":"regions/us-central1"}]}`, true
 	}
@@ -167,6 +206,14 @@ func gcpRecordingResponse(mode, path string) (string, bool) {
 		return `{}`, true
 	}
 	changed := mode == "changed"
+	if mode == "malformed" && family == "databases" {
+		if r.URL.Query().Get("pageToken") == "" {
+			return `{"items":[` +
+				`{"name":"central-db","project":"target-project","region":"us-central1","databaseVersion":"POSTGRES_16","settings":{"ipConfiguration":{"privateNetwork":"projects/host-sentinel/global/networks/net-sentinel-new"}},"ipAddresses":[{"type":"PRIMARY","ipAddress":"203.0.113.7"},{"type":"PRIVATE","ipAddress":"10.0.0.3"}]}` +
+				`],"nextPageToken":"p2"}`, true
+		}
+		return `{"items":[{"name":"bad-db","project":"target-project","region":"us-central1","databaseVersion":"MYSQL_8_0","settings":{"ipConfiguration":{"privateNetwork":"projects/host-sentinel/regions/us-central1/subnetworks/sentinel-bad"}}}]}`, true
+	}
 	switch family {
 	case "networks":
 		if changed {
@@ -198,11 +245,82 @@ func gcpRecordingResponse(mode, path string) (string, bool) {
 		east := `{"name":"east-db","project":"target-project","region":"europe-west1","databaseVersion":"MYSQL_8_0"}`
 		if changed {
 			return `{"items":[` +
-				`{"name":"central-db","project":"target-project","region":"us-central1","databaseVersion":"POSTGRES_17","ipAddresses":[{"type":"PRIVATE","ipAddress":"10.0.0.3"}]},` +
+				`{"name":"central-db","project":"target-project","region":"us-central1","databaseVersion":"POSTGRES_17","settings":{"ipConfiguration":{"privateNetwork":"https://www.googleapis.com/compute/v1/projects/host-sentinel/global/networks/net-sentinel-c"}},"ipAddresses":[{"type":"PRIVATE","ipAddress":"10.0.0.3"}]},` +
 				`{"name":"new-db","project":"target-project","region":"us-central1","databaseVersion":"MYSQL_8_4","ipAddresses":[{"type":"PRIVATE","ipAddress":"10.0.0.5"}]},` + east + `]}`, true
 		}
 		return `{"items":[` +
-			`{"name":"central-db","project":"target-project","region":"us-central1","databaseVersion":"POSTGRES_16","ipAddresses":[{"type":"PRIMARY","ipAddress":"203.0.113.7"},{"type":"PRIVATE","ipAddress":"10.0.0.3"}]},` +
+			`{"name":"central-db","project":"target-project","region":"us-central1","databaseVersion":"POSTGRES_16","settings":{"ipConfiguration":{"privateNetwork":"projects/host-sentinel/global/networks/net-sentinel-a"}},"ipAddresses":[{"type":"PRIMARY","ipAddress":"203.0.113.7"},{"type":"PRIVATE","ipAddress":"10.0.0.3"}]},` +
 			`{"name":"plain-db","project":"target-project","region":"us-central1","databaseVersion":"MYSQL_8_0","ipAddresses":[{"type":"PRIVATE","ipAddress":"10.0.0.4"}]},` + east + `]}`, true
 	}
+}
+
+// gcpSDKEngine runs the production Provider over the HTTP transport seam,
+// with respond answering every Compute and Cloud SQL call, through the real
+// engine. The account enables only us-central1.
+func gcpSDKEngine(t *testing.T, respond func(*http.Request) (string, bool)) (*gorm.DB, models.CloudAccount, *Provider, *credentials.CloudKey, *assetsync.Engine) {
+	t.Helper()
+	gdb, row := setupPersistence(t)
+	row.EnabledRegions = models.StringArray{"us-central1"}
+	require.NoError(t, gdb.Model(&row).Update("enabled_regions", row.EnabledRegions).Error)
+	key, private := fixtureKey(t)
+	transport, _ := fixtureTransport(t, private, func(r *http.Request) (int, string) {
+		body, ok := respond(r)
+		if !ok {
+			t.Errorf("unexpected API %s", r.URL.Path)
+			return 500, `{}`
+		}
+		return 200, body
+	})
+	provider := New(Options{Transport: transport})
+	registry, err := assetsync.NewRegistry(provider)
+	require.NoError(t, err)
+	engine := assetsync.NewProviderEngine(gdb, runs.NewRepo(gdb), registry, &engineConsumer{raw: key.ServiceAccountJSON}, time.Second, time.Minute)
+	return gdb, row, provider, key, engine
+}
+
+// TestGCPRefsNotProjected: a republish that changes only the Cloud SQL
+// network_ref stores it and records no change rows; a control round that
+// changes a projected field on the same harness is recorded.
+func TestGCPRefsNotProjected(t *testing.T) {
+	mode := "base"
+	gdb, row, _, _, engine := gcpSDKEngine(t, func(r *http.Request) (string, bool) {
+		body, ok := gcpRecordingResponse("base", r)
+		if mode == "base" || !strings.HasPrefix(r.URL.Path, "/v1/projects/target-project/instances") {
+			return body, ok
+		}
+		replacer := []string{
+			"projects/host-sentinel/global/networks/net-sentinel-a", "global/networks/other",
+			`"name":"plain-db","project":"target-project","region":"us-central1",`, `"name":"plain-db","project":"target-project","region":"us-central1","settings":{"ipConfiguration":{"privateNetwork":"projects/host-9/global/networks/shared"}},`,
+		}
+		if mode == "control" {
+			replacer = append(replacer, `"POSTGRES_16"`, `"POSTGRES_17"`)
+		}
+		return strings.NewReplacer(replacer...).Replace(body), ok
+	})
+	engine.SetChangeRecorder(changes.NewRecorder(true))
+	count := func() int64 {
+		t.Helper()
+		var n int64
+		require.NoError(t, gdb.Model(&models.AssetsChange{}).Where("cloud_account_id = ?", row.ID).Count(&n).Error)
+		return n
+	}
+	run := func(m string) {
+		t.Helper()
+		mode = m
+		require.NoError(t, engine.RunAccount(context.Background(), row.ID, "cron", nil))
+	}
+
+	// The first success is the baseline and records nothing.
+	run("base")
+	baseline := count()
+	require.Equal(t, gcpNetworkRefRow{NetworkRef: refText("projects/host-sentinel/global/networks/net-sentinel-a"), Live: true}, readGCPNetworkRef(t, gdb, "central-db"))
+	require.Equal(t, gcpNetworkRefRow{NetworkRef: refText(""), Live: true}, readGCPNetworkRef(t, gdb, "plain-db"))
+
+	run("refs")
+	require.Equal(t, gcpNetworkRefRow{NetworkRef: refText("projects/target-project/global/networks/other"), Live: true}, readGCPNetworkRef(t, gdb, "central-db"))
+	require.Equal(t, gcpNetworkRefRow{NetworkRef: refText("projects/host-9/global/networks/shared"), Live: true}, readGCPNetworkRef(t, gdb, "plain-db"))
+	require.Equal(t, baseline, count(), "reference columns produce no change rows")
+
+	run("control")
+	require.Equal(t, baseline+1, count(), "recording is on: one database update")
 }

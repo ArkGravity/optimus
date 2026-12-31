@@ -149,7 +149,7 @@ func TestChangesSDKRecording(t *testing.T) {
 	// fixed 43210 text; nothing is published, so the stored refs survive.
 	mode = "malformed"
 	require.Error(t, engine.RunAccount(context.Background(), row.ID, "cron", nil))
-	r6 := latestRoundRuns(t, gdb, row.ID)
+	r6 := assetstest.LatestRoundAnyStatus(t, gdb, row.ID)
 	require.Len(t, r6, 4)
 	for rt, run := range r6 {
 		if rt == "instance" || rt == "database" {
@@ -251,30 +251,6 @@ func sdkEngine(t *testing.T, respond func(*http.Request) (string, bool)) (*gorm.
 	return gdb, row, assetsync.NewProviderEngine(gdb, runs.NewRepo(gdb), registry, &engineConsumer{}, time.Second, time.Minute)
 }
 
-// latestRoundRuns maps the latest round's unit runs by resource type,
-// whatever their status.
-func latestRoundRuns(t *testing.T, gdb *gorm.DB, accountID uint64) map[string]models.AssetsSyncRun {
-	t.Helper()
-	var head models.AssetsSyncRun
-	require.NoError(t, gdb.Where("cloud_account_id = ? AND parent_run_id IS NULL", accountID).Order("id DESC").First(&head).Error)
-	var children []models.AssetsSyncRun
-	require.NoError(t, gdb.Where("parent_run_id = ?", head.ID).Order("id").Find(&children).Error)
-	out := map[string]models.AssetsSyncRun{}
-	for _, run := range children {
-		out[run.ResourceType] = run
-	}
-	require.Len(t, out, len(children), "one unit per resource type")
-	return out
-}
-
-// tableText is every row of table as text, ordered by id.
-func tableText(t *testing.T, gdb *gorm.DB, table string) []string {
-	t.Helper()
-	var out []string
-	require.NoError(t, gdb.Raw(`SELECT t::text FROM `+table+` t ORDER BY id`).Scan(&out).Error)
-	return out
-}
-
 // TestAliyunValidationLaterPage: a malformed reference on page 2 fails the
 // whole unit, although page 1 changed refs and omitted a live row.
 func TestAliyunValidationLaterPage(t *testing.T) {
@@ -297,20 +273,20 @@ func TestAliyunValidationLaterPage(t *testing.T) {
 		return "", false
 	})
 	require.NoError(t, engine.RunAccount(context.Background(), row.ID, "cron", nil))
-	instancesBefore, databasesBefore := tableText(t, gdb, "aliyun_instances"), tableText(t, gdb, "aliyun_databases")
+	instancesBefore, databasesBefore := assetstest.TableText(t, gdb, "aliyun_instances"), assetstest.TableText(t, gdb, "aliyun_databases")
 	require.Len(t, instancesBefore, 3)
 	require.Len(t, databasesBefore, 2)
 
 	mode = "invalid"
 	require.Error(t, engine.RunAccount(context.Background(), row.ID, "cron", nil))
-	round := latestRoundRuns(t, gdb, row.ID)
+	round := assetstest.LatestRoundAnyStatus(t, gdb, row.ID)
 	for _, rt := range []string{"instance", "database"} {
 		require.Equal(t, "failed", round[rt].Status, rt)
 		require.EqualValues(t, errs.CodeAssetsUnexpectedResponse, round[rt].ErrorCode, rt)
 		require.Equal(t, "cloud API returned an unexpected response", round[rt].Error, rt)
 	}
-	require.Equal(t, instancesBefore, tableText(t, gdb, "aliyun_instances"), "no partial publication and no deletion")
-	require.Equal(t, databasesBefore, tableText(t, gdb, "aliyun_databases"), "no partial publication and no deletion")
+	require.Equal(t, instancesBefore, assetstest.TableText(t, gdb, "aliyun_instances"), "no partial publication and no deletion")
+	require.Equal(t, databasesBefore, assetstest.TableText(t, gdb, "aliyun_databases"), "no partial publication and no deletion")
 	require.Equal(t, aliyunRefRow{FirewallRefs: refText("{sg-sentinel-a,sg-sentinel-b}"), Live: true}, readAliyunRefs(t, gdb, "aliyun_instances", "instance_id", "i-a"))
 	require.True(t, readAliyunRefs(t, gdb, "aliyun_instances", "instance_id", "i-b").Live)
 	require.Equal(t, aliyunRefRow{NetworkRef: refText("vpc-sentinel-a"), SubnetRefs: refText("{vsw-sentinel-a,vsw-sentinel-b}"), Live: true}, readAliyunRefs(t, gdb, "aliyun_databases", "database_id", "rm-a"))

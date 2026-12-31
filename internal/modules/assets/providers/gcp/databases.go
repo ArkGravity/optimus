@@ -59,7 +59,7 @@ func (p *Provider) databases(ctx context.Context, client *sqladmin.Service, proj
 			if item.ConnectionName != "" && item.ConnectionName != project+":"+item.Region+":"+item.Name {
 				return nil, unexpectedResponse()
 			}
-			row, err := databaseRow(item)
+			row, err := databaseRow(item, project)
 			if err != nil {
 				return nil, err
 			}
@@ -91,7 +91,7 @@ func sqlSelfLink(raw, project, name string) bool {
 	return false
 }
 
-func databaseRow(item *sqladmin.DatabaseInstance) (models.GCPDatabase, error) {
+func databaseRow(item *sqladmin.DatabaseInstance, project string) (models.GCPDatabase, error) {
 	row := models.GCPDatabase{DatabaseID: item.Name, Name: item.Name, Product: "cloud_sql", Region: item.Region, Zone: item.GceZone, EngineVersion: item.DatabaseVersion, NativeStatus: item.State}
 	for _, engine := range []string{"MYSQL", "POSTGRES", "SQLSERVER"} {
 		if strings.HasPrefix(item.DatabaseVersion, engine+"_") {
@@ -141,6 +141,11 @@ func databaseRow(item *sqladmin.DatabaseInstance) (models.GCPDatabase, error) {
 		}
 		facts.GCPDNSNames = append(facts.GCPDNSNames, query.GCPDatabaseDNSName{Name: dns.Name, ConnectionType: dns.ConnectionType, DNSScope: dns.DnsScope, RecordManager: dns.RecordManager})
 	}
+	network, err := databaseNetworkRef(item, project)
+	if err != nil {
+		return models.GCPDatabase{}, err
+	}
+	row.NetworkRef = &network
 	labels := map[string]string{}
 	if settings := item.Settings; settings != nil {
 		if settings.DataDiskSizeGb < 0 {
@@ -167,4 +172,15 @@ func databaseRow(item *sqladmin.DatabaseInstance) (models.GCPDatabase, error) {
 	row.TagsObserved = true
 	row.NativeDetails = jsonValue(facts)
 	return row, nil
+}
+
+// databaseNetworkRef is the canonical Compute network of a Cloud SQL private
+// IP configuration. An absent or empty privateNetwork is observed as none
+// (""); anything that is not a global network path or self-link is an
+// unexpected response. A Shared VPC host project is kept.
+func databaseNetworkRef(item *sqladmin.DatabaseInstance, project string) (string, error) {
+	if item.Settings == nil || item.Settings.IpConfiguration == nil || item.Settings.IpConfiguration.PrivateNetwork == "" {
+		return "", nil
+	}
+	return canonicalRef(item.Settings.IpConfiguration.PrivateNetwork, project, "networks")
 }
