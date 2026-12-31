@@ -1471,8 +1471,10 @@ binary.
   1B-comparable arm.
   - **Write path** (`writePathModel`): both arms use a real 25-unit plan,
     and `model20` reports `writePathTwoUnit` as the 1B-comparable row.
-    - Each iteration admits and settles the 24 untimed units (including
-      the five `network_edge` children) before the timed closure, then
+    - Each iteration admits all 25 units; it settles the 23 units other
+      than the database unit and the timed one (including the five
+      `network_edge` children) before the timed closure, and the database
+      unit is settled only by the timed publish, then
       requires `OutcomeApplied` and verifies the stored finals against the
       settled children.
     - Plan attach is timed as `FinishPlanningSuccessTx` (plan-ID arm)
@@ -1499,7 +1501,10 @@ binary.
     2. **Exclusive plans:** create 50 plans `E1…E50`. Each is the base
        25-element plan with one existing element's **fourth field**
        (region) varied, for example `…/us-east-1/us-east-1` →
-       `…/us-east-1/us-east-1~e<k>`. Identities (fields 1–3) and therefore
+       `…/us-east-1/us-east-1~e<k>` (intentional fixture markers, not valid
+       `unitspec` elements: these pruned heads are never read through `Round`
+       or admission, and `CanonicalPlan`/`PlanHash` do not check element
+       shape). Identities (fields 1–3) and therefore
        the 25 identities and stored finals are unchanged. Repoint root `i`
        to `E(i mod 50 + 1)`. Assert that no other head references any `E`.
     3. **Age and stage:** age the roots and children as today, then stage
